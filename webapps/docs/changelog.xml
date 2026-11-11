@@ -413,6 +413,12 @@
         end of the response could close the whole connection. Do not try to
         finish the response again after the first attempt failed. (abernal)
       </fix>
+      <fix>
+        <bug>70313</bug>: When using HTTP/2, write any output still buffered
+        when asynchronous processing completes while the response is waiting
+        for flow control window. Previously the remaining output was never
+        written and the stream did not complete. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
