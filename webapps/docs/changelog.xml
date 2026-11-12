@@ -487,6 +487,10 @@
         Fix a leak in the HTTP/2 backlog tracking when a stream is reset and
         removed from the stream map before it is replaced. (markt)
       </fix>
+      <fix>
+        When using HTTP/2, treat a connection preface whose first frame is not a
+        <code>SETTINGS</code> frame as a connection error. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
