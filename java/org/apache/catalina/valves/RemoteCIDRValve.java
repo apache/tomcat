@@ -28,6 +28,7 @@ import jakarta.servlet.ServletException;
 import org.apache.catalina.connector.Request;
 import org.apache.catalina.connector.Response;
 import org.apache.catalina.util.NetMask;
+import org.apache.catalina.util.NetMaskSet;
 import org.apache.juli.logging.Log;
 import org.apache.juli.logging.LogFactory;
 import org.apache.tomcat.util.buf.StringUtils;
@@ -176,10 +177,9 @@ public final class RemoteCIDRValve extends RequestFilterValve {
 
         final InetAddress addr;
         try {
-            addr = InetAddress.getByName(nonPortPart);
+            addr = NetMaskSet.toInetAddress(nonPortPart);
         } catch (UnknownHostException e) {
-            // This should be in the 'could never happen' category but handle it
-            // to be safe.
+            // Not a literal, e.g. a name taken from X-Forwarded-For by the RemoteIp valve or filter
             log.error(sm.getString("remoteCidrValve.noRemoteIp"), e);
             return false;
         }

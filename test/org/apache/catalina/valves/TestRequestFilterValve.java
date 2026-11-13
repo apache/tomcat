@@ -388,6 +388,12 @@ public class TestRequestFilterValve extends TomcatBaseTest {
     }
 
     @Test
+    public void testRemoteCIDRValveNameIsNotResolved() {
+        // localhost would resolve to an allowed address
+        twoTests("127.0.0.0/8", null, false, false, false, "localhost", "CIDR", false);
+    }
+
+    @Test
     public void testRemoteCIDR6Valve() {
         standardTests(CIDR6_ALLOW_PROP, CIDR6_DENY_PROP, CIDR6_ONLY_ALLOW, CIDR6_ONLY_DENY, CIDR6_ALLOW_AND_DENY,
                 CIDR6_NO_ALLOW_NO_DENY, false, "CIDR");

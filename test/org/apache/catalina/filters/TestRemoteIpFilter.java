@@ -958,6 +958,32 @@ public class TestRemoteIpFilter extends TomcatBaseTest {
         Assert.assertEquals("remoteHost", "remote-host-original-value", actualRemoteHost);
     }
 
+    /*
+     * Entries in the header that are not IP addresses must not be resolved. localhost would resolve to an address in
+     * the internal proxies and be skipped as an internal proxy if it was.
+     */
+    @Test
+    public void testInvokeNameInTheChainIsNotResolvedCidr() throws Exception {
+        // PREPARE
+        FilterDef filterDef = new FilterDef();
+        filterDef.addInitParameter("internalProxies", "127.0.0.0/8,::1,192.168.0.0/16");
+        filterDef.addInitParameter("remoteIpHeader", "x-forwarded-for");
+        filterDef.addInitParameter("proxiesHeader", "x-forwarded-by");
+
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setRemoteAddr("192.168.0.10");
+        request.setRemoteHost("remote-host-original-value");
+        request.setHeader("x-forwarded-for", "140.211.11.130, unknown, localhost, 192.168.0.5");
+
+        // TEST
+        HttpServletRequest actualRequest = testRemoteIpFilter(filterDef, request).getRequest();
+
+        // VERIFY
+        Assert.assertEquals("remoteAddr", "localhost", actualRequest.getRemoteAddr());
+        Assert.assertEquals("x-forwarded-for", "140.211.11.130,unknown", actualRequest.getHeader("x-forwarded-for"));
+        Assert.assertNull("x-forwarded-by", actualRequest.getHeader("x-forwarded-by"));
+    }
+
     @Test
     public void testInternalProxiesCidrWithNull() throws Exception {
         RemoteIpFilter remoteIpFilter = new RemoteIpFilter();
