@@ -1419,6 +1419,12 @@
         when an <code>OpenSSLConf</code> command fails the check with the FFM
         OpenSSL implementation. (abernal)
       </fix>
+      <fix>
+        Continue to process HTTP/2 header blocks and account for connection
+        flow control for streams that are ignored after sending a
+        <code>GOAWAY</code> frame, as required by RFC 9113, section 6.8.
+        (sainadh777)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
