@@ -288,6 +288,12 @@
         supported groups and signature algorithms are not ignored when they
         follow the SNI, ALPN and supported versions extensions. (abernal)
       </fix>
+      <fix>
+        When an HTTP/2 request is rejected before any of its body has been
+        received, ignore the DATA frames the client has already sent rather
+        than resetting the stream again for each one, which could result in the
+        connection being closed. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
