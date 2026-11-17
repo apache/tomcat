@@ -378,6 +378,11 @@
         are evaluated correctly when a resource has no lock or several locks.
         (abernal)
       </fix>
+      <fix>
+        Validate the <code>Depth</code> header of WebDAV <code>COPY</code> and
+        <code>MOVE</code> requests before the destination is deleted, and reject
+        a <code>MOVE</code> of a collection with <code>Depth</code> 0. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
