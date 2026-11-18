@@ -168,8 +168,8 @@ import org.apache.tomcat.util.net.SSLHostConfigPreSharedKey;
  * would be rewritten, without touching the configuration on disk.
  * <p>
  * <b>Node addressing.</b> Every node of the tree carries a path based {@code id} made of named segments (URL encoded,
- * where a {@code /} inside a value - e.g. in a context path - is written as {@code +}) and, for components that have no
- * name (valves, connectors, listeners), a positional index:
+ * where a {@code /} inside a value - e.g. in the name of a context - is written as {@code +}) and, for components that
+ * have no name (valves, connectors, listeners), a positional index:
  *
  * <pre>
  *   server
@@ -177,15 +177,15 @@ import org.apache.tomcat.util.net.SSLHostConfigPreSharedKey;
  *   server/service/{s}/engine/{name}
  *   server/service/{s}/engine/{e}/host/{name}
  *   server/service/{s}/engine/{e}/host/{h}/alias/{alias}
- *   server/service/{s}/engine/{e}/host/{h}/context/{path}
- *   server/service/{s}/engine/{e}/host/{h}/context/{p}/wrapper/{name}
- *   server/service/{s}/engine/{e}/host/{h}/context/{p}/valve/{index}
- *   server/service/{s}/engine/{e}/host/{h}/context/{p}/manager/0
- *   server/service/{s}/engine/{e}/host/{h}/context/{p}/manager/0/sessionIdGenerator/0
- *   server/service/{s}/engine/{e}/host/{h}/context/{p}/resources/0
- *   server/service/{s}/engine/{e}/host/{h}/context/{p}/loader/0
- *   server/service/{s}/engine/{e}/host/{h}/context/{p}/cookieProcessor/0
- *   server/service/{s}/engine/{e}/host/{h}/context/{p}/namingResources/0
+ *   server/service/{s}/engine/{e}/host/{h}/context/{name}
+ *   server/service/{s}/engine/{e}/host/{h}/context/{c}/wrapper/{name}
+ *   server/service/{s}/engine/{e}/host/{h}/context/{c}/valve/{index}
+ *   server/service/{s}/engine/{e}/host/{h}/context/{c}/manager/0
+ *   server/service/{s}/engine/{e}/host/{h}/context/{c}/manager/0/sessionIdGenerator/0
+ *   server/service/{s}/engine/{e}/host/{h}/context/{c}/resources/0
+ *   server/service/{s}/engine/{e}/host/{h}/context/{c}/loader/0
+ *   server/service/{s}/engine/{e}/host/{h}/context/{c}/cookieProcessor/0
+ *   server/service/{s}/engine/{e}/host/{h}/context/{c}/namingResources/0
  *   server/namingResources/0
  *   server/namingResources/0/resource/{name}
  *   server/namingResources/0/resourceLink/{name}
@@ -194,7 +194,7 @@ import org.apache.tomcat.util.net.SSLHostConfigPreSharedKey;
  *   server/namingResources/0/ejb/{name}
  *   server/namingResources/0/localEjb/{name}
  *   server/namingResources/0/serviceRef/{name}
- *   server/service/{s}/engine/{e}/host/{h}/context/{p}/namingResources/0/resource/{name}
+ *   server/service/{s}/engine/{e}/host/{h}/context/{c}/namingResources/0/resource/{name}
  *   ...
  *   server/service/{s}/engine/{e}/host/{h}/valve/{index}
  *   server/service/{s}/engine/{e}/valve/{index}
@@ -211,7 +211,10 @@ import org.apache.tomcat.util.net.SSLHostConfigPreSharedKey;
  *   server/listener/{index}
  * </pre>
  *
- * The tree endpoint generates these ids; clients only echo them back.
+ * The tree endpoint generates these ids; clients only echo them back. The name of a context is the name its host holds
+ * it under: the context path, followed by {@code ##} and the version for a versioned web application ({@code /app##2},
+ * written as {@code +app%23%232}). The context path is not used: the versions of a web application that are deployed
+ * side by side share it.
  * <p>
  * <b>Attributes.</b> The property list of a node is derived from the modeler MBean descriptor of the component's class
  * (the same contract that defines the {@code Catalina:*} MBeans). The TLS components ({@code SSLHostConfig},
@@ -497,7 +500,9 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
                 }
                 for (Container child : host.findChildren()) {
                     if (child instanceof Context context) {
-                        children.add(build(context, id + "/context/" + encContextPath(context.getPath()), "context"));
+                        // The name is unique within the host, the path is not: the versions of a web application
+                        // that are deployed side by side share the path.
+                        children.add(build(context, id + "/context/" + encContextName(context.getName()), "context"));
                     }
                 }
                 children.addAll(childrenOfRealm(host, id));
@@ -1118,8 +1123,12 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             case "host" -> ((Host) component).getName();
             case "context" -> {
                 // The root context has the empty path; display it as "/".
-                String path = ((Context) component).getPath();
-                yield path.isEmpty() ? "/" : path;
+                Context context = (Context) component;
+                String path = context.getPath().isEmpty() ? "/" : context.getPath();
+                // The versions of a web application that are deployed side by side share the path. The version
+                // tells them apart, as in "/app##2".
+                String version = context.getWebappVersion();
+                yield version == null || version.isEmpty() ? path : path + "##" + version;
             }
             case "wrapper" -> ((Wrapper) component).getName();
             case "executor" -> ((Executor) component).getName();
@@ -2646,7 +2655,8 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         if (RISKY_ATTRIBUTES.contains(name)) {
             String confirm = string(body.get("confirm"));
             // For a context the display name is the (possibly normalized)
-            // context path, which is also what the UI asks to be confirmed.
+            // context path, followed by "##" and the version when the web
+            // application has one.
             String expected = displayName(ref.component, ref.type);
             if (!expected.equals(confirm)) {
                 throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "CONFIRM_REQUIRED",
@@ -5510,15 +5520,15 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
 
 
     /**
-     * Encode a context path for use as a node id segment. The root context (whose path is the empty string) is encoded
-     * as a bare {@code +}, the same segment that a path of {@code /} would produce, since {@link #dec(String)} turns a
-     * bare {@code +} back into a context path.
+     * Encode the name of a context for use as a node id segment. The root context (whose name is the empty string) is
+     * encoded as a bare {@code +}, the same segment that a name of {@code /} would produce: {@link #resolve(String)}
+     * turns a bare {@code +} back into the empty name.
      */
-    private static String encContextPath(String path) {
-        if (path.isEmpty()) {
+    private static String encContextName(String name) {
+        if (name.isEmpty()) {
             return "+";
         }
-        return enc(path);
+        return enc(name);
     }
 
 
