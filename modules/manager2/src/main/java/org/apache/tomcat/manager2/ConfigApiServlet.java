@@ -752,7 +752,10 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
 
     private List<Map<String, Object>> childrenOfValves(Container container, String parentId) {
         List<Map<String, Object>> result = new ArrayList<>();
-        Valve[] valves = container.getPipeline().getValves();
+        Pipeline pipeline = container.getPipeline();
+        Valve[] valves = pipeline.getValves();
+        // The valves are listed in the order of the pipeline, which ends with the basic valve.
+        Valve basic = pipeline.getBasic();
         for (int i = 0; i < valves.length; i++) {
             Valve valve = valves[i];
             Map<String, Object> entry = new LinkedHashMap<>();
@@ -760,7 +763,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             entry.put("type", "valve");
             entry.put("className", valve.getClass().getName());
             entry.put("name", valve.getClass().getSimpleName());
-            entry.put("basic", Boolean.valueOf(i == 0));
+            entry.put("basic", Boolean.valueOf(valve == basic));
             entry.put("children", new ArrayList<Map<String, Object>>());
             result.add(entry);
         }
@@ -5012,13 +5015,10 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
 
 
     private boolean isBasicValve(NodeRef ref) {
-        // The first valve of a pipeline is the basic valve and cannot be
-        // removed.
-        if (ref.parent instanceof Container container) {
-            Valve[] valves = container.getPipeline().getValves();
-            return valves.length > 0 && valves[0] == ref.component;
-        }
-        return false;
+        // The basic valve of a container does the work of the container (a host passes the request on to the
+        // context with it) and cannot be removed. The pipeline runs it last, after the valves that were added to
+        // the container, so it is not found by position: the pipeline is asked.
+        return ref.parent instanceof Container container && container.getPipeline().getBasic() == ref.component;
     }
 
 

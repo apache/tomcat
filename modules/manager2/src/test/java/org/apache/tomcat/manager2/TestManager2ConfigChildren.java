@@ -16,6 +16,8 @@
  */
 package org.apache.tomcat.manager2;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 import org.junit.Assert;
@@ -282,13 +284,96 @@ public class TestManager2ConfigChildren extends Manager2ConfigTestBase {
                 "{\"id\":\"" + hostId + "\",\"confirm\":\"localhost\"}", 403);
         Assert.assertTrue(client.getResponseBody().contains("SELF_COMPONENT"));
 
-        // The basic (first) valve of a pipeline cannot be removed.
+        // The basic valve of a pipeline cannot be removed, not even with the
+        // right confirmation. It is the last valve of the pipeline.
+        Map<String, Object> basicValve = findChild(fetchNode(client, ctxId), "valve", "StandardContextValve");
+        Assert.assertNotNull("Expected the basic valve of the context", basicValve);
         request(client, "DELETE", MANAGER2 + "/api/config/child", token,
-                "{\"id\":\"" + ctxId + "/valve/0\",\"confirm\":\"x\"}", 400);
+                "{\"id\":\"" + basicValve.get("id") + "\",\"confirm\":\"StandardContextValve\"}", 400);
         Assert.assertTrue(client.getResponseBody().contains("BASIC_COMPONENT"));
 
         client.disconnect();
     }
+
+
+    @Test
+    public void testBasicValveIsTheLastValve() throws Exception {
+        setup();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        Map<String, Object> tree = fetchTree(client);
+        Map<String, Object> engine = firstChildOfType(firstChildOfType(tree, "service"), "engine");
+        Map<String, Object> host = findChild(engine, "host", "localhost");
+        Map<String, Object> context = findChildById(host, selfContextId(tree));
+
+        // The basic valve of a container is the one that does its work: it
+        // passes the request on to the host, to the context, to the servlet.
+        // A pipeline runs it last, after the valves that were added to the
+        // container, and the tree marks that one.
+        assertBasicValve(engine, "StandardEngineValve");
+        assertBasicValve(host, "StandardHostValve");
+        assertBasicValve(context, "StandardContextValve");
+
+        // Without it every request to the container fails, so it cannot be
+        // removed, not even with the right confirmation.
+        for (Map<String, Object> container : List.of(engine, host, context)) {
+            List<Map<String, Object>> valves = valvesOf(container);
+            Map<String, Object> basicValve = valves.get(valves.size() - 1);
+            request(client, "DELETE", MANAGER2 + "/api/config/child", token,
+                    "{\"id\":\"" + basicValve.get("id") + "\",\"confirm\":\"" + basicValve.get("name") + "\"}", 400);
+            Assert.assertTrue(client.getResponseBody().contains("\"error\":\"BASIC_COMPONENT\""));
+        }
+
+        // All three are still in place: the request for the tree goes
+        // through them.
+        tree = fetchTree(client);
+        engine = firstChildOfType(firstChildOfType(tree, "service"), "engine");
+        host = findChild(engine, "host", "localhost");
+        Assert.assertNotNull(findChild(engine, "valve", "StandardEngineValve"));
+        Assert.assertNotNull(findChild(host, "valve", "StandardHostValve"));
+        Assert.assertNotNull(findChild(findChildById(host, selfContextId(tree)), "valve", "StandardContextValve"));
+
+        client.disconnect();
+    }
+
+
+    @Test
+    public void testFirstValveCanBeRemoved() throws Exception {
+        setup();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        Map<String, Object> tree = fetchTree(client);
+        String engineId = (String) firstChildOfType(firstChildOfType(tree, "service"), "engine").get("id");
+
+        // An engine starts with its basic valve only, so a valve added to it
+        // becomes the first valve of the pipeline.
+        Assert.assertEquals(1, valvesOf(fetchNode(client, engineId)).size());
+        request(client, "POST", MANAGER2 + "/api/config/child", token, "{\"parent\":\"" + engineId +
+                "\",\"type\":\"valve\",\"className\":\"org.apache.catalina.valves.RemoteIpValve\"}", 200);
+        List<Map<String, Object>> valves = valvesOf(fetchNode(client, engineId));
+        Assert.assertEquals(2, valves.size());
+        Assert.assertEquals("RemoteIpValve", valves.get(0).get("name"));
+        Assert.assertEquals("StandardEngineValve", valves.get(1).get("name"));
+
+        // It is an ordinary valve: it can be removed again, and the engine
+        // is left with its basic valve.
+        request(client, "DELETE", MANAGER2 + "/api/config/child", token,
+                "{\"id\":\"" + valves.get(0).get("id") + "\",\"confirm\":\"RemoteIpValve\"}", 200);
+        Map<String, Object> engine = fetchNode(client, engineId);
+        Assert.assertEquals(1, valvesOf(engine).size());
+        assertBasicValve(engine, "StandardEngineValve");
+
+        client.disconnect();
+    }
+
 
     @Test
     public void testAuthenticatorValveCannotBeRemoved() throws Exception {
@@ -324,5 +409,36 @@ public class TestManager2ConfigChildren extends Manager2ConfigTestBase {
         anonymous.disconnect();
 
         client.disconnect();
+    }
+
+
+    /**
+     * The valves of a container, in the order of its pipeline.
+     */
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> valvesOf(Map<String, Object> container) {
+        List<Map<String, Object>> valves = new ArrayList<>();
+        for (Object child : getList(container, "children")) {
+            Map<String, Object> entry = (Map<String, Object>) child;
+            if ("valve".equals(entry.get("type"))) {
+                valves.add(entry);
+            }
+        }
+        return valves;
+    }
+
+
+    /**
+     * Check that the last valve of a container, and no other, is marked as its basic valve.
+     */
+    private static void assertBasicValve(Map<String, Object> container, String name) {
+        List<Map<String, Object>> valves = valvesOf(container);
+        Assert.assertFalse(valves.isEmpty());
+        for (int i = 0; i < valves.size(); i++) {
+            Map<String, Object> valve = valves.get(i);
+            Assert.assertEquals((String) valve.get("name"), Boolean.valueOf(i == valves.size() - 1),
+                    valve.get("basic"));
+        }
+        Assert.assertEquals(name, valves.get(valves.size() - 1).get("name"));
     }
 }
