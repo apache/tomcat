@@ -255,10 +255,15 @@ machine-readable `error` code and non-2xx status.
  | POST | `/api/config/store` | manager-gui | persist the live state (`{ok, file, backup}`): a timestamped backup of the previous `conf/server.xml` is kept and each context is written back to its current location — inline in `server.xml` if defined inline, its own file otherwise (mirroring regular StoreConfig) |
 
 Node ids are path-based: `server/service/Catalina/engine/Catalina/host/localhost/context/+manager2`.
-Each segment is the component's name; a context's path is encoded (`/` →
-`+`, the root context is a bare `+`). Clients percent-encode each segment
-when building a URL so the container's single path decode yields the
-(id) segments the server expects.
+Each segment is the component's name, encoded (`/` → `+`). The name of a
+context is the name its host holds it under: the context path, followed
+by `##` and the version for a versioned web application (`/app##2`, the
+segment `+app%23%232`), so that the versions of an application deployed
+side by side have separate ids; the root context is a bare `+`. The tree
+displays a context as its path and version (`/app##2`, the root context
+as `/`), which is also the text a removal asks to confirm. Clients
+percent-encode each segment when building a URL so the container's single
+path decode yields the (id) segments the server expects.
 
 
 `GET /api/status` (the poll endpoint, kept small — typically 1–2 KB):
@@ -1131,7 +1136,12 @@ modelled on the existing `TestManagerWebapp` but exercising the new flows:
      403; a mutation without a CSRF token → 403. The root context (empty
      path) is addressed by a bare `+` segment and displayed as `/`: its
      node detail and its child components (a wrapper added through the API)
-     both resolve. TLS on a dedicated service (so it never is the connector
+     both resolve. Versioned web applications (two versions of one
+     application side by side, a versioned application without an
+     unversioned one, a version of the root context): each context has its
+     own id and name (`/app##2`), the id leads to its own application, and
+     an attribute update, a stop and a removal reach the selected version
+     only. TLS on a dedicated service (so it never is the connector
      of this webapp): guards (wrong parent → 400 `BAD_PARENT`, no
      certificate → 400 `INVALID_VALUE`, unloadable keystore → 400
      `ADD_FAILED` + rollback, unknown certificate type → 400
