@@ -200,14 +200,14 @@ machine-readable `error` code and non-2xx status.
 | POST | `/api/apps/{path}/start` | manager-gui | start context (`?version=`) |
 | POST | `/api/apps/{path}/stop` | manager-gui | stop context |
 | POST | `/api/apps/{path}/reload` | manager-gui | reload context |
-| DELETE | `/api/apps/{path}` | manager-gui | undeploy context |
+| DELETE | `/api/apps/{path}` | manager-gui | undeploy context; the only `DELETE` below `/api/apps/` and only for this exact path (any other path is a 404, never an undeploy) |
 | POST | `/api/apps/{path}/expire` | manager-gui | expire idle sessions: `{"idle": 30}` |
 | POST | `/api/apps/deploy` | manager-gui | deploy from server: `{path, version, config, war, replace}` |
 | POST | `/api/apps/upload` | manager-gui | multipart WAR upload: `war`, `path`, `version`, `replace` |
 | GET | `/api/apps/{path}/sessions?sort=&order=&cursor=` | manager-gui | session list, server-side sorted, cursor-paginated |
 | GET | `/api/apps/{path}/sessions/{id}` | manager-gui | session detail incl. attributes |
 | POST | `/api/apps/{path}/sessions/invalidate` | manager-gui | `{"ids": [...]}` |
-| DELETE | `/api/apps/{path}/sessions/{id}/attributes/{name}` | manager-gui | remove one session attribute |
+| POST | `/api/apps/{path}/sessions/attributes/remove` | manager-gui | remove one session attribute: `{"id": "...", "name": "..."}`; the session id and the attribute name are free text (an attribute can be named `..` or `a/b`) and are sent in the body, never in the path (400 `MISSING_FIELD` when either is absent, 404 `ATTRIBUTE_NOT_FOUND`) |
 | GET | `/api/status` | manager-gui, manager-status | compact live snapshot (see below) |
 | GET | `/api/status/workers` | manager-gui, manager-status | live per-socket (RequestProcessor) table |
 | GET | `/api/status/system` | manager-gui, manager-status | instant CPU and memory snapshot (cores, CPU loads, load average, thread counts; physical memory — total and free from the MXBean, plus the kernel's `MemAvailable` figure where exposed — swap, heap, non-heap, memory pools) |

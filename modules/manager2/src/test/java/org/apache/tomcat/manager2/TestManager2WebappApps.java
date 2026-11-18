@@ -65,6 +65,71 @@ public class TestManager2WebappApps extends Manager2WebappTestBase {
 
 
     @Test
+    public void testDeleteOnlyUndeploysExactPath() throws Exception {
+        setup(false);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        // Undeploy stops the application and deletes its files, so only the
+        // exact undeploy path may trigger it. None of these paths is one. The
+        // first three are what is left of a request to remove a session
+        // attribute named "", "." or ".." once the URL has been normalized.
+        String[] paths = { "/api/apps/testapp/sessions/0123/attributes/",
+                "/api/apps/testapp/sessions/0123/attributes/.", "/api/apps/testapp/sessions/0123/attributes/..",
+                "/api/apps/testapp/sessions", "/api/apps/testapp/" };
+        for (String path : paths) {
+            request(client, "DELETE", MANAGER2 + path + "?path=%2Ftestapp", token, null, 404);
+            // The application is still deployed and serving.
+            requestRaw(client, "GET", TESTAPP + "/", 200);
+        }
+
+        // The exact path still undeploys the application.
+        request(client, "DELETE", MANAGER2 + "/api/apps/testapp?path=%2Ftestapp", token, null, 200);
+        Assert.assertTrue(client.getResponseBody().contains("\"ok\":true"));
+        requestRaw(client, "GET", TESTAPP + "/", 404);
+
+        client.disconnect();
+    }
+
+
+    @Test
+    public void testDeleteUndeploysNestedContextPath() throws Exception {
+        setup(false);
+        // A context path with several segments reaches the API with a %2F in
+        // the request path, which the connector has to be told to decode.
+        getTomcatInstance().getConnector().setEncodedSolidusHandling("decode");
+
+        File warFile = createTestWar();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        String body = "{\"path\":\"/nested/app\",\"war\":\"file://" + warFile.getAbsolutePath() + "\"}";
+        request(client, "POST", MANAGER2 + "/api/apps/deploy", token, body, 200);
+        requestRaw(client, "GET", "/nested/app/", 200);
+
+        // More than the context path is not an undeploy request, and neither
+        // is a path that names a different application than the parameter.
+        request(client, "DELETE", MANAGER2 + "/api/apps/nested%2Fapp%2Fsessions?path=%2Fnested%2Fapp", token, null,
+                404);
+        request(client, "DELETE", MANAGER2 + "/api/apps/nested%2Fother?path=%2Fnested%2Fapp", token, null, 404);
+        requestRaw(client, "GET", "/nested/app/", 200);
+
+        // Exactly the context path is.
+        request(client, "DELETE", MANAGER2 + "/api/apps/nested%2Fapp?path=%2Fnested%2Fapp", token, null, 200);
+        Assert.assertTrue(client.getResponseBody().contains("\"ok\":true"));
+        requestRaw(client, "GET", "/nested/app/", 404);
+
+        client.disconnect();
+    }
+
+
+    @Test
     public void testHostsEndpoint() throws Exception {
         setup(false);
 
@@ -168,6 +233,78 @@ public class TestManager2WebappApps extends Manager2WebappTestBase {
         request(client, "POST", MANAGER2 + "/api/apps/testapp/sessions/invalidate?path=%2Ftestapp", token,
                 "{\"ids\":[\"" + sessionId + "\"]}", 200);
         Assert.assertTrue(client.getResponseBody().contains("\"count\":1"));
+
+        client.disconnect();
+    }
+
+
+    @Test
+    public void testRemoveSessionAttribute() throws Exception {
+        setup(false);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+
+        // Create a session in the test app that holds an ordinary attribute
+        // and the attributes with the odd names.
+        requestRaw(client, "GET", TESTAPP + "/attributes.jsp", 200);
+
+        String token = loginAndGetToken(client, "manager1");
+
+        request(client, "GET", MANAGER2 + "/api/apps/testapp/sessions?path=%2Ftestapp", null, null, 200);
+        String body = client.getResponseBody();
+        int idStart = body.indexOf("\"id\":\"");
+        Assert.assertTrue("Expected at least one session", idStart >= 0);
+        String sessionId = body.substring(idStart + 6, body.indexOf('"', idStart + 6));
+
+        String detail = MANAGER2 + "/api/apps/testapp/sessions/" + sessionId + "?path=%2Ftestapp";
+        String remove = MANAGER2 + "/api/apps/testapp/sessions/attributes/remove?path=%2Ftestapp";
+
+        request(client, "GET", detail, null, null, 200);
+        Assert.assertTrue(client.getResponseBody().contains("\"name\":\"keptAttr\""));
+        for (String name : ODD_ATTRIBUTE_NAMES) {
+            Assert.assertTrue(name, client.getResponseBody().contains("\"name\":\"" + name + "\""));
+        }
+
+        // The session id and the attribute name are sent in the request body,
+        // so every attribute can be removed, whatever its name is.
+        for (String name : ODD_ATTRIBUTE_NAMES) {
+            request(client, "POST", remove, token, "{\"id\":\"" + sessionId + "\",\"name\":\"" + name + "\"}", 200);
+            Assert.assertTrue(name, client.getResponseBody().contains("\"ok\":true"));
+        }
+        request(client, "GET", detail, null, null, 200);
+        Assert.assertTrue(client.getResponseBody().contains("\"name\":\"keptAttr\""));
+        for (String name : ODD_ATTRIBUTE_NAMES) {
+            Assert.assertFalse(name, client.getResponseBody().contains("\"name\":\"" + name + "\""));
+        }
+
+        // An attribute that is not there (any more), or an unknown session.
+        request(client, "POST", remove, token, "{\"id\":\"" + sessionId + "\",\"name\":\"..\"}", 404);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"ATTRIBUTE_NOT_FOUND\""));
+        request(client, "POST", remove, token, "{\"id\":\"0123\",\"name\":\"keptAttr\"}", 404);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"ATTRIBUTE_NOT_FOUND\""));
+
+        // The session id and the attribute name are both required.
+        request(client, "POST", remove, token, "{\"id\":\"" + sessionId + "\"}", 400);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"MISSING_FIELD\""));
+        request(client, "POST", remove, token, "{\"name\":\"keptAttr\"}", 400);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"MISSING_FIELD\""));
+        request(client, "POST", remove, token, "{\"id\":\"" + sessionId + "\",\"name\":7}", 400);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"MISSING_FIELD\""));
+        request(client, "POST", remove, token, "{\"id\":}", 400);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"INVALID_JSON\""));
+
+        // The attribute name is not accepted as part of the request path.
+        request(client, "DELETE",
+                MANAGER2 + "/api/apps/testapp/sessions/" + sessionId + "/attributes/keptAttr?path=%2Ftestapp", token,
+                null, 404);
+
+        // None of the requests above removed the ordinary attribute or
+        // undeployed the application.
+        request(client, "GET", detail, null, null, 200);
+        Assert.assertTrue(client.getResponseBody().contains("\"name\":\"keptAttr\""));
+        requestRaw(client, "GET", TESTAPP + "/", 200);
 
         client.disconnect();
     }

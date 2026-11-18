@@ -602,9 +602,11 @@ export async function appDetail(container, params) {
                               });
                               if (!ok) return;
                               try {
-                                await api('DELETE', '/api/apps/' + seg + '/sessions/' +
-                                    encodeURIComponent(session.id) + '/attributes/' +
-                                    encodeURIComponent(a.name) + query);
+                                // The session id and the attribute name are free text and are
+                                // sent in the body: as part of the URL path, a name such as ".."
+                                // would turn this into a different request.
+                                await api('POST', '/api/apps/' + seg + '/sessions/attributes/remove' + query,
+                                    { id: session.id, name: a.name });
                                 toast(t('manager2.ui.apps.attributeRemoved'), 'ok');
                                 close();
                                 loadSessions();
