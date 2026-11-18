@@ -220,6 +220,12 @@ public abstract class Manager2WebappTestBase extends TomcatBaseTest {
 
     protected void request(SimpleHttpClient client, String method, String path, String token, String body,
             int expectedStatus) throws Exception {
+        request(client, method, path, token, body, null, expectedStatus);
+    }
+
+
+    protected void request(SimpleHttpClient client, String method, String path, String token, String body,
+            String acceptLanguage, int expectedStatus) throws Exception {
         StringBuilder request = new StringBuilder();
         request.append(method).append(' ').append(path).append(" HTTP/1.1").append(CRLF);
         request.append("Host: localhost:").append(getPort()).append(CRLF);
@@ -228,6 +234,9 @@ public abstract class Manager2WebappTestBase extends TomcatBaseTest {
         }
         if (token != null) {
             request.append("X-CSRF-Token: ").append(token).append(CRLF);
+        }
+        if (acceptLanguage != null) {
+            request.append("Accept-Language: ").append(acceptLanguage).append(CRLF);
         }
         if (body != null) {
             request.append("Content-Type: application/json").append(CRLF);

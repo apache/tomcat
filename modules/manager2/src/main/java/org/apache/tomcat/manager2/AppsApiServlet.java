@@ -262,9 +262,9 @@ public class AppsApiServlet extends HTMLManagerServlet {
             }
             String message = invoke(pw -> {
                 switch (action) {
-                    case "start" -> super.start(pw, cn, legacySm(request));
-                    case "stop" -> super.stop(pw, cn, legacySm(request));
-                    case "reload" -> super.reload(pw, cn, legacySm(request));
+                    case "start" -> super.start(pw, cn, resultSm());
+                    case "stop" -> super.stop(pw, cn, resultSm());
+                    case "reload" -> super.reload(pw, cn, resultSm());
                     default -> {
                     }
                 }
@@ -284,7 +284,7 @@ public class AppsApiServlet extends HTMLManagerServlet {
                         Strings.sm().getString("manager2.missingPath"));
                 return;
             }
-            String message = invoke(pw -> super.undeploy(pw, cn, legacySm(request)));
+            String message = invoke(pw -> super.undeploy(pw, cn, resultSm()));
             sendResult(response, message);
         } catch (IllegalArgumentException e) {
             Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_PATH", e.getMessage());
@@ -307,7 +307,7 @@ public class AppsApiServlet extends HTMLManagerServlet {
                 idle = n.intValue();
             }
             int idleFinal = idle;
-            String message = invoke(pw -> super.sessions(pw, cn, idleFinal, legacySm(request)));
+            String message = invoke(pw -> super.sessions(pw, cn, idleFinal, resultSm()));
             sendResult(response, message);
         } catch (IllegalArgumentException e) {
             Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_PATH", e.getMessage());
@@ -318,7 +318,6 @@ public class AppsApiServlet extends HTMLManagerServlet {
     private void handleDeploy(HttpServletRequest request, HttpServletResponse response) throws IOException {
         try {
             Map<String, Object> body = readJson(request);
-            StringManager smClient = legacySm(request);
 
             String config = string(body.get("config"));
             String war = string(body.get("war"));
@@ -338,7 +337,7 @@ public class AppsApiServlet extends HTMLManagerServlet {
                 return;
             }
 
-            String message = invoke(pw -> super.deploy(pw, config, cn, war, replace, smClient));
+            String message = invoke(pw -> super.deploy(pw, config, cn, war, replace, resultSm()));
             sendResult(response, message);
         } catch (IllegalArgumentException e) {
             Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_JSON", e.getMessage());
@@ -593,7 +592,7 @@ public class AppsApiServlet extends HTMLManagerServlet {
         try {
             Map<String, Object> body = readJson(request);
             String tlsHostName = string(body.get("tlsHostName"));
-            String message = invoke(pw -> super.sslReload(pw, tlsHostName, legacySm(request)));
+            String message = invoke(pw -> super.sslReload(pw, tlsHostName, resultSm()));
             sendResult(response, message);
         } catch (IllegalArgumentException e) {
             Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_JSON", e.getMessage());
@@ -740,11 +739,24 @@ public class AppsApiServlet extends HTMLManagerServlet {
 
 
     /**
-     * A StringManager for the legacy manager message bundle. All the inherited operations report their results using
-     * the {@code org.apache.catalina.manager} strings, so that bundle has to be used for localized output.
+     * A StringManager for the legacy manager message bundle in the language of the client. The inherited operations
+     * report using the {@code org.apache.catalina.manager} strings, so that bundle has to be used for localized
+     * output. Only for text that is displayed: see {@link #resultSm()} for a result that decides between success and
+     * failure.
      */
     private static StringManager legacySm(HttpServletRequest request) {
         return StringManager.getManager("org.apache.catalina.manager", request.getLocales());
+    }
+
+
+    /**
+     * The StringManager for the inherited operations whose result is passed to
+     * {@link #sendResult(HttpServletResponse, String)}. The result text is the only indication of success or failure
+     * and the translations cannot be relied on for that (they translate the prefix of a failure, each in its own
+     * way), so the English bundle is always used, whatever the locales of the request are.
+     */
+    private static StringManager resultSm() {
+        return StringManager.getManager("org.apache.catalina.manager", Locale.ENGLISH);
     }
 
 
@@ -768,11 +780,15 @@ public class AppsApiServlet extends HTMLManagerServlet {
     }
 
 
+    /**
+     * Send the result of an inherited operation. As for the Ant tasks of the legacy manager, the operation succeeded
+     * if its result text, which is always English (see {@link #resultSm()}), starts with {@code OK -}.
+     */
     private void sendResult(HttpServletResponse response, String message) throws IOException {
-        if (message.startsWith("FAIL -")) {
-            Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "OPERATION_FAILED", message);
-        } else {
+        if (message.startsWith("OK -")) {
             Api.ok(response, message);
+        } else {
+            Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "OPERATION_FAILED", message);
         }
     }
 
