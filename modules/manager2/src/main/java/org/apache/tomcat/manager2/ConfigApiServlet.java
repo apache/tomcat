@@ -3010,6 +3010,19 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
 
 
     /**
+     * Undo the addition of a child container. A container removes a child by its name, whichever component it holds
+     * under that name. When the addition was refused because the name is taken, that component is another one (added
+     * in the meantime by the automatic deployment or by another request) and it has to stay: the child is only removed
+     * when the container holds this very child.
+     */
+    private static void removeAdded(Container parent, Container child) {
+        if (parent.findChild(child.getName()) == child) {
+            parent.removeChild(child);
+        }
+    }
+
+
+    /**
      * The message of the deepest cause of the given exception.
      */
     private static String rootMessage(Throwable t) {
@@ -3142,7 +3155,12 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         if (!(parent.component instanceof StandardEngine engine)) {
             throw badParent("host");
         }
-        String name = requiredName(body.get("name"));
+        // An engine knows a host by the name the host stores, which is the given name in lower case. The host is
+        // asked for that name and it is used from here on: to look for an existing host, as the default appBase and
+        // in the messages.
+        StandardHost host = new StandardHost();
+        host.setName(requiredName(body.get("name")));
+        String name = host.getName();
         if (engine.findChild(name) instanceof Host) {
             throw duplicate(name);
         }
@@ -3166,8 +3184,6 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
                     Strings.sm().getString("manager2.configInvalidPath", appBase));
         }
 
-        StandardHost host = new StandardHost();
-        host.setName(name);
         host.setAppBase(appBase);
         host.addLifecycleListener(new HostConfig());
         for (String alias : stringList(body.get("aliases"))) {
@@ -3178,7 +3194,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         host.setDeployXML(bool(body.get("deployXML"), true));
         host.setUnpackWARs(bool(body.get("unpackWARs"), true));
         host.setCopyXML(bool(body.get("copyXML"), false));
-        addChecked(name, host, () -> engine.addChild(host), () -> engine.removeChild(host));
+        addChecked(name, host, () -> engine.addChild(host), () -> removeAdded(engine, host));
         log(Strings.sm().getString("manager2.configAuditAdd", "host", name));
         Api.ok(response, Strings.sm().getString("manager2.configAdded", name));
     }
@@ -3223,7 +3239,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             context.setDisplayName(displayName);
         }
         context.addLifecycleListener(new ContextConfig());
-        addChecked(path, context, () -> host.addChild(context), () -> host.removeChild(context));
+        addChecked(path, context, () -> host.addChild(context), () -> removeAdded(host, context));
         log(Strings.sm().getString("manager2.configAuditAdd", "context", path));
         Api.ok(response, Strings.sm().getString("manager2.configAdded", path));
     }
@@ -3269,7 +3285,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         wrapper.setName(name);
         wrapper.setServletClass(servletClass);
         wrapper.setLoadOnStartup(intValue(body.get("loadOnStartup"), 0));
-        addChecked(name, wrapper, () -> context.addChild(wrapper), () -> context.removeChild(wrapper));
+        addChecked(name, wrapper, () -> context.addChild(wrapper), () -> removeAdded(context, wrapper));
         for (String pattern : stringList(body.get("urlPatterns"))) {
             context.addServletMapping(pattern, name);
         }

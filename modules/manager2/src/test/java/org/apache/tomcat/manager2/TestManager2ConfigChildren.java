@@ -16,6 +16,7 @@
  */
 package org.apache.tomcat.manager2;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -23,7 +24,15 @@ import java.util.Map;
 import org.junit.Assert;
 import org.junit.Test;
 
+import org.apache.catalina.Container;
+import org.apache.catalina.Context;
+import org.apache.catalina.Engine;
+import org.apache.catalina.Host;
+import org.apache.catalina.LifecycleState;
+import org.apache.catalina.core.StandardContext;
+import org.apache.catalina.core.StandardHost;
 import org.apache.catalina.startup.SimpleHttpClient;
+import org.apache.catalina.startup.Tomcat;
 
 /**
  * Structural changes through the manager2 configuration API: adding and removing child components of every
@@ -255,6 +264,116 @@ public class TestManager2ConfigChildren extends Manager2ConfigTestBase {
 
 
     @Test
+    public void testAddHostWithTheNameOfAnExistingHost() throws Exception {
+        setup();
+
+        Engine engine = getTomcatInstance().getEngine();
+        Host localhost = getTomcatInstance().getHost();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        String ctxId = selfContextId(fetchTree(client));
+        String hostId = hostIdOf(ctxId);
+        String engineId = hostId.substring(0, hostId.lastIndexOf("/host/"));
+
+        // Tomcat stores the name of a host in lower case: a name that only
+        // differs by case from the name of a host is the name of that host.
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + engineId + "\",\"type\":\"host\",\"name\":\"LOCALHOST\"}", 409);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"DUPLICATE\""));
+
+        // The host is untouched: the engine still holds it, it is running
+        // and the tree still shows it, with this web application.
+        Assert.assertSame(localhost, engine.findChild("localhost"));
+        Assert.assertEquals(LifecycleState.STARTED, localhost.getState());
+        Assert.assertEquals(ctxId, selfContextId(fetchTree(client)));
+
+        client.disconnect();
+    }
+
+
+    @Test
+    public void testAddedHostIsKnownByItsLowerCaseName() throws Exception {
+        setup();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        String selfHostId = hostIdOf(selfContextId(fetchTree(client)));
+        String engineId = selfHostId.substring(0, selfHostId.lastIndexOf("/host/"));
+        String hostId = engineId + "/host/e2e.mixed-case.test";
+
+        // The name is taken the way Tomcat stores it, in lower case: in the
+        // answer, in the tree and as the default appBase.
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + engineId + "\",\"type\":\"host\",\"name\":\"E2E.Mixed-Case.TEST\"}", 200);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("[e2e.mixed-case.test]"));
+        Map<String, Object> host = fetchNode(client, hostId);
+        Assert.assertEquals("e2e.mixed-case.test", host.get("name"));
+        Assert.assertEquals("e2e.mixed-case.test", findProperty(host, "appBase").get("value"));
+
+        // Adding it once more is refused, whatever the case, and it stays.
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + engineId + "\",\"type\":\"host\",\"name\":\"e2e.MIXED-case.test\"}", 409);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"DUPLICATE\""));
+        Assert.assertEquals(LifecycleState.STARTED.toString(), fetchNode(client, hostId).get("state"));
+
+        // It is removed under the same name.
+        request(client, "DELETE", MANAGER2 + "/api/config/child", token,
+                "{\"id\":\"" + hostId + "\",\"confirm\":\"e2e.mixed-case.test\"}", 200);
+        Assert.assertNull(getTomcatInstance().getEngine().findChild("e2e.mixed-case.test"));
+
+        client.disconnect();
+    }
+
+
+    @Test
+    public void testAddOvertakenByAnotherAdd() throws Exception {
+        setup();
+
+        // A second host, on which a context of the same name shows up
+        // between the moment the servlet has looked for it and the moment
+        // the servlet adds its own.
+        OvertakenHost host = new OvertakenHost();
+        host.setName("overtaken.test");
+        File appBase = new File(getTemporaryDirectory(), "overtaken");
+        Assert.assertTrue(appBase.isDirectory() || appBase.mkdirs());
+        host.setAppBase(appBase.getAbsolutePath());
+        getTomcatInstance().getEngine().addChild(host);
+        Context other = new StandardContext();
+        other.setName("/race");
+        other.setPath("/race");
+        other.addLifecycleListener(new Tomcat.FixContextListener());
+        host.overtaking = other;
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        Map<String, Object> engine = firstChildOfType(firstChildOfType(fetchTree(client), "service"), "engine");
+        Assert.assertNotNull("Expected an engine", engine);
+
+        // The addition fails: by now the name is taken.
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + engine.get("id") + "/host/overtaken.test\",\"type\":\"context\",\"path\":\"/race\"}",
+                400);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"START_FAILED\""));
+
+        // Undoing it does not touch the context that took the name.
+        Assert.assertSame(other, host.findChild("/race"));
+        Assert.assertEquals(LifecycleState.STARTED, other.getState());
+
+        client.disconnect();
+    }
+
+
+    @Test
     public void testRemoveGuards() throws Exception {
         setup();
 
@@ -440,5 +559,28 @@ public class TestManager2ConfigChildren extends Manager2ConfigTestBase {
                     valve.get("basic"));
         }
         Assert.assertEquals(name, valves.get(valves.size() - 1).get("name"));
+    }
+
+
+    /**
+     * A host on which a context shows up right after it has been looked for and not found. This is what a caller sees
+     * that looks for a name and then adds a context under it, when the automatic deployment or another administrator
+     * adds a context of that name in between.
+     */
+    private static final class OvertakenHost extends StandardHost {
+
+        // Set by the test, read by the thread that processes the request.
+        private volatile Context overtaking;
+
+        @Override
+        public Container findChild(String name) {
+            Container found = super.findChild(name);
+            Context context = overtaking;
+            if (found == null && context != null && context.getName().equals(name)) {
+                overtaking = null;
+                addChild(context);
+            }
+            return found;
+        }
     }
 }
