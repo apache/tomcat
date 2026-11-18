@@ -24,6 +24,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -72,11 +73,11 @@ public class HostsApiServlet extends HostManagerServlet {
                 Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_JSON", e.getMessage());
             }
         } else if (path.equals("/api/hosts/persist")) {
-            sendResult(response, invoke(pw -> super.persist(pw, legacySm(request))));
+            sendResult(response, invoke(pw -> super.persist(pw, resultSm())));
         } else if (path.matches("/api/hosts/[^/]+/start")) {
-            sendResult(response, invoke(pw -> super.start(pw, nameOf(path), legacySm(request))));
+            sendResult(response, invoke(pw -> super.start(pw, nameOf(path), resultSm())));
         } else if (path.matches("/api/hosts/[^/]+/stop")) {
-            sendResult(response, invoke(pw -> super.stop(pw, nameOf(path), legacySm(request))));
+            sendResult(response, invoke(pw -> super.stop(pw, nameOf(path), resultSm())));
         } else {
             Api.notFound(response);
         }
@@ -90,7 +91,7 @@ public class HostsApiServlet extends HostManagerServlet {
 
         if (path.matches("/api/hosts/[^/]+")) {
             String name = nameOf(path);
-            sendResult(response, invoke(pw -> super.remove(pw, name, legacySm(request))));
+            sendResult(response, invoke(pw -> super.remove(pw, name, resultSm())));
         } else {
             Api.notFound(response);
         }
@@ -111,7 +112,7 @@ public class HostsApiServlet extends HostManagerServlet {
         boolean copyXML = booleanValue(body.get("copyXML"), false);
 
         sendResult(response, invoke(pw -> super.add(pw, name, aliases, appBase, manager, autoDeploy, deployOnStartup,
-                deployXML, unpackWARs, copyXML, legacySm(request))));
+                deployXML, unpackWARs, copyXML, resultSm())));
     }
 
 
@@ -224,11 +225,13 @@ public class HostsApiServlet extends HostManagerServlet {
 
 
     /**
-     * A StringManager for the legacy host-manager message bundle. All the inherited operations report their results
-     * using the {@code org.apache.catalina.manager.host} strings.
+     * The StringManager for the legacy host-manager message bundle, used by the inherited operations whose result is
+     * passed to {@link #sendResult(HttpServletResponse, String)}. The result text is the only indication of success
+     * or failure and the translations cannot be relied on for that (they translate the prefix of a failure, each in
+     * its own way), so the English bundle is always used, whatever the locales of the request are.
      */
-    private static StringManager legacySm(HttpServletRequest request) {
-        return StringManager.getManager("org.apache.catalina.manager.host", request.getLocales());
+    private static StringManager resultSm() {
+        return StringManager.getManager("org.apache.catalina.manager.host", Locale.ENGLISH);
     }
 
 
@@ -238,11 +241,15 @@ public class HostsApiServlet extends HostManagerServlet {
     }
 
 
+    /**
+     * Send the result of an inherited operation. As for the Ant tasks of the legacy manager, the operation succeeded
+     * if its result text, which is always English (see {@link #resultSm()}), starts with {@code OK -}.
+     */
     private void sendResult(HttpServletResponse response, String message) throws IOException {
-        if (message.startsWith("FAIL -")) {
-            Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "OPERATION_FAILED", message);
-        } else {
+        if (message.startsWith("OK -")) {
             Api.ok(response, message);
+        } else {
+            Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "OPERATION_FAILED", message);
         }
     }
 }

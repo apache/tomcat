@@ -130,6 +130,43 @@ public class TestManager2WebappApps extends Manager2WebappTestBase {
 
 
     @Test
+    public void testResultDoesNotDependOnLanguage() throws Exception {
+        setup(false);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        // The inherited operations report their result as text only: it is a
+        // success when it starts with "OK -". The translations of that text
+        // cannot be relied on for this, so it is always English and the same
+        // request has the same result whatever language the client asks for.
+        for (String language : new String[] { null, "en", "de", "es", "fr", "ja", "ko", "ru", "zh-CN" }) {
+            // There is no such application and no such host.
+            request(client, "POST", MANAGER2 + "/api/apps/nosuchapp/stop?path=%2Fnosuchapp", token, "{}", language,
+                    400);
+            Assert.assertTrue(language, client.getResponseBody().contains("\"error\":\"OPERATION_FAILED\""));
+            Assert.assertTrue(language,
+                    client.getResponseBody().contains("\"message\":\"FAIL - No context exists named ["));
+            request(client, "POST", MANAGER2 + "/api/hosts/nosuchhost/stop", token, "{}", language, 400);
+            Assert.assertTrue(language, client.getResponseBody().contains("\"error\":\"OPERATION_FAILED\""));
+            Assert.assertTrue(language,
+                    client.getResponseBody().contains("\"message\":\"FAIL - Host name [nosuchhost] does not exist\""));
+
+            // The test app can be stopped and started again.
+            request(client, "POST", MANAGER2 + "/api/apps/testapp/stop?path=%2Ftestapp", token, "{}", language, 200);
+            Assert.assertTrue(language, client.getResponseBody()
+                    .contains("\"message\":\"OK - Stopped application at context path [/testapp]\""));
+            request(client, "POST", MANAGER2 + "/api/apps/testapp/start?path=%2Ftestapp", token, "{}", language, 200);
+            Assert.assertTrue(language, client.getResponseBody()
+                    .contains("\"message\":\"OK - Started application at context path [/testapp]\""));
+        }
+
+        client.disconnect();
+    }
+
+    @Test
     public void testHostsEndpoint() throws Exception {
         setup(false);
 

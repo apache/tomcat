@@ -146,8 +146,14 @@ Key decisions:
    build their JSON from the container/MBean API directly (as
    `StatusManagerServlet` already does). Mutating endpoints invoke the
    inherited protected methods with a `StringWriter` and wrap the result in
-   a stable JSON envelope; the localized text is carried in `message` for
-   display.
+   a stable JSON envelope; the text is carried in `message` for display.
+   That text is the only indication of the outcome, and it is read the way
+   the Ant tasks of the legacy manager read it: the operation succeeded if
+   the text starts with `OK -`, anything else is a 400 `OPERATION_FAILED`.
+   The translations cannot be relied on for this (they translate the prefix
+   of a failure, each in its own way), so the result text of these
+   operations is always produced from the English bundle, whatever language
+   the client asks for.
 3. **No JSP.** The webapp contains static HTML/CSS/JS plus servlets. This
    removes a whole class of rendering surface and keeps the bundle small.
 4. **No new Java dependencies** (JDK + existing Tomcat/Jakarta APIs only)
@@ -164,7 +170,8 @@ Key decisions:
     `GET /i18n` endpoint and renders its strings through `js/i18n.js`.
     Only text inherited from `HTMLManagerServlet` / `HostManagerServlet`
     operations still comes from the existing `org.apache.catalina.manager`
-    bundles (already translated to 10 locales). The descriptions of the
+    bundles (already translated to 10 locales; the result text of a
+    mutating operation is always English, see 2). The descriptions of the
     configuration editor are not stored in the code either: they are looked
     up dynamically by attribute name (`manager2.attr.<scope>.<name>` for
     component and JNDI entry attributes, `manager2.param.<name>` —
