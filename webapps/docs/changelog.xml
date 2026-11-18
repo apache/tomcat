@@ -619,6 +619,11 @@
         source files, TLDs and tag files that is written to comments in the
         generated Java source. (markt)
       </fix>
+      <fix>
+        Register the <code>Param</code> tag plugin in the sample
+        <code>tagPlugins.xml</code> so that <code>c:import</code> with a nested
+        <code>c:param</code> works when the sample is used. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Cluster">
