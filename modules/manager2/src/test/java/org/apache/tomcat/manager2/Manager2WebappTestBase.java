@@ -58,6 +58,13 @@ public abstract class Manager2WebappTestBase extends TomcatBaseTest {
     protected static final String MANAGER2 = "/manager2";
     protected static final String TESTAPP = "/testapp";
 
+    /**
+     * The names of the session attributes that {@code attributes.jsp} of the test app sets in addition to
+     * {@code keptAttr}. None of them can be carried as a segment of a request path: URL normalization removes an empty
+     * segment, {@code .} and {@code ..} and the {@code /} is the segment separator.
+     */
+    protected static final String[] ODD_ATTRIBUTE_NAMES = { "", ".", "..", "a/b", "../../../../testapp" };
+
 
     // ------------------------------------------------------------------ setup
 
@@ -319,6 +326,15 @@ public abstract class Manager2WebappTestBase extends TomcatBaseTest {
             pw.println("<%@ page session=\"true\" %>");
             pw.println("<% request.getSession(true).setAttribute(\"testAttr\", \"testValue\"); %>");
             pw.println("session created");
+        }
+
+        try (PrintWriter pw = new PrintWriter(new File(dir, "attributes.jsp"), StandardCharsets.UTF_8)) {
+            pw.println("<%@ page session=\"true\" %>");
+            pw.println("<% session.setAttribute(\"keptAttr\", \"keptValue\"); %>");
+            for (String name : ODD_ATTRIBUTE_NAMES) {
+                pw.println("<% session.setAttribute(\"" + name + "\", \"oddValue\"); %>");
+            }
+            pw.println("attributes set");
         }
     }
 

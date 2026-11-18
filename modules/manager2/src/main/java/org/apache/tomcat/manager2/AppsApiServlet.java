@@ -162,6 +162,8 @@ public class AppsApiServlet extends HTMLManagerServlet {
             handleExpire(request, response, contextName(request));
         } else if (path.matches("/api/apps/.+/sessions/invalidate")) {
             handleInvalidate(request, response, contextName(request));
+        } else if (path.matches("/api/apps/.+/sessions/attributes/remove")) {
+            handleRemoveAttribute(request, response, contextName(request));
         } else if (path.equals("/api/ssl/reload")) {
             handleSslReload(request, response);
         } else {
@@ -184,13 +186,33 @@ public class AppsApiServlet extends HTMLManagerServlet {
 
         String path = path(request);
 
-        if (path.matches("/api/apps/.+/sessions/[^/]+/attributes/[^/]+")) {
-            handleRemoveAttribute(request, response, contextName(request));
-        } else if (path.matches("/api/apps/.+")) {
+        // Undeploy is the only DELETE operation. A request that carries free text (such as the name of a session
+        // attribute) in its path can be turned into this one by URL normalization, so such text is sent in the
+        // request body instead.
+        if (isApplication(path, request.getParameter("path"))) {
             handleUndeploy(request, response, contextName(request));
         } else {
             Api.notFound(response);
         }
+    }
+
+
+    /**
+     * Whether the request path names an application and nothing else. Undeploy stops the application and deletes its
+     * files, so only such a path may trigger it. Any other path is not an undeploy request, however it came to have
+     * that form.
+     *
+     * @param path        the request path
+     * @param contextPath the value of the {@code path} request parameter, may be {@code null}
+     *
+     * @return {@code true} if the path is a single segment below {@code /api/apps/} or, for a context path with
+     *             several segments on a connector that decodes {@code %2F}, exactly that context path
+     */
+    private static boolean isApplication(String path, String contextPath) {
+        if (path.matches("/api/apps/[^/]+")) {
+            return true;
+        }
+        return contextPath != null && contextPath.matches("(/[^/]+){2,}") && path.equals("/api/apps" + contextPath);
     }
 
 
@@ -539,16 +561,20 @@ public class AppsApiServlet extends HTMLManagerServlet {
                         Strings.sm().getString("manager2.missingPath"));
                 return;
             }
-            String path = path(request);
-            String attributesPrefix = "/attributes/";
-            int index = path.lastIndexOf(attributesPrefix);
-            if (index < 0) {
-                Api.notFound(response);
+            // The session id and the attribute name are free text. An attribute can be named "", ".." or "a/b", none
+            // of which survives as a segment of the request path, so both are read from the request body.
+            Map<String, Object> body;
+            try {
+                body = readJson(request);
+            } catch (IllegalArgumentException e) {
+                Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_JSON", e.getMessage());
                 return;
             }
-            String before = path.substring(0, index);
-            String sessionId = before.substring(before.lastIndexOf('/') + 1);
-            String attributeName = decode(path.substring(index + attributesPrefix.length()));
+            if (!(body.get("id") instanceof String sessionId) || !(body.get("name") instanceof String attributeName)) {
+                Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "MISSING_FIELD",
+                        Strings.sm().getString("manager2.attributeMissing"));
+                return;
+            }
 
             boolean removed = removeSessionAttribute(cn, sessionId, attributeName, legacySm(request));
             if (removed) {
