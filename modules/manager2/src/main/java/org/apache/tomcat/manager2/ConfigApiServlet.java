@@ -43,6 +43,7 @@ import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
+import org.apache.catalina.Authenticator;
 import org.apache.catalina.Cluster;
 import org.apache.catalina.Container;
 import org.apache.catalina.ContainerServlet;
@@ -4701,6 +4702,13 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         if (ref.type.equals("valve") && isBasicValve(ref)) {
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "BASIC_COMPONENT",
                     Strings.sm().getString("manager2.configBasicValve"));
+        }
+        // The authenticator of a context is installed by the container from the login configuration of the web
+        // application and is the only component that enforces its security constraints. Without it every
+        // protected resource of the application is open to anyone: for this web application, the whole API.
+        if (ref.type.equals("valve") && ref.component instanceof Authenticator) {
+            throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "REQUIRED_COMPONENT",
+                    Strings.sm().getString("manager2.configAuthenticatorValve"));
         }
         // The sub components a context holds exactly one of (and the
         // manager's session id generator) are required: they cannot be

@@ -289,4 +289,40 @@ public class TestManager2ConfigChildren extends Manager2ConfigTestBase {
 
         client.disconnect();
     }
+
+    @Test
+    public void testAuthenticatorValveCannotBeRemoved() throws Exception {
+        setup();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        // The authenticator of this web application. The container installs
+        // it from the login configuration of the web application.
+        Map<String, Object> context = fetchNode(client, selfContextId(fetchTree(client)));
+        Map<String, Object> authenticator = findChild(context, "valve", "FormAuthenticator");
+        Assert.assertNotNull("Expected the authenticator valve", authenticator);
+
+        // It is the only component that enforces the security constraints.
+        // Without it every protected resource of the application, here this
+        // whole API, is open to anyone, so it cannot be removed.
+        request(client, "DELETE", MANAGER2 + "/api/config/child", token,
+                "{\"id\":\"" + authenticator.get("id") + "\",\"confirm\":\"FormAuthenticator\"}", 400);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"REQUIRED_COMPONENT\""));
+        Assert.assertTrue(client.getResponseBody().contains("The authenticator of a web application"));
+
+        // It is still there and the API still requires a login.
+        context = fetchNode(client, selfContextId(fetchTree(client)));
+        Assert.assertNotNull(findChild(context, "valve", "FormAuthenticator"));
+        SimpleHttpClient anonymous = new TestClient();
+        anonymous.setPort(getPort());
+        anonymous.connect();
+        requestRaw(anonymous, "GET", MANAGER2 + "/api/config/tree", 200);
+        Assert.assertTrue(anonymous.getResponseBody().contains("j_security_check"));
+        anonymous.disconnect();
+
+        client.disconnect();
+    }
 }
