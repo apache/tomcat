@@ -22,6 +22,7 @@ import org.junit.Assert;
 import org.junit.Test;
 
 import org.apache.catalina.startup.SimpleHttpClient;
+import org.apache.catalina.users.MemoryUserDatabase;
 
 /**
  * The user, group and role management API of the manager2 webapp, backed by a file based {@code UserDatabase} JNDI
@@ -202,5 +203,87 @@ public class TestManager2WebappUsers extends Manager2WebappTestBase {
         Assert.assertTrue(client.getResponseBody().contains("SELF_REMOVAL"));
 
         client.disconnect();
+    }
+
+    @Test
+    public void testTextThatCannotBeStoredIsRejected() throws Exception {
+        setup(false, true);
+
+        File xmlFile = new File(getTemporaryDirectory(), "tomcat-users-text.xml");
+        writeUserDatabaseXml(xmlFile, "  <role rolename=\"manager-gui\"/>\n" +
+                "  <user username=\"manager1\" password=\"secret\" roles=\"manager-gui\"/>\n");
+        addUserDatabase("Users", xmlFile, false);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        request(client, "POST", MANAGER2 + "/api/users", token, "{\"username\":\"alice\",\"password\":\"wonderland\"}",
+                200);
+
+        // Text that the XML file of the database cannot hold (most control
+        // characters, U+FFFE, U+FFFF, half of a surrogate pair) or returns
+        // changed (a tab or a line break in an attribute value is read back
+        // as a space). Each entry is a JSON string escape.
+        String[] rejected = { "\\u000b", "\\u0000", "\\t", "\\n", "\\r", "\\u007f", "\\u0085", "\\ufffe", "\\uffff",
+                "\\ud800" };
+        for (String escape : rejected) {
+            String text = "\"a" + escape + "b\"";
+            request(client, "POST", MANAGER2 + "/api/users", token,
+                    "{\"username\":\"bob\",\"password\":\"secret\",\"fullName\":" + text + "}", 400);
+            Assert.assertTrue(escape, client.getResponseBody().contains("\"error\":\"INVALID_VALUE\""));
+            request(client, "POST", MANAGER2 + "/api/users", token, "{\"username\":\"bob\",\"password\":" + text + "}",
+                    400);
+            Assert.assertTrue(escape, client.getResponseBody().contains("\"error\":\"INVALID_VALUE\""));
+            request(client, "POST", MANAGER2 + "/api/users/alice/password", token, "{\"password\":" + text + "}", 400);
+            Assert.assertTrue(escape, client.getResponseBody().contains("\"error\":\"INVALID_VALUE\""));
+            request(client, "POST", MANAGER2 + "/api/groups", token,
+                    "{\"groupname\":\"staff\",\"description\":" + text + "}", 400);
+            Assert.assertTrue(escape, client.getResponseBody().contains("\"error\":\"INVALID_VALUE\""));
+            request(client, "POST", MANAGER2 + "/api/roles", token,
+                    "{\"rolename\":\"ops\",\"description\":" + text + "}", 400);
+            Assert.assertTrue(escape, client.getResponseBody().contains("\"error\":\"INVALID_VALUE\""));
+        }
+
+        // Nothing was created or changed, and the file can still be loaded,
+        // which is what the server does at its next start.
+        MemoryUserDatabase stored = load(xmlFile);
+        Assert.assertNull(stored.findUser("bob"));
+        Assert.assertNull(stored.findGroup("staff"));
+        Assert.assertNull(stored.findRole("ops"));
+        Assert.assertEquals("wonderland", stored.findUser("alice").getPassword());
+
+        // Any other text is accepted and read back unchanged: accented
+        // letters, Chinese, an emoji, the characters XML reserves, spaces.
+        String json = "\"Zo\\u00eb  \\u674e\\u96f7 \\ud83d\\ude00 <&'\\\">\"";
+        String text = "Zo\u00eb  \u674e\u96f7 \ud83d\ude00 <&'\">";
+        request(client, "POST", MANAGER2 + "/api/users", token,
+                "{\"username\":\"carol\",\"password\":" + json + ",\"fullName\":" + json + "}", 200);
+        request(client, "POST", MANAGER2 + "/api/users/alice/password", token, "{\"password\":" + json + "}", 200);
+        request(client, "POST", MANAGER2 + "/api/groups", token,
+                "{\"groupname\":\"staff\",\"description\":" + json + "}", 200);
+        request(client, "POST", MANAGER2 + "/api/roles", token, "{\"rolename\":\"ops\",\"description\":" + json + "}",
+                200);
+
+        stored = load(xmlFile);
+        Assert.assertEquals(text, stored.findUser("carol").getFullName());
+        Assert.assertEquals(text, stored.findUser("carol").getPassword());
+        Assert.assertEquals(text, stored.findUser("alice").getPassword());
+        Assert.assertEquals(text, stored.findGroup("staff").getDescription());
+        Assert.assertEquals(text, stored.findRole("ops").getDescription());
+
+        client.disconnect();
+    }
+
+
+    /**
+     * Load the file the way the server does when it starts. Fails if the file cannot be parsed.
+     */
+    private static MemoryUserDatabase load(File xmlFile) throws Exception {
+        MemoryUserDatabase database = new MemoryUserDatabase();
+        database.setPathname(xmlFile.getAbsolutePath());
+        database.open();
+        return database;
     }
 }

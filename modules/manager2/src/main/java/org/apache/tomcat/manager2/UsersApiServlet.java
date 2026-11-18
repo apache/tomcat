@@ -326,6 +326,17 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
                     Strings.sm().getString("manager2.passwordMissing"));
             return;
         }
+        if (!validText(password)) {
+            Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_VALUE",
+                    Strings.sm().getString("manager2.passwordInvalid"));
+            return;
+        }
+        String fullName = asString(body.get("fullName"));
+        if (!validText(fullName)) {
+            Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_VALUE",
+                    Strings.sm().getString("manager2.fullNameInvalid"));
+            return;
+        }
         List<String> roles = asStringList(body.get("roles"));
 
         UserDatabase db = selected(request, body, response);
@@ -336,7 +347,7 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
             return;
         }
 
-        User user = db.createUser(username, password, asString(body.get("fullName")));
+        User user = db.createUser(username, password, fullName);
         if (user == null) {
             Api.error(response, HttpServletResponse.SC_CONFLICT, "USER_EXISTS",
                     Strings.sm().getString("manager2.userExists", username));
@@ -382,6 +393,11 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
         if (!body.containsKey("password") || !(body.get("password") instanceof String password)) {
             Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "MISSING_FIELD",
                     Strings.sm().getString("manager2.passwordMissing"));
+            return;
+        }
+        if (!validText(password)) {
+            Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_VALUE",
+                    Strings.sm().getString("manager2.passwordInvalid"));
             return;
         }
 
@@ -439,6 +455,12 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
                     Strings.sm().getString("manager2.groupnameMissing", groupname));
             return;
         }
+        String description = asString(body.get("description"));
+        if (!validText(description)) {
+            Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_VALUE",
+                    Strings.sm().getString("manager2.descriptionInvalid"));
+            return;
+        }
         List<String> roles = asStringList(body.get("roles"));
 
         UserDatabase db = selected(request, body, response);
@@ -449,7 +471,7 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
             return;
         }
 
-        Group group = db.createGroup(groupname, asString(body.get("description")));
+        Group group = db.createGroup(groupname, description);
         if (group == null) {
             Api.error(response, HttpServletResponse.SC_CONFLICT, "GROUP_EXISTS",
                     Strings.sm().getString("manager2.groupExists", groupname));
@@ -564,6 +586,12 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
                     Strings.sm().getString("manager2.rolenameMissing", rolename));
             return;
         }
+        String description = asString(body.get("description"));
+        if (!validText(description)) {
+            Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_VALUE",
+                    Strings.sm().getString("manager2.descriptionInvalid"));
+            return;
+        }
 
         UserDatabase db = selected(request, body, response);
         if (db == null) {
@@ -573,7 +601,7 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
             return;
         }
 
-        Role role = db.createRole(rolename, asString(body.get("description")));
+        Role role = db.createRole(rolename, description);
         if (role == null) {
             Api.error(response, HttpServletResponse.SC_CONFLICT, "ROLE_EXISTS",
                     Strings.sm().getString("manager2.roleExists", rolename));
@@ -815,6 +843,30 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
             if (!valid) {
                 return false;
             }
+        }
+        return true;
+    }
+
+
+    /**
+     * {@code true} for free text (a full name, a description, a password) that the XML storage format stores and
+     * returns unchanged, and for {@code null}. Control characters are not: most of them cannot be written to an XML
+     * 1.0 document in any form, so that a single one makes the file of the database unreadable at the next start, and
+     * a tab or a line break in an attribute value is read back as a space. Neither are the other code points that are
+     * not XML characters: U+FFFE, U+FFFF and a surrogate without its pair.
+     */
+    private static boolean validText(String text) {
+        if (text == null) {
+            return true;
+        }
+        int i = 0;
+        while (i < text.length()) {
+            int codePoint = text.codePointAt(i);
+            if (Character.isISOControl(codePoint) || codePoint == 0xFFFE || codePoint == 0xFFFF ||
+                    (codePoint >= Character.MIN_SURROGATE && codePoint <= Character.MAX_SURROGATE)) {
+                return false;
+            }
+            i += Character.charCount(codePoint);
         }
         return true;
     }
