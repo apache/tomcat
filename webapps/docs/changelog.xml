@@ -222,6 +222,13 @@
       </fix>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
       <fix>
+        A depth 0 WebDAV lock on a collection now protects its internal members.
+        Adding (including with a <code>LOCK</code> request), removing or
+        renaming members requires the lock token, in addition to the token of
+        the member if it is locked separately, as required by RFC 4918 section
+        7.4. (abernal)
+      </fix>
+      <fix>
         When processing an SSI <code>exec</code> directive with a
         <code>cmd</code> parameter, split the command into arguments before
         substituting variables rather than after so that the value of a
