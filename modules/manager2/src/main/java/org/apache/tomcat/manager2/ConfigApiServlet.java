@@ -52,6 +52,7 @@ import org.apache.catalina.Engine;
 import org.apache.catalina.Executor;
 import org.apache.catalina.Host;
 import org.apache.catalina.Lifecycle;
+import org.apache.catalina.LifecycleException;
 import org.apache.catalina.LifecycleListener;
 import org.apache.catalina.Loader;
 import org.apache.catalina.Manager;
@@ -4261,9 +4262,24 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         Connector connector = new Connector(protocol);
         connector.setPort(port);
         addChecked(connectorLabel(connector), connector, () -> service.addConnector(connector),
-                () -> service.removeConnector(connector));
+                () -> removeConnector(service, connector));
         log(Strings.sm().getString("manager2.configAuditAdd", "connector", protocol + " (port " + port + ")"));
         Api.ok(response, Strings.sm().getString("manager2.configAdded", protocol + " (port " + port + ")"));
+    }
+
+
+    /**
+     * Remove a connector from its service for good. The service only stops the connector, and a stopped connector keeps
+     * the port it bound when it was initialized: nothing answers there any more, but connections to the port are still
+     * accepted and no other connector can use it. The port is released when the connector is destroyed.
+     */
+    private static void removeConnector(StandardService service, Connector connector) {
+        service.removeConnector(connector);
+        try {
+            connector.destroy();
+        } catch (LifecycleException e) {
+            throw new IllegalStateException(e.getMessage(), e);
+        }
     }
 
 
@@ -4804,7 +4820,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
                 case "context" -> ((Container) ref.parent).removeChild((Context) ref.component);
                 case "wrapper" -> ((Container) ref.parent).removeChild((Wrapper) ref.component);
                 case "valve" -> ((Container) ref.parent).getPipeline().removeValve((Valve) ref.component);
-                case "connector" -> ((StandardService) ref.parent).removeConnector((Connector) ref.component);
+                case "connector" -> removeConnector((StandardService) ref.parent, (Connector) ref.component);
                 case "executor" -> ((StandardService) ref.parent).removeExecutor((Executor) ref.component);
                 case "alias" -> ((Host) ref.component).removeAlias(ref.aliasValue);
                 case "listener" ->
@@ -4818,7 +4834,13 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
                 }
                 case "realm" -> removeRealm((Realm) ref.component, ref.parent);
                 case "engine" -> ((StandardService) ref.parent).setContainer(null);
-                case "service" -> server.removeService((Service) ref.component);
+                case "service" -> {
+                    // The server only stops the service. Its connectors keep their ports until they are destroyed,
+                    // which happens when the service is.
+                    Service service = (Service) ref.component;
+                    server.removeService(service);
+                    service.destroy();
+                }
                 case "resource" -> removeNamingEntry((NamingResourcesImpl) ref.parent, "resource",
                         ((ResourceBase) ref.component).getName());
                 case "resourceLink" -> removeNamingEntry((NamingResourcesImpl) ref.parent, "resourceLink",

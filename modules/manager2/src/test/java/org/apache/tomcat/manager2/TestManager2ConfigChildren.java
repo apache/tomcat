@@ -17,6 +17,10 @@
 package org.apache.tomcat.manager2;
 
 import java.io.File;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -374,6 +378,96 @@ public class TestManager2ConfigChildren extends Manager2ConfigTestBase {
 
 
     @Test
+    public void testRemovedConnectorReleasesItsPort() throws Exception {
+        setup();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        String serviceId = (String) firstChildOfType(fetchTree(client), "service").get("id");
+        int port = freePort();
+        String label = "HTTP/1.1 (port " + port + ")";
+        String add = "{\"parent\":\"" + serviceId + "\",\"type\":\"connector\",\"protocol\":\"HTTP/1.1\",\"port\":" +
+                port + "}";
+
+        request(client, "POST", MANAGER2 + "/api/config/child", token, add, 200);
+        Assert.assertTrue(acceptsConnections(port));
+
+        // Nothing listens on the port of a removed connector...
+        request(client, "DELETE", MANAGER2 + "/api/config/child", token,
+                "{\"id\":\"" + connectorId(client, serviceId, label) + "\",\"confirm\":\"" + label + "\"}", 200);
+        Assert.assertFalse("The port of the removed connector still accepts connections", acceptsConnections(port));
+
+        // ...so a connector can be added on that port again, and it serves
+        // requests (any status shows that).
+        request(client, "POST", MANAGER2 + "/api/config/child", token, add, 200);
+        Assert.assertTrue("No answer from the connector added again", httpGetPlain(port, MANAGER2 + "/") > 0);
+        request(client, "DELETE", MANAGER2 + "/api/config/child", token,
+                "{\"id\":\"" + connectorId(client, serviceId, label) + "\",\"confirm\":\"" + label + "\"}", 200);
+        Assert.assertFalse("The port of the removed connector still accepts connections", acceptsConnections(port));
+
+        client.disconnect();
+    }
+
+
+    @Test
+    public void testRemovedServiceReleasesThePortsOfItsConnectors() throws Exception {
+        setup();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        String serviceId = "server/service/e2e-ports";
+        int port = freePort();
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"server\",\"type\":\"service\",\"name\":\"e2e-ports\"}", 200);
+        request(client, "POST", MANAGER2 + "/api/config/child", token, "{\"parent\":\"" + serviceId +
+                "\",\"type\":\"connector\",\"protocol\":\"HTTP/1.1\",\"port\":" + port + "}", 200);
+        Assert.assertTrue(acceptsConnections(port));
+
+        // The connectors of a service are removed with it.
+        request(client, "DELETE", MANAGER2 + "/api/config/child", token,
+                "{\"id\":\"" + serviceId + "\",\"confirm\":\"e2e-ports\"}", 200);
+        Assert.assertFalse("The port of a connector of the removed service still accepts connections",
+                acceptsConnections(port));
+
+        client.disconnect();
+    }
+
+
+    @Test
+    public void testFailedConnectorAddReleasesItsPort() throws Exception {
+        setup();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        String serviceId = (String) firstChildOfType(fetchTree(client), "service").get("id");
+
+        // An AJP connector binds its port when it is initialized and then
+        // refuses to start without a secret, which cannot be given here.
+        int port = freePort();
+        request(client, "POST", MANAGER2 + "/api/config/child", token, "{\"parent\":\"" + serviceId +
+                "\",\"type\":\"connector\",\"protocol\":\"AJP/1.3\",\"port\":" + port + "}", 400);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"START_FAILED\""));
+
+        // The connector is not part of the service and does not keep the port.
+        Assert.assertNull(findChild(firstChildOfType(fetchTree(client), "service"), "connector",
+                "AJP/1.3 (port " + port + ")"));
+        Assert.assertFalse("The port of the connector that was not added still accepts connections",
+                acceptsConnections(port));
+
+        client.disconnect();
+    }
+
+
+    @Test
     public void testRemoveGuards() throws Exception {
         setup();
 
@@ -559,6 +653,31 @@ public class TestManager2ConfigChildren extends Manager2ConfigTestBase {
                     valve.get("basic"));
         }
         Assert.assertEquals(name, valves.get(valves.size() - 1).get("name"));
+    }
+
+
+    /**
+     * The id of the connector with the given name. Connectors are addressed by their position in the service, which
+     * the tree knows.
+     */
+    private String connectorId(SimpleHttpClient client, String serviceId, String name) throws Exception {
+        Map<String, Object> connector = findChild(findChildById(fetchTree(client), serviceId), "connector", name);
+        Assert.assertNotNull("Expected the connector " + name, connector);
+        return (String) connector.get("id");
+    }
+
+
+    /**
+     * Whether a connection to the given port of this machine is accepted. It is for as long as a socket is bound to
+     * the port and listens, whether or not anything answers on the connection.
+     */
+    private static boolean acceptsConnections(int port) {
+        try (Socket socket = new Socket()) {
+            socket.connect(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 5000);
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
     }
 
 
