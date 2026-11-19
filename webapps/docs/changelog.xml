@@ -422,6 +422,11 @@
         detected and logged, and the store operation reports failure instead of
         success. (remm)
       </fix>
+      <fix>
+        When a multi-range request contains at least one satisfiable range, skip
+        the unsatisfiable ranges and return a 206 response rather than a 416
+        response, as described in RFC 9110 section 14.2. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
