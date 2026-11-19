@@ -1549,6 +1549,264 @@ public class TestWebdavServlet extends TomcatBaseTest {
         Assert.assertEquals(WebdavStatus.SC_CREATED, client.getStatusCode());
     }
 
+    @Test
+    public void testDepthZeroCollectionLock() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        // Create a temp webapp that can be safely written to
+        File tempWebapp = new File(getTemporaryDirectory(), "webdav-depth0");
+        tempWebapp.deleteOnExit();
+        File folder = new File(tempWebapp, "/locked");
+        Assert.assertTrue(folder.mkdirs());
+        try (FileOutputStream fos = new FileOutputStream(new File(folder, "member.txt"))) {
+            fos.write(CONTENT.getBytes());
+        }
+        try (FileOutputStream fos = new FileOutputStream(new File(tempWebapp, "outside.txt"))) {
+            fos.write(CONTENT.getBytes());
+        }
+        Context ctxt = tomcat.addContext("", tempWebapp.getAbsolutePath());
+        Wrapper webdavServlet = Tomcat.addServlet(ctxt, "webdav", new WebdavServlet());
+        webdavServlet.addInitParameter("readonly", "false");
+        ctxt.addServletMapping("/*", "webdav");
+        tomcat.start();
+
+        Client client = new Client();
+        client.setPort(getPort());
+
+        String lockToken = null;
+        // @formatter:off
+        client.setRequest(new String[] {
+                "LOCK /locked HTTP/1.1" + CRLF +
+                    "Host: localhost:" + getPort() + CRLF +
+                    "Depth: 0" + CRLF +
+                    "Content-Length: " + LOCK_BODY.length() + CRLF +
+                    "Connection: Close" + CRLF +
+                    CRLF +
+                    LOCK_BODY
+                });
+        // @formatter:on
+        client.connect();
+        client.processRequest(true);
+        Assert.assertEquals(HttpServletResponse.SC_OK, client.getStatusCode());
+        for (String header : client.getResponseHeaders()) {
+            if (header.startsWith("Lock-Token: ")) {
+                lockToken = header.substring("Lock-Token: ".length());
+            }
+        }
+        Assert.assertNotNull(lockToken);
+
+        // RFC 4918, section 7.4: the lock protects the internal member URLs of the collection
+        String destination = "Destination: http://localhost:" + getPort();
+        Assert.assertEquals(WebdavStatus.SC_LOCKED, doRequest(client, "PUT /locked/new.txt", null, CONTENT));
+        Assert.assertEquals(WebdavStatus.SC_LOCKED, doRequest(client, "MKCOL /locked/new", null, null));
+        Assert.assertEquals(WebdavStatus.SC_LOCKED, doRequest(client, "MKCOL /locked/new/", null, null));
+        Assert.assertFalse(new File(folder, "new").exists());
+        Assert.assertEquals(WebdavStatus.SC_LOCKED, doRequest(client, "DELETE /locked/member.txt", null, null));
+        Assert.assertEquals(WebdavStatus.SC_LOCKED,
+                doRequest(client, "MOVE /locked/member.txt", destination + "/moved.txt", null));
+        Assert.assertEquals(WebdavStatus.SC_LOCKED,
+                doRequest(client, "MOVE /locked/member.txt", destination + "/locked/renamed.txt", null));
+        Assert.assertEquals(WebdavStatus.SC_LOCKED,
+                doRequest(client, "MOVE /outside.txt", destination + "/locked/moved.txt", null));
+        Assert.assertEquals(WebdavStatus.SC_LOCKED,
+                doRequest(client, "COPY /outside.txt", destination + "/locked/copy.txt", null));
+        Assert.assertTrue(new File(folder, "member.txt").isFile());
+        Assert.assertEquals(1, folder.list().length);
+
+        // A depth 0 lock does not protect the content of existing members
+        Assert.assertEquals(HttpServletResponse.SC_NO_CONTENT,
+                doRequest(client, "PUT /locked/member.txt", null, CONTENT));
+
+        // The lock token of the collection allows new members
+        Assert.assertEquals(HttpServletResponse.SC_CREATED, doRequest(client, "PUT /locked/new.txt",
+                "If: <http://localhost:" + getPort() + "/locked> (" + lockToken + ")", CONTENT));
+    }
+
+
+    private String doLock(Client client, String path, String depth, String body, int expectedStatus)
+            throws Exception {
+        Assert.assertEquals(expectedStatus,
+                doRequest(client, "LOCK " + path, "Depth: " + depth + CRLF + "Content-Type: application/xml", body));
+        String lockToken = null;
+        for (String header : client.getResponseHeaders()) {
+            if (header.startsWith("Lock-Token: ")) {
+                lockToken = header.substring("Lock-Token: ".length());
+            }
+        }
+        return lockToken;
+    }
+
+
+    /*
+     * RFC 4918, section 7.4: the lock token of the collection is required in addition to the lock token of an internal
+     * member that is locked separately.
+     */
+    @Test
+    public void testDepthZeroCollectionLockSeparatelyLockedMember() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        File tempWebapp = new File(getTemporaryDirectory(), "webdav-depth0-member");
+        tempWebapp.deleteOnExit();
+        File folder = new File(tempWebapp, "/c");
+        Assert.assertTrue(folder.mkdirs());
+        try (FileOutputStream fos = new FileOutputStream(new File(folder, "m.txt"))) {
+            fos.write(CONTENT.getBytes());
+        }
+        Context ctxt = tomcat.addContext("", tempWebapp.getAbsolutePath());
+        Wrapper webdavServlet = Tomcat.addServlet(ctxt, "webdav", new WebdavServlet());
+        webdavServlet.addInitParameter("readonly", "false");
+        ctxt.addServletMapping("/*", "webdav");
+        tomcat.start();
+
+        Client client = new Client();
+        client.setPort(getPort());
+
+        String memberToken = doLock(client, "/c/m.txt", "0", LOCK_BODY, HttpServletResponse.SC_OK);
+        String collectionToken = doLock(client, "/c", "0", LOCK_BODY, HttpServletResponse.SC_OK);
+        Assert.assertNotNull(memberToken);
+        Assert.assertNotNull(collectionToken);
+
+        String base = "<http://localhost:" + getPort();
+        String memberList = base + "/c/m.txt> (" + memberToken + ")";
+        String collectionList = base + "/c> (" + collectionToken + ")";
+
+        Assert.assertEquals(WebdavStatus.SC_LOCKED, doRequest(client, "DELETE /c/m.txt", "If: " + memberList, null));
+        Assert.assertTrue(new File(folder, "m.txt").isFile());
+        Assert.assertEquals(HttpServletResponse.SC_NO_CONTENT,
+                doRequest(client, "DELETE /c/m.txt", "If: " + memberList + " " + collectionList, null));
+        Assert.assertFalse(new File(folder, "m.txt").exists());
+    }
+
+
+    /*
+     * Any holder of a shared lock may delete the resource, the other shared locks do not matter.
+     */
+    @Test
+    public void testSharedLocksTwoHoldersDelete() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        File tempWebapp = new File(getTemporaryDirectory(), "webdav-shared-two");
+        tempWebapp.deleteOnExit();
+        Assert.assertTrue(tempWebapp.mkdirs());
+        File file = new File(tempWebapp, "f.txt");
+        try (FileOutputStream fos = new FileOutputStream(file)) {
+            fos.write(CONTENT.getBytes());
+        }
+        Context ctxt = tomcat.addContext("", tempWebapp.getAbsolutePath());
+        Wrapper webdavServlet = Tomcat.addServlet(ctxt, "webdav", new WebdavServlet());
+        webdavServlet.addInitParameter("readonly", "false");
+        ctxt.addServletMapping("/*", "webdav");
+        tomcat.start();
+
+        Client client = new Client();
+        client.setPort(getPort());
+
+        String tokenA = doLock(client, "/f.txt", "0", LOCK_SHARED_BODY, HttpServletResponse.SC_OK);
+        String tokenB = doLock(client, "/f.txt", "0", LOCK_SHARED_BODY, HttpServletResponse.SC_OK);
+        Assert.assertNotNull(tokenA);
+        Assert.assertNotNull(tokenB);
+
+        Assert.assertEquals(HttpServletResponse.SC_NO_CONTENT, doRequest(client, "DELETE /f.txt",
+                "If: <http://localhost:" + getPort() + "/f.txt> (" + tokenA + ")", null));
+        Assert.assertFalse(file.exists());
+    }
+
+
+    /*
+     * RFC 4918, section 7.4: the lock token of the collection does not replace the lock token of an internal member
+     * that holds a shared lock of another principal.
+     */
+    @Test
+    public void testDepthZeroCollectionLockSharedLockedMember() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        File tempWebapp = new File(getTemporaryDirectory(), "webdav-depth0-shared-member");
+        tempWebapp.deleteOnExit();
+        File folder = new File(tempWebapp, "/c");
+        Assert.assertTrue(folder.mkdirs());
+        try (FileOutputStream fos = new FileOutputStream(new File(folder, "m.txt"))) {
+            fos.write(CONTENT.getBytes());
+        }
+        Context ctxt = tomcat.addContext("", tempWebapp.getAbsolutePath());
+        Wrapper webdavServlet = Tomcat.addServlet(ctxt, "webdav", new WebdavServlet());
+        webdavServlet.addInitParameter("readonly", "false");
+        ctxt.addServletMapping("/*", "webdav");
+        tomcat.start();
+
+        Client client = new Client();
+        client.setPort(getPort());
+
+        String memberToken = doLock(client, "/c/m.txt", "0", LOCK_SHARED_BODY, HttpServletResponse.SC_OK);
+        String collectionToken = doLock(client, "/c", "0", LOCK_BODY, HttpServletResponse.SC_OK);
+        Assert.assertNotNull(memberToken);
+        Assert.assertNotNull(collectionToken);
+
+        String base = "<http://localhost:" + getPort();
+        String memberList = base + "/c/m.txt> (" + memberToken + ")";
+        String collectionList = base + "/c> (" + collectionToken + ")";
+
+        Assert.assertEquals(WebdavStatus.SC_LOCKED,
+                doRequest(client, "DELETE /c/m.txt", "If: " + collectionList, null));
+        Assert.assertTrue(new File(folder, "m.txt").isFile());
+        Assert.assertEquals(HttpServletResponse.SC_NO_CONTENT,
+                doRequest(client, "DELETE /c/m.txt", "If: " + memberList + " " + collectionList, null));
+        Assert.assertFalse(new File(folder, "m.txt").exists());
+    }
+
+
+    /*
+     * A LOCK request for a resource that does not exist creates it, which is a new internal member of the collection.
+     */
+    @Test
+    public void testSharedLockCreatingMemberOfLockedCollection() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        File tempWebapp = new File(getTemporaryDirectory(), "webdav-depth0-shared");
+        tempWebapp.deleteOnExit();
+        File folder = new File(tempWebapp, "/c");
+        Assert.assertTrue(folder.mkdirs());
+        Context ctxt = tomcat.addContext("", tempWebapp.getAbsolutePath());
+        Wrapper webdavServlet = Tomcat.addServlet(ctxt, "webdav", new WebdavServlet());
+        webdavServlet.addInitParameter("readonly", "false");
+        ctxt.addServletMapping("/*", "webdav");
+        tomcat.start();
+
+        Client client = new Client();
+        client.setPort(getPort());
+
+        String collectionToken = doLock(client, "/c", "0", LOCK_SHARED_BODY, HttpServletResponse.SC_OK);
+        Assert.assertNotNull(collectionToken);
+
+        Assert.assertEquals(WebdavStatus.SC_LOCKED,
+                doRequest(client, "LOCK /c/new.txt", "Depth: 0" + CRLF + "Content-Type: application/xml",
+                        LOCK_SHARED_BODY));
+        Assert.assertFalse(new File(folder, "new.txt").exists());
+
+        Assert.assertEquals(HttpServletResponse.SC_CREATED,
+                doRequest(client, "LOCK /c/new.txt", "Depth: 0" + CRLF + "Content-Type: application/xml" + CRLF +
+                        "If: <http://localhost:" + getPort() + "/c> (" + collectionToken + ")", LOCK_SHARED_BODY));
+        Assert.assertTrue(new File(folder, "new.txt").isFile());
+    }
+
+
+    private int doRequest(Client client, String requestLine, String header, String body) throws Exception {
+        // @formatter:off
+        client.setRequest(new String[] {
+                requestLine + " HTTP/1.1" + CRLF +
+                    "Host: localhost:" + getPort() + CRLF +
+                    (header == null ? "" : header + CRLF) +
+                    "Content-Length: " + (body == null ? 0 : body.length()) + CRLF +
+                    "Connection: Close" + CRLF +
+                    CRLF +
+                    (body == null ? "" : body)
+                });
+        // @formatter:on
+        client.connect();
+        client.processRequest(true);
+        return client.getStatusCode();
+    }
+
+
     /*
      * An If header value that contains an empty list is invalid syntax (RFC 4918 requires at least one entry in a
      * list). With strict If processing (the default) such a header must fail the precondition check. Without strict
