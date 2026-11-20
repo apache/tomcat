@@ -17,10 +17,13 @@
 package org.apache.tomcat.manager2;
 
 import java.io.File;
+import java.util.List;
 
 import org.junit.Assert;
 import org.junit.Test;
 
+import org.apache.catalina.Engine;
+import org.apache.catalina.Host;
 import org.apache.catalina.startup.SimpleHttpClient;
 
 /**
@@ -183,6 +186,52 @@ public class TestManager2WebappApps extends Manager2WebappTestBase {
         Assert.assertTrue(client.getResponseBody().contains("\"state\":\"STARTED\""));
         Assert.assertTrue(client.getResponseBody().contains("\"started\":true"));
         Assert.assertTrue(client.getResponseBody().contains("\"self\":true"));
+
+        client.disconnect();
+    }
+
+
+    /*
+     * A name leads to one host. The Hosts page adds a host with the code of the host manager, which only asks
+     * whether a host has the name of the new one: a new host whose name was an alias of a host, or with an alias that
+     * was taken, was created and never reached under that name.
+     */
+    @Test
+    public void testNewHostCannotTakeANameThatIsTaken() throws Exception {
+        setup(false);
+        Engine engine = getTomcatInstance().getEngine();
+        getTomcatInstance().getHost().addAlias("taken.hosts.test");
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        String[] refused = {
+                // An alias that is an alias of a host, in a list and in any spelling.
+                "{\"name\":\"new.hosts.test\",\"aliases\":[\"free.hosts.test\",\"TAKEN.hosts.test\"]}",
+                // An alias that is the name of a host, in text separated by commas.
+                "{\"name\":\"new.hosts.test\",\"aliases\":\"free.hosts.test, localhost\"}",
+                // The name of the new host is an alias of a host.
+                "{\"name\":\"Taken.Hosts.Test\"}" };
+        for (String body : refused) {
+            request(client, "POST", MANAGER2 + "/api/hosts", token, body, 409);
+            Assert.assertTrue(body, client.getResponseBody().contains("\"error\":\"DUPLICATE\""));
+            Assert.assertTrue(body, client.getResponseBody().contains("leads to the host [localhost]"));
+            Assert.assertEquals(body, 1, engine.findChildren().length);
+        }
+
+        // A host that is there is refused as before, by the host manager.
+        request(client, "POST", MANAGER2 + "/api/hosts", token, "{\"name\":\"LOCALHOST\"}", 400);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"OPERATION_FAILED\""));
+
+        // Names that are free are given to the new host.
+        request(client, "POST", MANAGER2 + "/api/hosts", token,
+                "{\"name\":\"new.hosts.test\",\"aliases\":[\"free.hosts.test\"]}", 200);
+        Host added = (Host) engine.findChild("new.hosts.test");
+        Assert.assertNotNull(added);
+        Assert.assertEquals(List.of("free.hosts.test"), List.of(added.findAliases()));
+        request(client, "DELETE", MANAGER2 + "/api/hosts/new.hosts.test", token, null, 200);
 
         client.disconnect();
     }

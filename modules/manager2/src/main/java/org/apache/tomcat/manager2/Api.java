@@ -21,13 +21,16 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Predicate;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
+import org.apache.catalina.Container;
 import org.apache.catalina.Context;
+import org.apache.catalina.Host;
 import org.apache.tomcat.util.descriptor.web.SecurityCollection;
 import org.apache.tomcat.util.descriptor.web.SecurityConstraint;
 import org.apache.tomcat.util.json.JSONParser;
@@ -38,6 +41,35 @@ import org.apache.tomcat.util.json.TokenMgrError;
  * Shared helpers for writing the JSON responses of the Manager2 API.
  */
 public final class Api {
+
+
+    /**
+     * The host of an engine that a name leads to: the host with that name, or the host that has it as an alias. A
+     * name leads to one host. Tomcat keeps the names of hosts and their aliases in lower case and maps each of them
+     * once: a name that is taken is skipped without an error when it is given to a second host, so that host would
+     * show the name without ever being reached under it.
+     *
+     * @param engine the engine of the hosts
+     * @param name   the name, in any case
+     *
+     * @return the host that has the name, or {@code null} when the name is free
+     */
+    static Host hostWithName(Container engine, String name) {
+        String wanted = name.toLowerCase(Locale.ENGLISH);
+        for (Container child : engine.findChildren()) {
+            if (child instanceof Host host) {
+                if (wanted.equals(host.getName().toLowerCase(Locale.ENGLISH))) {
+                    return host;
+                }
+                for (String alias : host.findAliases()) {
+                    if (wanted.equals(alias.toLowerCase(Locale.ENGLISH))) {
+                        return host;
+                    }
+                }
+            }
+        }
+        return null;
+    }
 
 
     /**

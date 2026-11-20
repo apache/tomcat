@@ -25,6 +25,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.StringTokenizer;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -108,6 +109,28 @@ public class HostsApiServlet extends HostManagerServlet {
         boolean deployXML = booleanValue(body.get("deployXML"), true);
         boolean unpackWARs = booleanValue(body.get("unpackWARs"), true);
         boolean copyXML = booleanValue(body.get("copyXML"), false);
+
+        // A name leads to one host (see Api.hostWithName). The inherited operation only looks for a host that has
+        // the name of the new one, and answers for that case. A new host whose name is an alias of a host, or with
+        // an alias that a host has as its name or alias, would be created and never be reached under that name.
+        if (name != null && !name.isEmpty() && engine.findChild(name.toLowerCase(Locale.ENGLISH)) == null) {
+            List<String> names = new ArrayList<>(List.of(name));
+            if (aliases != null) {
+                // The same separators as the inherited operation.
+                StringTokenizer tokens = new StringTokenizer(aliases, ", ");
+                while (tokens.hasMoreTokens()) {
+                    names.add(tokens.nextToken());
+                }
+            }
+            for (String candidate : names) {
+                Host owner = Api.hostWithName(engine, candidate);
+                if (owner != null) {
+                    Api.error(response, HttpServletResponse.SC_CONFLICT, "DUPLICATE", Strings.sm().getString(
+                            "manager2.hostNameTaken", candidate.toLowerCase(Locale.ENGLISH), owner.getName()));
+                    return;
+                }
+            }
+        }
 
         sendResult(response, invoke(pw -> super.add(pw, name, aliases, appBase, manager, autoDeploy, deployOnStartup,
                 deployXML, unpackWARs, copyXML, resultSm())));
