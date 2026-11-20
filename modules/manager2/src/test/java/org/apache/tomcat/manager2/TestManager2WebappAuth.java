@@ -203,6 +203,61 @@ public class TestManager2WebappAuth extends Manager2WebappTestBase {
     }
 
 
+    /*
+     * The page of one application is two levels below the application root. A login page that is shown there has to
+     * say where its style sheet and its images are, or the browser asks for them two levels down as well: it gets the
+     * login page again in their place, so the page is unstyled, and each of these requests is remembered as the page
+     * to return to, so that a correct password leads to the address of an image.
+     */
+    @Test
+    public void testLoginOnTheDetailPageOfAnApplication() throws Exception {
+        setup(false);
+        String route = MANAGER2 + "/apps/localhost/testapp";
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+
+        // The session is gone, or the address was opened from a bookmark: the login page.
+        requestRaw(client, "GET", route, 200);
+        String page = client.getResponseBody();
+        Assert.assertTrue(page.contains("j_security_check"));
+        Assert.assertNotNull("Expected a session to be established", client.getSessionId());
+        // It names the application root as the place its relative addresses start from.
+        Assert.assertTrue("Expected a base element in the login page", page.contains("<base href=\"" + MANAGER2 + "/\">"));
+        Assert.assertTrue(page.indexOf("<base href") < page.indexOf("css/manager2.css"));
+
+        // A request below the page that is not a page of the application: what a browser asked for before the login
+        // page had a base, and what a page that is still open from before an upgrade asks for. It is answered with
+        // the login page, and it does not become the page to return to.
+        for (String asset : new String[] { "/apps/localhost/css/manager2.css", "/apps/localhost/images/favicon.ico",
+                "/apps/localhost/images/tomcat.svg" }) {
+            requestRaw(client, "GET", MANAGER2 + asset, 200);
+            Assert.assertTrue(client.getResponseBody().contains("j_security_check"));
+        }
+
+        // The login form, submitted to the address that the base gives it.
+        String body = "j_username=manager1&j_password=secret";
+        client.setRequest(new String[] { "POST " + MANAGER2 + "/j_security_check HTTP/1.1" + CRLF,
+                "Host: localhost:" + getPort() + CRLF, "Cookie: JSESSIONID=" + client.getSessionId() + CRLF,
+                "Content-Type: application/x-www-form-urlencoded" + CRLF,
+                "Content-Length: " + body.getBytes(StandardCharsets.UTF_8).length + CRLF, "Connection: Close" + CRLF,
+                CRLF, body });
+        client.connect();
+        client.processRequest(true);
+        Assert.assertEquals(303, client.getStatusCode());
+        String location = null;
+        for (String header : client.getResponseHeaders()) {
+            if (header.toLowerCase().startsWith("location:")) {
+                location = header.substring("location:".length()).trim();
+            }
+        }
+        Assert.assertEquals("Expected to return to the page of the application", route, location);
+
+        client.disconnect();
+    }
+
+
     @Test
     public void testWrongPasswordShowsErrorPage() throws Exception {
         setup(false);
