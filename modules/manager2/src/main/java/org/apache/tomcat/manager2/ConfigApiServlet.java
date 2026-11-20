@@ -74,6 +74,7 @@ import org.apache.catalina.core.StandardServer;
 import org.apache.catalina.core.StandardService;
 import org.apache.catalina.core.StandardThreadExecutor;
 import org.apache.catalina.core.StandardWrapper;
+import org.apache.catalina.core.ThreadLocalLeakPreventionListener;
 import org.apache.catalina.deploy.NamingResourcesImpl;
 import org.apache.catalina.ha.CatalinaCluster;
 import org.apache.catalina.ha.ClusterDeployer;
@@ -2681,6 +2682,15 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             throw new ConfigException(HttpServletResponse.SC_FORBIDDEN, "SELF_COMPONENT",
                     Strings.sm().getString("manager2.configSelfComponent"));
         }
+        // What this web application needs as it is: without the privileged flag its servlets do not load at its next
+        // start, with another document base it is another application then, and a servlet that is marked as
+        // unavailable answers no request.
+        if ((ref.component == selfContext && ("privileged".equals(name) || "docBase".equals(name))) ||
+                ("available".equals(name) && ref.component instanceof Wrapper wrapper &&
+                        wrapper.getParent() == selfContext)) {
+            throw new ConfigException(HttpServletResponse.SC_FORBIDDEN, "SELF_COMPONENT",
+                    Strings.sm().getString("manager2.configSelfAttribute", name));
+        }
 
         // Components without a modeler descriptor take their attributes
         // from the explicit list.
@@ -5002,6 +5012,19 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         if (ref.type.equals("engine") && ref.component == selfHost.getParent()) {
             throw self();
         }
+        // A removal stops the component first, so what a stop is refused for is refused here as well: the connector
+        // the request arrived on, a thread pool that connector shares, and the servlets of this web application.
+        if (Set.of("connector", "executor", "wrapper").contains(ref.type) && affectsSelf(ref, request)) {
+            throw self();
+        }
+        // The listeners that Tomcat installs itself are part of how their component works: the one that configures
+        // a web application, the one that deploys the applications of a host, the one that keeps the request
+        // mapping up to date. Without them the component fails, or goes unnoticed, at its next start.
+        if (ref.type.equals("listener") && isInternalListener(ref.parent, (LifecycleListener) ref.component)) {
+            throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "REQUIRED_COMPONENT",
+                    Strings.sm().getString("manager2.configInternalListener",
+                            displayName(ref.component, ref.type)));
+        }
 
         if (ref.type.equals("valve") && isBasicValve(ref)) {
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "BASIC_COMPONENT",
@@ -5349,6 +5372,23 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             }
         }
         return count;
+    }
+
+
+    /**
+     * Whether a lifecycle listener was installed by Tomcat itself and not by the configuration. The writer of the
+     * configuration files knows these listeners: it never writes them, because Tomcat installs them again at the next
+     * start. The listener that guards against thread local leaks is one of them below the server, where it is
+     * configured: it adds itself to every context.
+     */
+    private static boolean isInternalListener(Object parent, LifecycleListener listener) throws Exception {
+        if (parent instanceof Context && listener instanceof ThreadLocalLeakPreventionListener) {
+            return true;
+        }
+        StoreLoader loader = new StoreLoader();
+        loader.load(null);
+        StoreDescription description = loader.getRegistry().findDescription(LifecycleListener.class);
+        return description != null && description.isTransientChild(listener.getClass().getName());
     }
 
 

@@ -32,9 +32,11 @@ import org.apache.catalina.Container;
 import org.apache.catalina.Context;
 import org.apache.catalina.Engine;
 import org.apache.catalina.Host;
+import org.apache.catalina.LifecycleListener;
 import org.apache.catalina.LifecycleState;
 import org.apache.catalina.core.StandardContext;
 import org.apache.catalina.core.StandardHost;
+import org.apache.catalina.core.StandardThreadExecutor;
 import org.apache.catalina.startup.SimpleHttpClient;
 import org.apache.catalina.startup.Tomcat;
 
@@ -504,6 +506,85 @@ public class TestManager2ConfigChildren extends Manager2ConfigTestBase {
         request(client, "DELETE", MANAGER2 + "/api/config/child", token,
                 "{\"id\":\"" + basicValve.get("id") + "\",\"confirm\":\"StandardContextValve\"}", 400);
         Assert.assertTrue(client.getResponseBody().contains("BASIC_COMPONENT"));
+
+        client.disconnect();
+    }
+
+
+    /*
+     * What a stop is refused for is refused for a removal as well: a removal stops the component first. That is the
+     * connector the request arrived on, a thread pool shared by it, and the servlets of this web application. And two
+     * kinds of changes that take this web application apart later: removing a listener that Tomcat installed itself
+     * (the one that configures the application, the one that keeps the request mapping up to date), and changing an
+     * attribute that this web application needs as it is.
+     */
+    @Test
+    public void testWhatThisApplicationNeedsCannotBeRemoved() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        StandardThreadExecutor shared = new StandardThreadExecutor();
+        shared.setName("shared");
+        tomcat.getService().addExecutor(shared);
+        tomcat.getConnector().getProtocolHandler().setExecutor(shared);
+        setup();
+        Context own = (Context) tomcat.getHost().findChild(MANAGER2);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        Map<String, Object> tree = fetchTree(client);
+        String ownId = selfContextId(tree);
+        Map<String, Object> service = firstChildOfType(tree, "service");
+        String serviceId = (String) service.get("id");
+        Map<String, Object> connector = firstChildOfType(service, "connector");
+        Map<String, Object> ownNode = findChildById(tree, ownId);
+
+        // The connector of the request, its thread pool and a servlet of this web application.
+        Map<String, Object> servlet = firstChildOfType(ownNode, "wrapper");
+        int servlets = own.findChildren().length;
+        for (Map<String, Object> needed : List.of(connector, findChild(service, "executor", "shared"), servlet)) {
+            request(client, "DELETE", MANAGER2 + "/api/config/child", token,
+                    "{\"id\":\"" + needed.get("id") + "\",\"confirm\":\"" + needed.get("name") + "\"}", 403);
+            Assert.assertTrue("Unexpected answer for " + needed.get("id") + ": " + client.getResponseBody(),
+                    client.getResponseBody().contains("\"error\":\"SELF_COMPONENT\""));
+        }
+        Assert.assertEquals(LifecycleState.STARTED, tomcat.getConnector().getState());
+        Assert.assertEquals(LifecycleState.STARTED, shared.getState());
+        Assert.assertEquals(servlets, own.findChildren().length);
+
+        // The listeners that Tomcat installed itself. They are not in the configuration file.
+        LifecycleListener[] listeners = own.findLifecycleListeners();
+        int refused = 0;
+        for (String name : new String[] { "ContextConfig", "MapperListener" }) {
+            Map<String, Object> listener = findChild(ownNode, "listener", name);
+            Assert.assertNotNull("Expected the listener " + name + " on the application", listener);
+            request(client, "DELETE", MANAGER2 + "/api/config/child", token,
+                    "{\"id\":\"" + listener.get("id") + "\",\"confirm\":\"" + name + "\"}", 400);
+            Map<String, Object> answer = parseObject(client.getResponseBody());
+            Assert.assertEquals("REQUIRED_COMPONENT", answer.get("error"));
+            Assert.assertNotNull("Expected a message with the refusal", answer.get("message"));
+            refused++;
+        }
+        Assert.assertEquals(2, refused);
+        Assert.assertArrayEquals(listeners, own.findLifecycleListeners());
+
+        // The attributes that this web application needs as they are.
+        String docBase = own.getDocBase();
+        String[][] attributes = new String[][] { { ownId, "privileged", "false" }, { ownId, "docBase", "elsewhere" },
+                { (String) servlet.get("id"), "available", "9223372036854775807" } };
+        for (String[] attribute : attributes) {
+            request(client, "POST", MANAGER2 + "/api/config/attribute", token, "{\"id\":\"" + attribute[0] +
+                    "\",\"name\":\"" + attribute[1] + "\",\"value\":\"" + attribute[2] + "\"}", 403);
+            Map<String, Object> answer = parseObject(client.getResponseBody());
+            Assert.assertEquals("Unexpected answer for " + attribute[1], "SELF_COMPONENT", answer.get("error"));
+            Assert.assertNotNull("Expected a message with the refusal", answer.get("message"));
+        }
+        Assert.assertTrue(own.getPrivileged());
+        Assert.assertEquals(docBase, own.getDocBase());
+
+        // All of it is still in place: the request for the tree needs it.
+        fetchTree(client);
 
         client.disconnect();
     }
