@@ -292,6 +292,21 @@ list the same alias when a configuration file says so; when it is removed
 from one of them, the other one is given it again, so that the name leads
 where the configuration says it does.
 
+A `context` node may stand in for an application that could not be
+deployed. When the context file of an application cannot be read, the
+deployer of the host keeps a placeholder for it (`FailedContext`, state
+`FAILED`), so that the application is listed and can be removed or
+deployed again. The placeholder has a name, a path, a version and the
+place of its files, and none of the parts of an application (no
+pipeline, no JNDI resources, no manager, loader or resources), so it is
+handled as what it is: the tree lists it without children, its detail
+shows `path`, `webappVersion`, `docBase` and `configFile` (read-only)
+and reports neither `lifecycle` nor `acceptsListener`, ids below it
+answer 404, and a lifecycle operation or a child for it answers 400
+`NOT_DEPLOYED` with the advice to correct the files of the application
+or to remove the entry. It can be removed, and a save leaves it out
+(it is not part of `server.xml`, and it has nothing to write).
+
 
 `GET /api/status` (the poll endpoint, kept small — typically 1–2 KB):
 
@@ -1461,7 +1476,14 @@ modelled on the existing `TestManagerWebapp` but exercising the new flows:
      that was removed from one host can be given to another and then
      leads there (asked of the mapper); an alias that two hosts list
      keeps leading to the host that has it when it is removed from the
-     other one. TLS on a dedicated service (so it never is the connector
+     other one. An application that could not be deployed (the
+     placeholder the deployer keeps for it): the tree answers and lists
+     it with the state `FAILED` and without children, next to the
+     running applications; its detail has the four read-only properties
+     and no `lifecycle`; ids below it answer 404; start, stop, restart
+     and a child answer 400 `NOT_DEPLOYED`, an attribute 400
+     `READ_ONLY`; the preview and the save work and leave it out; it
+     can be removed. TLS on a dedicated service (so it never is the connector
      of this webapp): guards (wrong parent → 400 `BAD_PARENT`, no
      certificate → 400 `INVALID_VALUE`, unloadable keystore → 400
      `ADD_FAILED` + rollback, unknown certificate type → 400
