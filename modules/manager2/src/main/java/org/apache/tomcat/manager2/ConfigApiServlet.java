@@ -3949,7 +3949,6 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         if (ownRealm(container) != null) {
             throw duplicate(className);
         }
-        Realm oldRealm = container.getRealm();
         boolean running = container.getState().isAvailable();
         try {
             // setRealm wires the realm to the container and, on a running
@@ -3963,8 +3962,13 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         // A realm that does not start on a running container is not
         // useful; roll the change back. On a stopped container the realm
         // is started when the container starts, so no check is needed.
+        // The container had no realm of its own (the realm it used was
+        // the one of the container above it), so it goes back to having
+        // none. Handing it the realm it used before would make it the
+        // holder of its parent's realm, which it would then stop and
+        // destroy with itself.
         if (running && realm instanceof Lifecycle lifecycle && !lifecycle.getState().isAvailable()) {
-            container.setRealm(oldRealm);
+            container.setRealm(null);
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "START_FAILED",
                     Strings.sm().getString("manager2.configStartFailed", className, Strings.sm().getString("manager2.configNotStarted")));
         }
@@ -4046,7 +4050,8 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
      * Add (replace) one of the sub components that a context holds exactly one of: the manager, the resources, the
      * loader or the cookie processor. A context always has one of each (the defaults are created at context start), so
      * the current instance is replaced by a new instance of the given class. The component class is a server level
-     * class and is identified by its class name.
+     * class and is identified by its class name. The manager, the loader and the resources are only replaced while
+     * the context is stopped (400 {@code CONTEXT_RUNNING} otherwise).
      */
     private void addContextComponent(HttpServletResponse response, NodeRef parent, Map<String, Object> body,
             String type) throws Exception {
@@ -4082,76 +4087,27 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
                     Strings.sm().getString("manager2.configInvalidClass", className));
         }
 
-        boolean running = context.getState().isAvailable();
-        switch (type) {
-            case "manager" -> {
-                Manager oldManager = context.getManager();
-                try {
-                    // setManager wires the manager to the context and, on
-                    // a running context, stops the old manager and starts
-                    // the new one.
-                    context.setManager((Manager) component);
-                } catch (Exception e) {
-                    log(Strings.sm().getString("manager2.error.config"), e);
-                    throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "ADD_FAILED",
-                            Strings.sm().getString("manager2.configAddFailed", className, rootMessage(e)));
-                }
-                // A manager that does not start on a running context is
-                // not useful; roll the change back. On a stopped context
-                // the manager is started when the context starts.
-                if (running && component instanceof Lifecycle lifecycle && !lifecycle.getState().isAvailable()) {
-                    context.setManager(oldManager);
-                    throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "START_FAILED",
-                            Strings.sm().getString("manager2.configStartFailed", className, Strings.sm().getString("manager2.configNotStarted")));
-                }
+        // The session manager, the class loader and the resources are what a running application runs on, and a
+        // context has no way back from replacing them. It destroys the manager it gives up, so when the new one
+        // does not start there is nothing to return to, and the application runs on with a destroyed manager until
+        // it fails at its next start. A new class loader does not hold the classes of the servlets that are
+        // already loaded. They are therefore replaced while the application is stopped, and started with it.
+        if (context.getState().isAvailable() && !"cookieProcessor".equals(type)) {
+            throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "CONTEXT_RUNNING", Strings.sm().getString(
+                    "manager2.configContextMustBeStopped", displayName(context, "context"), type));
+        }
+        try {
+            switch (type) {
+                case "manager" -> context.setManager((Manager) component);
+                case "loader" -> context.setLoader((Loader) component);
+                case "resources" -> context.setResources((WebResourceRoot) component);
+                // The cookie processor has no lifecycle; the context uses it from the moment it is set.
+                default -> context.setCookieProcessor((CookieProcessor) component);
             }
-            case "loader" -> {
-                Loader oldLoader = context.getLoader();
-                try {
-                    // setLoader wires the loader to the context and, on a
-                    // running context, stops the old loader and starts
-                    // the new one.
-                    context.setLoader((Loader) component);
-                } catch (Exception e) {
-                    log(Strings.sm().getString("manager2.error.config"), e);
-                    throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "ADD_FAILED",
-                            Strings.sm().getString("manager2.configAddFailed", className, rootMessage(e)));
-                }
-                if (running && component instanceof Lifecycle lifecycle && !lifecycle.getState().isAvailable()) {
-                    context.setLoader(oldLoader);
-                    throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "START_FAILED",
-                            Strings.sm().getString("manager2.configStartFailed", className, Strings.sm().getString("manager2.configNotStarted")));
-                }
-            }
-            case "resources" -> {
-                // The context refuses to change its resources while it
-                // is running: the resource tree of a live web
-                // application cannot be swapped out from under it.
-                if (running) {
-                    throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "CONTEXT_RUNNING",
-                            Strings.sm().getString("manager2.configContextMustBeStopped", displayName(context, "context")));
-                }
-                try {
-                    // setResources wires the resources to the context.
-                    // Their lifecycle is driven by the context (start).
-                    context.setResources((WebResourceRoot) component);
-                } catch (Exception e) {
-                    log(Strings.sm().getString("manager2.error.config"), e);
-                    throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "ADD_FAILED",
-                            Strings.sm().getString("manager2.configAddFailed", className, rootMessage(e)));
-                }
-            }
-            default -> {
-                // The cookie processor has no lifecycle; the context
-                // uses it from the moment it is set.
-                try {
-                    context.setCookieProcessor((CookieProcessor) component);
-                } catch (Exception e) {
-                    log(Strings.sm().getString("manager2.error.config"), e);
-                    throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "ADD_FAILED",
-                            Strings.sm().getString("manager2.configAddFailed", className, rootMessage(e)));
-                }
-            }
+        } catch (Exception e) {
+            log(Strings.sm().getString("manager2.error.config"), e);
+            throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "ADD_FAILED",
+                    Strings.sm().getString("manager2.configAddFailed", className, rootMessage(e)));
         }
         log(Strings.sm().getString("manager2.configAuditAdd", type, className));
         Api.ok(response, Strings.sm().getString("manager2.configAdded", className));
