@@ -646,6 +646,60 @@ public class TestManager2WebappUsers extends Manager2WebappTestBase {
 
 
     /*
+     * The file of a user database may hold names that this API would not create: a role with a space in it, a user
+     * with an accented letter. Only the comma is special in the file. The lists of the roles of a user and of the
+     * members of a group are replaced as a whole, and the dialogs send the names that are there together with the
+     * new ones, so a name that exists must be taken; refusing it made these lists impossible to change at all.
+     */
+    @Test
+    public void testNamesThatAreAlreadyThereAreAccepted() throws Exception {
+        setup(false, true);
+
+        File xmlFile = new File(getTemporaryDirectory(), "tomcat-users-names.xml");
+        writeUserDatabaseXml(xmlFile, "  <role rolename=\"manager-gui\"/>\n" + "  <role rolename=\"Domain Users\"/>\n" +
+                "  <group groupname=\"staff\" roles=\"Domain Users\"/>\n" +
+                "  <user username=\"manager1\" password=\"secret\" roles=\"manager-gui\"/>\n" +
+                "  <user username=\"alice\" password=\"wonderland\" roles=\"Domain Users\"/>\n" +
+                "  <user username=\"j\u00f6rg\" password=\"secret\" groups=\"staff\"/>\n");
+        MemoryUserDatabase db = addUserDatabase("Users", xmlFile, false);
+        Assert.assertNotNull(db.findUser("j\u00f6rg"));
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        // A role is added to a user who has the role with the space in its name, and to the group.
+        request(client, "POST", MANAGER2 + "/api/users/alice/roles", token, "{\"roles\":[\"Domain Users\",\"ops\"]}", 200);
+        Assert.assertEquals(List.of("Domain Users", "ops"), rolesOf(db.findUser("alice")));
+        request(client, "POST", MANAGER2 + "/api/groups/staff/roles", token, "{\"roles\":[\"Domain Users\",\"ops\"]}",
+                200);
+        Assert.assertEquals(List.of("Domain Users", "ops"), rolesOf(db.findGroup("staff").getRoles()));
+        // A member is added to the group that has the user with the accented letter.
+        request(client, "POST", MANAGER2 + "/api/groups/staff/members", token, "{\"members\":[\"j\\u00f6rg\",\"alice\"]}",
+                200);
+        Assert.assertTrue(db.findUser("j\u00f6rg").isInGroup(db.findGroup("staff")));
+        Assert.assertTrue(db.findUser("alice").isInGroup(db.findGroup("staff")));
+
+        // A name like that is still not created here, and the answer says which name it is.
+        request(client, "POST", MANAGER2 + "/api/users/alice/roles", token, "{\"roles\":[\"ops\",\"New Role\"]}", 400);
+        Map<String, Object> answer = new JSONParser(client.getResponseBody()).parseObject();
+        Assert.assertEquals("INVALID_NAME", answer.get("error"));
+        Assert.assertTrue(String.valueOf(answer.get("message")).contains("New Role"));
+        Assert.assertNull(db.findRole("New Role"));
+        Assert.assertEquals(List.of("Domain Users", "ops"), rolesOf(db.findUser("alice")));
+        request(client, "POST", MANAGER2 + "/api/groups", token, "{\"groupname\":\"more\",\"roles\":[\"New Role\"]}", 400);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"INVALID_NAME\""));
+        Assert.assertNull(db.findGroup("more"));
+        request(client, "POST", MANAGER2 + "/api/users", token,
+                "{\"username\":\"bob\",\"password\":\"secret\",\"roles\":[\"New Role\"]}", 400);
+        Assert.assertNull(db.findUser("bob"));
+
+        client.disconnect();
+    }
+
+
+    /*
      * With several user databases a change has to say which one it is for. A change that does not say went to the
      * default one, which is the database the server itself signs its administrators in against: the page showed one
      * database and changed the passwords, the roles and the users of another.

@@ -364,7 +364,7 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
         if (db == null) {
             return;
         }
-        if (!writableForMutation(db, response)) {
+        if (!writableForMutation(db, response) || !validRoles(db, roles, response)) {
             return;
         }
 
@@ -463,7 +463,7 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
                     Strings.sm().getString("manager2.userNotFound", username));
             return;
         }
-        if (!writableForMutation(db, response)) {
+        if (!writableForMutation(db, response) || !validRoles(db, roles, response)) {
             return;
         }
         if (isCaller(request, username) && !keepsOwnAccess(request, response, db, roles, null, null)) {
@@ -498,7 +498,7 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
         if (db == null) {
             return;
         }
-        if (!writableForMutation(db, response)) {
+        if (!writableForMutation(db, response) || !validRoles(db, roles, response)) {
             return;
         }
 
@@ -605,7 +605,7 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
                     Strings.sm().getString("manager2.groupNotFound", groupname));
             return;
         }
-        if (!writableForMutation(db, response)) {
+        if (!writableForMutation(db, response) || !validRoles(db, roles, response)) {
             return;
         }
         if (!keepsOwnAccess(request, response, db, null, group, roles)) {
@@ -1102,7 +1102,8 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
 
 
     /**
-     * A JSON array of strings (empty when absent).
+     * A JSON array of strings (empty when absent). Whether the strings are names that can be used is checked where
+     * they are used (see {@link #validRoles}; the members of a group have to exist).
      */
     private static List<String> asStringList(Object value) {
         if (value == null) {
@@ -1114,13 +1115,33 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
         }
         List<String> result = new ArrayList<>();
         for (Object item : list) {
-            if (!(item instanceof String s) || !validName(s)) {
+            if (!(item instanceof String s) || s.isEmpty()) {
                 throw new IllegalArgumentException(Strings.sm().getString("manager2.invalidJson",
                         Strings.sm().getString("manager2.expectedStringArray")));
             }
             result.add(s);
         }
         return result;
+    }
+
+
+    /**
+     * Check the names of a list of roles that is about to replace the roles of a user or a group. A role that the
+     * database has is accepted under whatever name it has: the file of a database may hold names that this API would
+     * not create (only the comma is special there), the list is replaced as a whole, and a dialog sends the roles that
+     * are there together with the new ones. A role that would be created by the change needs a name of the safe set.
+     * Writes an error response and returns {@code false} on failure.
+     */
+    private static boolean validRoles(UserDatabase db, List<String> roles, HttpServletResponse response)
+            throws IOException {
+        for (String role : roles) {
+            if (db.findRole(role) == null && !validName(role)) {
+                Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_NAME",
+                        Strings.sm().getString("manager2.rolenameMissing", role));
+                return false;
+            }
+        }
+        return true;
     }
 
 
