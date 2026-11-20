@@ -3182,7 +3182,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             sslHostConfig = parent;
             connector = connectorOfSsl(sslHostConfig);
         }
-        if (connector != null && connector.getState().isAvailable() && isSslEnabled(connector)) {
+        if (connector != null && holdsItsPort(connector) && isSslEnabled(connector)) {
             try {
                 endpointOf(connector).reloadSslHostConfig(sslHostConfig.getHostName());
             } catch (Exception e) {
@@ -4842,6 +4842,19 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
 
 
     /**
+     * Whether what is changed about the TLS configuration of a connector has to be loaded at once, because nothing
+     * loads it later. A connector loads its TLS configuration (the keystores) when it opens its port. It keeps the
+     * port while it is stopped, and starting it again loads nothing. A change to a stopped connector would never be
+     * used, and a connector that is given its first TLS configuration while it is stopped would start as a TLS
+     * connector that has loaded no certificate. So a stopped connector that still has its port is handled like a
+     * running one: the change is loaded, and refused when it cannot be.
+     */
+    private static boolean holdsItsPort(Connector connector) {
+        return connector.getState().isAvailable() || connector.getLocalPort() > 0;
+    }
+
+
+    /**
      * Add an SSL host configuration (one TLS virtual host) to a connector. Adding the first SSL host configuration
      * enables TLS on the connector. A running connector is restarted so that the TLS configuration takes effect; when
      * the restart fails (typically because no valid certificate is configured) the change is rolled back and the
@@ -4883,7 +4896,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         }
 
         boolean wasSslEnabled = http11.isSSLEnabled();
-        boolean wasRunning = connector.getState().isAvailable();
+        boolean wasRunning = holdsItsPort(connector);
 
         SSLHostConfig sslHostConfig = new SSLHostConfig();
         sslHostConfig.setHostName(hostNameLower);
@@ -5011,7 +5024,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
 
         Connector connector = connectorOfSsl(sslHostConfig);
         AbstractHttp11Protocol http11 = (connector != null) ? sslProtocolHandler(connector) : null;
-        if (connector != null && connector.getState().isAvailable() && http11 != null && http11.isSSLEnabled()) {
+        if (connector != null && holdsItsPort(connector) && http11 != null && http11.isSSLEnabled()) {
             try {
                 endpointOf(connector).reloadSslHostConfig(sslHostConfig.getHostName());
             } catch (Exception e) {
@@ -5086,7 +5099,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
 
         Connector connector = connectorOfSsl(sslHostConfig);
         AbstractHttp11Protocol<?> http11 = (connector != null) ? sslProtocolHandler(connector) : null;
-        if (connector != null && connector.getState().isAvailable() && http11 != null && http11.isSSLEnabled()) {
+        if (connector != null && holdsItsPort(connector) && http11 != null && http11.isSSLEnabled()) {
             try {
                 endpointOf(connector).reloadSslHostConfig(sslHostConfig.getHostName());
             } catch (Exception e) {
@@ -5530,7 +5543,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         }
         AbstractHttp11Protocol http11 = sslProtocolHandler(connector);
         boolean sslEnabled = isSslEnabled(connector);
-        boolean running = connector.getState().isAvailable();
+        boolean running = holdsItsPort(connector);
         int remaining = (connector.findSslHostConfigs() == null) ? 0 : connector.findSslHostConfigs().length - 1;
         if (sslEnabled && running && remaining > 0 &&
                 sslHostConfig.getHostName().equalsIgnoreCase(endpointOf(connector).getDefaultSSLHostConfigName())) {
@@ -5579,7 +5592,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             throw notFound();
         }
         Connector connector = connectorOfSsl(sslHostConfig);
-        boolean live = connector != null && connector.getState().isAvailable() && isSslEnabled(connector);
+        boolean live = connector != null && holdsItsPort(connector) && isSslEnabled(connector);
         if (live && sslHostConfig.getCertificates().size() <= 1) {
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "SSL_LAST_CERTIFICATE",
                     Strings.sm().getString("manager2.configSslLastCertificate", connectorLabel(connector)));
@@ -5616,7 +5629,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             throw notFound();
         }
         Connector connector = connectorOfSsl(sslHostConfig);
-        boolean live = connector != null && connector.getState().isAvailable() && isSslEnabled(connector);
+        boolean live = connector != null && holdsItsPort(connector) && isSslEnabled(connector);
 
         Set<SSLHostConfigPreSharedKey> preSharedKeys = sslHostConfig.getPreSharedKeys();
         preSharedKeys.remove(preSharedKey);
