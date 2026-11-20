@@ -112,6 +112,60 @@ public class TestManager2WebappLogs extends Manager2WebappTestBase {
     }
 
 
+    /*
+     * A line that is no log record belongs to the record before it: the lines of a stack trace, and whatever an
+     * application prints to the console. There can be a great many of them in a row, and a client that is not signed
+     * in can have them written (a login name with line breaks in it is logged as it is). Joining them to the record
+     * one by one copies everything that was joined before: the time grows with the square of their number, to minutes
+     * for a few megabytes, on a thread that cannot be stopped.
+     */
+    @Test
+    public void testLongRunOfLinesThatAreNoRecords() throws Exception {
+        setup(false);
+
+        File logsDir = new File(getTemporaryDirectory(), "logs");
+        Assert.assertTrue(logsDir.isDirectory() || logsDir.mkdirs());
+        int count = 80000;
+        StringBuilder content = new StringBuilder(9 * 1024 * 1024);
+        content.append("01-Jan-2026 10:00:00.001 INFO [main] org.apache.test.A.start Server starting\n");
+        content.append("01-Jan-2026 10:00:01.002 SEVERE [http] org.apache.test.C.fail It broke\n");
+        for (int i = 0; i < count; i++) {
+            content.append("console output, line ").append(i).append(' ').append("x".repeat(70)).append('\n');
+        }
+        content.append("01-Jan-2026 10:00:02.003 INFO [main] org.apache.test.D.done Server done\n");
+        writeLogFile(new File(logsDir, "catalina.2026-01-03.log"), content.toString());
+        // A record with a short stack trace, which is kept as it is.
+        writeLogFile(new File(logsDir, "catalina.2026-01-04.log"),
+                "01-Jan-2026 10:00:02.003 SEVERE [http] org.apache.test.C.fail It broke\n" + "\tat one\n" + "\tat two\n" +
+                        "\tat three\n" + "01-Jan-2026 10:00:03.004 INFO [main] org.apache.test.D.done Server done\n");
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        login(client, "manager1");
+
+        long start = System.nanoTime();
+        request(client, "GET", MANAGER2 + "/api/logs/file?name=catalina.2026-01-03.log", null, null, 200);
+        long millis = (System.nanoTime() - start) / 1000000;
+        String body = client.getResponseBody();
+        Assert.assertTrue("Reading " + count + " lines that are no records took " + millis + " ms", millis < 10000);
+
+        // The three records are there. The lines are with the record they follow: its beginning and its end, and
+        // between them the number of the lines that are left out.
+        Assert.assertTrue(body.contains("\"total\":3"));
+        Assert.assertTrue(body.contains("console output, line 0 "));
+        Assert.assertTrue(body.contains("console output, line " + (count - 1) + " "));
+        Assert.assertFalse(body.contains("console output, line " + (count / 2) + " "));
+        Assert.assertTrue(body.contains(" lines of this record are not shown"));
+        Assert.assertTrue("The answer has " + body.length() + " characters", body.length() < 200000);
+
+        request(client, "GET", MANAGER2 + "/api/logs/file?name=catalina.2026-01-04.log", null, null, 200);
+        Assert.assertTrue(client.getResponseBody().contains("\"throwable\":\"\\tat one\\n\\tat two\\n\\tat three\""));
+
+        client.disconnect();
+    }
+
+
     @Test
     public void testAccessLogTextPatternAndFilters() throws Exception {
         setup(false);

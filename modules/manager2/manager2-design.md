@@ -229,7 +229,7 @@ machine-readable `error` code and non-2xx status.
 | GET | `/api/diagnostics/vminfo` | manager-gui | VM info text |
 | GET | `/api/diagnostics/threaddump` | manager-gui | thread dump text |
 | GET | `/api/logs` | manager-gui | server log files (JULI): name, size, modified, detected format (text/JSON) |
-| GET | `/api/logs/file?name=&lines=&level=&search=` | manager-gui | parsed + filtered tail of one server log file: the most recent `lines` (default 500) matching records, ordered most recent first (time, level, thread, source, message, throwable), level counts |
+| GET | `/api/logs/file?name=&lines=&level=&search=` | manager-gui | parsed + filtered tail of one server log file: the most recent `lines` (default 500) matching records, ordered most recent first (time, level, thread, source, message, throwable), level counts. A line that is no record belongs to the record before it (a stack trace, console output); such lines are collected and joined once, and one record keeps at most 32 KiB of them at its beginning and 32 KiB at its end (8 KiB of one line), with the number of lines left out between the two, because a long run of them is common (console output) and can be written by a client that is not signed in (a login name with line breaks) |
 | GET | `/api/logs/download?name=` | manager-gui | the full, unfiltered raw server log file (`Content-Disposition: attachment`) |
 | GET | `/api/access-log` | manager-gui | access log files: name, size, modified, format, configured pattern, available fields |
  | GET | `/api/access-log/file?name=&lines=&method=&status=&user=&session=&search=` | manager-gui | parsed + filtered tail of one access log file: records, status-class counts, method counts |
@@ -1275,7 +1275,11 @@ modelled on the existing `TestManagerWebapp` but exercising the new flows:
     (`/api/logs/download`, `/api/access-log/download`) returns the full
     unfiltered file and rejects path traversal, and the returned
     records are asserted to be the most recent matching lines ordered from
-    most recent to least recent. `manager-status` gets 403.
+    most recent to least recent. A server log with 80,000 lines that are
+    no records after a record is answered in well under ten seconds
+    (joining the lines one by one took minutes), with the three records,
+    the beginning and the end of the run and the number of lines left
+    out; a short stack trace is returned whole. `manager-status` gets 403.
 10. **Deploy wizard (browser E2E)**: the modal opens with only the
     *Upload* pane visible; *From server* shows only its pane; switching
     back to *Upload* shows the complete upload form again (regression for
