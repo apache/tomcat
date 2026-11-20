@@ -335,6 +335,18 @@ server-side timestamp, so restarts and clock skew are handled.
 - History-API routing (deep links work), one `index.html`, no full page
   reloads. `login.html` is the FORM-login page (see §7); it POSTs to
   `j_security_check` and redirects back to the original URL.
+- A page is a handler that fills the view and returns a cleanup, which
+  stops its polling when the user leaves. A handler works across several
+  requests, and the user can navigate again before it is done (a second
+  click on the same item, two quick clicks). Every navigation therefore
+  has a number and a view element of its own: a handler that finishes
+  after a later navigation has started has its cleanup run at once
+  instead of kept (keeping it would lose the cleanup of the page that is
+  shown, and with it a poller that never stops), does not move the
+  highlight of the navigation or the focus, and whatever it still adds
+  goes to its own view element, which is no longer in the page. An
+  address inside the application that is no page starts a navigation in
+  the same way.
 
 ### 5.2 Pages
 

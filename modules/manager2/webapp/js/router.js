@@ -56,7 +56,13 @@ export function setNotFound(handler) {
   notFoundHandler = handler;
 }
 
+// Counts the calls of render(): a handler can still be at work when the next
+// navigation is rendered, and the navigation bar shows the page of the last
+// one, not of the one that finishes last.
+let rendering = 0;
+
 export async function render() {
+  const mine = ++rendering;
   const path = currentPath();
   for (const route of routes) {
     const m = path.match(route.regex);
@@ -66,14 +72,18 @@ export async function render() {
         params[n] = decodeURIComponent(m[i + 1]);
       });
       await route.handler(params, path);
-      updateNav(path);
+      if (mine === rendering) {
+        updateNav(path);
+      }
       return;
     }
   }
   if (notFoundHandler) {
     await notFoundHandler(path);
   }
-  updateNav(path);
+  if (mine === rendering) {
+    updateNav(path);
+  }
 }
 
 export function navigate(path) {
