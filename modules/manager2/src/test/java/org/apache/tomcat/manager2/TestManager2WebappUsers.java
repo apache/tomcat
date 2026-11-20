@@ -360,6 +360,99 @@ public class TestManager2WebappUsers extends Manager2WebappTestBase {
     }
 
 
+    /*
+     * Every change is made in the running database first and then saved to its file. When the save fails, the change
+     * must not stay behind in memory: the server would run on a state that the file does not have, the removed user
+     * would be back after a restart, and the next save that works would write a change that was reported as failed.
+     */
+    @Test
+    public void testFailedSaveChangesNothing() throws Exception {
+        setup(false, true);
+
+        File xmlFile = new File(getTemporaryDirectory(), "tomcat-users-failing.xml");
+        writeUserDatabaseXml(xmlFile, "  <role rolename=\"manager-gui\"/>\n" + "  <role rolename=\"ops\"/>\n" +
+                "  <user username=\"manager1\" password=\"secret\" roles=\"manager-gui\"/>\n" +
+                "  <user username=\"alice\" password=\"wonderland\" roles=\"ops\"/>\n");
+        MemoryUserDatabase db = addUserDatabase("Users", xmlFile, false);
+        String stored = readFile(xmlFile);
+        File newFile = new File(xmlFile.getPath() + ".new");
+        File oldFile = new File(xmlFile.getPath() + ".old");
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        // The file that a save writes first cannot be written: something else is in its place.
+        Assert.assertTrue(newFile.mkdir());
+        Assert.assertTrue(new File(newFile, "in-the-way").createNewFile());
+        String[][] changes = new String[][] {
+                { "POST", "/api/users", "{\"username\":\"bob\",\"password\":\"secret\",\"roles\":[\"audit\"]}" },
+                { "POST", "/api/users/alice/password", "{\"password\":\"changed\"}" },
+                { "POST", "/api/users/alice/roles", "{\"roles\":[\"audit\"]}" },
+                { "POST", "/api/groups", "{\"groupname\":\"staff\",\"roles\":[\"ops\"]}" },
+                { "POST", "/api/roles", "{\"rolename\":\"extra\"}" }, { "DELETE", "/api/roles/ops", null },
+                { "DELETE", "/api/users/alice", null } };
+        for (String[] change : changes) {
+            request(client, change[0], MANAGER2 + change[1], token, change[2], 500);
+            Assert.assertTrue(change[1] + " -> " + client.getResponseBody(),
+                    client.getResponseBody().contains("\"error\":\"USER_DATABASE_SAVE_FAILED\""));
+        }
+        assertAsStored(db, client);
+        Assert.assertEquals(stored, readFile(xmlFile));
+        Assert.assertTrue(new File(newFile, "in-the-way").delete());
+        Assert.assertTrue(newFile.delete());
+
+        // The new file is written, but cannot be put in place: the previous copy cannot be cleared away.
+        Assert.assertTrue(oldFile.mkdir());
+        Assert.assertTrue(new File(oldFile, "in-the-way").createNewFile());
+        request(client, "POST", MANAGER2 + "/api/users", token, "{\"username\":\"carol\",\"password\":\"secret\"}",
+                500);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"USER_DATABASE_SAVE_FAILED\""));
+        Assert.assertNull(db.findUser("carol"));
+        assertAsStored(db, client);
+        Assert.assertEquals(stored, readFile(xmlFile));
+        // The new file holds every password. It is not left lying next to the database.
+        Assert.assertFalse(newFile.exists());
+        Assert.assertTrue(new File(oldFile, "in-the-way").delete());
+        Assert.assertTrue(oldFile.delete());
+
+        // With the obstacle gone, a change is saved as before, and only that change.
+        request(client, "POST", MANAGER2 + "/api/users", token, "{\"username\":\"dave\",\"password\":\"secret\"}",
+                200);
+        MemoryUserDatabase reloaded = load(xmlFile);
+        Assert.assertNotNull(reloaded.findUser("dave"));
+        Assert.assertNull(reloaded.findUser("bob"));
+        Assert.assertNull(reloaded.findUser("carol"));
+        Assert.assertEquals("wonderland", reloaded.findUser("alice").getPassword());
+        Assert.assertNull(reloaded.findRole("audit"));
+
+        client.disconnect();
+    }
+
+
+    /*
+     * The state of the database file of the test above: nothing of the changes that could not be saved is in effect.
+     */
+    private void assertAsStored(MemoryUserDatabase db, SimpleHttpClient client) throws Exception {
+        Assert.assertNull(db.findUser("bob"));
+        Assert.assertNotNull(db.findUser("alice"));
+        Assert.assertEquals("wonderland", db.findUser("alice").getPassword());
+        Assert.assertEquals(List.of("ops"), rolesOf(db.findUser("alice")));
+        Assert.assertNull(db.findGroup("staff"));
+        Assert.assertNull(db.findRole("audit"));
+        Assert.assertNull(db.findRole("extra"));
+        Assert.assertNotNull(db.findRole("ops"));
+        Assert.assertEquals(List.of("manager-gui"), rolesOf(db.findUser("manager1")));
+        // The list that the page shows says the same.
+        request(client, "GET", MANAGER2 + "/api/users", null, null, 200);
+        String list = client.getResponseBody();
+        Assert.assertFalse(list.contains("\"username\":\"bob\""));
+        Assert.assertTrue(list.contains("\"username\":\"alice\""));
+        Assert.assertFalse(list.contains("\"groupname\":\"staff\""));
+    }
+
+
     private static List<String> rolesOf(User user) {
         return rolesOf(user.getRoles());
     }
