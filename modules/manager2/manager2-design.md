@@ -680,7 +680,10 @@ server-side timestamp, so restarts and clock skew are handled.
    system property, by the identity of the context objects, because it
    has to outlive this webapp: a restart of the host, the engine or the
    service restarts it too, with a new class loader, and that restart
-   is what makes many changes take effect before they are saved. The
+   is what makes many changes take effect before they are saved. Saves
+   take turns (two at the same time would write the same temporary file
+   and choose the same backup name), and `server.xml` is generated
+   completely before its temporary file is opened. The
    preview is read-only (external files are captured in
    memory, never written). A context restarts when its own file is
    written, so a save that writes this webapp's own file restarts the
@@ -1527,7 +1530,9 @@ modelled on the existing `TestManagerWebapp` but exercising the new flows:
        files, the save writes them (one rewritten with a backup, one
        created) and no other, and a second save has nothing left to
        write; and an application that was changed is still listed after
-       the manager itself was restarted.
+       the manager itself was restarted. Three clients that save at the
+       same time, twelve times each, all succeed, each save leaves one
+       whole document in place and keeps the file it replaced.
 
      The browser E2E for this page (login, tree, property edit, add/remove
      with confirm, save preview, no console errors) is driven over CDP and

@@ -19,8 +19,12 @@ package org.apache.tomcat.manager2;
 import java.io.File;
 import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.Assert;
 import org.junit.Test;
@@ -609,6 +613,62 @@ public class TestManager2ConfigStore extends Manager2ConfigTestBase {
         Assert.assertTrue(String.valueOf(files.get(0)).endsWith("plain.xml"));
 
         second.disconnect();
+    }
+
+
+    /*
+     * Two saves at the same time, by two administrators or by a second click on the button, wrote the same temporary
+     * file and chose the same name for the backup. The second failed with a server error, and what was put in place
+     * as server.xml could be the output of both, or of neither.
+     */
+    @Test
+    public void testSavesAtTheSameTime() throws Exception {
+        setup();
+        File conf = storeConf("store-concurrent");
+        try (PrintWriter pw = new PrintWriter(new File(conf, "server.xml"), StandardCharsets.UTF_8)) {
+            pw.println("<Server port=\"8005\" shutdown=\"SHUTDOWN\"></Server>");
+        }
+
+        int rounds = 12;
+        int clients = 3;
+        List<String> problems = Collections.synchronizedList(new ArrayList<>());
+        Thread[] threads = new Thread[clients];
+        CyclicBarrier barrier = new CyclicBarrier(clients);
+        for (int i = 0; i < clients; i++) {
+            threads[i] = new Thread(() -> {
+                try {
+                    SimpleHttpClient client = new TestClient();
+                    client.setPort(getPort());
+                    client.connect();
+                    String token = loginAndGetToken(client, "manager1");
+                    for (int round = 0; round < rounds; round++) {
+                        barrier.await(30, TimeUnit.SECONDS);
+                        request(client, "POST", MANAGER2 + "/api/config/store", token, "{}", 200);
+                        // What is in place after this save is a whole document, and it is the server.
+                        String written = readFile(new File(conf, "server.xml"));
+                        if (!written.stripTrailing().endsWith("</Server>") || written.indexOf("<Server") < 0 ||
+                                written.indexOf("<Server") != written.lastIndexOf("<Server ")) {
+                            problems.add("round " + round + ": server.xml is not one whole document (" +
+                                    written.length() + " characters)");
+                        }
+                    }
+                    client.disconnect();
+                } catch (Throwable t) {
+                    problems.add(String.valueOf(t));
+                    barrier.reset();
+                }
+            });
+            threads[i].start();
+        }
+        for (Thread thread : threads) {
+            thread.join(120000);
+        }
+        Assert.assertEquals(List.of(), problems);
+        // Every save kept the file it replaced: the one that was there at the start, and one per save after it.
+        String[] backups = conf.list((dir, name) -> name.startsWith("server.xml."));
+        Assert.assertNotNull(backups);
+        Assert.assertEquals(rounds * clients, backups.length);
+        Assert.assertFalse(new File(conf, "server.xml.new").exists());
     }
 
 

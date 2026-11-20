@@ -5766,28 +5766,41 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
     private void store(HttpServletResponse response) throws Exception {
 
         File confDir = new File(storeBase(), "conf");
-        Set<String> before = serverXmlBackups(confDir);
-
         StoreConfig storeConfig = buildStoreConfig();
-        // Same sequence as StoreConfig.store(Server), but keeping each
-        // context in its current storage location (see
-        // storeServerPreservingContexts).
-        StoreFileMover mover = new StoreFileMover(storeBase(), storeConfig.getServerFilename(),
-                storeConfig.getRegistry().getEncoding());
         ChangedContextSF contexts = new ChangedContextSF();
-        try (PrintWriter writer = mover.getWriter()) {
-            storeServer(storeConfig, writer, contexts);
-        } catch (Exception e) {
-            log(Strings.sm().getString("manager2.error.config"), e);
-            throw new ConfigException(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "STORE_FAILED",
-                    Strings.sm().getString("manager2.configStoreFailed"));
-        }
-        mover.move();
-        forgetModified(contexts.getStored());
+        String backup;
+        // One save at a time in this JVM, whichever copy of this web application is asked. Two saves at the same
+        // time would write the same temporary file and choose the same name for the backup: one of them fails, and
+        // what is put in place as server.xml can be the output of both, or of neither. The class of the
+        // configuration writer is loaded once per server, which makes it the lock for writing the configuration.
+        synchronized (StoreConfig.class) {
+            Set<String> before = serverXmlBackups(confDir);
+            try {
+                // Same sequence as StoreConfig.store(Server), but keeping each context in its current storage
+                // location (see storeServer). The whole of server.xml is generated before its temporary file is
+                // opened, so that a failure on the way leaves no half-written file behind.
+                StringWriter generated = new StringWriter();
+                PrintWriter generatedWriter = new PrintWriter(generated);
+                storeServer(storeConfig, generatedWriter, contexts);
+                generatedWriter.flush();
+                // The names of the temporary file and of the backup are chosen here, inside the lock.
+                StoreFileMover mover = new StoreFileMover(storeBase(), storeConfig.getServerFilename(),
+                        storeConfig.getRegistry().getEncoding());
+                try (PrintWriter writer = mover.getWriter()) {
+                    writer.write(generated.toString());
+                }
+                mover.move();
+            } catch (Exception e) {
+                log(Strings.sm().getString("manager2.error.config"), e);
+                throw new ConfigException(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "STORE_FAILED",
+                        Strings.sm().getString("manager2.configStoreFailed"));
+            }
+            forgetModified(contexts.getStored());
 
-        Set<String> after = serverXmlBackups(confDir);
-        after.removeAll(before);
-        String backup = after.isEmpty() ? null : after.iterator().next();
+            Set<String> after = serverXmlBackups(confDir);
+            after.removeAll(before);
+            backup = after.isEmpty() ? null : after.iterator().next();
+        }
 
         log(Strings.sm().getString("manager2.configAuditStore", backup));
         Map<String, Object> payload = new LinkedHashMap<>();
