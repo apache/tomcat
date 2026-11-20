@@ -115,6 +115,9 @@ import org.apache.catalina.tribes.transport.ReplicationTransmitter;
 import org.apache.catalina.util.ContextName;
 import org.apache.catalina.util.LifecycleBase;
 import org.apache.catalina.util.SessionIdGeneratorBase;
+import org.apache.catalina.valves.RemoteCIDRValve;
+import org.apache.catalina.valves.RemoteHostValve;
+import org.apache.catalina.valves.RequestFilterValve;
 import org.apache.coyote.AbstractProtocol;
 import org.apache.coyote.UpgradeProtocol;
 import org.apache.coyote.http11.AbstractHttp11Protocol;
@@ -381,9 +384,9 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         try {
             requireServer();
             if ("/api/config/attribute".equals(path)) {
-                updateAttribute(response, body);
+                updateAttribute(request, response, body);
             } else if ("/api/config/child".equals(path)) {
-                addChild(response, body);
+                addChild(request, response, body);
             } else if ("/api/config/store".equals(path)) {
                 store(response);
             } else if ("/api/config/lifecycle".equals(path)) {
@@ -1311,6 +1314,15 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
 
 
     private static Object readValue(Object component, AttributeInfo attribute) {
+        PreviousValue current = previousValue(component, attribute);
+        return current == null ? null : current.value();
+    }
+
+
+    /**
+     * The method that reads the attribute, or {@code null} when the component has none.
+     */
+    private static Method getter(Object component, AttributeInfo attribute) {
         String method = attribute.getGetMethod();
         if (method == null) {
             method = ("boolean".equals(attribute.getType()) || attribute.isIs())
@@ -1318,8 +1330,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
                     : "get" + capitalize(attribute.getName());
         }
         try {
-            Method m = component.getClass().getMethod(method);
-            return m.invoke(component);
+            return component.getClass().getMethod(method);
         } catch (Exception e) {
             return null;
         }
@@ -2631,7 +2642,13 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
     // ------------------------------------------------- Attribute updating
 
 
-    private void updateAttribute(HttpServletResponse response, Map<String, Object> body) throws Exception {
+    /**
+     * Change one attribute of a component. A change that is refused changes nothing: the value is tried on a fresh
+     * instance first where that is possible (see {@link #tryOnFreshInstance}), and when the component itself refuses
+     * it, or when the change would shut out the caller (see {@link #deniesCaller}), the previous value is put back.
+     */
+    private void updateAttribute(HttpServletRequest request, HttpServletResponse response, Map<String, Object> body)
+            throws Exception {
 
         String id = string(body.get("id"));
         String name = string(body.get("name"));
@@ -2654,16 +2671,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             return;
         }
 
-        ManagedBean descriptor = descriptor(ref.component);
-        AttributeInfo attribute = findAttribute(descriptor, name);
-        if (attribute == null) {
-            throw new ConfigException(HttpServletResponse.SC_NOT_FOUND, "ATTRIBUTE_NOT_FOUND",
-                    Strings.sm().getString("manager2.configAttributeNotFound", name));
-        }
-        if (!attribute.isWriteable() || !EDITABLE_TYPES.contains(attribute.getType())) {
-            throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "READ_ONLY",
-                    Strings.sm().getString("manager2.configReadOnly", name));
-        }
+        AttributeInfo attribute = writableAttribute(ref.component, name);
 
         if (RISKY_ATTRIBUTES.contains(name)) {
             String confirm = string(body.get("confirm"));
@@ -2678,11 +2686,172 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         }
 
         Object value = convert(attribute.getType(), body.get("value"));
-        setValue(ref.component, attribute, value);
+        if (ref.component instanceof Valve valve) {
+            tryOnFreshInstance(valve, attribute, value);
+        }
+        // Whether the change could shut out the caller: a valve on the way to this web application that lets him in.
+        boolean guardsCaller = ref.component instanceof Valve valve && onOwnRequestPath(ref.parent) &&
+                !deniesCaller(valve, request);
+        PreviousValue previous = previousValue(ref.component, attribute);
+        try {
+            setValue(ref.component, attribute, value);
+        } catch (ConfigException e) {
+            // A setter may change the component before it notices that the value is not valid (an executor takes a
+            // new thread limit and then hands it to its pool, which may refuse it).
+            if ("SET_FAILED".equals(e.code)) {
+                restoreValue(ref.component, attribute, previous);
+            }
+            throw e;
+        }
+        if (guardsCaller && deniesCaller((Valve) ref.component, request)) {
+            restoreValue(ref.component, attribute, previous);
+            throw new ConfigException(HttpServletResponse.SC_FORBIDDEN, "SELF_LOCKOUT",
+                    Strings.sm().getString("manager2.configSelfLockout", name, request.getRemoteAddr()));
+        }
 
         log(Strings.sm().getString("manager2.configAuditAttribute", name, displayName(ref.component, ref.type),
                 String.valueOf(value)));
         Api.ok(response, Strings.sm().getString("manager2.configAttributeUpdated", name, displayName(ref.component, ref.type)));
+    }
+
+
+    /**
+     * The attribute of the given name in the modeler descriptor of the component, when it can be changed.
+     */
+    private static AttributeInfo writableAttribute(Object component, String name) throws ConfigException {
+        AttributeInfo attribute = findAttribute(descriptor(component), name);
+        if (attribute == null) {
+            throw new ConfigException(HttpServletResponse.SC_NOT_FOUND, "ATTRIBUTE_NOT_FOUND",
+                    Strings.sm().getString("manager2.configAttributeNotFound", name));
+        }
+        if (!attribute.isWriteable() || !EDITABLE_TYPES.contains(attribute.getType())) {
+            throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "READ_ONLY",
+                    Strings.sm().getString("manager2.configReadOnly", name));
+        }
+        return attribute;
+    }
+
+
+    /**
+     * Try a new attribute value on a fresh instance of the class of a valve. A valve stands in the way of requests
+     * while it is being changed, and its setter may change it before it notices that the value is not valid. The
+     * address filter that takes networks ({@code RemoteCIDRValve}) empties its list first: it then denies every
+     * request, and it remembers the failure, so that it does not start again even after a valid list has been set. A
+     * value that a fresh instance refuses therefore never reaches the valve that is in use. A fresh instance is what
+     * the parser of {@code server.xml} sets the same value on, so a value it accepts is one the valve accepts.
+     */
+    private static void tryOnFreshInstance(Valve valve, AttributeInfo attribute, Object value)
+            throws ConfigException {
+        Object fresh;
+        try {
+            fresh = valve.getClass().getConstructor().newInstance();
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            // Not a class that can be created like this: the value goes to the valve itself.
+            return;
+        }
+        setValue(fresh, attribute, value);
+    }
+
+
+    /**
+     * The value of an attribute before a change, to put it back when the change is not kept.
+     */
+    private record PreviousValue(Object value) {
+    }
+
+
+    /**
+     * The current value of the attribute, or {@code null} when it cannot be read (a value that cannot be read cannot
+     * be put back either).
+     */
+    private static PreviousValue previousValue(Object component, AttributeInfo attribute) {
+        Method getter = getter(component, attribute);
+        if (getter == null) {
+            return null;
+        }
+        try {
+            return new PreviousValue(getter.invoke(component));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+
+    /**
+     * Put back the value an attribute had before a change that is not kept. Best effort: a failure is logged, and the
+     * request is answered with the reason the change was not kept.
+     */
+    private void restoreValue(Object component, AttributeInfo attribute, PreviousValue previous) {
+        if (previous == null) {
+            return;
+        }
+        try {
+            setValue(component, attribute, previous.value());
+        } catch (Exception e) {
+            log(Strings.sm().getString("manager2.configRestoreFailed", attribute.getName(), e.getMessage()), e);
+        }
+    }
+
+
+    /**
+     * Whether the valves of the given container see the requests to this web application: its context, the host and
+     * the engine above it, and its servlets.
+     */
+    private boolean onOwnRequestPath(Object holder) {
+        if (!(holder instanceof Container container) || selfContext == null) {
+            return false;
+        }
+        for (Container current = selfContext; current != null; current = current.getParent()) {
+            if (current == container) {
+                return true;
+            }
+        }
+        return container.getParent() == selfContext;
+    }
+
+
+    /**
+     * Whether an address filter valve denies the request that is being served. Such a valve on the way to this web
+     * application would deny every later request of the caller as well, including the one that corrects the valve or
+     * removes it. An unconfigured filter denies every request.
+     * <p>
+     * The check asks the valve, with the address the valve itself would look at. It knows the two address filters of
+     * Tomcat. For any other valve the answer is no, and so it is where the filter looks at the address of the
+     * connection instead of the address of the client ({@code usePeerAddress}), which a servlet cannot see.
+     */
+    private boolean deniesCaller(Valve valve, HttpServletRequest request) {
+        String property;
+        if (valve instanceof RemoteCIDRValve byNetwork) {
+            if (byNetwork.getUsePeerAddress()) {
+                return false;
+            }
+            property = request.getRemoteAddr();
+        } else if (valve instanceof RemoteHostValve) {
+            property = request.getRemoteHost();
+        } else {
+            return false;
+        }
+        RequestFilterValve filter = (RequestFilterValve) valve;
+        if (filter.getAddConnectorPort()) {
+            property = property + ";" + connectorPort(request);
+        }
+        return !filter.isAllowed(property);
+    }
+
+
+    /**
+     * The port of the connector that received the request, as the address filters see it: the configured port, which
+     * is not the port in use when the connector picks a free one.
+     */
+    private int connectorPort(HttpServletRequest request) {
+        for (Service service : server.findServices()) {
+            for (Connector connector : service.findConnectors()) {
+                if (connector.getLocalPort() == request.getLocalPort()) {
+                    return connector.getPortWithOffset();
+                }
+            }
+        }
+        return request.getLocalPort();
     }
 
 
@@ -3048,7 +3217,8 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
     }
 
 
-    private void addChild(HttpServletResponse response, Map<String, Object> body) throws Exception {
+    private void addChild(HttpServletRequest request, HttpServletResponse response, Map<String, Object> body)
+            throws Exception {
 
         String parentId = string(body.get("parent"));
         String type = string(body.get("type"));
@@ -3078,7 +3248,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             case "host" -> addHost(response, parent, body);
             case "context" -> addContext(response, parent, body);
             case "wrapper" -> addWrapper(response, parent, body);
-            case "valve" -> addValve(response, parent, body);
+            case "valve" -> addValve(request, response, parent, body);
             case "connector" -> addConnector(response, parent, body);
             case "executor" -> addExecutor(response, parent, body);
             case "alias" -> addAlias(response, parent, body);
@@ -3307,7 +3477,14 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
     }
 
 
-    private void addValve(HttpServletResponse response, NodeRef parent, Map<String, Object> body) throws Exception {
+    /**
+     * Add a valve to the pipeline of a container. A valve works from the moment it is added, so the settings it needs
+     * to work as intended can come with the request ({@code attributes}, by the names of the node detail) and are
+     * applied before the valve sees a request. An address filter denies every request it is not told to allow: on the
+     * way to this web application it is only added when it lets the caller in (see {@link #deniesCaller}).
+     */
+    private void addValve(HttpServletRequest request, HttpServletResponse response, NodeRef parent,
+            Map<String, Object> body) throws Exception {
 
         if (!(parent.component instanceof Container)) {
             throw badParent("valve");
@@ -3326,6 +3503,20 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         } catch (Exception e) {
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_CLASS",
                     Strings.sm().getString("manager2.configInvalidClass", className));
+        }
+        Object attributes = body.get("attributes");
+        if (attributes instanceof Map<?,?> map) {
+            for (Map.Entry<?,?> entry : map.entrySet()) {
+                AttributeInfo attribute = writableAttribute(valve, String.valueOf(entry.getKey()));
+                setValue(valve, attribute, convert(attribute.getType(), entry.getValue()));
+            }
+        } else if (attributes != null) {
+            throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_VALUE",
+                    Strings.sm().getString("manager2.configInvalidValue", "attributes"));
+        }
+        if (onOwnRequestPath(parent.component) && deniesCaller(valve, request)) {
+            throw new ConfigException(HttpServletResponse.SC_FORBIDDEN, "SELF_LOCKOUT",
+                    Strings.sm().getString("manager2.configSelfLockoutAdd", className, request.getRemoteAddr()));
         }
         Pipeline pipeline = ((Container) parent.component).getPipeline();
         addChecked(className, valve, () -> pipeline.addValve(valve), () -> pipeline.removeValve(valve));

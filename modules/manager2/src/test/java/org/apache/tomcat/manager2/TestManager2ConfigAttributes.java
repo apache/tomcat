@@ -1,0 +1,287 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ *  contributor license agreements.  See the NOTICE file distributed with
+ *  this work for additional information regarding copyright ownership.
+ *  The ASF licenses this file to You under the Apache License, Version 2.0
+ *  (the "License"); you may not use this file except in compliance with
+ *  the License.  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+package org.apache.tomcat.manager2;
+
+import java.util.Map;
+
+import org.junit.Assert;
+import org.junit.Test;
+
+import org.apache.catalina.Container;
+import org.apache.catalina.Context;
+import org.apache.catalina.Host;
+import org.apache.catalina.Valve;
+import org.apache.catalina.startup.SimpleHttpClient;
+import org.apache.catalina.valves.RemoteCIDRValve;
+import org.apache.catalina.valves.RemoteHostValve;
+
+/**
+ * Attribute changes that are refused, and the address filter valves, through the manager2 configuration API: a change
+ * that is refused changes nothing, and a filter on the way to this web application keeps letting in the address the
+ * request comes from.
+ */
+public class TestManager2ConfigAttributes extends Manager2ConfigTestBase {
+
+    private static final String CIDR_VALVE = "org.apache.catalina.valves.RemoteCIDRValve";
+
+    // Both loopback networks: the tests connect to localhost, over IPv4 or IPv6.
+    private static final String LOOPBACK = "127.0.0.0/8,::1/128";
+
+
+    /*
+     * A setter may change its component before it notices that the value is not valid. The filter that takes networks
+     * empties its list first and then remembers the failure, so that it denies everyone and does not start again; the
+     * filter that takes a pattern keeps the pattern and remembers the failure. A refused value must reach neither.
+     */
+    @Test
+    public void testRefusedValueLeavesAnAddressFilterAsItWas() throws Exception {
+        setup();
+
+        Context filtered = getTomcatInstance().addContext("/filtered", null);
+        RemoteCIDRValve byNetwork = new RemoteCIDRValve();
+        byNetwork.setAllow(LOOPBACK);
+        filtered.getPipeline().addValve(byNetwork);
+        RemoteHostValve byPattern = new RemoteHostValve();
+        byPattern.setAllow("localhost|127[.]0[.]0[.]1");
+        filtered.getPipeline().addValve(byPattern);
+        String networks = byNetwork.getAllow();
+        String pattern = byPattern.getAllow();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        Map<String, Object> engine = firstChildOfType(firstChildOfType(fetchTree(client), "service"), "engine");
+        String contextId = findChild(engine, "host", "localhost").get("id") + "/context/+filtered";
+        Map<String, Object> contextNode = fetchNode(client, contextId);
+        String byNetworkId = (String) findChild(contextNode, "valve", "RemoteCIDRValve").get("id");
+        String byPatternId = (String) findChild(contextNode, "valve", "RemoteHostValve").get("id");
+
+        // One network of the list has a mask that does not exist.
+        setAttribute(client, token, byNetworkId, "allow", "127.0.0.0/8,10.0.0.0/33", 400);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"SET_FAILED\""));
+        Assert.assertEquals(networks, byNetwork.getAllow());
+        Assert.assertTrue(byNetwork.isAllowValid());
+        Assert.assertTrue(byNetwork.isAllowed("127.0.0.1"));
+
+        setAttribute(client, token, byNetworkId, "deny", "10.0.0.0/33", 400);
+        Assert.assertEquals("", byNetwork.getDeny());
+        Assert.assertTrue(byNetwork.isDenyValid());
+        Assert.assertTrue(byNetwork.isAllowed("127.0.0.1"));
+
+        // A pattern that does not compile.
+        setAttribute(client, token, byPatternId, "allow", "(", 400);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"SET_FAILED\""));
+        Assert.assertEquals(pattern, byPattern.getAllow());
+        Assert.assertTrue(byPattern.isAllowValid());
+        Assert.assertTrue(byPattern.isAllowed("localhost"));
+
+        // A valid value is taken, as before.
+        setAttribute(client, token, byNetworkId, "allow", "127.0.0.0/8", 200);
+        Assert.assertEquals("127.0.0.0/8", byNetwork.getAllow());
+        setAttribute(client, token, byPatternId, "allow", "localhost", 200);
+        Assert.assertEquals("localhost", byPattern.getAllow());
+
+        client.disconnect();
+    }
+
+
+    /*
+     * The same for a component that is not a valve. An executor takes a new maximum number of threads and then hands
+     * it to its running pool, which refuses a maximum below its minimum: the executor would report a limit that the
+     * pool does not have, and the next save would write it.
+     */
+    @Test
+    public void testRefusedValueIsPutBack() throws Exception {
+        setup();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        String serviceId = (String) firstChildOfType(fetchTree(client), "service").get("id");
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + serviceId + "\",\"type\":\"executor\",\"name\":\"attributes\"}", 200);
+        String executorId = serviceId + "/executor/attributes";
+        try {
+            Map<String, Object> executor = fetchNode(client, executorId);
+            Object maxThreads = findProperty(executor, "maxThreads").get("value");
+            Object minSpareThreads = findProperty(executor, "minSpareThreads").get("value");
+            Assert.assertTrue(((Number) minSpareThreads).intValue() > 1);
+
+            setAttribute(client, token, executorId, "maxThreads", "1", 400);
+            Assert.assertTrue(client.getResponseBody().contains("\"error\":\"SET_FAILED\""));
+            Assert.assertEquals(maxThreads, findProperty(fetchNode(client, executorId), "maxThreads").get("value"));
+
+            // A maximum the pool accepts is taken, as before.
+            setAttribute(client, token, executorId, "maxThreads", "50", 200);
+            Assert.assertEquals(50,
+                    ((Number) findProperty(fetchNode(client, executorId), "maxThreads").get("value")).intValue());
+        } finally {
+            request(client, "DELETE", MANAGER2 + "/api/config/child", token,
+                    "{\"id\":\"" + executorId + "\",\"confirm\":\"attributes\"}", 200);
+        }
+
+        client.disconnect();
+    }
+
+
+    /*
+     * This web application ships with an address filter that lets in the local addresses, and with the advice to adjust
+     * it for remote administration. A change that would make the filter deny the address the request comes from is the
+     * administrator shutting the door on himself: every later request is denied, also the one that would correct the
+     * list.
+     */
+    @Test
+    public void testOwnAddressFilterKeepsLettingTheCallerIn() throws Exception {
+        setup();
+
+        RemoteCIDRValve own = addressFilterOf(getTomcatInstance().getHost().findChild(MANAGER2));
+        Assert.assertNotNull("Expected the address filter of META-INF/context.xml", own);
+        String networks = own.getAllow();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        Map<String, Object> tree = fetchTree(client);
+        String ownId = (String) findChild(findChildById(tree, selfContextId(tree)), "valve", "RemoteCIDRValve")
+                .get("id");
+
+        // A list of allowed networks that leaves out the caller.
+        setAttribute(client, token, ownId, "allow", "10.0.0.0/8", 403);
+        Map<String, Object> answer = parseObject(client.getResponseBody());
+        Assert.assertEquals("SELF_LOCKOUT", answer.get("error"));
+        Assert.assertNotNull("Expected a message with the refusal", answer.get("message"));
+        Assert.assertEquals(networks, own.getAllow());
+
+        // A list of denied networks that names the caller.
+        setAttribute(client, token, ownId, "deny", LOOPBACK, 403);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"SELF_LOCKOUT\""));
+        Assert.assertEquals("", own.getDeny());
+
+        // The caller is still let in, and a list that keeps his address is taken.
+        fetchTree(client);
+        setAttribute(client, token, ownId, "allow", LOOPBACK + ",10.0.0.0/8", 200);
+        Assert.assertTrue(own.isAllowed("10.1.2.3"));
+        Assert.assertTrue(own.isAllowed("127.0.0.1"));
+        fetchTree(client);
+
+        client.disconnect();
+    }
+
+
+    /*
+     * An address filter denies every request that it is not told to allow, from the moment it is added. Added on the
+     * way to this web application, it would deny the request that sets its list, and the one that removes it. The
+     * settings therefore come with the request that adds it, and are applied before the valve sees a request.
+     */
+    @Test
+    public void testAddressFilterOnOwnPathIsAddedWithItsSettings() throws Exception {
+        setup();
+
+        Host host = getTomcatInstance().getHost();
+        Container own = host.findChild(MANAGER2);
+        Assert.assertNull(addressFilterOf(host));
+        int hostValves = host.getPipeline().getValves().length;
+        int ownValves = own.getPipeline().getValves().length;
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        String ownId = selfContextId(fetchTree(client));
+        String hostId = hostIdOf(ownId);
+
+        // Without settings it would deny everyone: refused on the host and on the application itself.
+        for (String parentId : new String[] { hostId, ownId }) {
+            addFilter(client, token, parentId, null, 403);
+            Map<String, Object> answer = parseObject(client.getResponseBody());
+            Assert.assertEquals("SELF_LOCKOUT", answer.get("error"));
+            Assert.assertNotNull("Expected a message with the refusal", answer.get("message"));
+        }
+        // With settings that leave out the caller: refused as well.
+        addFilter(client, token, hostId, "{\"allow\":\"10.0.0.0/8\"}", 403);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"SELF_LOCKOUT\""));
+        // With a value the valve refuses, or a setting it does not have.
+        addFilter(client, token, hostId, "{\"allow\":\"10.0.0.0/33\"}", 400);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"SET_FAILED\""));
+        addFilter(client, token, hostId, "{\"noSuchSetting\":\"1\"}", 404);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"ATTRIBUTE_NOT_FOUND\""));
+        addFilter(client, token, hostId, "\"allow\"", 400);
+
+        // Nothing was added, and the caller is still let in.
+        Assert.assertEquals(hostValves, host.getPipeline().getValves().length);
+        Assert.assertEquals(ownValves, own.getPipeline().getValves().length);
+        fetchTree(client);
+
+        // With settings that let the caller in, the filter is added as it was asked for.
+        addFilter(client, token, hostId, "{\"allow\":\"" + LOOPBACK + ",10.0.0.0/8\",\"denyStatus\":404}", 200);
+        RemoteCIDRValve added = addressFilterOf(host);
+        Assert.assertNotNull(added);
+        Assert.assertTrue(added.getState().isAvailable());
+        Assert.assertTrue(added.isAllowed("10.1.2.3"));
+        Assert.assertFalse(added.isAllowed("192.168.1.1"));
+        Assert.assertEquals(404, added.getDenyStatus());
+        Map<String, Object> hostNode = fetchNode(client, hostId);
+        request(client, "DELETE", MANAGER2 + "/api/config/child", token, "{\"id\":\"" +
+                findChild(hostNode, "valve", "RemoteCIDRValve").get("id") + "\",\"confirm\":\"RemoteCIDRValve\"}",
+                200);
+        Assert.assertNull(addressFilterOf(host));
+
+        // Somewhere that does not lead to this web application the filter is added without settings, as before: it
+        // denies the requests to that application until it is told what to allow.
+        Context elsewhere = getTomcatInstance().addContext("/elsewhere", null);
+        addFilter(client, token, hostId + "/context/+elsewhere", null, 200);
+        RemoteCIDRValve unconfigured = addressFilterOf(elsewhere);
+        Assert.assertNotNull(unconfigured);
+        Assert.assertFalse(unconfigured.isAllowed("127.0.0.1"));
+        fetchTree(client);
+
+        client.disconnect();
+    }
+
+
+    private void setAttribute(SimpleHttpClient client, String token, String id, String name, String value,
+            int expectedStatus) throws Exception {
+        request(client, "POST", MANAGER2 + "/api/config/attribute", token,
+                "{\"id\":\"" + id + "\",\"name\":\"" + name + "\",\"value\":\"" + value + "\"}", expectedStatus);
+    }
+
+
+    private void addFilter(SimpleHttpClient client, String token, String parentId, String attributes,
+            int expectedStatus) throws Exception {
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + parentId + "\",\"type\":\"valve\",\"className\":\"" + CIDR_VALVE + "\"" +
+                        (attributes == null ? "" : ",\"attributes\":" + attributes) + "}",
+                expectedStatus);
+    }
+
+
+    private static RemoteCIDRValve addressFilterOf(Container container) {
+        for (Valve valve : container.getPipeline().getValves()) {
+            if (valve instanceof RemoteCIDRValve filter) {
+                return filter;
+            }
+        }
+        return null;
+    }
+}
