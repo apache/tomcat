@@ -16,6 +16,7 @@
  */
 package org.apache.tomcat.manager2;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.Serial;
 import java.nio.charset.StandardCharsets;
@@ -44,6 +45,7 @@ import org.apache.catalina.Container;
 import org.apache.catalina.ContainerServlet;
 import org.apache.catalina.Context;
 import org.apache.catalina.Engine;
+import org.apache.catalina.Globals;
 import org.apache.catalina.Group;
 import org.apache.catalina.Role;
 import org.apache.catalina.Server;
@@ -778,16 +780,68 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
     }
 
 
+    /**
+     * Save the change that has just been made to the running database, or undo it. A change that could not be saved
+     * must not stay in effect: the server would run on a state that its file does not have, a removed user would be
+     * back after a restart, and the next save that works would write a change that was reported as failed.
+     */
     private void save(UserDatabase db, HttpServletResponse response) throws IOException {
         try {
             db.save();
         } catch (Exception e) {
             log(Strings.sm().getString("manager2.error.users"), e);
+            String key = discardUnsaved(db) ? "manager2.userDatabaseSaveFailed" : "manager2.userDatabaseSaveFailedKept";
             Api.error(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "USER_DATABASE_SAVE_FAILED",
-                    Strings.sm().getString("manager2.userDatabaseSaveFailed", String.valueOf(e.getMessage())));
+                    Strings.sm().getString(key, String.valueOf(e.getMessage())));
             return;
         }
         Api.ok(response, Strings.sm().getString("manager2.usersSaved"));
+    }
+
+
+    /**
+     * Undo the changes of a save that failed, by reading the database again from its file. Every change is saved at
+     * once, so the file holds the state before the change that could not be saved: a save writes a new file next to
+     * it and puts that in its place as its last step. Only the file based database can be read again; any other
+     * keeps the change in memory, which the answer then says.
+     * <p>
+     * The file is read into a database of its own first. The running database empties itself before it reads, and
+     * stays empty when the file cannot be read: nobody could sign in after that.
+     *
+     * @return {@code true} when the running database is in the state of its file again
+     */
+    private boolean discardUnsaved(UserDatabase db) {
+        if (!(db instanceof MemoryUserDatabase memory)) {
+            return false;
+        }
+        // The new file of the failed save holds every password. It is no longer needed.
+        File unfinished = fileOf(memory.getPathname() + ".new");
+        if (unfinished.isFile() && !unfinished.delete()) {
+            log(Strings.sm().getString("manager2.userDatabaseLeftover", unfinished.getPath()));
+        }
+        try {
+            MemoryUserDatabase check = new MemoryUserDatabase();
+            check.setPathname(memory.getPathname());
+            check.open();
+            if (!check.getUsers().hasNext() || !fileOf(memory.getPathname()).isFile()) {
+                return false;
+            }
+            memory.open();
+            return true;
+        } catch (Exception e) {
+            log(Strings.sm().getString("manager2.error.users"), e);
+            return false;
+        }
+    }
+
+
+    /**
+     * The file of the given path name of a file based database, which is relative to the Catalina base unless it is
+     * absolute.
+     */
+    private static File fileOf(String pathname) {
+        File file = new File(pathname);
+        return file.isAbsolute() ? file : new File(System.getProperty(Globals.CATALINA_BASE_PROP), pathname);
     }
 
 

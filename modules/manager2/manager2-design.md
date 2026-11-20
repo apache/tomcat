@@ -709,7 +709,15 @@ server-side timestamp, so restarts and clock skew are handled.
   exist; name values are restricted to a safe character set because they are
   persisted in comma separated lists and used as URL path segments. Every
   mutation is followed by `save()` so the change is persisted to the storage
-  of the database.
+  of the database. A change whose save fails (500
+  `USER_DATABASE_SAVE_FAILED`) is undone: the file based database is
+  read again from its file, which still holds the state before the
+  change, and the unfinished new file of the failed save, which holds
+  every password, is removed. Without this the server would run on a
+  state that the file does not have, a removed user would be back after
+  a restart, and the next save that works would write a change that was
+  reported as failed. Another implementation of `UserDatabase` cannot be
+  read again; its change stays in memory, and the answer says so.
 
 **Monitoring**
 - CPU and memory status cards (5 s cadence): an instant snapshot from
@@ -1193,7 +1201,11 @@ modelled on the existing `TestManagerWebapp` but exercising the new flows:
      the users that hold it), remove group/user — each verified against the
      persisted XML file; duplicate names → 409, unknown members → 400
      `UNKNOWN_GROUP_MEMBER`, unknown user/group/role → 404, self removal →
-     400 `SELF_REMOVAL`, self role removal (a role held by the signed-in
+     400 `SELF_REMOVAL`; a save that fails (the new file cannot be
+     written, or cannot be put in place) answers 500 and leaves the
+     running database and the list as the file has them, for each kind
+     of change, without the unfinished file, and the next change is
+     saved alone; self role removal (a role held by the signed-in
      account) → 400 `SELF_ROLE_REMOVAL`; giving up the own access → 400
      `SELF_LOCKOUT` with nothing changed (an own role list without the
      role, emptied, missing or with the role misspelt; and, once the
