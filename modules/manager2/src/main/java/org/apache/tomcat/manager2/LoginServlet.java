@@ -145,16 +145,23 @@ public class LoginServlet extends HttpServlet {
 
         String contextPath = request.getContextPath();
 
+        // The saved request also carries the regular lifetime of the session. For a request without a session the
+        // authenticator starts one that lives two minutes, the time it allows for the login, and puts the regular
+        // lifetime back from the saved request after the login. A saved request that replaces the one of the
+        // authenticator has to carry it over, or the session keeps the two minutes for good.
+        Object note = session.getNote(Constants.FORM_REQUEST_NOTE);
+        Integer lifetime = note instanceof SavedRequest previous ? previous.getOriginalMaxInactiveIntervalOptional()
+                : null;
+
         // This login page was rendered for a page route (deep-link gate by
         // HomeServlet): point the saved request at that route so that a
         // successful login lands the user back on that page.
         String requestUri = request.getRequestURI();
         if (requestUri.startsWith(contextPath) && isSpaRoute(requestUri.substring(contextPath.length()))) {
-            session.setNote(Constants.FORM_REQUEST_NOTE, savedRequest(requestUri));
+            session.setNote(Constants.FORM_REQUEST_NOTE, savedRequest(requestUri, lifetime));
             return;
         }
 
-        Object note = session.getNote(Constants.FORM_REQUEST_NOTE);
         if (note instanceof SavedRequest saved && "GET".equals(saved.getMethod())) {
             String uri = saved.getRequestURI();
             if (uri != null && uri.startsWith(contextPath) && isSpaRoute(uri.substring(contextPath.length()))) {
@@ -165,15 +172,18 @@ public class LoginServlet extends HttpServlet {
             }
         }
 
-        session.setNote(Constants.FORM_REQUEST_NOTE, savedRequest(contextPath + APP_ROOT));
+        session.setNote(Constants.FORM_REQUEST_NOTE, savedRequest(contextPath + APP_ROOT, lifetime));
     }
 
 
-    private static SavedRequest savedRequest(String uri) {
+    private static SavedRequest savedRequest(String uri, Integer originalMaxInactiveInterval) {
         SavedRequest saved = new SavedRequest();
         saved.setMethod("GET");
         saved.setRequestURI(uri);
         saved.setDecodedRequestURI(uri);
+        if (originalMaxInactiveInterval != null) {
+            saved.setOriginalMaxInactiveInterval(originalMaxInactiveInterval.intValue());
+        }
         return saved;
     }
 

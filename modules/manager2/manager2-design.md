@@ -965,7 +965,14 @@ server-side timestamp, so restarts and clock skew are handled.
       `/apps/{host}/{path}`: `HomeServlet` answers everything below
       `/apps/`, and a request there that is not such a page (an image that
       a page asked for by a relative address) must not become the page to
-      return to. The root URL
+      return to. The saved request that replaces the one of the
+      authenticator carries over the lifetime of the session that the
+      authenticator remembered there: for a request without a session
+      (an API request of a page whose session has ended) the
+      authenticator starts a session that lives two minutes and puts the
+      regular lifetime back from the saved request once the login is
+      followed; a replacement without it would leave the new session at
+      two minutes for good. The root URL
       (not `/index.html`) keeps the SPA router on its dashboard route;
       `HomeServlet` serves the shell there.
   - it creates the session (and records its ID, mirroring what the
@@ -1253,7 +1260,9 @@ modelled on the existing `TestManagerWebapp` but exercising the new flows:
    to; and the login returns to the page of the application. An
    account without a role of this web application gets the "access
    denied" page (403) at the start page and at every page route; the
-   read-only account gets the shell.
+   read-only account gets the shell. After a login that started with
+   an API request the session has its regular lifetime, not the two
+   minutes of the login.
 2. **CSRF flow**: `POST /api/hosts` (or any mutation) without token → 403
    `CSRF`; with the `X-CSRF-Token` header → 200. Re-login invalidates the
    old token.
