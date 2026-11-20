@@ -262,7 +262,11 @@ string).
  | POST | `/api/config/store` | manager-gui | persist the live state (`{ok, file, backup}`): a timestamped backup of the previous `conf/server.xml` is kept and each context stays in its current location — inline in `server.xml` if defined inline, its own file otherwise. Unlike regular StoreConfig, a context that is not part of `server.xml` is only written when it was changed through this API since it was last saved: its own file is rewritten (with a backup), or, for an application that was deployed without one or whose file is inside the archive it was deployed from (where nothing can be written), a file for it is created in the configuration directory of its host, which is the one Tomcat reads first when it deploys the application. Every other application is left exactly as it is |
 
 Node ids are path-based: `server/service/Catalina/engine/Catalina/host/localhost/context/+manager2`.
-Each segment is the component's name, encoded (`/` → `+`). The name of a
+Each segment is the component's name, URL encoded, with a `/` written as
+`+` (the server refuses `%2F` in an address). A space is written as `%20`
+and a `+` of the name as `%2B`, so that a `+` in an id always is a slash:
+the servlet `Faces Servlet` is the segment `Faces%20Servlet`, and the
+applications `/my app` and `/my/app` are `+my%20app` and `+my+app`. The name of a
 context is the name its host holds it under: the context path, followed
 by `##` and the version for a versioned web application (`/app##2`, the
 segment `+app%23%232`), so that the versions of an application deployed
@@ -1502,7 +1506,11 @@ modelled on the existing `TestManagerWebapp` but exercising the new flows:
      and no `lifecycle`; ids below it answer 404; start, stop, restart
      and a child answer 400 `NOT_DEPLOYED`, an attribute 400
      `READ_ONLY`; the preview and the save work and leave it out; it
-     can be removed. TLS on a dedicated service (so it never is the connector
+     can be removed. Names with a space: an application at `/my app`
+     with the servlets `Faces Servlet` and `a+b`, next to an application
+     at `/my/app`, have ids of their own that lead to their own nodes, in
+     the address of a request and in the body of one; a change and a
+     removal of the one leave the other. TLS on a dedicated service (so it never is the connector
      of this webapp): guards (wrong parent → 400 `BAD_PARENT`, no
      certificate → 400 `INVALID_VALUE`, unloadable keystore → 400
      `ADD_FAILED` + rollback, unknown certificate type → 400
