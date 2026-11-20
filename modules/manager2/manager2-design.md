@@ -232,7 +232,7 @@ machine-readable `error` code and non-2xx status.
 | GET | `/api/logs/file?name=&lines=&level=&search=` | manager-gui | parsed + filtered tail of one server log file: the most recent `lines` (default 500) matching records, ordered most recent first (time, level, thread, source, message, throwable), level counts. A line that is no record belongs to the record before it (a stack trace, console output); such lines are collected and joined once, and one record keeps at most 32 KiB of them at its beginning and 32 KiB at its end (8 KiB of one line), with the number of lines left out between the two, because a long run of them is common (console output) and can be written by a client that is not signed in (a login name with line breaks) |
 | GET | `/api/logs/download?name=` | manager-gui | the full, unfiltered raw server log file (`Content-Disposition: attachment`) |
 | GET | `/api/access-log` | manager-gui | access log files: name, size, modified, format, configured pattern, available fields |
- | GET | `/api/access-log/file?name=&lines=&method=&status=&user=&session=&search=` | manager-gui | parsed + filtered tail of one access log file: records, status-class counts, method counts |
+ | GET | `/api/access-log/file?name=&lines=&method=&status=&user=&session=&search=` | manager-gui | parsed + filtered tail of one access log file: records, status-class counts, method counts. The pattern of the valve becomes one regular expression per file; a line that would take the matcher too long (two values without quotes next to each other can be split in many ways, and a line that does not match in the end makes the matcher try them all, for seconds to minutes) is given up after a number of reads in proportion to its length and treated like a line that does not match |
  | GET | `/api/access-log/download?name=` | manager-gui | the full, unfiltered raw access log file (`Content-Disposition: attachment`) |
  | GET | `/api/users?name=` | manager-gui | configured `UserDatabase` JNDI resources (name, id, type, readonly, available, writable; `readonly` is what the file based and the database backed implementation are configured as, which for both is read-only unless `readonly="false"` is set; `available` is false while a database backed implementation cannot reach its database; `writable` says whether a change could be saved now) plus users (username, fullName, hasPassword, roles, groups, effectiveRoles), groups (groupname, description, roles, members) and roles of the selected database |
  | POST | `/api/users` | manager-gui | `{"username", "password", "fullName"?, "roles"?, "name"?}` create a user (409 when it exists); new roles are created on the fly; 400 `INVALID_VALUE` when the password or the full name contains a control character, a tab or a line break: the XML file of the database cannot hold them unchanged, and a single control character makes it unreadable at the next start |
@@ -1280,6 +1280,11 @@ modelled on the existing `TestManagerWebapp` but exercising the new flows:
     (joining the lines one by one took minutes), with the three records,
     the beginning and the end of the run and the number of lines left
     out; a short stack trace is returned whole. `manager-status` gets 403.
+    The access log parser on its own (`TestLogParser`): ordinary lines
+    of a pattern with three unquoted headers and of one with `%U%q`
+    are read, also when a header holds 400 words; a line of that shape
+    that does not match (a quote in the last header) is given up in
+    well under a second where it took seconds to minutes.
 10. **Deploy wizard (browser E2E)**: the modal opens with only the
     *Upload* pane visible; *From server* shows only its pane; switching
     back to *Upload* shows the complete upload form again (regression for

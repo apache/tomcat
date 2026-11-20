@@ -77,11 +77,16 @@ public final class LogParser {
          *
          * @param line the line to parse
          *
-         * @return the parsed record (field names as keys) or {@code null} if the line does not match the pattern
+         * @return the parsed record (field names as keys) or {@code null} if the line does not match the pattern, or
+         *             would take too long to match (see {@link BoundedLine})
          */
         public Map<String, Object> parse(String line) {
-            Matcher m = regex.matcher(line);
-            if (!m.matches()) {
+            Matcher m = regex.matcher(new BoundedLine(line));
+            try {
+                if (!m.matches()) {
+                    return null;
+                }
+            } catch (BoundedLine.GivenUp e) {
                 return null;
             }
             Map<String, Object> record = new LinkedHashMap<>();
@@ -94,6 +99,73 @@ public final class LogParser {
             AccessLogSupport.normalize(record);
             AccessLogSupport.deriveFromRequest(record);
             return record;
+        }
+    }
+
+
+    /**
+     * A line of the access log as the matcher of an {@link AccessParser} reads it: with a limit on how often the line
+     * may be read.
+     * <p>
+     * The pattern of the access log becomes one regular expression. Where two values without quotes stand next to each
+     * other (two request headers, the path and the query string), a line can be split between them in many ways, and
+     * for a line that does not match in the end the matcher tries them all. That takes ten seconds for a line of three
+     * kilobytes and more than a minute for one of seven. Anyone who sends a request writes such a line (a quote in a
+     * header is enough to make it not match), and every line of the file is parsed for every request of the page.
+     * <p>
+     * A line that matches, or does not, without that search is read a few times per character. The matcher gets many
+     * times that, and a line that needs more is given up: it is treated like a line that does not match.
+     */
+    private static final class BoundedLine implements CharSequence {
+
+        private static final long READS = 20000;
+        private static final long READS_PER_CHARACTER = 64;
+
+        private final String line;
+        private long left;
+
+        BoundedLine(String line) {
+            this.line = line;
+            this.left = READS + READS_PER_CHARACTER * line.length();
+        }
+
+        @Override
+        public char charAt(int index) {
+            if (--left < 0) {
+                throw GivenUp.INSTANCE;
+            }
+            return line.charAt(index);
+        }
+
+        @Override
+        public int length() {
+            return line.length();
+        }
+
+        @Override
+        public CharSequence subSequence(int start, int end) {
+            return line.subSequence(start, end);
+        }
+
+        @Override
+        public String toString() {
+            return line;
+        }
+
+
+        /**
+         * Thrown through the matcher to end a match that takes too long. It carries nothing and is thrown often, so
+         * one instance without a stack trace serves.
+         */
+        private static final class GivenUp extends RuntimeException {
+
+            private static final long serialVersionUID = 1L;
+
+            private static final GivenUp INSTANCE = new GivenUp();
+
+            private GivenUp() {
+                super(null, null, false, false);
+            }
         }
     }
 
