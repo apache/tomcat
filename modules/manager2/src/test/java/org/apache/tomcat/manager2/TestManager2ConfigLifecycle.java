@@ -26,7 +26,10 @@ import org.junit.Test;
 
 import org.apache.catalina.Lifecycle;
 import org.apache.catalina.LifecycleListener;
+import org.apache.catalina.Realm;
 import org.apache.catalina.Server;
+import org.apache.catalina.realm.LockOutRealm;
+import org.apache.catalina.realm.MemoryRealm;
 import org.apache.catalina.startup.SimpleHttpClient;
 
 /**
@@ -432,6 +435,65 @@ public class TestManager2ConfigLifecycle extends Manager2ConfigTestBase {
                 // Best effort.
             }
         }
+
+        client.disconnect();
+    }
+
+    /*
+     * A combined realm knows no user itself: it asks the realms inside it. The default configuration protects every
+     * application with one (the lock out realm, around the realm of the users file). Its last sub realm must stay:
+     * without it nobody can sign in, and the session of the user who removed it is refused from the next request on.
+     */
+    @Test
+    public void testLastSubRealmCannotBeRemoved() throws Exception {
+        setup();
+
+        // The realm layout of the default server.xml.
+        LockOutRealm lockOut = new LockOutRealm();
+        lockOut.addRealm(new MemoryRealm());
+        getTomcatInstance().getEngine().setRealm(lockOut);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        Map<String, Object> tree = fetchTree(client);
+        String realmId = firstChildOfType(firstChildOfType(tree, "service"), "engine").get("id") + "/realm/0";
+        Assert.assertEquals("LockOutRealm", fetchNode(client, realmId).get("name"));
+        String subRealmId = realmId + "/realm/0";
+
+        // The only sub realm cannot be removed, and the answer says why.
+        request(client, "DELETE", MANAGER2 + "/api/config/child", token,
+                "{\"id\":\"" + subRealmId + "\",\"confirm\":\"MemoryRealm\"}", 400);
+        Map<String, Object> answer = parseObject(client.getResponseBody());
+        Assert.assertEquals("LAST_REALM", answer.get("error"));
+        Assert.assertNotNull("Expected a message with the refusal", answer.get("message"));
+        Assert.assertEquals(1, lockOut.getNestedRealms().length);
+
+        // The user who asked is still let in, and so is a new login.
+        Assert.assertEquals("MemoryRealm", fetchNode(client, subRealmId).get("name"));
+        SimpleHttpClient second = new TestClient();
+        second.setPort(getPort());
+        second.connect();
+        loginAndGetToken(second, "manager1");
+        second.disconnect();
+
+        // Replacing it stays possible: the new realm first, then the old one.
+        request(client, "POST", MANAGER2 + "/api/config/child", token, "{\"parent\":\"" + realmId +
+                "\",\"type\":\"realm\",\"className\":\"org.apache.catalina.realm.MemoryRealm\"}", 200);
+        Assert.assertEquals(2, lockOut.getNestedRealms().length);
+        Realm replacement = lockOut.getNestedRealms()[1];
+        request(client, "DELETE", MANAGER2 + "/api/config/child", token,
+                "{\"id\":\"" + subRealmId + "\",\"confirm\":\"MemoryRealm\"}", 200);
+        Assert.assertArrayEquals(new Realm[] { replacement }, lockOut.getNestedRealms());
+
+        // The replacement is now the last one, and the same rule protects it.
+        request(client, "DELETE", MANAGER2 + "/api/config/child", token,
+                "{\"id\":\"" + subRealmId + "\",\"confirm\":\"MemoryRealm\"}", 400);
+        Assert.assertTrue(client.getResponseBody().contains("LAST_REALM"));
+        Assert.assertArrayEquals(new Realm[] { replacement }, lockOut.getNestedRealms());
+        fetchTree(client);
 
         client.disconnect();
     }
