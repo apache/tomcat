@@ -17,10 +17,23 @@
 package org.apache.tomcat.manager2;
 
 import java.io.File;
+import java.io.PrintWriter;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.sql.SQLFeatureNotSupportedException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Hashtable;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
+import java.util.logging.Logger;
+
+import javax.naming.Name;
+import javax.naming.RefAddr;
+import javax.naming.Reference;
+import javax.naming.spi.ObjectFactory;
+import javax.sql.DataSource;
 
 import org.junit.Assert;
 import org.junit.Test;
@@ -28,7 +41,10 @@ import org.junit.Test;
 import org.apache.catalina.Role;
 import org.apache.catalina.User;
 import org.apache.catalina.startup.SimpleHttpClient;
+import org.apache.catalina.users.DataSourceUserDatabase;
 import org.apache.catalina.users.MemoryUserDatabase;
+import org.apache.tomcat.util.descriptor.web.ContextResource;
+import org.apache.tomcat.util.json.JSONParser;
 
 /**
  * The user, group and role management API of the manager2 webapp, backed by a file based {@code UserDatabase} JNDI
@@ -428,6 +444,151 @@ public class TestManager2WebappUsers extends Manager2WebappTestBase {
         Assert.assertNull(reloaded.findRole("audit"));
 
         client.disconnect();
+    }
+
+
+    /*
+     * A user database that keeps its users in a database of its own is read-only unless it is configured otherwise,
+     * and then takes every change in memory and saves nothing, without an error. One that is writable does the same
+     * while its database cannot be reached. Neither may be shown as writable, and neither may answer "saved".
+     */
+    @Test
+    public void testDatabaseBackedStoreIsNotReportedWritable() throws Exception {
+        setup(false, true);
+
+        File xmlFile = new File(getTemporaryDirectory(), "tomcat-users-jdbc.xml");
+        writeUserDatabaseXml(xmlFile, "  <role rolename=\"manager-gui\"/>\n" +
+                "  <user username=\"manager1\" password=\"secret\" roles=\"manager-gui\"/>\n");
+        addUserDatabase("Users", xmlFile, false);
+        DataSourceUserDatabase asConfiguredByDefault = addUnreachableDatabase("JdbcDefault", null);
+        DataSourceUserDatabase writable = addUnreachableDatabase("JdbcWritable", "false");
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        // Read-only, as it is unless it is configured otherwise.
+        request(client, "GET", MANAGER2 + "/api/users?name=JdbcDefault", null, null, 200);
+        Map<String, Object> list = new JSONParser(client.getResponseBody()).parseObject();
+        Assert.assertEquals("JdbcDefault", list.get("name"));
+        Assert.assertEquals(Boolean.TRUE, list.get("readonly"));
+        request(client, "POST", MANAGER2 + "/api/users", token,
+                "{\"name\":\"JdbcDefault\",\"username\":\"mallory\",\"password\":\"secret\"}", 400);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"USER_DATABASE_READONLY\""));
+        request(client, "POST", MANAGER2 + "/api/roles", token, "{\"name\":\"JdbcDefault\",\"rolename\":\"ops\"}", 400);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"USER_DATABASE_READONLY\""));
+        // Nothing was taken into memory on the way.
+        Assert.assertNull(asConfiguredByDefault.findUser("mallory"));
+
+        // Writable, but its database cannot be reached: nothing can be listed, and nothing would be saved.
+        request(client, "GET", MANAGER2 + "/api/users?name=JdbcWritable", null, null, 200);
+        list = new JSONParser(client.getResponseBody()).parseObject();
+        Assert.assertEquals(Boolean.FALSE, list.get("readonly"));
+        Assert.assertEquals(Boolean.FALSE, list.get("available"));
+        Assert.assertEquals(Boolean.FALSE, list.get("writable"));
+        request(client, "POST", MANAGER2 + "/api/users", token,
+                "{\"name\":\"JdbcWritable\",\"username\":\"mallory\",\"password\":\"secret\"}", 503);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"USER_DATABASE_UNAVAILABLE\""));
+        Assert.assertNull(writable.findUser("mallory"));
+
+        // The list of the databases says the same about each of them, whichever one is selected.
+        request(client, "GET", MANAGER2 + "/api/users?name=Users", null, null, 200);
+        list = new JSONParser(client.getResponseBody()).parseObject();
+        Assert.assertEquals(Boolean.TRUE, list.get("available"));
+        Assert.assertEquals(Boolean.TRUE, list.get("writable"));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> databases = (List<Map<String, Object>>) list.get("databases");
+        for (Map<String, Object> database : databases) {
+            String name = (String) database.get("name");
+            Assert.assertEquals(name, Boolean.valueOf("JdbcDefault".equals(name)), database.get("readonly"));
+            // Both of the other two were asked for their users above, and neither could reach its database.
+            Assert.assertEquals(name, Boolean.valueOf("Users".equals(name)), database.get("available"));
+        }
+
+        client.disconnect();
+    }
+
+
+    /*
+     * A user database of the kind that keeps its users in a database of its own, whose database cannot be reached.
+     */
+    private DataSourceUserDatabase addUnreachableDatabase(String name, String readonly) throws Exception {
+        ContextResource resource = new ContextResource();
+        resource.setName(name);
+        resource.setType("org.apache.catalina.UserDatabase");
+        resource.setProperty("factory", UnreachableUserDatabaseFactory.class.getName());
+        if (readonly != null) {
+            resource.setProperty("readonly", readonly);
+        }
+        getTomcatInstance().getServer().getGlobalNamingResources().addResource(resource);
+        return (DataSourceUserDatabase) getTomcatInstance().getServer().getGlobalNamingContext().lookup(name);
+    }
+
+
+    public static class UnreachableUserDatabaseFactory implements ObjectFactory {
+
+        @Override
+        public Object getObjectInstance(Object obj, Name name, javax.naming.Context nameCtx,
+                Hashtable<?,?> environment) throws Exception {
+            DataSourceUserDatabase database = new DataSourceUserDatabase(new UnreachableDataSource(), name.toString());
+            database.setUserTable("users");
+            database.setUserNameCol("user_name");
+            database.setUserCredCol("user_pass");
+            RefAddr readonly = ((Reference) obj).get("readonly");
+            if (readonly != null) {
+                database.setReadonly(Boolean.parseBoolean(String.valueOf(readonly.getContent())));
+            }
+            database.open();
+            return database;
+        }
+    }
+
+
+    public static class UnreachableDataSource implements DataSource {
+
+        @Override
+        public Connection getConnection() throws SQLException {
+            throw new SQLException("The database of this test cannot be reached");
+        }
+
+        @Override
+        public Connection getConnection(String username, String password) throws SQLException {
+            return getConnection();
+        }
+
+        @Override
+        public PrintWriter getLogWriter() {
+            return null;
+        }
+
+        @Override
+        public void setLogWriter(PrintWriter out) {
+        }
+
+        @Override
+        public void setLoginTimeout(int seconds) {
+        }
+
+        @Override
+        public int getLoginTimeout() {
+            return 0;
+        }
+
+        @Override
+        public Logger getParentLogger() throws SQLFeatureNotSupportedException {
+            throw new SQLFeatureNotSupportedException();
+        }
+
+        @Override
+        public <T> T unwrap(Class<T> iface) throws SQLException {
+            throw new SQLException();
+        }
+
+        @Override
+        public boolean isWrapperFor(Class<?> iface) {
+            return false;
+        }
     }
 
 

@@ -234,7 +234,7 @@ machine-readable `error` code and non-2xx status.
 | GET | `/api/access-log` | manager-gui | access log files: name, size, modified, format, configured pattern, available fields |
  | GET | `/api/access-log/file?name=&lines=&method=&status=&user=&session=&search=` | manager-gui | parsed + filtered tail of one access log file: records, status-class counts, method counts |
  | GET | `/api/access-log/download?name=` | manager-gui | the full, unfiltered raw access log file (`Content-Disposition: attachment`) |
- | GET | `/api/users?name=` | manager-gui | configured `UserDatabase` JNDI resources (name, id, type, readonly, writable) plus users (username, fullName, hasPassword, roles, groups, effectiveRoles), groups (groupname, description, roles, members) and roles of the selected database |
+ | GET | `/api/users?name=` | manager-gui | configured `UserDatabase` JNDI resources (name, id, type, readonly, available, writable; `readonly` is what the file based and the database backed implementation are configured as, which for both is read-only unless `readonly="false"` is set; `available` is false while a database backed implementation cannot reach its database; `writable` says whether a change could be saved now) plus users (username, fullName, hasPassword, roles, groups, effectiveRoles), groups (groupname, description, roles, members) and roles of the selected database |
  | POST | `/api/users` | manager-gui | `{"username", "password", "fullName"?, "roles"?, "name"?}` create a user (409 when it exists); new roles are created on the fly; 400 `INVALID_VALUE` when the password or the full name contains a control character, a tab or a line break: the XML file of the database cannot hold them unchanged, and a single control character makes it unreadable at the next start |
  | DELETE | `/api/users/{username}?name=` | manager-gui | remove a user (404 when absent; 400 `SELF_REMOVAL` for the signed-in account) |
  | POST | `/api/users/{username}/password` | manager-gui | `{"password", "name"?}` change a user's password (stored as provided, same semantics as `tomcat-users.xml`; 400 `INVALID_VALUE` for a control character, as when creating a user) |
@@ -718,6 +718,13 @@ server-side timestamp, so restarts and clock skew are handled.
   a restart, and the next save that works would write a change that was
   reported as failed. Another implementation of `UserDatabase` cannot be
   read again; its change stays in memory, and the answer says so.
+  Before a change the database is asked whether it is read-only (both
+  implementations of Tomcat are, unless configured otherwise; a
+  read-only one takes the change in memory and its `save()` returns
+  without an error) and whether it can be reached (400
+  `USER_DATABASE_READONLY`, 503 `USER_DATABASE_UNAVAILABLE`); a save
+  after which the database reports that it cannot be reached counts as
+  failed, because such a save returns without having saved.
 
 **Monitoring**
 - CPU and memory status cards (5 s cadence): an instant snapshot from
@@ -1214,7 +1221,11 @@ modelled on the existing `TestManagerWebapp` but exercising the new flows:
      user's roles and a change that leaves the access alone are taken;
      a read-only database
      (`readonly` attribute not set) rejects all mutations with 400
-     `USER_DATABASE_READONLY`; `manager-status` gets 403 on the users API.
+     `USER_DATABASE_READONLY`, and so does a database backed one, which
+     is read-only by default as well and would otherwise take the
+     change in memory and save nothing; a writable one whose database
+     cannot be reached is listed as not available and rejects mutations
+     with 503 `USER_DATABASE_UNAVAILABLE`; `manager-status` gets 403 on the users API.
  9. **Logs**: list (JULI + access log files, detected format), tail with
     level / method / status / user / session / free-text filters (text and
     JSON formats, pattern driven access log fields), the raw download
