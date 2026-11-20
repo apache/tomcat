@@ -3818,16 +3818,62 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             throw duplicate(name);
         }
 
+        // A URL pattern leads to one servlet. Tomcat gives a pattern that is in use to the newcomer without a word
+        // (the rule that lets a web.xml replace a default), which is not what an add may do to a running
+        // application.
+        List<String> patterns = stringList(body.get("urlPatterns"));
+        for (String pattern : patterns) {
+            String owner = context.findServletMapping(pattern);
+            if (owner != null && context.findChild(owner) != null) {
+                throw new ConfigException(HttpServletResponse.SC_CONFLICT, "DUPLICATE",
+                        Strings.sm().getString("manager2.configPatternTaken", pattern, owner));
+            }
+        }
+
         StandardWrapper wrapper = new StandardWrapper();
         wrapper.setName(name);
         wrapper.setServletClass(servletClass);
         wrapper.setLoadOnStartup(intValue(body.get("loadOnStartup"), 0));
         addChecked(name, wrapper, () -> context.addChild(wrapper), () -> removeAdded(context, wrapper));
-        for (String pattern : stringList(body.get("urlPatterns"))) {
-            context.addServletMapping(pattern, name);
+        // The context says what a URL pattern is. When it refuses one, the servlet goes again, with the patterns it
+        // was given before that one: an add that is answered as failed has added nothing.
+        List<String> mapped = new ArrayList<>();
+        try {
+            for (String pattern : patterns) {
+                if (context.findServletMapping(pattern) != null) {
+                    // Still listed for a servlet that is gone: a context keeps the patterns of a servlet that is
+                    // removed from it, and stumbles over them when the pattern is given to another servlet.
+                    context.removeServletMapping(pattern);
+                }
+                context.addServletMapping(pattern, name);
+                mapped.add(pattern);
+            }
+        } catch (RuntimeException e) {
+            for (String pattern : mapped) {
+                context.removeServletMapping(pattern);
+            }
+            removeAdded(context, wrapper);
+            throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_VALUE",
+                    Strings.sm().getString("manager2.configAddFailed", name, rootMessage(e)));
         }
         log(Strings.sm().getString("manager2.configAuditAdd", "wrapper", name));
-        Api.ok(response, Strings.sm().getString("manager2.configAdded", name));
+        Api.ok(response, Strings.sm().getString("manager2.configWrapperAdded", name));
+    }
+
+
+    /**
+     * Remove a servlet together with the URL patterns that lead to it. The context keeps the patterns of a servlet
+     * that is removed from it: they would lead nowhere, and the next servlet that is given one of them would make
+     * the context look for the servlet that is gone.
+     */
+    private static void removeWrapper(Context context, Wrapper wrapper) {
+        String[] patterns = wrapper.findMappings();
+        context.removeChild(wrapper);
+        for (String pattern : patterns) {
+            if (wrapper.getName().equals(context.findServletMapping(pattern))) {
+                context.removeServletMapping(pattern);
+            }
+        }
     }
 
 
@@ -5420,7 +5466,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             switch (ref.type) {
                 case "host" -> ((Container) ref.parent).removeChild((Host) ref.component);
                 case "context" -> ((Container) ref.parent).removeChild((Context) ref.component);
-                case "wrapper" -> ((Container) ref.parent).removeChild((Wrapper) ref.component);
+                case "wrapper" -> removeWrapper((Context) ref.parent, (Wrapper) ref.component);
                 case "valve" -> ((Container) ref.parent).getPipeline().removeValve((Valve) ref.component);
                 case "connector" -> removeConnector((StandardService) ref.parent, (Connector) ref.component);
                 case "executor" -> ((StandardService) ref.parent).removeExecutor((Executor) ref.component);
