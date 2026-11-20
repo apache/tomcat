@@ -17,8 +17,19 @@
 package org.apache.tomcat.manager2;
 
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStream;
+import java.math.BigInteger;
+import java.security.KeyStore;
+import java.security.SecureRandom;
+import java.security.cert.X509Certificate;
 import java.util.List;
 import java.util.Map;
+
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.X509TrustManager;
 
 import org.junit.Assert;
 import org.junit.Test;
@@ -342,6 +353,114 @@ public class TestManager2ConfigSsl extends Manager2ConfigTestBase {
         }
 
         client.disconnect();
+    }
+
+
+    /*
+     * A connector loads its keystores when it opens its port, and it keeps the port while it is stopped: starting it
+     * again loads nothing. What was changed about TLS while the connector was stopped was therefore never used, and
+     * a connector that was given its first TLS configuration while it was stopped started as a TLS connector that
+     * had loaded no certificate: it completed no handshake, and answered no plain request any more.
+     */
+    @Test
+    public void testTlsChangesOnAStoppedConnector() throws Exception {
+        setup();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        File first = createKeystore(new File(getTemporaryDirectory(), "tls-stopped-1"));
+        File second = createKeystore(new File(getTemporaryDirectory(), "tls-stopped-2"));
+        Assert.assertNotEquals(serialIn(first), serialIn(second));
+
+        String serviceId = "server/service/CatalinaStopped";
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"server\",\"type\":\"service\",\"name\":\"CatalinaStopped\"}", 200);
+        int port = freePort();
+        request(client, "POST", MANAGER2 + "/api/config/child", token, "{\"parent\":\"" + serviceId +
+                "\",\"type\":\"connector\",\"protocol\":\"HTTP/1.1\",\"port\":" + port + "}", 200);
+        String connectorId = serviceId + "/connector/0";
+        String certificateId = connectorId + "/sslHostConfig/_default_/certificate/0";
+
+        // The first TLS configuration of a stopped connector needs its certificate, as on a running one, and the
+        // connector serves it when it is started.
+        lifecycle(client, token, connectorId, "stop");
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + connectorId + "\",\"type\":\"sslHostConfig\"}", 400);
+        Assert.assertEquals("INVALID_VALUE", parseObject(client.getResponseBody()).get("error"));
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + connectorId + "\",\"type\":\"sslHostConfig\"," +
+                        "\"certificate\":{\"type\":\"RSA\",\"certificateKeystoreFile\":\"" + first.getPath() +
+                        "\",\"certificateKeystorePassword\":\"changeit\"," +
+                        "\"certificateKeyAlias\":\"tomcat\",\"certificateKeystoreType\":\"PKCS12\"}}",
+                200);
+        lifecycle(client, token, connectorId, "start");
+        Assert.assertEquals(serialIn(first), servedSerial(port));
+
+        // Another keystore that is set while the connector is stopped is the one it serves from then on.
+        lifecycle(client, token, connectorId, "stop");
+        request(client, "POST", MANAGER2 + "/api/config/attribute", token, "{\"id\":\"" + certificateId +
+                "\",\"name\":\"certificateKeystoreFile\",\"value\":\"" + second.getPath() + "\"}", 200);
+        lifecycle(client, token, connectorId, "start");
+        Assert.assertEquals(serialIn(second), servedSerial(port));
+
+        // And one that cannot be loaded is refused then, not found out at the next start of Tomcat.
+        lifecycle(client, token, connectorId, "stop");
+        request(client, "POST", MANAGER2 + "/api/config/attribute", token, "{\"id\":\"" + certificateId +
+                "\",\"name\":\"certificateKeystoreFile\",\"value\":\"" + second.getPath() + ".missing\"}", 400);
+        Assert.assertEquals("UPDATE_FAILED", parseObject(client.getResponseBody()).get("error"));
+        lifecycle(client, token, connectorId, "start");
+        Assert.assertEquals(serialIn(second), servedSerial(port));
+
+        client.disconnect();
+    }
+
+
+    private void lifecycle(SimpleHttpClient client, String token, String id, String op) throws Exception {
+        request(client, "POST", MANAGER2 + "/api/config/lifecycle", token,
+                "{\"id\":\"" + id + "\",\"op\":\"" + op + "\"}", 200);
+    }
+
+
+    /*
+     * The serial number of the certificate in a keystore of the tests.
+     */
+    private static BigInteger serialIn(File keystore) throws Exception {
+        KeyStore store = KeyStore.getInstance("PKCS12");
+        try (InputStream in = new FileInputStream(keystore)) {
+            store.load(in, "changeit".toCharArray());
+        }
+        return ((X509Certificate) store.getCertificate("tomcat")).getSerialNumber();
+    }
+
+
+    /*
+     * The serial number of the certificate that the connector on the given port presents.
+     */
+    private static BigInteger servedSerial(int port) throws Exception {
+        TrustManager[] trustAll = new TrustManager[] { new X509TrustManager() {
+            @Override
+            public void checkClientTrusted(X509Certificate[] chain, String authType) {
+            }
+
+            @Override
+            public void checkServerTrusted(X509Certificate[] chain, String authType) {
+            }
+
+            @Override
+            public X509Certificate[] getAcceptedIssuers() {
+                return new X509Certificate[0];
+            }
+        } };
+        SSLContext sslContext = SSLContext.getInstance("TLS");
+        sslContext.init(null, trustAll, new SecureRandom());
+        try (SSLSocket socket = (SSLSocket) sslContext.getSocketFactory().createSocket("localhost", port)) {
+            socket.setSoTimeout(10000);
+            socket.startHandshake();
+            return ((X509Certificate) socket.getSession().getPeerCertificates()[0]).getSerialNumber();
+        }
     }
 
 

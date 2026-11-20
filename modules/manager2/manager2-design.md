@@ -543,7 +543,13 @@ server-side timestamp, so restarts and clock skew are handled.
   change is applied; an invalid keystore is rejected and nothing is
   changed. Editing a TLS attribute on a running, TLS enabled connector
   reloads the affected host configuration at once and reverts the
-  value when the new one does not validate. Removing the last SSL host
+  value when the new one does not validate. "Running" includes a
+  connector that is stopped and still has its port: a connector loads
+  its TLS configuration when it opens the port, keeps the port while it
+  is stopped, and loads nothing when it is started again. A change to a
+  stopped connector would otherwise never be used, and a connector
+  given its first TLS configuration while stopped would start as a TLS
+  connector that has loaded no certificate. Removing the last SSL host
   configuration switches the connector back to plain HTTP; because
   NIO channels are pooled, the pool is emptied when the SSL flag
   changes so no stale (in)secure channel is handed out. A pre-shared
@@ -1515,7 +1521,12 @@ modelled on the existing `TestManagerWebapp` but exercising the new flows:
      certificate → 400 `INVALID_VALUE`, unloadable keystore → 400
      `ADD_FAILED` + rollback, unknown certificate type → 400
      `INVALID_NAME`, certificate outside an SSL host configuration →
-     400 `BAD_PARENT`); add an SSL host configuration with its
+     400 `BAD_PARENT`); a stopped connector is given its first TLS
+     configuration (refused without a certificate, as on a running
+     one), then another keystore, and serves each certificate when it
+     is started (the serial number of the certificate it presents is
+     compared), and a keystore that cannot be loaded is refused while
+     it is stopped; add an SSL host configuration with its
      certificate (the connector serves real TLS, verified with a TLS
      handshake, and reports `sslEnabled`), node details of the host
      configuration and the certificate (including the `protocols`
