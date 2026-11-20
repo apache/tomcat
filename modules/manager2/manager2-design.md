@@ -238,11 +238,11 @@ machine-readable `error` code and non-2xx status.
  | POST | `/api/users` | manager-gui | `{"username", "password", "fullName"?, "roles"?, "name"?}` create a user (409 when it exists); new roles are created on the fly; 400 `INVALID_VALUE` when the password or the full name contains a control character, a tab or a line break: the XML file of the database cannot hold them unchanged, and a single control character makes it unreadable at the next start |
  | DELETE | `/api/users/{username}?name=` | manager-gui | remove a user (404 when absent; 400 `SELF_REMOVAL` for the signed-in account) |
  | POST | `/api/users/{username}/password` | manager-gui | `{"password", "name"?}` change a user's password (stored as provided, same semantics as `tomcat-users.xml`; 400 `INVALID_VALUE` for a control character, as when creating a user) |
- | POST | `/api/users/{username}/roles` | manager-gui | `{"roles", "name"?}` replace the roles of a user |
+ | POST | `/api/users/{username}/roles` | manager-gui | `{"roles", "name"?}` replace the roles of a user (400 `SELF_LOCKOUT` when the user is the signed-in account and the new list would take away its access to this web application) |
  | POST | `/api/groups` | manager-gui | `{"groupname", "description"?, "roles"?, "name"?}` create a group (409 when it exists; 400 `INVALID_VALUE` for a control character in the description, as for a user) |
- | DELETE | `/api/groups/{groupname}?name=` | manager-gui | remove a group and detach it from all users |
- | POST | `/api/groups/{groupname}/members` | manager-gui | `{"members", "name"?}` replace the members of a group (400 `UNKNOWN_GROUP_MEMBER` when a listed user does not exist) |
- | POST | `/api/groups/{groupname}/roles` | manager-gui | `{"roles", "name"?}` replace the roles of a group |
+ | DELETE | `/api/groups/{groupname}?name=` | manager-gui | remove a group and detach it from all users (400 `SELF_LOCKOUT` when the signed-in account has its access to this web application through the group only) |
+ | POST | `/api/groups/{groupname}/members` | manager-gui | `{"members", "name"?}` replace the members of a group (400 `UNKNOWN_GROUP_MEMBER` when a listed user does not exist; 400 `SELF_LOCKOUT` when the signed-in account would leave a group that is its only source of access) |
+ | POST | `/api/groups/{groupname}/roles` | manager-gui | `{"roles", "name"?}` replace the roles of a group (400 `SELF_LOCKOUT` as for the members) |
   | POST | `/api/roles` | manager-gui | `{"rolename", "description"?, "name"?}` create a role (409 when it exists; 400 `INVALID_VALUE` for a control character in the description, as for a user) |
   | DELETE | `/api/roles/{rolename}?name=` | manager-gui | remove a role and detach it from all users and groups (404 when absent; 400 `SELF_ROLE_REMOVAL` when the signed-in account holds the role, directly or through a group) |
   | GET | `/api/config/tree` | manager-gui | the live component tree below `Server`: `{"tree": {id, type, className, name, state?, self?, basic?, children[]}}`; `self: true` on the context hosting this webapp; `basic` on every valve of an engine, host or context, `true` for its basic valve (the valve that does the work of the container: the pipeline runs it last, after the valves that were added, and it cannot be removed); a context carries its `manager` (with the manager's `sessionIdGenerator`), `resources`, `loader` and `cookieProcessor` as children (a running context always has all of them); the `Server` and each context carry a single `namingResources` node (the `NamingResourcesImpl`) whose children are the JNDI entries, keyed by JNDI name — `resource`, `resourceLink` (context only), `resourceEnvRef`, `environment`, `ejb`, `localEjb`, `serviceRef`; an engine, host or context that owns a cluster carries a single `cluster` child (an inherited parent cluster is not a child) whose children are the `channel` (holding `membership`, `sender` — with a `transport` child for a replication transmitter —, `receiver` and the repeatable `interceptor` nodes), the repeatable `clusterValve`, the `clusterManager` (with its `sessionIdGenerator`), the repeatable `clusterListener` and the repeatable `listener` |
@@ -697,7 +697,15 @@ server-side timestamp, so restarts and clock skew are handled.
 - Security notes: passwords are stored exactly as provided (same semantics as
   the `password` attribute of `tomcat-users.xml`) and are never returned by
   the API; the signed-in account cannot remove itself, nor a role it holds
-  (directly or through a group); group members must
+  (directly or through a group), nor give up its own access to this web
+  application: a new list of its roles, a change to the roles or the
+  members of one of its groups, or the removal of such a group is
+  refused (400 `SELF_LOCKOUT`, nothing is changed) when the account
+  would be left without a role that the security constraint of the
+  request asks for. Such a change takes effect at once, so the request
+  that would correct it would already be refused, and it is how the
+  last administrator is lost. The roles are read from the security
+  constraints of the web application, not from their names; group members must
   exist; name values are restricted to a safe character set because they are
   persisted in comma separated lists and used as URL path segments. Every
   mutation is followed by `save()` so the change is persisted to the storage
@@ -1186,7 +1194,13 @@ modelled on the existing `TestManagerWebapp` but exercising the new flows:
      persisted XML file; duplicate names → 409, unknown members → 400
      `UNKNOWN_GROUP_MEMBER`, unknown user/group/role → 404, self removal →
      400 `SELF_REMOVAL`, self role removal (a role held by the signed-in
-     account) → 400 `SELF_ROLE_REMOVAL`; a read-only database
+     account) → 400 `SELF_ROLE_REMOVAL`; giving up the own access → 400
+     `SELF_LOCKOUT` with nothing changed (an own role list without the
+     role, emptied, missing or with the role misspelt; and, once the
+     role comes from a group only, other roles for that group, leaving
+     it, and removing it), while a list that keeps the role, another
+     user's roles and a change that leaves the access alone are taken;
+     a read-only database
      (`readonly` attribute not set) rejects all mutations with 400
      `USER_DATABASE_READONLY`; `manager-status` gets 403 on the users API.
  9. **Logs**: list (JULI + access log files, detected format), tail with
