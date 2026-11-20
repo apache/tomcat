@@ -265,6 +265,15 @@ as `/`), which is also the text a removal asks to confirm. Clients
 percent-encode each segment when building a URL so the container's single
 path decode yields the (id) segments the server expects.
 
+An `alias` node (`.../host/{h}/alias/{alias}`) is one more name of its
+host, not a component of its own, and its id is not a second id of the
+host. Its detail is the name alone: no `className` (in the tree
+neither), no `state`, no `lifecycle`, no properties and no children. What is addressed to it does not reach the
+host: an attribute update answers 404 `ATTRIBUTE_NOT_FOUND`, a child for
+it 400 `BAD_PARENT` and a lifecycle operation 400 `NOT_A_LIFECYCLE` (so
+that a stop the host refuses for itself cannot be had through one of its
+aliases). Removing the node removes the name from the host.
+
 
 `GET /api/status` (the poll endpoint, kept small — typically 1–2 KB):
 
@@ -415,7 +424,11 @@ server-side timestamp, so restarts and clock skew are handled.
   effect until the affected component is restarted. The `Server` node
   is the exception and shows none of them: the server cannot be
   restarted from inside, since stopping it ends a standalone Tomcat
-  (its node detail reports no `lifecycle`). Start is disabled
+  (its node detail reports no `lifecycle`). An `alias` node shows none
+  of them either, and no class, no state and no properties: it is a
+  name of its host, not a component, and its detail says so and offers
+  *Remove* only. Start is
+  disabled
   while the component is running; Stop while it is stopped. Start and
   Stop are additionally disabled (Restart stays enabled) for the
   components that would interrupt access to this page (the node detail
@@ -1152,6 +1165,13 @@ modelled on the existing `TestManagerWebapp` but exercising the new flows:
      unversioned one, a version of the root context): each context has its
      own id and name (`/app##2`), the id leads to its own application, and
      an attribute update, a stop and a removal reach the selected version
+     only. The alias of a host: its node detail is the name alone (the
+     class the tree shows, no state, no `lifecycle`, no properties, no
+     children); a lifecycle operation, an attribute update and a child
+     addressed to an alias are refused (400 `NOT_A_LIFECYCLE`, 404
+     `ATTRIBUTE_NOT_FOUND`, 400 `BAD_PARENT`) and leave the host as it
+     was; an alias of this webapp's own host is no way around the
+     refused stop of that host; and removing an alias removes the name
      only. TLS on a dedicated service (so it never is the connector
      of this webapp): guards (wrong parent → 400 `BAD_PARENT`, no
      certificate → 400 `INVALID_VALUE`, unloadable keystore → 400

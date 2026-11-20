@@ -496,7 +496,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
                     Map<String, Object> entry = new LinkedHashMap<>();
                     entry.put("id", id + "/alias/" + enc(alias));
                     entry.put("type", "alias");
-                    entry.put("className", String.class.getName());
+                    // No class: an alias is a name, and the class of a name says nothing about the server.
                     entry.put("name", alias);
                     entry.put("children", new ArrayList<Map<String, Object>>());
                     children.add(entry);
@@ -1158,7 +1158,11 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         out.put("id", ref.id);
         out.put("type", ref.type);
         out.put("name", ref.aliasValue != null ? ref.aliasValue : displayName(component, ref.type));
-        out.put("className", component.getClass().getName());
+        // An alias is a name of its host and not a component: it has no class to report (the class of the name
+        // itself, java.lang.String, was shown by the page as if it were one).
+        if (ref.aliasValue == null) {
+            out.put("className", component.getClass().getName());
+        }
         if (component instanceof Lifecycle lifecycle) {
             out.put("state", lifecycle.getState().toString());
         }
@@ -1168,8 +1172,8 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         // Whether a lifecycle listener can be added to this component.
         // Not derivable on the client for a listener node, whose class may
         // or may not implement Lifecycle (e.g. a valve used as a listener).
-        // An alias is excluded: its component is the parent host (an alias
-        // is just a name, not a component that holds listeners).
+        // An alias is excluded: it is just a name of its host, not a
+        // component that holds listeners.
         out.put("acceptsListener",
                 !"alias".equals(ref.type) && !CLUSTER_SUB_TYPES.contains(ref.type) && component instanceof Lifecycle);
         // Whether the component supports the start / stop / restart
@@ -2060,7 +2064,8 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
 
     /**
      * A resolved tree node: the component, its parent (if it has one), the node type and, for alias nodes, the alias
-     * value.
+     * value. An alias is a name and not a component, so the component of an alias node is that name and its parent is
+     * the host.
      */
     private static final class NodeRef {
 
@@ -2159,7 +2164,11 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
                     if (!Arrays.asList(host.findAliases()).contains(value)) {
                         throw notFound();
                     }
-                    return new NodeRef(host, host, "alias", value, id);
+                    // An alias is one more name of its host, not a component of its own: the node is the name, and
+                    // the host is only its parent. If the node were the host, everything that is addressed to the
+                    // alias would reach the host: its attributes, its children, and a stop that the host refuses
+                    // when it is asked directly.
+                    return new NodeRef(value, host, "alias", value, id);
                 }
                 case "valve" -> {
                     if (!(current instanceof Container container)) {
@@ -4825,7 +4834,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
                 case "valve" -> ((Container) ref.parent).getPipeline().removeValve((Valve) ref.component);
                 case "connector" -> removeConnector((StandardService) ref.parent, (Connector) ref.component);
                 case "executor" -> ((StandardService) ref.parent).removeExecutor((Executor) ref.component);
-                case "alias" -> ((Host) ref.component).removeAlias(ref.aliasValue);
+                case "alias" -> ((Host) ref.parent).removeAlias(ref.aliasValue);
                 case "listener" ->
                         ((LifecycleBase) ref.parent).removeLifecycleListener((LifecycleListener) ref.component);
                 case "upgradeProtocol" -> {

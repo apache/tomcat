@@ -20,6 +20,7 @@ import java.io.File;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -30,13 +31,15 @@ import org.apache.catalina.Context;
 import org.apache.catalina.Host;
 import org.apache.catalina.LifecycleState;
 import org.apache.catalina.core.StandardContext;
+import org.apache.catalina.core.StandardHost;
 import org.apache.catalina.startup.SimpleHttpClient;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.util.ContextName;
 
 /**
  * The read side of the manager2 configuration API: the component tree, the node details and their descriptions,
- * the root context, the contexts of versioned web applications and the attribute round trip with its guards.
+ * the root context, the contexts of versioned web applications, the aliases of a host and the attribute round trip
+ * with its guards.
  */
 public class TestManager2ConfigTree extends Manager2ConfigTestBase {
 
@@ -303,6 +306,137 @@ public class TestManager2ConfigTree extends Manager2ConfigTestBase {
         Map<String, Object> hostNode = localhostNode(fetchTree(client));
         Assert.assertNull(findChild(hostNode, "context", "/app##2"));
         Assert.assertNotNull(findChild(hostNode, "context", "/app"));
+
+        client.disconnect();
+    }
+
+
+    /*
+     * An alias is one more name of a host, not a component of its own. Its node is the name and nothing of the host.
+     */
+    @Test
+    public void testAliasNodeIsOnlyAName() throws Exception {
+        setup();
+
+        getTomcatInstance().getHost().addAlias("www.alias-name.test");
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        login(client, "manager1");
+
+        Map<String, Object> entry = findChild(localhostNode(fetchTree(client)), "alias", "www.alias-name.test");
+        Assert.assertNotNull("Expected the alias in the tree", entry);
+
+        Map<String, Object> alias = fetchNode(client, (String) entry.get("id"));
+        Assert.assertEquals("alias", alias.get("type"));
+        Assert.assertEquals("www.alias-name.test", alias.get("name"));
+        // The detail describes what the tree shows, a name, and not the host behind it: not its class, its state
+        // or its lifecycle operations, and none of its attributes and children. A name has no class of its own
+        // either: the tree and the detail said "java.lang.String", and the page showed that as the class of a
+        // component.
+        Assert.assertNull(entry.get("className"));
+        Assert.assertNull(alias.get("className"));
+        Assert.assertNull(alias.get("state"));
+        Assert.assertNull(alias.get("lifecycle"));
+        Assert.assertEquals(Boolean.FALSE, alias.get("acceptsListener"));
+        Assert.assertEquals(Collections.emptyList(), getList(alias, "properties"));
+        Assert.assertEquals(Collections.emptyList(), getList(alias, "children"));
+
+        client.disconnect();
+    }
+
+
+    /*
+     * What is addressed to an alias must not reach its host. While the node of an alias was the host under a second
+     * id, a stop of the alias stopped the host, and an attribute or a child meant for the alias went to the host.
+     */
+    @Test
+    public void testOperationsOnAnAliasDoNotReachItsHost() throws Exception {
+        setup();
+
+        // A second host, so that a stop does not take this web application along.
+        StandardHost host = new StandardHost();
+        host.setName("alias-host.test");
+        host.addAlias("www.alias-host.test");
+        getTomcatInstance().getEngine().addChild(host);
+        boolean autoDeploy = host.getAutoDeploy();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        Map<String, Object> engine = firstChildOfType(firstChildOfType(fetchTree(client), "service"), "engine");
+        Map<String, Object> hostNode = findChild(engine, "host", "alias-host.test");
+        Assert.assertNotNull("Expected the second host in the tree", hostNode);
+        String aliasId = hostNode.get("id") + "/alias/www.alias-host.test";
+
+        // A lifecycle operation.
+        for (String op : new String[] { "stop", "restart", "start" }) {
+            request(client, "POST", MANAGER2 + "/api/config/lifecycle", token,
+                    "{\"id\":\"" + aliasId + "\",\"op\":\"" + op + "\"}", 400);
+            Assert.assertTrue(client.getResponseBody().contains("NOT_A_LIFECYCLE"));
+            Assert.assertEquals(LifecycleState.STARTED, host.getState());
+        }
+
+        // An attribute of the host.
+        request(client, "POST", MANAGER2 + "/api/config/attribute", token,
+                "{\"id\":\"" + aliasId + "\",\"name\":\"autoDeploy\",\"value\":" + !autoDeploy + "}", 404);
+        Assert.assertTrue(client.getResponseBody().contains("ATTRIBUTE_NOT_FOUND"));
+        Assert.assertEquals(Boolean.valueOf(autoDeploy), Boolean.valueOf(host.getAutoDeploy()));
+
+        // A child for the host.
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + aliasId + "\",\"type\":\"context\",\"path\":\"/viaalias\"}", 400);
+        Assert.assertTrue(client.getResponseBody().contains("BAD_PARENT"));
+        Assert.assertNull(host.findChild("/viaalias"));
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + aliasId + "\",\"type\":\"alias\",\"alias\":\"second.alias-host.test\"}", 400);
+        Assert.assertTrue(client.getResponseBody().contains("BAD_PARENT"));
+        Assert.assertArrayEquals(new String[] { "www.alias-host.test" }, host.findAliases());
+
+        // The alias itself can be removed, and that removes the name only.
+        request(client, "DELETE", MANAGER2 + "/api/config/child", token, "{\"id\":\"" + aliasId + "\"}", 200);
+        Assert.assertEquals(0, host.findAliases().length);
+        Assert.assertSame(host, getTomcatInstance().getEngine().findChild("alias-host.test"));
+        Assert.assertEquals(LifecycleState.STARTED, host.getState());
+
+        client.disconnect();
+    }
+
+
+    /*
+     * The host of this web application refuses to be stopped. An alias of that host must not be a way around it.
+     */
+    @Test
+    public void testAliasOfOwnHostCannotStopIt() throws Exception {
+        setup();
+
+        Host host = getTomcatInstance().getHost();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        String hostId = hostIdOf(selfContextId(fetchTree(client)));
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + hostId + "\",\"type\":\"alias\",\"alias\":\"alias.manager2.test\"}", 200);
+        String aliasId = hostId + "/alias/alias.manager2.test";
+
+        request(client, "POST", MANAGER2 + "/api/config/lifecycle", token,
+                "{\"id\":\"" + hostId + "\",\"op\":\"stop\"}", 403);
+        Assert.assertTrue(client.getResponseBody().contains("SELF_COMPONENT"));
+
+        request(client, "POST", MANAGER2 + "/api/config/lifecycle", token,
+                "{\"id\":\"" + aliasId + "\",\"op\":\"stop\"}", 400);
+        Assert.assertTrue(client.getResponseBody().contains("NOT_A_LIFECYCLE"));
+        Assert.assertEquals(LifecycleState.STARTED, host.getState());
+
+        // This web application still answers, here to the removal of the alias.
+        request(client, "DELETE", MANAGER2 + "/api/config/child", token, "{\"id\":\"" + aliasId + "\"}", 200);
+        Assert.assertEquals(0, host.findAliases().length);
 
         client.disconnect();
     }
