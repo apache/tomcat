@@ -16,6 +16,10 @@
  */
 package org.apache.tomcat.manager2;
 
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -31,6 +35,8 @@ import org.apache.catalina.Context;
 import org.apache.catalina.Host;
 import org.apache.catalina.Valve;
 import org.apache.catalina.connector.Connector;
+import org.apache.catalina.core.StandardHost;
+import org.apache.catalina.servlets.DefaultServlet;
 import org.apache.catalina.startup.SimpleHttpClient;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.valves.RemoteCIDRValve;
@@ -189,6 +195,131 @@ public class TestManager2ConfigAttributes extends Manager2ConfigTestBase {
                 findProperty(fetchNode(client, sslHostConfigId), "certificateVerification").get("value"));
 
         client.disconnect();
+    }
+
+
+    /*
+     * An engine, a host, an application and a servlet are known by the name they had when they were added: the
+     * parent keeps its children by that name, and so do the mapper and JMX. A new name was answered as set, and from
+     * then on the tree showed a component that nothing found under the name it showed: every request for it, and
+     * for what is below it, answered 404. The same for the path of an application.
+     */
+    @Test
+    public void testNameOfAContainerCannotBeChanged() throws Exception {
+        setup();
+        Tomcat tomcat = getTomcatInstance();
+        Host host = tomcat.getHost();
+        Context app = tomcat.addContext("/renameme", null);
+        Tomcat.addServlet(app, "plain", new DefaultServlet());
+        StandardHost other = new StandardHost();
+        other.setName("other.rename.test");
+        tomcat.getEngine().addChild(other);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        String hostId = hostIdOf(selfContextId(fetchTree(client)));
+        String engineId = hostId.substring(0, hostId.lastIndexOf("/host/"));
+        String appId = hostId + "/context/+renameme";
+        String[][] names = { { engineId, "name", tomcat.getEngine().getName() }, { hostId, "name", host.getName() },
+                { appId, "name", "/renameme" }, { appId, "path", "/renameme" },
+                { appId + "/wrapper/plain", "name", "plain" } };
+        for (String[] name : names) {
+            Map<String, Object> property = findProperty(fetchNode(client, name[0]), name[1]);
+            if (property != null) {
+                Assert.assertEquals(name[0], Boolean.FALSE, property.get("writable"));
+            }
+            request(client, "POST", MANAGER2 + "/api/config/attribute", token, "{\"id\":\"" + name[0] +
+                    "\",\"name\":\"" + name[1] + "\",\"value\":\"renamed\",\"confirm\":\"" + name[2] + "\"}", 400);
+            Assert.assertEquals(name[0], "READ_ONLY", parseObject(client.getResponseBody()).get("error"));
+        }
+        Assert.assertSame(host, tomcat.getEngine().findChild(host.getName()));
+        Assert.assertSame(app, host.findChild("/renameme"));
+        Assert.assertEquals("/renameme", app.getPath());
+        Assert.assertNotNull(app.findChild("plain"));
+        // Everything is still found where the tree shows it.
+        fetchNode(client, appId + "/wrapper/plain");
+
+        // The host that takes the requests for unknown names is a setting that works: it is changed, with the
+        // name of the engine typed to confirm.
+        request(client, "POST", MANAGER2 + "/api/config/attribute", token,
+                "{\"id\":\"" + engineId + "\",\"name\":\"defaultHost\",\"value\":\"other.rename.test\"}", 400);
+        Assert.assertEquals("CONFIRM_REQUIRED", parseObject(client.getResponseBody()).get("error"));
+        request(client, "POST", MANAGER2 + "/api/config/attribute", token, "{\"id\":\"" + engineId +
+                "\",\"name\":\"defaultHost\",\"value\":\"other.rename.test\",\"confirm\":\"" +
+                tomcat.getEngine().getName() + "\"}", 200);
+        Assert.assertEquals("other.rename.test", tomcat.getEngine().getDefaultHost());
+        request(client, "POST", MANAGER2 + "/api/config/attribute", token, "{\"id\":\"" + engineId +
+                "\",\"name\":\"defaultHost\",\"value\":\"" + host.getName() + "\",\"confirm\":\"" +
+                tomcat.getEngine().getName() + "\"}", 200);
+
+        client.disconnect();
+    }
+
+
+    /*
+     * A connector opens its port when Tomcat starts and keeps it: a restart of the connector does not open another
+     * one. A new port was answered as set and the tree showed the connector under it, while the connector went on
+     * listening on the old one.
+     */
+    @Test
+    public void testPortOfAListeningConnector() throws Exception {
+        setup();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        String serviceId = (String) firstChildOfType(fetchTree(client), "service").get("id");
+        int port = freePort();
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + serviceId + "\",\"type\":\"connector\",\"port\":" + port + "}", 200);
+        String connectorId = serviceId + "/connector/1";
+        String label = "HTTP/1.1 (port " + port + ")";
+        try {
+            int wanted = freePort();
+            setAttribute(client, token, connectorId, "port", String.valueOf(wanted), 200);
+            // The answer says that the connector stays where it is, and until when.
+            String message = String.valueOf(parseObject(client.getResponseBody()).get("message"));
+            Assert.assertTrue(message, message.contains("port " + port) && message.contains("started again"));
+
+            // The setting is the new port; the connector is shown, and found, where it listens.
+            Map<String, Object> node = fetchNode(client, connectorId);
+            Assert.assertEquals(label, node.get("name"));
+            Assert.assertEquals(wanted, ((Number) findProperty(node, "port").get("value")).intValue());
+            Assert.assertEquals(port, ((Number) findProperty(node, "localPort").get("value")).intValue());
+            Assert.assertTrue(listens(port));
+            Assert.assertFalse(listens(wanted));
+
+            // A restart of the connector changes nothing about that.
+            request(client, "POST", MANAGER2 + "/api/config/lifecycle", token,
+                    "{\"id\":\"" + connectorId + "\",\"op\":\"restart\"}", 200);
+            Assert.assertEquals(label, fetchNode(client, connectorId).get("name"));
+            Assert.assertTrue(listens(port));
+            Assert.assertFalse(listens(wanted));
+
+            // Another setting is answered as before.
+            setAttribute(client, token, connectorId, "maxThreads", "50", 200);
+            Assert.assertFalse(client.getResponseBody().contains("started again"));
+        } finally {
+            request(client, "DELETE", MANAGER2 + "/api/config/child", token,
+                    "{\"id\":\"" + connectorId + "\",\"confirm\":\"" + label + "\"}", 200);
+        }
+
+        client.disconnect();
+    }
+
+
+    private static boolean listens(int port) {
+        try (Socket socket = new Socket()) {
+            socket.connect(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 2000);
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
     }
 
 

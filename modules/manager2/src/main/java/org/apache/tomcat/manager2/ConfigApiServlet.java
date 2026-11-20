@@ -775,7 +775,33 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             int separator = handler != null ? handler.lastIndexOf('.') : -1;
             protocol = (separator >= 0) ? handler.substring(separator + 1) : "connector";
         }
-        return protocol + " (port " + connector.getPort() + ")";
+        // The port the connector listens on, when it does. The setting can be another one: a connector opens its
+        // port when Tomcat starts and keeps it (see bindNote).
+        int port = connector.getLocalPort();
+        return protocol + " (port " + (port > 0 ? port : connector.getPortWithOffset()) + ")";
+    }
+
+
+    /**
+     * The settings that say where a connector listens. It reads them when it opens its port, which is when Tomcat
+     * starts: stopping and starting the connector keeps the port open.
+     */
+    private static final Set<String> BIND_ATTRIBUTES = Set.of("port", "portOffset", "address");
+
+
+    /**
+     * What has to be said about a change of where a connector listens, when it is listening: the change is stored
+     * (and written by a save), and the connector stays where it is until Tomcat is started again. Without it the
+     * answer would read as if the connector had moved.
+     *
+     * @return the note, or {@code null} when the change needs none
+     */
+    private static String bindNote(Object component, String attribute) {
+        if (component instanceof Connector connector && BIND_ATTRIBUTES.contains(attribute) &&
+                connector.getLocalPort() > 0) {
+            return Strings.sm().getString("manager2.configConnectorStays", String.valueOf(connector.getLocalPort()));
+        }
+        return null;
     }
 
 
@@ -1367,6 +1393,13 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
      */
     private static boolean isWritable(Object component, AttributeInfo attribute) {
         if (!attribute.isWriteable() || !EDITABLE_TYPES.contains(attribute.getType())) {
+            return false;
+        }
+        // An engine, a host, an application and a servlet are known by the name they had when they were added: the
+        // parent keeps its children by that name, and so do the mapper and JMX. The setter only stores a new name
+        // (and a new path of an application): nothing would find the component under the name it then shows.
+        if (component instanceof Container && ("name".equals(attribute.getName()) ||
+                (component instanceof Context && "path".equals(attribute.getName())))) {
             return false;
         }
         if (component instanceof Connector connector) {
@@ -2860,7 +2893,10 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         }
 
         auditAttribute(ref, name, attribute.getType(), value);
-        Api.ok(response, Strings.sm().getString("manager2.configAttributeUpdated", name, displayName(ref.component, ref.type)));
+        String message = Strings.sm().getString("manager2.configAttributeUpdated", name,
+                displayName(ref.component, ref.type));
+        String note = bindNote(ref.component, name);
+        Api.ok(response, note == null ? message : message + " " + note);
     }
 
 
