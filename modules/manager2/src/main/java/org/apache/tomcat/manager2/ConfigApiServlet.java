@@ -3429,12 +3429,44 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_NAME",
                     Strings.sm().getString("manager2.configInvalidName", alias));
         }
-        if (Arrays.asList(host.findAliases()).contains(alias)) {
-            throw duplicate(alias);
-        }
+        requireFreeHostName(host.getParent(), alias);
         host.addAlias(alias);
-        log(Strings.sm().getString("manager2.configAuditAdd", "alias", alias));
-        Api.ok(response, Strings.sm().getString("manager2.configAdded", alias));
+        // The host keeps the alias in lower case, which is also how its row is addressed.
+        String stored = alias.toLowerCase(Locale.ENGLISH);
+        log(Strings.sm().getString("manager2.configAuditAdd", "alias", stored));
+        Api.ok(response, Strings.sm().getString("manager2.configAdded", stored));
+    }
+
+
+    /**
+     * Check that a name is free to become the name or an alias of a host of the engine (see
+     * {@link Api#hostWithName}). An alias that was added to a second host would be shown there without ever leading
+     * to it, and removing it would take the name away from the host that has it.
+     */
+    private static void requireFreeHostName(Container engine, String name) throws ConfigException {
+        Host owner = Api.hostWithName(engine, name);
+        if (owner != null) {
+            throw new ConfigException(HttpServletResponse.SC_CONFLICT, "DUPLICATE", Strings.sm()
+                    .getString("manager2.hostNameTaken", name.toLowerCase(Locale.ENGLISH), owner.getName()));
+        }
+    }
+
+
+    /**
+     * Remove an alias from a host. The mapper removes an alias by its name, whichever host the name leads to. Two
+     * hosts can list the same alias when a configuration file says so (this API refuses it): the name then leads to
+     * one of them, and removing it from either takes that away. A host that still lists the alias is given it again,
+     * so that the name leads where the configuration says it does.
+     */
+    private static void removeAlias(Host host, String alias) {
+        host.removeAlias(alias);
+        for (Container child : host.getParent().findChildren()) {
+            if (child instanceof Host other && other != host && Arrays.asList(other.findAliases()).contains(alias)) {
+                other.removeAlias(alias);
+                other.addAlias(alias);
+                return;
+            }
+        }
     }
 
 
@@ -3479,6 +3511,13 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         if (engine.findChild(name) instanceof Host) {
             throw duplicate(name);
         }
+        // The name and the aliases of the new host must not be names of the hosts that are there. Checked before
+        // anything is created.
+        requireFreeHostName(engine, name);
+        List<String> aliases = stringList(body.get("aliases"));
+        for (String alias : aliases) {
+            requireFreeHostName(engine, alias);
+        }
 
         String appBase = string(body.get("appBase"));
         if (appBase == null || appBase.isEmpty()) {
@@ -3501,7 +3540,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
 
         host.setAppBase(appBase);
         host.addLifecycleListener(new HostConfig());
-        for (String alias : stringList(body.get("aliases"))) {
+        for (String alias : aliases) {
             host.addAlias(alias);
         }
         host.setAutoDeploy(bool(body.get("autoDeploy"), true));
@@ -5192,7 +5231,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
                 case "valve" -> ((Container) ref.parent).getPipeline().removeValve((Valve) ref.component);
                 case "connector" -> removeConnector((StandardService) ref.parent, (Connector) ref.component);
                 case "executor" -> ((StandardService) ref.parent).removeExecutor((Executor) ref.component);
-                case "alias" -> ((Host) ref.parent).removeAlias(ref.aliasValue);
+                case "alias" -> removeAlias((Host) ref.parent, ref.aliasValue);
                 case "listener" ->
                         ((LifecycleBase) ref.parent).removeLifecycleListener((LifecycleListener) ref.component);
                 case "upgradeProtocol" -> {

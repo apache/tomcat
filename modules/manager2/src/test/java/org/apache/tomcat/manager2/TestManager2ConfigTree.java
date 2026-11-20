@@ -32,9 +32,11 @@ import org.apache.catalina.Host;
 import org.apache.catalina.LifecycleState;
 import org.apache.catalina.core.StandardContext;
 import org.apache.catalina.core.StandardHost;
+import org.apache.catalina.mapper.MappingData;
 import org.apache.catalina.startup.SimpleHttpClient;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.util.ContextName;
+import org.apache.tomcat.util.buf.MessageBytes;
 
 /**
  * The read side of the manager2 configuration API: the component tree, the node details and their descriptions,
@@ -439,6 +441,103 @@ public class TestManager2ConfigTree extends Manager2ConfigTestBase {
         Assert.assertEquals(0, host.findAliases().length);
 
         client.disconnect();
+    }
+
+
+    /*
+     * A name leads to one host. Tomcat keeps host names and aliases in lower case and maps each name once: an alias
+     * that is taken is skipped without an error when it is added, and it is removed from the mapping whoever owns it.
+     * An alias that was "added" to a second host was therefore shown there without ever leading to it, and removing
+     * it took the name away from the host that had it.
+     */
+    @Test
+    public void testAliasIsANameOfOneHost() throws Exception {
+        setup();
+        Host localhost = getTomcatInstance().getHost();
+        StandardHost other = new StandardHost();
+        other.setName("other.alias.test");
+        getTomcatInstance().getEngine().addChild(other);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        String localhostId = hostIdOf(selfContextId(fetchTree(client)));
+        String engineId = localhostId.substring(0, localhostId.lastIndexOf("/host/"));
+        String otherId = engineId + "/host/other.alias.test";
+
+        // An alias is stored in lower case, and the answer names it as it is stored.
+        addAlias(client, token, localhostId, "WWW.Shared.Test", 200);
+        Assert.assertTrue(client.getResponseBody().contains("[www.shared.test]"));
+        Assert.assertEquals(List.of("www.shared.test"), List.of(localhost.findAliases()));
+
+        // The same name again, in any spelling, on the same host or on another one.
+        for (String again : new String[] { "www.shared.test", "WWW.SHARED.TEST" }) {
+            for (String hostId : new String[] { localhostId, otherId }) {
+                addAlias(client, token, hostId, again, 409);
+                Map<String, Object> answer = parseObject(client.getResponseBody());
+                Assert.assertEquals("DUPLICATE", answer.get("error"));
+                Assert.assertTrue(String.valueOf(answer.get("message")).contains("localhost"));
+            }
+        }
+        // The name of a host is taken as well: of another host, and the host's own.
+        addAlias(client, token, localhostId, "Other.Alias.Test", 409);
+        addAlias(client, token, localhostId, "localhost", 409);
+        Assert.assertEquals(List.of("www.shared.test"), List.of(localhost.findAliases()));
+        Assert.assertEquals(List.of(), List.of(other.findAliases()));
+
+        // A new host cannot take the name either: not as its name, not as one of its aliases.
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + engineId + "\",\"type\":\"host\",\"name\":\"www.shared.test\"}", 409);
+        request(client, "POST", MANAGER2 + "/api/config/child", token, "{\"parent\":\"" + engineId +
+                "\",\"type\":\"host\",\"name\":\"third.alias.test\",\"aliases\":[\"a.third.test\",\"WWW.shared.test\"]}", 409);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"DUPLICATE\""));
+        Assert.assertNull(getTomcatInstance().getEngine().findChild("third.alias.test"));
+        Assert.assertNull(getTomcatInstance().getEngine().findChild("www.shared.test"));
+
+        // Moving the name: it is removed from the host that has it, and then the other host takes it.
+        request(client, "DELETE", MANAGER2 + "/api/config/child", token,
+                "{\"id\":\"" + localhostId + "/alias/www.shared.test\"}", 200);
+        addAlias(client, token, otherId, "www.shared.test", 200);
+        Assert.assertEquals(List.of(), List.of(localhost.findAliases()));
+        Assert.assertEquals(List.of("www.shared.test"), List.of(other.findAliases()));
+        Assert.assertSame(other, hostReachedAs("www.shared.test"));
+
+        // Two hosts that list the same alias: a configuration file can say so. The name leads to the host that was
+        // given it first, and removing it from the other host leaves that as it is.
+        other.addAlias("both.alias.test");
+        localhost.addAlias("both.alias.test");
+        Assert.assertSame(other, hostReachedAs("both.alias.test"));
+        request(client, "DELETE", MANAGER2 + "/api/config/child", token,
+                "{\"id\":\"" + localhostId + "/alias/both.alias.test\"}", 200);
+        Assert.assertEquals(List.of(), List.of(localhost.findAliases()));
+        Assert.assertTrue(List.of(other.findAliases()).contains("both.alias.test"));
+        Assert.assertSame(other, hostReachedAs("both.alias.test"));
+
+        client.disconnect();
+    }
+
+
+    /*
+     * The host that a request with this host name is sent to: the answer of the mapper of the service, which is what
+     * routes the requests. A name that no host has leads to the default host.
+     */
+    private Host hostReachedAs(String name) throws Exception {
+        MessageBytes host = MessageBytes.newInstance();
+        host.setString(name);
+        MessageBytes uri = MessageBytes.newInstance();
+        uri.setString("/");
+        MappingData mapping = new MappingData();
+        getTomcatInstance().getService().getMapper().map(host, uri, null, mapping);
+        return mapping.host;
+    }
+
+
+    private void addAlias(SimpleHttpClient client, String token, String hostId, String alias, int expectedStatus)
+            throws Exception {
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + hostId + "\",\"type\":\"alias\",\"alias\":\"" + alias + "\"}", expectedStatus);
     }
 
 
