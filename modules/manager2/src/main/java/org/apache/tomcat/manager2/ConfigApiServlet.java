@@ -4957,9 +4957,9 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
 
     /**
      * Add an upgrade protocol (e.g. the HTTP/2 one) to a connector through {@code AbstractHttp11Protocol
-     * .addUpgradeProtocol}. An upgrade protocol is only referenced when the connector is initialised, so the new
-     * instance does not take effect on a running connector: it becomes active the next time the connector is
-     * (re)started (see the lifecycle operations). No live activation is attempted.
+     * .addUpgradeProtocol}. A connector reads its upgrade protocols once, when it is initialised, which is when Tomcat
+     * starts: the new instance is used from the next start of Tomcat. Stopping and starting the connector does not
+     * initialise it again, and no live activation is attempted. The answer says so.
      */
     private void addUpgradeProtocol(HttpServletResponse response, NodeRef parent, Map<String, Object> body)
             throws Exception {
@@ -5479,7 +5479,10 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         }
 
         log(Strings.sm().getString("manager2.configAuditRemove", ref.type, label));
-        Api.ok(response, Strings.sm().getString("manager2.configRemoved", label));
+        // A connector reads its upgrade protocols when Tomcat starts and goes on using what it read.
+        Api.ok(response, Strings.sm().getString(
+                "upgradeProtocol".equals(ref.type) ? "manager2.configUpgradeProtocolRemoved" : "manager2.configRemoved",
+                label));
     }
 
 
