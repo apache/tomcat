@@ -125,6 +125,7 @@ import org.apache.coyote.AbstractProtocol;
 import org.apache.coyote.UpgradeProtocol;
 import org.apache.coyote.http11.AbstractHttp11Protocol;
 import org.apache.coyote.http2.Http2Protocol;
+import org.apache.tomcat.util.IntrospectionUtils;
 import org.apache.tomcat.util.descriptor.web.ContextEjb;
 import org.apache.tomcat.util.descriptor.web.ContextEnvironment;
 import org.apache.tomcat.util.descriptor.web.ContextLocalEjb;
@@ -1285,6 +1286,11 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
                     if (!attribute.isReadable()) {
                         continue;
                     }
+                    // The descriptor of a connector lists the attributes of every protocol. The ones that the
+                    // protocol of this connector does not have are not its attributes.
+                    if (component instanceof Connector connector && !hasProperty(connector, attribute, "get", "is")) {
+                        continue;
+                    }
                     Map<String, Object> entry = new LinkedHashMap<>();
                     entry.put("name", attribute.getName());
                     entry.put("type", attribute.getType());
@@ -1299,8 +1305,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
                     if (description != null) {
                         entry.put("description", description);
                     }
-                    entry.put("writable",
-                            Boolean.valueOf(attribute.isWriteable() && EDITABLE_TYPES.contains(attribute.getType())));
+                    entry.put("writable", Boolean.valueOf(isWritable(component, attribute)));
                     entry.put("value", jsonSafe(readValue(component, attribute)));
                     properties.add(entry);
                 }
@@ -1347,6 +1352,69 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
     private static Object readValue(Object component, AttributeInfo attribute) {
         PreviousValue current = previousValue(component, attribute);
         return current == null ? null : current.value();
+    }
+
+
+    /**
+     * Whether the attribute can be changed: the descriptor of the component says so, its type is one that can be
+     * edited, and the component has a way to set it. The descriptors list about a hundred attributes as writable for
+     * which the component has no setter (the MBean of the component answers them, or nothing does).
+     */
+    private static boolean isWritable(Object component, AttributeInfo attribute) {
+        if (!attribute.isWriteable() || !EDITABLE_TYPES.contains(attribute.getType())) {
+            return false;
+        }
+        if (component instanceof Connector connector) {
+            return hasProperty(connector, attribute, "set");
+        }
+        return setter(component, attribute) != null;
+    }
+
+
+    /**
+     * Whether a connector has the attribute. A connector hands most of its attributes on to its protocol handler (the
+     * number of threads, the timeouts, the queue of waiting connections) and has no method of its own for them. Like
+     * the MBean of the connector, this servlet therefore reads and writes the attributes of a connector by name, on
+     * the connector and through it on the protocol handler, and an attribute exists when one of the two has a method
+     * for it.
+     */
+    private static boolean hasProperty(Connector connector, AttributeInfo attribute, String... prefixes) {
+        Object handler = connector.getProtocolHandler();
+        for (String prefix : prefixes) {
+            String method = prefix + capitalize(attribute.getName());
+            int parameters = "set".equals(prefix) ? 1 : 0;
+            if (hasMethod(connector.getClass(), method, parameters) ||
+                    (handler != null && hasMethod(handler.getClass(), method, parameters))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+
+    private static boolean hasMethod(Class<?> type, String name, int parameters) {
+        for (Method method : type.getMethods()) {
+            if (method.getName().equals(name) && method.getParameterCount() == parameters) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+
+    /**
+     * The method that sets the attribute, or {@code null} when the component has none.
+     */
+    private static Method setter(Object component, AttributeInfo attribute) {
+        String method = attribute.getSetMethod();
+        if (method == null) {
+            method = "set" + capitalize(attribute.getName());
+        }
+        try {
+            return component.getClass().getMethod(method, classForType(attribute.getType()));
+        } catch (Exception e) {
+            return null;
+        }
     }
 
 
@@ -2780,7 +2848,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             throw new ConfigException(HttpServletResponse.SC_NOT_FOUND, "ATTRIBUTE_NOT_FOUND",
                     Strings.sm().getString("manager2.configAttributeNotFound", name));
         }
-        if (!attribute.isWriteable() || !EDITABLE_TYPES.contains(attribute.getType())) {
+        if (!isWritable(component, attribute)) {
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "READ_ONLY",
                     Strings.sm().getString("manager2.configReadOnly", name));
         }
@@ -2821,6 +2889,11 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
      * be put back either).
      */
     private static PreviousValue previousValue(Object component, AttributeInfo attribute) {
+        if (component instanceof Connector connector) {
+            return hasProperty(connector, attribute, "get", "is")
+                    ? new PreviousValue(IntrospectionUtils.getProperty(connector, attribute.getName()))
+                    : null;
+        }
         Method getter = getter(component, attribute);
         if (getter == null) {
             return null;
@@ -3151,16 +3224,26 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
 
     private static void setValue(Object component, AttributeInfo attribute, Object value) throws ConfigException {
 
-        String method = attribute.getSetMethod();
-        if (method == null) {
-            method = "set" + capitalize(attribute.getName());
+        if (component instanceof Connector connector) {
+            // By name, on the connector or its protocol handler (see hasProperty). The value travels as text, as
+            // it does from server.xml.
+            String text = value instanceof String[] array ? String.join(",", array)
+                    : (value == null ? null : String.valueOf(value));
+            if (!IntrospectionUtils.setProperty(connector, attribute.getName(), text)) {
+                throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "SET_FAILED",
+                        Strings.sm().getString("manager2.configSetFailed", attribute.getName(),
+                                Strings.sm().getString("manager2.configValueRefused")));
+            }
+            return;
         }
+        Method m = setter(component, attribute);
+        if (m == null) {
+            throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "READ_ONLY",
+                    Strings.sm().getString("manager2.configReadOnly", attribute.getName()));
+        }
+        String method = m.getName();
         try {
-            Method m = component.getClass().getMethod(method, classForType(attribute.getType()));
             m.invoke(component, value);
-        } catch (NoSuchMethodException e) {
-            throw new ConfigException(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "NO_SETTER",
-                    Strings.sm().getString("manager2.configNoSetter", method));
         } catch (InvocationTargetException e) {
             Throwable t = e.getTargetException();
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "SET_FAILED",

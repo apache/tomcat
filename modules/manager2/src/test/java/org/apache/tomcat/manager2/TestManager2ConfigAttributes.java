@@ -30,6 +30,7 @@ import org.apache.catalina.Container;
 import org.apache.catalina.Context;
 import org.apache.catalina.Host;
 import org.apache.catalina.Valve;
+import org.apache.catalina.connector.Connector;
 import org.apache.catalina.startup.SimpleHttpClient;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.valves.RemoteCIDRValve;
@@ -340,6 +341,65 @@ public class TestManager2ConfigAttributes extends Manager2ConfigTestBase {
         Assert.assertTrue(log, log.contains("[maxThreads]") && log.contains("[77]"));
         Assert.assertTrue(log, log.contains("[daemon]") && log.contains("[false]"));
         Assert.assertFalse(log, log.contains("s3cr3t"));
+    }
+
+
+    /*
+     * A connector hands most of its settings on to its protocol handler: it has no method of its own for the number of
+     * threads, the timeouts or the queue of waiting connections. Tomcat reads and writes them by name, and so must
+     * this API. Asked for methods of the connector, it showed these settings empty and could not change them.
+     */
+    @Test
+    public void testConnectorSettingsOfItsProtocolHandler() throws Exception {
+        setup();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        Map<String, Object> tree = fetchTree(client);
+        String serviceId = (String) firstChildOfType(tree, "service").get("id");
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + serviceId + "\",\"type\":\"connector\",\"port\":" + freePort() + "}", 200);
+        String connectorId = serviceId + "/connector/1";
+        Connector connector = getTomcatInstance().getService().findConnectors()[1];
+
+        Map<String, Object> node = fetchNode(client, connectorId);
+        for (String name : new String[] { "maxThreads", "minSpareThreads", "acceptCount", "connectionTimeout",
+                "keepAliveTimeout", "maxKeepAliveRequests", "processorCache", "tcpNoDelay" }) {
+            Map<String, Object> property = findProperty(node, name);
+            Assert.assertNotNull("Expected the setting " + name, property);
+            Assert.assertEquals("Unexpected value of " + name, String.valueOf(connector.getProperty(name)),
+                    String.valueOf(property.get("value")));
+            Assert.assertEquals("Expected " + name + " to be editable", Boolean.TRUE, property.get("writable"));
+        }
+        // What only another protocol has is not a setting of this connector.
+        Assert.assertNull(findProperty(node, "packetSize"));
+        Assert.assertNull(findProperty(node, "secretRequired"));
+
+        // A number and a switch are changed, and read back.
+        setAttribute(client, token, connectorId, "maxThreads", "123", 200);
+        Assert.assertEquals("123", String.valueOf(connector.getProperty("maxThreads")));
+        setAttribute(client, token, connectorId, "tcpNoDelay", "false", 200);
+        Assert.assertEquals("false", String.valueOf(connector.getProperty("tcpNoDelay")));
+        node = fetchNode(client, connectorId);
+        Assert.assertEquals(123, ((Number) findProperty(node, "maxThreads").get("value")).intValue());
+        Assert.assertEquals(Boolean.FALSE, findProperty(node, "tcpNoDelay").get("value"));
+
+        // A value that is not a number is refused, and the setting stays.
+        setAttribute(client, token, connectorId, "maxThreads", "many", 400);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"INVALID_VALUE\""));
+        Assert.assertEquals("123", String.valueOf(connector.getProperty("maxThreads")));
+
+        // Elsewhere, what a component has no method to set is shown as it is: not editable. A change is refused
+        // as for any other read-only attribute, not answered with a server error.
+        String hostId = hostIdOf(selfContextId(tree));
+        Assert.assertEquals(Boolean.FALSE, findProperty(fetchNode(client, hostId), "aliases").get("writable"));
+        setAttribute(client, token, hostId, "aliases", "www.example.org", 400);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"READ_ONLY\""));
+
+        client.disconnect();
     }
 
 
