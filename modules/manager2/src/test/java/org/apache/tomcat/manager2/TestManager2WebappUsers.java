@@ -27,6 +27,9 @@ import java.util.Hashtable;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
 import java.util.logging.Logger;
 
 import javax.naming.Name;
@@ -38,6 +41,7 @@ import javax.sql.DataSource;
 import org.junit.Assert;
 import org.junit.Test;
 
+import org.apache.catalina.Context;
 import org.apache.catalina.Role;
 import org.apache.catalina.User;
 import org.apache.catalina.startup.SimpleHttpClient;
@@ -550,6 +554,94 @@ public class TestManager2WebappUsers extends Manager2WebappTestBase {
         Assert.assertEquals("two words", db.findUser("alice").getPassword());
 
         client.disconnect();
+    }
+
+
+    /*
+     * A request body that is not valid JSON is the fault of the request: 400, with a message. The parser quotes the
+     * text it has read in its own message, and a body of this API holds passwords, so that message goes neither into
+     * the answer nor into the log. Part of what the parser finds it reports with an Error (an escape it does not
+     * know, a raw tab in a string, a body that ends inside a string); unhandled, that ended in the error page of the
+     * container, with the beginning of the password on it and in the log.
+     */
+    @Test
+    public void testMalformedBodyDoesNotGiveThePasswordAway() throws Exception {
+        setup(false, true);
+
+        File xmlFile = new File(getTemporaryDirectory(), "tomcat-users-json.xml");
+        writeUserDatabaseXml(xmlFile, "  <role rolename=\"manager-gui\"/>\n" +
+                "  <user username=\"manager1\" password=\"secret\" roles=\"manager-gui\"/>\n" +
+                "  <user username=\"alice\" password=\"wonderland\" roles=\"manager-gui\"/>\n");
+        MemoryUserDatabase db = addUserDatabase("Users", xmlFile, false);
+
+        // What the web application and the container log while the requests are made.
+        List<String> logged = new CopyOnWriteArrayList<>();
+        Handler handler = new Handler() {
+
+            @Override
+            public void publish(LogRecord record) {
+                logged.add(record.getMessage() + " " + record.getThrown());
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        Context own = (Context) getTomcatInstance().getHost().findChild(MANAGER2);
+        Thread thread = Thread.currentThread();
+        ClassLoader original = thread.getContextClassLoader();
+        thread.setContextClassLoader(own.getLoader().getClassLoader());
+        Logger ownRoot;
+        try {
+            ownRoot = Logger.getLogger("");
+        } finally {
+            thread.setContextClassLoader(original);
+        }
+        Logger serverRoot = Logger.getLogger("");
+        ownRoot.addHandler(handler);
+        serverRoot.addHandler(handler);
+        try {
+            SimpleHttpClient client = new TestClient();
+            client.setPort(getPort());
+            client.connect();
+            String token = loginAndGetToken(client, "manager1");
+
+            String[] bodies = new String[] {
+                    // An escape that JSON does not have, a raw tab, and a body that ends inside the password.
+                    "{\"username\":\"svc\",\"password\":\"Sup3r\\wSecret\"}",
+                    "{\"username\":\"svc\",\"password\":\"Sup3r\tSecret\"}", "{\"username\":\"svc\",\"password\":\"Sup3rSecret",
+                    // An ordinary syntax error after the password.
+                    "{\"username\":\"svc\",\"password\":\"Sup3rSecret\" \"roles\":[]}" };
+            for (String body : bodies) {
+                request(client, "POST", MANAGER2 + "/api/users", token, body, 400);
+                String answer = client.getResponseBody();
+                Assert.assertTrue(answer, answer.contains("\"error\":\"INVALID_JSON\""));
+                Assert.assertFalse(answer, answer.contains("Sup3r"));
+                request(client, "POST", MANAGER2 + "/api/users/alice/password", token, body, 400);
+                Assert.assertFalse(client.getResponseBody().contains("Sup3r"));
+            }
+            // A list with something in it that is not a name.
+            request(client, "POST", MANAGER2 + "/api/users/alice/roles", token, "{\"roles\":[\"manager-gui\",7]}", 400);
+            Assert.assertTrue(client.getResponseBody().contains("\"ok\":false"));
+            request(client, "POST", MANAGER2 + "/api/users/alice/roles", token, "{\"roles\":\"manager-gui\"}", 400);
+            Assert.assertTrue(client.getResponseBody().contains("\"ok\":false"));
+
+            client.disconnect();
+        } finally {
+            ownRoot.removeHandler(handler);
+            serverRoot.removeHandler(handler);
+        }
+
+        Assert.assertNull(db.findUser("svc"));
+        Assert.assertEquals("wonderland", db.findUser("alice").getPassword());
+        Assert.assertEquals(List.of("manager-gui"), rolesOf(db.findUser("alice")));
+        for (String line : logged) {
+            Assert.assertFalse("The log has the password: " + line, line.contains("Sup3r"));
+        }
     }
 
 

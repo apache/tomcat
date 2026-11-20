@@ -20,7 +20,6 @@ import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.Serial;
 import java.io.StringWriter;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -33,7 +32,6 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.apache.catalina.Container;
 import org.apache.catalina.Host;
 import org.apache.catalina.manager.host.HostManagerServlet;
-import org.apache.tomcat.util.json.JSONParser;
 import org.apache.tomcat.util.res.StringManager;
 
 
@@ -99,7 +97,7 @@ public class HostsApiServlet extends HostManagerServlet {
 
 
     private void handleAdd(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        Map<String, Object> body = readJson(request);
+        Map<String, Object> body = Api.readJson(request);
 
         String name = string(body.get("name"));
         String aliases = aliasesOf(body.get("aliases"));
@@ -196,19 +194,6 @@ public class HostsApiServlet extends HostManagerServlet {
             return Boolean.parseBoolean(s);
         }
         return defaultValue;
-    }
-
-
-    private static Map<String, Object> readJson(HttpServletRequest request) throws IOException {
-        String body = new String(request.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        if (body.isBlank()) {
-            return new LinkedHashMap<>();
-        }
-        try {
-            return new JSONParser(body).parseObject();
-        } catch (Exception e) {
-            throw new IllegalArgumentException(Strings.sm().getString("manager2.invalidJson", e.getMessage()), e);
-        }
     }
 
 

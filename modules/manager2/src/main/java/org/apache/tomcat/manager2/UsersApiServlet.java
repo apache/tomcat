@@ -19,7 +19,6 @@ package org.apache.tomcat.manager2;
 import java.io.File;
 import java.io.IOException;
 import java.io.Serial;
-import java.nio.charset.StandardCharsets;
 import java.util.AbstractMap;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -55,7 +54,6 @@ import org.apache.catalina.UserDatabase;
 import org.apache.catalina.Wrapper;
 import org.apache.catalina.users.DataSourceUserDatabase;
 import org.apache.catalina.users.MemoryUserDatabase;
-import org.apache.tomcat.util.json.JSONParser;
 
 
 /**
@@ -178,6 +176,9 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
             } else {
                 Api.notFound(response);
             }
+        } catch (IllegalArgumentException e) {
+            // A body that is not JSON, or does not have the shape that is asked for: the fault of the request.
+            Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_JSON", e.getMessage());
         } catch (Exception e) {
             log(Strings.sm().getString("manager2.error.users"), e);
             throw new ServletException(e);
@@ -202,6 +203,9 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
             } else {
                 Api.notFound(response);
             }
+        } catch (IllegalArgumentException e) {
+            // A body that is not JSON, or does not have the shape that is asked for: the fault of the request.
+            Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_JSON", e.getMessage());
         } catch (Exception e) {
             log(Strings.sm().getString("manager2.error.users"), e);
             throw new ServletException(e);
@@ -324,7 +328,7 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
 
     private void createUser(HttpServletRequest request, HttpServletResponse response) throws IOException {
 
-        Map<String, Object> body = readJson(request);
+        Map<String, Object> body = Api.readJson(request);
         String username = asString(body.get("username"));
         if (!validName(username)) {
             Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_NAME",
@@ -406,7 +410,7 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
     private void setPassword(HttpServletRequest request, HttpServletResponse response, String username)
             throws IOException {
 
-        Map<String, Object> body = readJson(request);
+        Map<String, Object> body = Api.readJson(request);
         if (!body.containsKey("password") || !(body.get("password") instanceof String password)) {
             Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "MISSING_FIELD",
                     Strings.sm().getString("manager2.passwordMissing"));
@@ -446,7 +450,7 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
     private void setUserRoles(HttpServletRequest request, HttpServletResponse response, String username)
             throws IOException {
 
-        Map<String, Object> body = readJson(request);
+        Map<String, Object> body = Api.readJson(request);
         List<String> roles = asStringList(body.get("roles"));
 
         UserDatabase db = selected(request, body, response);
@@ -475,7 +479,7 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
 
     private void createGroup(HttpServletRequest request, HttpServletResponse response) throws IOException {
 
-        Map<String, Object> body = readJson(request);
+        Map<String, Object> body = Api.readJson(request);
         String groupname = asString(body.get("groupname"));
         if (!validName(groupname)) {
             Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_NAME",
@@ -538,7 +542,7 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
     private void setGroupMembers(HttpServletRequest request, HttpServletResponse response, String groupname)
             throws IOException {
 
-        Map<String, Object> body = readJson(request);
+        Map<String, Object> body = Api.readJson(request);
         List<String> members = asStringList(body.get("members"));
 
         UserDatabase db = selected(request, body, response);
@@ -588,7 +592,7 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
     private void setGroupRoles(HttpServletRequest request, HttpServletResponse response, String groupname)
             throws IOException {
 
-        Map<String, Object> body = readJson(request);
+        Map<String, Object> body = Api.readJson(request);
         List<String> roles = asStringList(body.get("roles"));
 
         UserDatabase db = selected(request, body, response);
@@ -617,7 +621,7 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
 
     private void createRole(HttpServletRequest request, HttpServletResponse response) throws IOException {
 
-        Map<String, Object> body = readJson(request);
+        Map<String, Object> body = Api.readJson(request);
         String rolename = asString(body.get("rolename"));
         if (!validName(rolename)) {
             Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_NAME",
@@ -1089,19 +1093,6 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
         String[] result = new String[Math.max(0, segments.length - 3)];
         System.arraycopy(segments, 3, result, 0, result.length);
         return result;
-    }
-
-
-    private static Map<String, Object> readJson(HttpServletRequest request) throws IOException {
-        String body = new String(request.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        if (body.isBlank()) {
-            return new LinkedHashMap<>();
-        }
-        try {
-            return new JSONParser(body).parseObject();
-        } catch (Exception e) {
-            throw new IllegalArgumentException(Strings.sm().getString("manager2.invalidJson", e.getMessage()), e);
-        }
     }
 
 

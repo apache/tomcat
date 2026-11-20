@@ -191,7 +191,14 @@ charset=UTF-8`, `Cache-Control: no-store`. Mutations return an envelope:
 ```
 
 Errors use `{"ok": false, "message": "...", "error": "DEPLOY_FAILED"}` with a
-machine-readable `error` code and non-2xx status.
+machine-readable `error` code and non-2xx status. A request body that is not valid JSON is answered with 400
+`INVALID_JSON` and a message that quotes nothing of the body: the
+message of the JSON parser repeats the text it has read, and the
+bodies of this API hold passwords (of users, keystores, databases).
+All servlets read the body through one helper (`Api.readJson`), which
+also catches the `Error` that the parser throws for part of what it
+rejects (an unknown escape, a raw tab, a body that ends inside a
+string).
 
 | Method | Path | Role(s) | Purpose |
 |---|---|---|---|
