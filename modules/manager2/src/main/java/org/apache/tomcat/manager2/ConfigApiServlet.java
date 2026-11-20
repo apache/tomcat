@@ -153,12 +153,14 @@ import org.apache.tomcat.util.net.SSLHostConfigPreSharedKey;
  * <p>
  * <b>Lifecycle operations.</b> Not every change takes effect until the affected component is restarted (which
  * attributes apply live is not documented), so the API offers explicit lifecycle operations: {@code start}, {@code
- * stop} and {@code restart} (a stop followed by a start) for every component that implements {@code Lifecycle}. A
- * {@code start} or {@code stop} of a component that would interrupt access to this web application (the server itself,
- * the service, engine, host or context that route it, the connector that serves it and the wrappers of the context it
- * runs in) is refused (403 {@code SELF_COMPONENT}): the request would lose its way back. A {@code restart} of such a
- * component is still allowed: the client's connection may be interrupted during the operation, but the component is
- * running again at the end and the client reconnects (re-logging in when the admin session was reset by the restart).
+ * stop} and {@code restart} (a stop followed by a start) for every component that implements {@code Lifecycle}, except
+ * the server: it cannot be restarted from inside, as stopping it ends a standalone Tomcat (400 {@code
+ * SERVER_COMPONENT}). A {@code start} or {@code stop} of a component that would interrupt access to this web
+ * application (the service, engine, host or context that route it, the connector that serves it and the wrappers of
+ * the context it runs in) is refused (403 {@code SELF_COMPONENT}): the request would lose its way back. A {@code
+ * restart} of such a component is still allowed: the client's connection may be interrupted during the operation, but
+ * the component is running again at the end and the client reconnects (re-logging in when the admin session was reset
+ * by the restart).
  * <p>
  * <b>Contexts keep their storage location</b> when the configuration is persisted, mirroring regular StoreConfig
  * behavior: a context that is backed by its own configuration file (its {@code META-INF/context.xml} or
@@ -1170,9 +1172,10 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         // is just a name, not a component that holds listeners).
         out.put("acceptsListener",
                 !"alias".equals(ref.type) && !CLUSTER_SUB_TYPES.contains(ref.type) && component instanceof Lifecycle);
-        // Whether the component has a lifecycle (and therefore supports
-        // the start / stop / restart operations).
-        if (component instanceof Lifecycle) {
+        // Whether the component supports the start / stop / restart
+        // operations: it has a lifecycle and it is not the server, which
+        // cannot be restarted from inside (see the lifecycle operations).
+        if (component instanceof Lifecycle && !"server".equals(ref.type)) {
             out.put("lifecycle", Boolean.TRUE);
             // Whether a start or stop of the component would interrupt
             // access to this web application (only a restart is allowed
@@ -5099,6 +5102,11 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
      * {@code restart} (a stop, when the component is running, followed by a start) remains possible for those
      * components: the client's connection may be interrupted during the operation, but the component is running again
      * at the end and the client reconnects (re-logging in when the admin session was reset by the restart).
+     * <p>
+     * The server itself offers none of the three operations (400 {@code SERVER_COMPONENT}). It cannot be restarted from
+     * inside: stopping the server is what the thread that keeps a standalone Tomcat alive waits for. That thread then
+     * removes the shutdown hook and returns, and the process ends instead of coming back. If something else keeps the
+     * process alive, Tomcat comes back without its shutdown hook and without the listener on its shutdown port.
      */
     private void lifecycle(HttpServletResponse response, Map<String, Object> body) throws Exception {
 
@@ -5117,6 +5125,10 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         }
 
         NodeRef ref = resolve(id);
+        if ("server".equals(ref.type)) {
+            throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "SERVER_COMPONENT",
+                    Strings.sm().getString("manager2.configServerComponent"));
+        }
         if (!(ref.component instanceof Lifecycle lifecycle)) {
             String label = ref.aliasValue != null ? ref.aliasValue : displayName(ref.component, ref.type);
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "NOT_A_LIFECYCLE",
@@ -5191,7 +5203,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
      * Whether stopping or starting this component would interrupt access to this web application: the component is the
      * server itself, or the service, engine, host, context, connector or wrapper that route or host the requests of
      * this web application. A {@code restart} of such a component remains possible (the client reconnects at the end of
-     * the operation).
+     * the operation), except for the server, which offers no lifecycle operation at all.
      */
     private boolean affectsSelf(NodeRef ref) {
         Object component = ref.component;
