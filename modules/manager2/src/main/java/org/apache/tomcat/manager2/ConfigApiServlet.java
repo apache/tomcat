@@ -6377,11 +6377,12 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
     /**
      * Encode a value for use as a node id segment. The value is URL encoded and the {@code %2F} sequences (originating
      * from {@code /} characters, e.g. in context paths) are replaced with a bare {@code +}, since Tomcat rejects
-     * {@code %2F} in the request URI. A literal {@code +} in the value is percent encoded, so the replacement is
-     * unambiguous.
+     * {@code %2F} in the request URI. A literal {@code +} in the value is percent encoded, and so is a space, which
+     * the encoder writes as a {@code +} of its own: left like that it would be read back as a slash, and a servlet
+     * named "Faces Servlet" would be looked for as "Faces/Servlet". So the replacement is unambiguous.
      */
     private static String enc(String value) {
-        return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("%2F", "+");
+        return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20").replace("%2F", "+");
     }
 
 

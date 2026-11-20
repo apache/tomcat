@@ -33,6 +33,7 @@ import org.apache.catalina.LifecycleState;
 import org.apache.catalina.core.StandardContext;
 import org.apache.catalina.core.StandardHost;
 import org.apache.catalina.mapper.MappingData;
+import org.apache.catalina.servlets.DefaultServlet;
 import org.apache.catalina.startup.FailedContext;
 import org.apache.catalina.startup.SimpleHttpClient;
 import org.apache.catalina.startup.Tomcat;
@@ -629,6 +630,74 @@ public class TestManager2ConfigTree extends Manager2ConfigTestBase {
         Assert.assertNull(findChildById(fetchTree(client), brokenId));
 
         client.disconnect();
+    }
+
+
+    /*
+     * The id of a node is made of the names on the way to it. A slash in a name is written as a plus sign, because
+     * the server refuses an encoded slash in an address. A space was written as a plus sign as well, and read back as
+     * a slash: a servlet named "Faces Servlet" was looked for as "Faces/Servlet", and it and everything about it
+     * answered 404. An application at "/my app" was looked for at "/my/app", which can be another application.
+     */
+    @Test
+    public void testNamesWithSpaces() throws Exception {
+        setup();
+        Tomcat tomcat = getTomcatInstance();
+        Context spaced = tomcat.addContext("/my app", null);
+        Tomcat.addServlet(spaced, "Faces Servlet", new DefaultServlet());
+        Tomcat.addServlet(spaced, "a+b", new DefaultServlet());
+        Context nested = tomcat.addContext("/my/app", null);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        Map<String, Object> hostNode = localhostNode(fetchTree(client));
+        Map<String, Object> spacedNode = findChild(hostNode, "context", "/my app");
+        Assert.assertNotNull(spacedNode);
+        String spacedId = (String) spacedNode.get("id");
+        Map<String, Object> nestedNode = findChild(hostNode, "context", "/my/app");
+        Assert.assertNotEquals(spacedId, nestedNode.get("id"));
+
+        // Each id of the tree leads to its own node, in the address of a request and in the body of one.
+        Map<String, Object> servletNode = findChild(spacedNode, "wrapper", "Faces Servlet");
+        Map<String, Object> plusNode = findChild(spacedNode, "wrapper", "a+b");
+        for (Map<String, Object> node : List.of(spacedNode, nestedNode, servletNode, plusNode)) {
+            String id = (String) node.get("id");
+            request(client, "GET", MANAGER2 + "/api/config/node/" + inAddress(id), null, null, 200);
+            Map<String, Object> detail = parseObject(client.getResponseBody());
+            Assert.assertEquals(id, detail.get("id"));
+            Assert.assertEquals(node.get("name"), detail.get("name"));
+        }
+        int timeout = nested.getSessionTimeout();
+        request(client, "POST", MANAGER2 + "/api/config/attribute", token,
+                "{\"id\":\"" + spacedId + "\",\"name\":\"sessionTimeout\",\"value\":" + (timeout + 3) + "}", 200);
+        Assert.assertEquals(timeout + 3, spaced.getSessionTimeout());
+        Assert.assertEquals(timeout, nested.getSessionTimeout());
+
+        // And the removal of the one leaves the other.
+        request(client, "DELETE", MANAGER2 + "/api/config/child", token,
+                "{\"id\":\"" + spacedId + "\",\"confirm\":\"/my app\"}", 200);
+        Assert.assertNull(tomcat.getHost().findChild("/my app"));
+        Assert.assertSame(nested, tomcat.getHost().findChild("/my/app"));
+
+        client.disconnect();
+    }
+
+
+    /*
+     * An id as the page puts it into the address of a request: each part of it percent-encoded.
+     */
+    private static String inAddress(String id) {
+        StringBuilder address = new StringBuilder();
+        for (String part : id.split("/")) {
+            if (!address.isEmpty()) {
+                address.append('/');
+            }
+            address.append(URLEncoder.encode(part, StandardCharsets.UTF_8).replace("+", "%20"));
+        }
+        return address.toString();
     }
 
 
