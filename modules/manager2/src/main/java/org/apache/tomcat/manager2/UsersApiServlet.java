@@ -52,6 +52,7 @@ import org.apache.catalina.User;
 import org.apache.catalina.UserDatabase;
 import org.apache.catalina.Wrapper;
 import org.apache.catalina.users.MemoryUserDatabase;
+import org.apache.tomcat.util.descriptor.web.SecurityConstraint;
 import org.apache.tomcat.util.json.JSONParser;
 
 
@@ -438,6 +439,9 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
         if (!writableForMutation(db, response)) {
             return;
         }
+        if (isCaller(request, username) && !keepsOwnAccess(request, response, db, roles, null, null)) {
+            return;
+        }
         user.removeRoles();
         for (String role : roles) {
             user.addRole(findOrCreateRole(db, role));
@@ -500,6 +504,9 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
         if (!writableForMutation(db, response)) {
             return;
         }
+        if (!keepsOwnAccess(request, response, db, null, group, null)) {
+            return;
+        }
         db.removeGroup(group);
         save(db, response);
     }
@@ -536,6 +543,11 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
         if (!writableForMutation(db, response)) {
             return;
         }
+        // The caller keeps what the group gives him when he stays in it.
+        if (request.getUserPrincipal() != null && !members.contains(request.getUserPrincipal().getName()) &&
+                !keepsOwnAccess(request, response, db, null, group, null)) {
+            return;
+        }
 
         Set<String> wanted = new LinkedHashSet<>(members);
         for (User user : collect(group.getUsers())) {
@@ -567,6 +579,9 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
             return;
         }
         if (!writableForMutation(db, response)) {
+            return;
+        }
+        if (!keepsOwnAccess(request, response, db, null, group, roles)) {
             return;
         }
         group.removeRoles();
@@ -800,6 +815,81 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
     private static Role findOrCreateRole(UserDatabase db, String rolename) {
         Role role = db.findRole(rolename);
         return role != null ? role : db.createRole(rolename, null);
+    }
+
+
+    private static boolean isCaller(HttpServletRequest request, String username) {
+        return request.getUserPrincipal() != null && username.equals(request.getUserPrincipal().getName());
+    }
+
+
+    /**
+     * Check that a change to the roles of the caller's own account leaves the caller with the access he is using. The
+     * role that lets him in is held like any other: it is in a list of roles that is replaced as a whole, or it comes
+     * from a group that is changed or removed. Such a change takes effect at once, so without this check the request
+     * that would correct it is already refused, and when the caller was the only administrator the file of the
+     * database has to be edited by hand.
+     * <p>
+     * The change is described, not made: the roles of the caller's own account as they would be ({@code ownRoles}, or
+     * {@code null} when they stay), and one group whose roles would be replaced ({@code groupRoles}) or that would no
+     * longer count for the caller ({@code groupRoles} is {@code null}: the group is removed, or the caller leaves
+     * it). Nothing has been changed when the check fails. The account of the caller is the user of that name in this
+     * database; when it is not in this database, or does not get the access from it, the change cannot take it away.
+     * Writes an error response and returns {@code false} when the change is refused.
+     */
+    private boolean keepsOwnAccess(HttpServletRequest request, HttpServletResponse response, UserDatabase db,
+            List<String> ownRoles, Group group, List<String> groupRoles) throws IOException {
+
+        User caller = request.getUserPrincipal() == null ? null : db.findUser(request.getUserPrincipal().getName());
+        if (caller == null || !mayCall(request, effectiveRoles(caller, null, null, null)) ||
+                mayCall(request, effectiveRoles(caller, ownRoles, group, groupRoles))) {
+            return true;
+        }
+        Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "SELF_LOCKOUT",
+                Strings.sm().getString("manager2.selfLockout"));
+        return false;
+    }
+
+
+    /**
+     * The roles of a user, its own and those of its groups, as they are or as they would be after a change (see
+     * {@link #keepsOwnAccess}).
+     */
+    private static Set<String> effectiveRoles(User user, List<String> ownRoles, Group group, List<String> groupRoles) {
+        Set<String> roles =
+                new LinkedHashSet<>(ownRoles != null ? ownRoles : collectNames(user.getRoles(), Role::getRolename));
+        for (Group current : collect(user.getGroups())) {
+            if (group == null || !group.getGroupname().equals(current.getGroupname())) {
+                roles.addAll(collectNames(current.getRoles(), Role::getRolename));
+            } else if (groupRoles != null) {
+                roles.addAll(groupRoles);
+            }
+        }
+        return roles;
+    }
+
+
+    /**
+     * Whether a user with the given roles may make the request that is being served: for every security constraint of
+     * this web application that covers the request, the user holds one of the roles it asks for. The roles are taken
+     * from the constraints, as the container does, and not from their names.
+     */
+    private boolean mayCall(HttpServletRequest request, Set<String> roles) {
+        Context context = (Context) wrapper.getParent();
+        for (SecurityConstraint constraint : context.findConstraints()) {
+            if (!constraint.getAuthConstraint() || !constraint.included(fullPath(request), request.getMethod())) {
+                continue;
+            }
+            boolean held = false;
+            for (String role : constraint.findAuthRoles()) {
+                // "*" and "**" stand for the roles of the web application and for any signed-in user.
+                held = held || roles.contains(role) || "*".equals(role) || "**".equals(role);
+            }
+            if (!held) {
+                return false;
+            }
+        }
+        return true;
     }
 
 

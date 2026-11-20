@@ -17,10 +17,16 @@
 package org.apache.tomcat.manager2;
 
 import java.io.File;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Iterator;
+import java.util.List;
 
 import org.junit.Assert;
 import org.junit.Test;
 
+import org.apache.catalina.Role;
+import org.apache.catalina.User;
 import org.apache.catalina.startup.SimpleHttpClient;
 import org.apache.catalina.users.MemoryUserDatabase;
 
@@ -274,6 +280,98 @@ public class TestManager2WebappUsers extends Manager2WebappTestBase {
         Assert.assertEquals(text, stored.findRole("ops").getDescription());
 
         client.disconnect();
+    }
+
+
+    /*
+     * The role that lets an administrator use this web application is held like any other: it is in the list of roles
+     * that this API replaces as a whole, or it comes from a group that this API changes or removes. Without a check,
+     * a typo in that list, or tidying up a group, takes the access away at once, also for the request that would put
+     * it back. When that was the only administrator, somebody has to edit the file on the server.
+     */
+    @Test
+    public void testOwnAccessCannotBeGivenUp() throws Exception {
+        setup(false, true);
+
+        File xmlFile = new File(getTemporaryDirectory(), "tomcat-users-self.xml");
+        writeUserDatabaseXml(xmlFile, "  <role rolename=\"manager-gui\"/>\n" +
+                "  <user username=\"manager1\" password=\"secret\" roles=\"manager-gui\"/>\n" +
+                "  <user username=\"bob\" password=\"secret\" roles=\"manager-gui\"/>\n");
+        MemoryUserDatabase db = addUserDatabase("Users", xmlFile, false);
+        String stored = readFile(xmlFile);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        // The own list of roles: without the role, emptied, left out of the request, or with the role misspelt.
+        for (String body : new String[] { "{\"roles\":[\"ops\"]}", "{\"roles\":[]}", "{}",
+                "{\"roles\":[\"manger-gui\",\"ops\"]}" }) {
+            request(client, "POST", MANAGER2 + "/api/users/manager1/roles", token, body, 400);
+            Assert.assertTrue(body + " -> " + client.getResponseBody(),
+                    client.getResponseBody().contains("\"error\":\"SELF_LOCKOUT\""));
+        }
+        // Nothing was changed, in memory or in the file. The misspelt role was not created on the way.
+        Assert.assertEquals(List.of("manager-gui"), rolesOf(db.findUser("manager1")));
+        Assert.assertNull(db.findRole("manger-gui"));
+        Assert.assertNull(db.findRole("ops"));
+        Assert.assertEquals(stored, readFile(xmlFile));
+
+        // A list that keeps the role is taken, and so is any list for another user.
+        request(client, "POST", MANAGER2 + "/api/users/manager1/roles", token, "{\"roles\":[\"manager-gui\",\"ops\"]}",
+                200);
+        request(client, "POST", MANAGER2 + "/api/users/bob/roles", token, "{\"roles\":[]}", 200);
+        Assert.assertEquals(List.of(), rolesOf(db.findUser("bob")));
+
+        // Through a group: the role now comes from the group only.
+        request(client, "POST", MANAGER2 + "/api/groups", token,
+                "{\"groupname\":\"admins\",\"roles\":[\"manager-gui\"]}", 200);
+        request(client, "POST", MANAGER2 + "/api/groups/admins/members", token, "{\"members\":[\"manager1\",\"bob\"]}",
+                200);
+        request(client, "POST", MANAGER2 + "/api/users/manager1/roles", token, "{\"roles\":[\"ops\"]}", 200);
+        Assert.assertEquals(List.of("ops"), rolesOf(db.findUser("manager1")));
+
+        // The roles of the group, its members, and the group itself.
+        request(client, "POST", MANAGER2 + "/api/groups/admins/roles", token, "{\"roles\":[\"ops\"]}", 400);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"SELF_LOCKOUT\""));
+        request(client, "POST", MANAGER2 + "/api/groups/admins/members", token, "{\"members\":[\"bob\"]}", 400);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"SELF_LOCKOUT\""));
+        request(client, "DELETE", MANAGER2 + "/api/groups/admins", token, null, 400);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"SELF_LOCKOUT\""));
+        Assert.assertNotNull(db.findGroup("admins"));
+        Assert.assertEquals(List.of("manager-gui"), rolesOf(db.findGroup("admins").getRoles()));
+        Assert.assertTrue(db.findUser("manager1").isInGroup(db.findGroup("admins")));
+
+        // What does not cost the access is taken: another role for the group, another member leaving.
+        request(client, "POST", MANAGER2 + "/api/groups/admins/roles", token,
+                "{\"roles\":[\"manager-gui\",\"audit\"]}", 200);
+        request(client, "POST", MANAGER2 + "/api/groups/admins/members", token, "{\"members\":[\"manager1\"]}", 200);
+
+        // With the role held directly again, the group can go.
+        request(client, "POST", MANAGER2 + "/api/users/manager1/roles", token, "{\"roles\":[\"manager-gui\"]}", 200);
+        request(client, "DELETE", MANAGER2 + "/api/groups/admins", token, null, 200);
+        Assert.assertNull(db.findGroup("admins"));
+
+        // The administrator is still let in.
+        request(client, "GET", MANAGER2 + "/api/users", null, null, 200);
+
+        client.disconnect();
+    }
+
+
+    private static List<String> rolesOf(User user) {
+        return rolesOf(user.getRoles());
+    }
+
+
+    private static List<String> rolesOf(Iterator<Role> roles) {
+        List<String> names = new ArrayList<>();
+        while (roles.hasNext()) {
+            names.add(roles.next().getRolename());
+        }
+        Collections.sort(names);
+        return names;
     }
 
 
