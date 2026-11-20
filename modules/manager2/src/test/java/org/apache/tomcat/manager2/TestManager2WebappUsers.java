@@ -511,6 +511,67 @@ public class TestManager2WebappUsers extends Manager2WebappTestBase {
 
 
     /*
+     * With several user databases a change has to say which one it is for. A change that does not say went to the
+     * default one, which is the database the server itself signs its administrators in against: the page showed one
+     * database and changed the passwords, the roles and the users of another.
+     */
+    @Test
+    public void testChangeNamesItsDatabaseWhenThereAreSeveral() throws Exception {
+        setup(false, true);
+
+        File serverFile = new File(getTemporaryDirectory(), "tomcat-users-server.xml");
+        writeUserDatabaseXml(serverFile, "  <role rolename=\"manager-gui\"/>\n" +
+                "  <user username=\"manager1\" password=\"secret\" roles=\"manager-gui\"/>\n" +
+                "  <user username=\"admin\" password=\"server-secret\"/>\n");
+        File applicationFile = new File(getTemporaryDirectory(), "tomcat-users-application.xml");
+        writeUserDatabaseXml(applicationFile, "  <user username=\"admin\" password=\"application-secret\"/>\n");
+        // The first is the one that is taken when a request names none.
+        MemoryUserDatabase server = addUserDatabase("UserDatabase", serverFile, false);
+        MemoryUserDatabase application = addUserDatabase("AppUsers", applicationFile, false);
+        String serverStored = readFile(serverFile);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        // Reading without a name still shows the default database, and lists both.
+        request(client, "GET", MANAGER2 + "/api/users", null, null, 200);
+        Assert.assertTrue(client.getResponseBody().contains("\"name\":\"UserDatabase\",\"readonly\""));
+
+        // A change without a name is for neither.
+        String[][] unnamed = new String[][] {
+                { "POST", "/api/users", "{\"username\":\"bob\",\"password\":\"secret\"}" },
+                { "POST", "/api/users/admin/password", "{\"password\":\"changed\"}" },
+                { "POST", "/api/users/admin/roles", "{\"roles\":[\"ops\"]}" },
+                { "POST", "/api/groups", "{\"groupname\":\"staff\"}" }, { "POST", "/api/roles", "{\"rolename\":\"ops\"}" },
+                { "DELETE", "/api/users/admin", null } };
+        for (String[] change : unnamed) {
+            request(client, change[0], MANAGER2 + change[1], token, change[2], 400);
+            Assert.assertTrue(change[1] + " -> " + client.getResponseBody(),
+                    client.getResponseBody().contains("\"error\":\"USER_DATABASE_NAME_REQUIRED\""));
+        }
+        Assert.assertNull(server.findUser("bob"));
+        Assert.assertEquals("server-secret", server.findUser("admin").getPassword());
+        Assert.assertEquals(serverStored, readFile(serverFile));
+
+        // The same changes for the second database reach the second database, and only it.
+        request(client, "POST", MANAGER2 + "/api/users", token,
+                "{\"name\":\"AppUsers\",\"username\":\"bob\",\"password\":\"secret\"}", 200);
+        request(client, "POST", MANAGER2 + "/api/users/admin/password", token,
+                "{\"name\":\"AppUsers\",\"password\":\"changed\"}", 200);
+        request(client, "DELETE", MANAGER2 + "/api/users/bob?name=AppUsers", token, null, 200);
+        Assert.assertEquals("changed", application.findUser("admin").getPassword());
+        Assert.assertNull(application.findUser("bob"));
+        Assert.assertTrue(readFile(applicationFile).contains("password=\"changed\""));
+        Assert.assertEquals("server-secret", server.findUser("admin").getPassword());
+        Assert.assertEquals(serverStored, readFile(serverFile));
+
+        client.disconnect();
+    }
+
+
+    /*
      * A user database of the kind that keeps its users in a database of its own, whose database cannot be reached.
      */
     private DataSourceUserDatabase addUnreachableDatabase(String name, String readonly) throws Exception {
