@@ -711,6 +711,39 @@ public class TestManager2ConfigLifecycle extends Manager2ConfigTestBase {
     }
 
 
+    /*
+     * A container without a realm of its own uses the realm of the container above it. When a realm that is added to
+     * it does not start, the container goes back to that: it must not end up holding the realm of the engine as its
+     * own, because a container stops and destroys the realm it holds when it is stopped or removed.
+     */
+    @Test
+    public void testRealmThatDoesNotStartLeavesTheInheritedRealmAlone() throws Exception {
+        setup();
+
+        Tomcat tomcat = getTomcatInstance();
+        Realm engineRealm = tomcat.getEngine().getRealm();
+        Assert.assertSame(tomcat.getEngine(), engineRealm.getContainer());
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        String hostId = hostIdOf(selfContextId(fetchTree(client)));
+        // This realm needs a user database among the resources of the server, and there is none.
+        request(client, "POST", MANAGER2 + "/api/config/child", token, "{\"parent\":\"" + hostId +
+                "\",\"type\":\"realm\",\"className\":\"org.apache.catalina.realm.UserDatabaseRealm\"}", 400);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"START_FAILED\""));
+
+        Assert.assertSame(engineRealm, tomcat.getHost().getRealm());
+        Assert.assertSame("The realm of the engine was handed to the host", tomcat.getEngine(),
+                engineRealm.getContainer());
+        Assert.assertNull(firstChildOfType(fetchNode(client, hostId), "realm"));
+
+        client.disconnect();
+    }
+
+
     private void lifecycle(SimpleHttpClient client, String token, String id, String op, int expectedStatus)
             throws Exception {
         request(client, "POST", MANAGER2 + "/api/config/lifecycle", token,

@@ -24,6 +24,10 @@ import org.junit.Assert;
 import org.junit.Test;
 
 import org.apache.catalina.Context;
+import org.apache.catalina.Lifecycle;
+import org.apache.catalina.LifecycleState;
+import org.apache.catalina.Loader;
+import org.apache.catalina.Manager;
 import org.apache.catalina.startup.SimpleHttpClient;
 
 /**
@@ -451,19 +455,9 @@ public class TestManager2ConfigSsl extends Manager2ConfigTestBase {
 
             // A context holds exactly one of each of these components, so
             // adding one replaces the current instance: the attribute
-            // value set on the old instance is gone afterwards.
-            request(client, "POST", MANAGER2 + "/api/config/child", token, "{\"parent\":\"" + ctxId +
-                    "\",\"type\":\"manager\"," + "\"className\":\"org.apache.catalina.session.StandardManager\"}", 200);
-            request(client, "GET", MANAGER2 + "/api/config/node/" + managerId, null, null, 200);
-            detail = parseObject(client.getResponseBody());
-            Assert.assertEquals("Expected the default maxActive of the new manager", 0,
-                    ((Number) findProperty(detail, "maxActive").get("value")).intValue());
-            Assert.assertEquals("STARTED", detail.get("state"));
-            // The new manager has its own (default) session id generator.
-            tree = fetchTree(client);
-            Map<String, Object> newManager = findChild(findChildById(tree, ctxId), "manager", "StandardManager");
-            Assert.assertNotNull(findChild(newManager, "sessionIdGenerator", "StandardSessionIdGenerator"));
-
+            // value set on the old instance is gone afterwards. The
+            // cookie processor and the session id generator are replaced
+            // while the application runs.
             request(client, "POST", MANAGER2 + "/api/config/child", token,
                     "{\"parent\":\"" + ctxId + "\",\"type\":\"cookieProcessor\"," +
                             "\"className\":\"org.apache.tomcat.util.http.Rfc6265CookieProcessor\"}",
@@ -518,23 +512,56 @@ public class TestManager2ConfigSsl extends Manager2ConfigTestBase {
                     "\",\"type\":\"loader\"," + "\"className\":\"org.apache.catalina.loader.WebappLoader\"}", 403);
             Assert.assertTrue(client.getResponseBody().contains("SELF_COMPONENT"));
 
-            // The resources of a running context cannot be replaced...
-            request(client, "POST", MANAGER2 + "/api/config/child", token, "{\"parent\":\"" + ctxId +
-                    "\",\"type\":\"resources\"," + "\"className\":\"org.apache.catalina.webresources.StandardRoot\"}",
-                    400);
-            Assert.assertTrue(client.getResponseBody().contains("CONTEXT_RUNNING"));
-
-            // ...but they can on a stopped context.
+            // The session manager, the class loader and the resources of
+            // a running context cannot be replaced: the application runs
+            // on them...
             Context context = (Context) getTomcatInstance().getHost().findChild("/comptest");
+            Manager runningManager = context.getManager();
+            Loader runningLoader = context.getLoader();
+            String[][] replacements = new String[][] { { "manager", "org.apache.catalina.session.StandardManager" },
+                    { "loader", "org.apache.catalina.loader.WebappLoader" },
+                    { "resources", "org.apache.catalina.webresources.StandardRoot" } };
+            for (String[] replacement : replacements) {
+                request(client, "POST", MANAGER2 + "/api/config/child", token, "{\"parent\":\"" + ctxId +
+                        "\",\"type\":\"" + replacement[0] + "\",\"className\":\"" + replacement[1] + "\"}", 400);
+                Map<String, Object> answer = parseObject(client.getResponseBody());
+                Assert.assertEquals("Unexpected answer for " + replacement[0], "CONTEXT_RUNNING",
+                        answer.get("error"));
+                Assert.assertTrue(String.valueOf(answer.get("message")).contains("/comptest"));
+            }
+            Assert.assertSame(runningManager, context.getManager());
+            Assert.assertSame(runningLoader, context.getLoader());
+            Assert.assertEquals(LifecycleState.STARTED, ((Lifecycle) runningManager).getState());
+            Assert.assertEquals(LifecycleState.STARTED, ((Lifecycle) runningLoader).getState());
+
+            // ...but they can on a stopped context, and they are started
+            // with it. The values set on the old instances are gone.
             context.stop();
-            request(client, "POST", MANAGER2 + "/api/config/child", token, "{\"parent\":\"" + ctxId +
-                    "\",\"type\":\"resources\"," + "\"className\":\"org.apache.catalina.webresources.StandardRoot\"}",
-                    200);
+            for (String[] replacement : replacements) {
+                request(client, "POST", MANAGER2 + "/api/config/child", token, "{\"parent\":\"" + ctxId +
+                        "\",\"type\":\"" + replacement[0] + "\",\"className\":\"" + replacement[1] + "\"}", 200);
+            }
             context.start();
+            Assert.assertNotSame(runningManager, context.getManager());
+            Assert.assertNotSame(runningLoader, context.getLoader());
             request(client, "GET", MANAGER2 + "/api/config/node/" + resourcesId, null, null, 200);
             detail = parseObject(client.getResponseBody());
             Assert.assertEquals("StandardRoot", detail.get("name"));
             Assert.assertEquals("STARTED", detail.get("state"));
+            request(client, "GET", MANAGER2 + "/api/config/node/" + managerId, null, null, 200);
+            detail = parseObject(client.getResponseBody());
+            Assert.assertEquals("Expected the default maxActive of the new manager", 0,
+                    ((Number) findProperty(detail, "maxActive").get("value")).intValue());
+            Assert.assertEquals("STARTED", detail.get("state"));
+            request(client, "GET", MANAGER2 + "/api/config/node/" + loaderId, null, null, 200);
+            detail = parseObject(client.getResponseBody());
+            Assert.assertEquals("Expected the default delegate of the new loader", Boolean.FALSE,
+                    findProperty(detail, "delegate").get("value"));
+            Assert.assertEquals("STARTED", detail.get("state"));
+            // The new manager has its own (default) session id generator.
+            tree = fetchTree(client);
+            Map<String, Object> newManager = findChild(findChildById(tree, ctxId), "manager", "StandardManager");
+            Assert.assertNotNull(findChild(newManager, "sessionIdGenerator", "StandardSessionIdGenerator"));
 
             // Remove ---------------------------------------------------
 
@@ -559,5 +586,61 @@ public class TestManager2ConfigSsl extends Manager2ConfigTestBase {
         }
 
         client.disconnect();
+    }
+
+    /*
+     * A session manager that does not start is the reason the manager and the class loader are only replaced while
+     * their application is stopped. A context destroys the manager it gives up, so there is nothing to go back to
+     * when the new one fails; the application would run on with a destroyed manager and fail at its next start. With
+     * the application stopped, the failure shows where it belongs, at the start, and the manager is replaced again.
+     */
+    @Test
+    public void testSessionManagerThatDoesNotStartIsReplacedAgain() throws Exception {
+        setup();
+
+        Context app = getTomcatInstance().addContext("/swap", null);
+        Manager first = app.getManager();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        Map<String, Object> engine = firstChildOfType(firstChildOfType(fetchTree(client), "service"), "engine");
+        String ctxId = findChild(engine, "host", "localhost").get("id") + "/context/+swap";
+        // A manager for a cluster. This application is in none, so the manager cannot start.
+        String clustered = "{\"parent\":\"" + ctxId +
+                "\",\"type\":\"manager\",\"className\":\"org.apache.catalina.ha.session.DeltaManager\"}";
+        String standard = "{\"parent\":\"" + ctxId +
+                "\",\"type\":\"manager\",\"className\":\"org.apache.catalina.session.StandardManager\"}";
+
+        // While the application runs it keeps the manager it has, and its sessions.
+        request(client, "POST", MANAGER2 + "/api/config/child", token, clustered, 400);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"CONTEXT_RUNNING\""));
+        Assert.assertSame(first, app.getManager());
+        Assert.assertEquals(LifecycleState.STARTED, ((Lifecycle) first).getState());
+
+        // Stopped, it takes the new manager, and then does not start.
+        lifecycle(client, token, ctxId, "stop", 200);
+        request(client, "POST", MANAGER2 + "/api/config/child", token, clustered, 200);
+        lifecycle(client, token, ctxId, "start", 400);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"START_FAILED\""));
+        Assert.assertFalse(app.getState().isAvailable());
+
+        // Another manager, and it starts.
+        request(client, "POST", MANAGER2 + "/api/config/child", token, standard, 200);
+        lifecycle(client, token, ctxId, "start", 200);
+        Assert.assertEquals(LifecycleState.STARTED, app.getState());
+        Assert.assertEquals(LifecycleState.STARTED, ((Lifecycle) app.getManager()).getState());
+        Assert.assertEquals("org.apache.catalina.session.StandardManager", app.getManager().getClass().getName());
+
+        client.disconnect();
+    }
+
+
+    private void lifecycle(SimpleHttpClient client, String token, String id, String op, int expectedStatus)
+            throws Exception {
+        request(client, "POST", MANAGER2 + "/api/config/lifecycle", token,
+                "{\"id\":\"" + id + "\",\"op\":\"" + op + "\"}", expectedStatus);
     }
 }
