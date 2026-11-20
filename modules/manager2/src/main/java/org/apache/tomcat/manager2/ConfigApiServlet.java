@@ -29,6 +29,7 @@ import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -5784,12 +5785,8 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
                 storeServer(storeConfig, generatedWriter, contexts);
                 generatedWriter.flush();
                 // The names of the temporary file and of the backup are chosen here, inside the lock.
-                StoreFileMover mover = new StoreFileMover(storeBase(), storeConfig.getServerFilename(),
-                        storeConfig.getRegistry().getEncoding());
-                try (PrintWriter writer = mover.getWriter()) {
-                    writer.write(generated.toString());
-                }
-                mover.move();
+                writeAndMove(new StoreFileMover(storeBase(), storeConfig.getServerFilename(),
+                        storeConfig.getRegistry().getEncoding()), generated.toString());
             } catch (Exception e) {
                 log(Strings.sm().getString("manager2.error.config"), e);
                 throw new ConfigException(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "STORE_FAILED",
@@ -5809,6 +5806,48 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         payload.put("file", "conf/server.xml");
         payload.put("backup", backup);
         Api.json(response, payload);
+    }
+
+
+    /**
+     * Write a configuration file in the way that cannot leave a damaged one behind: the content goes to a new file
+     * next to it, which is put in its place by one move, after a copy of the file that is replaced has been made (the
+     * mover does the last two). On the way:
+     * <ul>
+     * <li>the writer is asked whether it met an error. It is a {@code PrintWriter}, which keeps its errors to itself:
+     * with a full disk the new file would be cut short and still be put in place;</li>
+     * <li>the new file takes the permissions of the file it replaces. It is created with the default permissions of
+     * the process, so a file that an administrator has closed to everybody else (it holds passwords) would be opened
+     * up by a save;</li>
+     * <li>when anything fails, the new file is removed and the file that was there stays.</li>
+     * </ul>
+     */
+    private static void writeAndMove(StoreFileMover mover, String content) throws IOException {
+        File unfinished = mover.getConfigNew();
+        boolean created = false;
+        try {
+            try (PrintWriter writer = mover.getWriter()) {
+                created = true;
+                writer.write(content);
+                if (writer.checkError()) {
+                    throw new IOException(Strings.sm().getString("manager2.configWriteFailed", unfinished.getPath()));
+                }
+            }
+            File replaced = mover.getConfigOld();
+            if (replaced.isFile()) {
+                try {
+                    Files.setPosixFilePermissions(unfinished.toPath(), Files.getPosixFilePermissions(replaced.toPath()));
+                } catch (UnsupportedOperationException e) {
+                    // Not a file system with permissions of this kind.
+                }
+            }
+            mover.move();
+        } catch (IOException | RuntimeException e) {
+            if (created) {
+                Files.deleteIfExists(unfinished.toPath());
+            }
+            throw e;
+        }
     }
 
 
@@ -5871,7 +5910,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
     private void storeServer(StoreConfig storeConfig, PrintWriter writer, ChangedContextSF contexts)
             throws Exception {
         StoreFileMover mover =
-                new StoreFileMover(Bootstrap.getCatalinaBase(), storeConfig.getServerFilename(), storeConfig.getRegistry().getEncoding());
+                new StoreFileMover(storeBase(), storeConfig.getServerFilename(), storeConfig.getRegistry().getEncoding());
 
         StoreDescription desc = storeConfig.getRegistry().findDescription(StandardContext.class);
         boolean oldSeparate = desc.isStoreSeparate();
@@ -5975,11 +6014,8 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         void write(StandardContext context, File file) throws Exception {
             context.setConfigFile(file.toURI().toURL());
             StoreFileMover mover = new StoreFileMover("", file.getCanonicalPath(), getRegistry().getEncoding());
-            try (PrintWriter writer = mover.getWriter()) {
-                writer.write(XMLFormatPreserver.preserve(mover.getConfigOld(), generate(context),
-                        getRegistry().getEncoding()));
-            }
-            mover.move();
+            writeAndMove(mover, XMLFormatPreserver.preserve(mover.getConfigOld(), generate(context),
+                    getRegistry().getEncoding()));
         }
     }
 

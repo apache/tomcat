@@ -683,7 +683,16 @@ server-side timestamp, so restarts and clock skew are handled.
    is what makes many changes take effect before they are saved. Saves
    take turns (two at the same time would write the same temporary file
    and choose the same backup name), and `server.xml` is generated
-   completely before its temporary file is opened. The
+   completely before its temporary file is opened. Each file is written
+   to a new file next to it, which is put in its place by one move after
+   a copy of the old file was kept: the writer is asked whether it met
+   an error (a `PrintWriter` does not say by itself, and a file cut
+   short by a full disk would be put in place), the new file takes the
+   permissions of the file it replaces (a file closed to everybody but
+   its owner would otherwise be opened up by a save), and when anything
+   fails the new file is removed and the old one stays (500
+   `STORE_FAILED`; files of applications written before the failure
+   stay written). The
    preview is read-only (external files are captured in
    memory, never written). A context restarts when its own file is
    written, so a save that writes this webapp's own file restarts the
@@ -1535,7 +1544,11 @@ modelled on the existing `TestManagerWebapp` but exercising the new flows:
        whole document in place and keeps the file it replaced. A changed
        application whose configuration file is inside its archive is
        listed and saved as a file in the configuration directory of its
-       host.
+       host. `server.xml` and the file of a changed application keep
+       permissions that close them to everybody but the owner. A save
+       that cannot write the file of an application fails, leaves
+       `server.xml` as it was and no unfinished file, and works once
+       the obstacle is gone.
 
      The browser E2E for this page (login, tree, property edit, add/remove
      with confirm, save preview, no console errors) is driven over CDP and
