@@ -50,6 +50,16 @@ export async function users(container) {
 
   const canEdit = () => data && !data.readonly && data.writable;
 
+  // Every change names the user database that is shown. Without the name the
+  // server would have to guess, and with several databases the default one is
+  // not the one the administrator is looking at.
+  function change(method, path, body) {
+    if (method === 'DELETE') {
+      return api(method, path + '?name=' + encodeURIComponent(data.name));
+    }
+    return api(method, path, Object.assign({}, body, { name: data.name }));
+  }
+
   async function load() {
     if (loading) return;
     loading = true;
@@ -292,7 +302,7 @@ export async function users(container) {
             const r = parseList(rolesInput.value);
             if (r.length) body.roles = r;
             try {
-              const res = await api('POST', '/api/users', body);
+              const res = await change('POST', '/api/users', body);
               close();
               toast(res.message || t('manager2.ui.users.userAdded'));
               load();
@@ -322,7 +332,7 @@ export async function users(container) {
           class: 'btn-primary',
           onClick: async (close) => {
             try {
-              const res = await api('POST', field + '/roles', { roles: parseList(input.value) });
+              const res = await change('POST', field + '/roles', { roles: parseList(input.value) });
               close();
               toast(res.message || t('manager2.ui.users.rolesSaved'));
               load();
@@ -352,7 +362,7 @@ export async function users(container) {
           class: 'btn-primary',
           onClick: async (close) => {
             try {
-              const res = await api('POST', '/api/users/' + encodeURIComponent(user.username) + '/password',
+              const res = await change('POST', '/api/users/' + encodeURIComponent(user.username) + '/password',
                   { password: password.value });
               close();
               toast(res.message || t('manager2.ui.users.passwordSaved'));
@@ -377,7 +387,7 @@ export async function users(container) {
     });
     if (!ok) return;
     try {
-      const res = await api('DELETE', '/api/users/' + encodeURIComponent(user.username));
+      const res = await change('DELETE', '/api/users/' + encodeURIComponent(user.username));
       toast(res.message || t('manager2.ui.users.userRemoved'));
       load();
     } catch (err) {
@@ -408,7 +418,7 @@ export async function users(container) {
             const r = parseList(rolesInput.value);
             if (r.length) body.roles = r;
             try {
-              const res = await api('POST', '/api/groups', body);
+              const res = await change('POST', '/api/groups', body);
               close();
               toast(res.message || t('manager2.ui.users.groupAdded'));
               load();
@@ -436,7 +446,7 @@ export async function users(container) {
           class: 'btn-primary',
           onClick: async (close) => {
             try {
-              const res = await api('POST', '/api/groups/' + encodeURIComponent(group.groupname) + '/members',
+              const res = await change('POST', '/api/groups/' + encodeURIComponent(group.groupname) + '/members',
                   { members: parseList(input.value) });
               close();
               toast(res.message || t('manager2.ui.users.membersSaved'));
@@ -461,7 +471,7 @@ export async function users(container) {
     });
     if (!ok) return;
     try {
-      const res = await api('DELETE', '/api/groups/' + encodeURIComponent(group.groupname));
+      const res = await change('DELETE', '/api/groups/' + encodeURIComponent(group.groupname));
       toast(res.message || t('manager2.ui.users.groupRemoved'));
       load();
     } catch (err) {
@@ -487,7 +497,7 @@ export async function users(container) {
             const body = { rolename: rolename.value.trim() };
             if (description.value.trim()) body.description = description.value.trim();
             try {
-              const res = await api('POST', '/api/roles', body);
+              const res = await change('POST', '/api/roles', body);
               close();
               toast(res.message || t('manager2.ui.users.roleAdded'));
               load();
@@ -511,7 +521,7 @@ export async function users(container) {
     });
     if (!ok) return;
     try {
-      const res = await api('DELETE', '/api/roles/' + encodeURIComponent(role.rolename));
+      const res = await change('DELETE', '/api/roles/' + encodeURIComponent(role.rolename));
       toast(res.message || t('manager2.ui.users.roleRemoved'));
       load();
     } catch (err) {

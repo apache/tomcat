@@ -675,7 +675,11 @@ server-side timestamp, so restarts and clock skew are handled.
   based `MemoryUserDatabase` that backs `conf/tomcat-users.xml`). Databases
   are discovered through the server's global JNDI naming context; when more
   than one is configured a selector in the header chooses which to operate
-  on (all API calls accept a `name` field/parameter).
+  on (all API calls accept a `name`
+  field/parameter, and the page sends the name of the database it shows
+  with every change; with several databases a change that names none is
+  refused, 400 `USER_DATABASE_NAME_REQUIRED`, because the database that
+  is taken for a request without a name is the one of the server itself).
 - Header card: database type, `read-only` / `not writable` / `writable`
   badge, and the JNDI name (plus id).
 - When the database is read-only a warning banner explains that
@@ -1219,7 +1223,9 @@ modelled on the existing `TestManagerWebapp` but exercising the new flows:
      role comes from a group only, other roles for that group, leaving
      it, and removing it), while a list that keeps the role, another
      user's roles and a change that leaves the access alone are taken;
-     a read-only database
+     with two databases a change that names none is refused (400
+     `USER_DATABASE_NAME_REQUIRED`) and a change for the second one
+     reaches the second one only; a read-only database
      (`readonly` attribute not set) rejects all mutations with 400
      `USER_DATABASE_READONLY`, and so does a database backed one, which
      is read-only by default as well and would otherwise take the

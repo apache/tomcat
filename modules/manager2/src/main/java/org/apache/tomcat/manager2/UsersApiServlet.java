@@ -744,8 +744,11 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
 
 
     /**
-     * The user database selected by the {@code name} JSON body field (POST requests) or query parameter (DELETE
-     * requests). Writes an error response and returns {@code null} on failure.
+     * The user database that a change is for, selected by the {@code name} JSON body field (POST requests) or query
+     * parameter (DELETE requests). With several databases a change has to name its database: the one that is taken
+     * for a request without a name is the database of the server itself, and a change that was meant for another one
+     * would give its users new passwords and roles, or remove them. Writes an error response and returns
+     * {@code null} on failure.
      */
     private UserDatabase selected(HttpServletRequest request, Map<String, Object> body, HttpServletResponse response)
             throws IOException {
@@ -761,6 +764,11 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
         if (found.isEmpty()) {
             Api.error(response, HttpServletResponse.SC_NOT_FOUND, "USER_DATABASE_MISSING",
                     Strings.sm().getString("manager2.userDatabaseMissing"));
+            return null;
+        }
+        if (name == null && found.size() > 1) {
+            Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "USER_DATABASE_NAME_REQUIRED",
+                    Strings.sm().getString("manager2.userDatabaseNameRequired"));
             return null;
         }
         Map.Entry<String, UserDatabase> selected = select(name, found, response);
