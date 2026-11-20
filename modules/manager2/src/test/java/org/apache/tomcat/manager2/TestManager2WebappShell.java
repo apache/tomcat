@@ -203,4 +203,35 @@ public class TestManager2WebappShell extends Manager2WebappTestBase {
         Assert.assertTrue(reader.getResponseBody().contains("shell-main"));
         reader.disconnect();
     }
+
+    /*
+     * Over HTTPS the header that tells a browser to use HTTPS only for a host must not be sent with a lifetime of
+     * zero: that tells the browser to forget the policy, also when the host set one somewhere else. The filter that
+     * adds the header has zero as its default, so the header is switched off here, as in the other administration
+     * applications of Tomcat. The other headers of that filter stay.
+     */
+    @Test
+    public void testSecurityHeadersOnASecureConnection() throws Exception {
+        // What a connector behind a proxy that ends the TLS connection is set to: its requests count as secure.
+        getTomcatInstance().getConnector().setSecure(true);
+        setup(false);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        requestRaw(client, "GET", MANAGER2 + "/", 200);
+
+        boolean frameOptions = false;
+        boolean noSniff = false;
+        for (String header : client.getResponseHeaders()) {
+            String lower = header.toLowerCase();
+            Assert.assertFalse("Unexpected header: " + header, lower.startsWith("strict-transport-security"));
+            frameOptions |= lower.replace(" ", "").equals("x-frame-options:deny");
+            noSniff |= lower.replace(" ", "").equals("x-content-type-options:nosniff");
+        }
+        Assert.assertTrue(frameOptions);
+        Assert.assertTrue(noSniff);
+
+        client.disconnect();
+    }
 }
