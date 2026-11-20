@@ -58,7 +58,6 @@ import org.apache.catalina.Wrapper;
 import org.apache.catalina.startup.Bootstrap;
 import org.apache.catalina.startup.Catalina;
 import org.apache.juli.ClassLoaderLogManager;
-import org.apache.tomcat.util.json.JSONParser;
 
 
 /**
@@ -171,9 +170,9 @@ public class LogConfigApiServlet extends HttpServlet implements ContainerServlet
             throws ServletException, IOException {
 
         String path = path(request);
-        Map<String, Object> body = readJson(request);
 
         try {
+            Map<String, Object> body = Api.readJson(request);
             if ("/api/logs/config/file".equals(path)) {
                 saveFile(response, body);
             } else if ("/api/logs/config/apply".equals(path)) {
@@ -561,19 +560,6 @@ public class LogConfigApiServlet extends HttpServlet implements ContainerServlet
             path = path + info;
         }
         return path;
-    }
-
-
-    private static Map<String, Object> readJson(HttpServletRequest request) throws IOException {
-        String body = new String(request.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        if (body.isBlank()) {
-            return new LinkedHashMap<>();
-        }
-        try {
-            return new JSONParser(body).parseObject();
-        } catch (Exception e) {
-            throw new IllegalArgumentException(Strings.sm().getString("manager2.invalidJson", e.getMessage()), e);
-        }
     }
 
 

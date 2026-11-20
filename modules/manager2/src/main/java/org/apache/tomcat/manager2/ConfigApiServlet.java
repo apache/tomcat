@@ -136,7 +136,6 @@ import org.apache.tomcat.util.descriptor.web.ContextService;
 import org.apache.tomcat.util.descriptor.web.ResourceBase;
 import org.apache.tomcat.util.http.CookieProcessor;
 import org.apache.tomcat.util.http.CookieProcessorBase;
-import org.apache.tomcat.util.json.JSONParser;
 import org.apache.tomcat.util.modeler.AttributeInfo;
 import org.apache.tomcat.util.modeler.ManagedBean;
 import org.apache.tomcat.util.modeler.Registry;
@@ -402,9 +401,9 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             throws ServletException, IOException {
 
         String path = path(request);
-        Map<String, Object> body = readJson(request);
 
         try {
+            Map<String, Object> body = Api.readJson(request);
             requireServer();
             if ("/api/config/attribute".equals(path)) {
                 Context changed = enclosingContext(string(body.get("id")));
@@ -441,7 +440,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         try {
             requireServer();
             if ("/api/config/child".equals(path)) {
-                Map<String, Object> body = readJson(request);
+                Map<String, Object> body = Api.readJson(request);
                 Context changed = enclosingContext(string(body.get("id")));
                 removeChild(request, response, body);
                 markModified(changed);
@@ -6015,19 +6014,6 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             path = "/api/config";
         }
         return path;
-    }
-
-
-    private static Map<String, Object> readJson(HttpServletRequest request) throws IOException {
-        String body = new String(request.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        if (body.isBlank()) {
-            return new LinkedHashMap<>();
-        }
-        try {
-            return new JSONParser(body).parseObject();
-        } catch (Exception e) {
-            throw new IllegalArgumentException(Strings.sm().getString("manager2.invalidJson", e.getMessage()), e);
-        }
     }
 
 

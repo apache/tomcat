@@ -24,11 +24,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Predicate;
 
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 import org.apache.catalina.Context;
 import org.apache.tomcat.util.descriptor.web.SecurityCollection;
 import org.apache.tomcat.util.descriptor.web.SecurityConstraint;
+import org.apache.tomcat.util.json.JSONParser;
+import org.apache.tomcat.util.json.TokenMgrError;
 
 
 /**
@@ -112,6 +115,36 @@ public final class Api {
             }
         }
         return best;
+    }
+
+
+    /**
+     * Read the JSON object of a request body. An empty body is an empty object.
+     * <p>
+     * A body that is not valid JSON is reported with a message of its own, never with the message of the parser: that
+     * message quotes the text the parser has read so far, and a request body holds passwords (of a user, a keystore,
+     * a database), so the text would end up in the answer and, where the failure is logged, in the log. The parser
+     * also reports part of what it finds with an {@code Error} (an unknown escape, a raw tab or line break in a
+     * string, a body that ends inside a string), which a handler for exceptions does not catch: the request would end
+     * in the error page of the container, with that text on it and in the log.
+     *
+     * @param request the servlet request
+     *
+     * @return the parsed object
+     *
+     * @throws IOException              if the body cannot be read
+     * @throws IllegalArgumentException if the body is not a JSON object
+     */
+    public static Map<String, Object> readJson(HttpServletRequest request) throws IOException {
+        String body = new String(request.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        if (body.isBlank()) {
+            return new LinkedHashMap<>();
+        }
+        try {
+            return new JSONParser(body).parseObject();
+        } catch (Exception | TokenMgrError e) {
+            throw new IllegalArgumentException(Strings.sm().getString("manager2.invalidJsonBody"));
+        }
     }
 
 

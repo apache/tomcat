@@ -93,6 +93,10 @@ public class TestManager2WebappLogConfig extends Manager2WebappTestBase {
 
             // A missing body field is rejected.
             request(client, "POST", MANAGER2 + "/api/logs/config/file", token, "{}", 400);
+            // A body that is not valid JSON is the fault of the request, also where the parser reports it with an
+            // Error (here: a body that ends inside a string).
+            request(client, "POST", MANAGER2 + "/api/logs/config/file", token, "{\"text\":\"handlers = ", 400);
+            Assert.assertTrue(client.getResponseBody().contains("\"error\":\"INVALID_JSON\""));
             request(client, "POST", MANAGER2 + "/api/logs/config/apply", null, "{}", 403);
 
             client.disconnect();

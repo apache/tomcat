@@ -42,7 +42,6 @@ import org.apache.catalina.Session;
 import org.apache.catalina.manager.HTMLManagerServlet;
 import org.apache.catalina.manager.JspHelper;
 import org.apache.catalina.util.ContextName;
-import org.apache.tomcat.util.json.JSONParser;
 import org.apache.tomcat.util.res.StringManager;
 
 
@@ -300,7 +299,7 @@ public class AppsApiServlet extends HTMLManagerServlet {
                         Strings.sm().getString("manager2.missingPath"));
                 return;
             }
-            Map<String, Object> body = readJson(request);
+            Map<String, Object> body = Api.readJson(request);
             int idle = -1;
             Object idleValue = body.get("idle");
             if (idleValue instanceof Number n) {
@@ -317,7 +316,7 @@ public class AppsApiServlet extends HTMLManagerServlet {
 
     private void handleDeploy(HttpServletRequest request, HttpServletResponse response) throws IOException {
         try {
-            Map<String, Object> body = readJson(request);
+            Map<String, Object> body = Api.readJson(request);
 
             String config = string(body.get("config"));
             String war = string(body.get("war"));
@@ -533,7 +532,7 @@ public class AppsApiServlet extends HTMLManagerServlet {
                         Strings.sm().getString("manager2.missingPath"));
                 return;
             }
-            Map<String, Object> body = readJson(request);
+            Map<String, Object> body = Api.readJson(request);
             List<String> ids = new ArrayList<>();
             if (body.get("ids") instanceof List<?> list) {
                 for (Object item : list) {
@@ -564,7 +563,7 @@ public class AppsApiServlet extends HTMLManagerServlet {
             // of which survives as a segment of the request path, so both are read from the request body.
             Map<String, Object> body;
             try {
-                body = readJson(request);
+                body = Api.readJson(request);
             } catch (IllegalArgumentException e) {
                 Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_JSON", e.getMessage());
                 return;
@@ -590,7 +589,7 @@ public class AppsApiServlet extends HTMLManagerServlet {
 
     private void handleSslReload(HttpServletRequest request, HttpServletResponse response) throws IOException {
         try {
-            Map<String, Object> body = readJson(request);
+            Map<String, Object> body = Api.readJson(request);
             String tlsHostName = string(body.get("tlsHostName"));
             String message = invoke(pw -> super.sslReload(pw, tlsHostName, resultSm()));
             sendResult(response, message);
@@ -713,19 +712,6 @@ public class AppsApiServlet extends HTMLManagerServlet {
             return Boolean.parseBoolean(s);
         }
         return defaultValue;
-    }
-
-
-    private static Map<String, Object> readJson(HttpServletRequest request) throws IOException {
-        String body = new String(request.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        if (body.isBlank()) {
-            return new LinkedHashMap<>();
-        }
-        try {
-            return new JSONParser(body).parseObject();
-        } catch (Exception e) {
-            throw new IllegalArgumentException(Strings.sm().getString("manager2.invalidJson", e.getMessage()), e);
-        }
     }
 
 
