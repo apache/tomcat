@@ -730,7 +730,14 @@ server-side timestamp, so restarts and clock skew are handled.
   last administrator is lost. The roles are read from the security
   constraints of the web application, not from their names; group members must
   exist; name values are restricted to a safe character set because they are
-  persisted in comma separated lists and used as URL path segments. Every
+  persisted in comma separated lists and used as URL path segments. The
+  restriction is on the names that the API creates: a role that the
+  database already has is accepted in a list of roles under whatever name
+  it has (the file may hold names with a space or an accented letter, and
+  a list is replaced as a whole, so refusing them would make the list
+  impossible to change), and a list with a role that would have to be
+  created under such a name is refused with 400 `INVALID_NAME`, naming
+  the role. Every
   mutation is followed by `save()` so the change is persisted to the storage
   of the database. A change whose save fails (500
   `USER_DATABASE_SAVE_FAILED`) is undone: the file based database is
