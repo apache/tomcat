@@ -434,7 +434,15 @@ server-side timestamp, so restarts and clock skew are handled.
   components that would interrupt access to this page (the node detail
   reports this as `affectsSelf`: the service/engine/host/
   context that route it, the connector that serves it and the wrappers
-  of its context). Restarting such a component interrupts the
+  of its context). These are the components the request passes
+  through, told by what they are and not by their names: the
+  connector is the one the request arrived on (it listens on the port
+  and the address the request was received on; every connector of the
+  service counts when that cannot be told), and the service and the
+  engine are the ones above the host of this web application. A
+  second connector of the same service, or another service whose
+  engine has a host of the same name, can be stopped, started,
+  removed and given a TLS configuration like any other. Restarting such a component interrupts the
   connection mid-operation; the page then polls the server back,
   reconnects, and re-logs in when the restart reset the admin session
   (service, engine, host or the context itself). Stop asks for
@@ -1295,7 +1303,9 @@ modelled on the existing `TestManagerWebapp` but exercising the new flows:
        it, duplicate → 409, removal unbinds it). Lifecycle operations: the
        `lifecycle` and `affectsSelf` flags of the node detail; stop, start
        and restart of a throw-away context; the guards (a start or stop of
-       a component that routes this webapp → 403 `SELF_COMPONENT`, unknown
+       a component that routes this webapp → 403 `SELF_COMPONENT`, while
+       a second connector of its service and a second service with a
+       host of the same name are not taken for such a component, unknown
        operation → 400 `INVALID_OP`, a component without a lifecycle → 400
        `NOT_A_LIFECYCLE`); and the server, which reports neither flag and
        answers 400 `SERVER_COMPONENT` to a start, a stop and a restart

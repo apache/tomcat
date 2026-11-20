@@ -497,4 +497,97 @@ public class TestManager2ConfigLifecycle extends Manager2ConfigTestBase {
 
         client.disconnect();
     }
+
+    /*
+     * A component affects this web application when the request passes through it: the connector it arrived on, and
+     * the service, engine, host and context that lead here. Another connector of the same service does not, and
+     * neither does another service whose engine has a host of the same name.
+     */
+    @Test
+    public void testOnlyWhatTheRequestPassesThroughAffectsThisApplication() throws Exception {
+        setup();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        String selfHostId = hostIdOf(selfContextId(fetchTree(client)));
+        String selfEngineId = selfHostId.substring(0, selfHostId.lastIndexOf("/host/"));
+        String selfServiceId = selfEngineId.substring(0, selfEngineId.lastIndexOf("/engine/"));
+        String servingId = selfServiceId + "/connector/0";
+        String otherId = selfServiceId + "/connector/1";
+        String twinId = "server/service/Twin";
+
+        // A second connector on the service of this web application.
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + selfServiceId + "\",\"type\":\"connector\",\"port\":" + freePort() + "}", 200);
+        Assert.assertEquals(Boolean.TRUE, fetchNode(client, servingId).get("affectsSelf"));
+        Map<String, Object> other = fetchNode(client, otherId);
+        Assert.assertEquals(Boolean.TRUE, other.get("lifecycle"));
+        Assert.assertNull("Expected the second connector not to affect this web application",
+                other.get("affectsSelf"));
+
+        // It can be stopped and started, and it takes a TLS configuration: this one is refused for the
+        // certificate it lacks, not for the connector it is meant for.
+        lifecycle(client, token, otherId, "stop", 200);
+        Assert.assertEquals("STOPPED", fetchNode(client, otherId).get("state"));
+        lifecycle(client, token, otherId, "start", 200);
+        Assert.assertEquals("STARTED", fetchNode(client, otherId).get("state"));
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + otherId + "\",\"type\":\"sslHostConfig\",\"hostName\":\"tls.example\"}", 400);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"INVALID_VALUE\""));
+
+        // The connector that the request arrives on is still protected.
+        lifecycle(client, token, servingId, "stop", 403);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"SELF_COMPONENT\""));
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + servingId + "\",\"type\":\"sslHostConfig\",\"hostName\":\"tls.example\"}", 403);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"SELF_COMPONENT\""));
+
+        // A second service with a host named like the host of this web application.
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"server\",\"type\":\"service\",\"name\":\"Twin\"}", 200);
+        request(client, "POST", MANAGER2 + "/api/config/child", token, "{\"parent\":\"" + twinId +
+                "/engine/Twin\",\"type\":\"host\",\"name\":\"" + getTomcatInstance().getHost().getName() + "\"}",
+                200);
+        for (String id : new String[] { twinId, twinId + "/engine/Twin" }) {
+            Assert.assertNull("Expected " + id + " not to affect this web application",
+                    fetchNode(client, id).get("affectsSelf"));
+        }
+        lifecycle(client, token, twinId, "stop", 200);
+        Assert.assertEquals("STOPPED", fetchNode(client, twinId).get("state"));
+        lifecycle(client, token, twinId, "start", 200);
+        request(client, "DELETE", MANAGER2 + "/api/config/child", token,
+                "{\"id\":\"" + twinId + "\",\"confirm\":\"Twin\"}", 200);
+
+        // The service and the engine that lead here are still protected.
+        for (String id : new String[] { selfServiceId, selfEngineId }) {
+            Assert.assertEquals(Boolean.TRUE, fetchNode(client, id).get("affectsSelf"));
+            lifecycle(client, token, id, "stop", 403);
+            Assert.assertTrue(client.getResponseBody().contains("\"error\":\"SELF_COMPONENT\""));
+        }
+
+        // The second connector can be removed, as before.
+        Map<String, Object> second = null;
+        for (Object child : getList(fetchNode(client, selfServiceId), "children")) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> entry = (Map<String, Object>) child;
+            if (otherId.equals(entry.get("id"))) {
+                second = entry;
+            }
+        }
+        Assert.assertNotNull(second);
+        request(client, "DELETE", MANAGER2 + "/api/config/child", token,
+                "{\"id\":\"" + otherId + "\",\"confirm\":\"" + second.get("name") + "\"}", 200);
+
+        client.disconnect();
+    }
+
+
+    private void lifecycle(SimpleHttpClient client, String token, String id, String op, int expectedStatus)
+            throws Exception {
+        request(client, "POST", MANAGER2 + "/api/config/lifecycle", token,
+                "{\"id\":\"" + id + "\",\"op\":\"" + op + "\"}", expectedStatus);
+    }
 }
