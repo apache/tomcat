@@ -33,6 +33,7 @@ import org.apache.catalina.LifecycleState;
 import org.apache.catalina.core.StandardContext;
 import org.apache.catalina.core.StandardHost;
 import org.apache.catalina.mapper.MappingData;
+import org.apache.catalina.startup.FailedContext;
 import org.apache.catalina.startup.SimpleHttpClient;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.util.ContextName;
@@ -531,6 +532,103 @@ public class TestManager2ConfigTree extends Manager2ConfigTestBase {
         MappingData mapping = new MappingData();
         getTomcatInstance().getService().getMapper().map(host, uri, null, mapping);
         return mapping.host;
+    }
+
+
+    /*
+     * An application that could not be deployed, because its context file cannot be read, is kept by its host as a
+     * placeholder that has a name and a state and none of the parts of an application. One of them made the whole
+     * tree answer with a server error, and with it the Configuration page.
+     */
+    @Test
+    public void testApplicationThatCouldNotBeDeployed() throws Exception {
+        setup();
+        File storeBase = new File(getTemporaryDirectory(), "store-placeholder");
+        Assert.assertTrue(new File(storeBase, "conf").mkdirs());
+        addDeleteOnTearDown(storeBase);
+        setStoreBase(storeBase);
+
+        // The way the deployer of a host leaves an application that it could not deploy.
+        Host host = getTomcatInstance().getHost();
+        FailedContext broken = new FailedContext();
+        broken.setName("/broken");
+        broken.setPath("/broken");
+        broken.setDocBase("broken");
+        String contextFile = new File(host.getConfigBaseFile(), "broken.xml").toURI().toURL().toString();
+        broken.setConfigFile(new File(host.getConfigBaseFile(), "broken.xml").toURI().toURL());
+        try {
+            host.addChild(broken);
+            Assert.fail("The placeholder does not start");
+        } catch (IllegalStateException e) {
+            // It stays with the host, in the state FAILED.
+        }
+        Assert.assertSame(broken, host.findChild("/broken"));
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        // The tree lists it, with its state and without parts, next to the applications that run.
+        Map<String, Object> tree = fetchTree(client);
+        String selfId = selfContextId(tree);
+        String brokenId = hostIdOf(selfId) + "/context/+broken";
+        Map<String, Object> entry = findChildById(tree, brokenId);
+        Assert.assertNotNull(entry);
+        Assert.assertEquals("/broken", entry.get("name"));
+        Assert.assertEquals("FAILED", entry.get("state"));
+        Assert.assertEquals(List.of(), entry.get("children"));
+        Assert.assertFalse(getList(findChildById(tree, selfId), "children").isEmpty());
+
+        // Its detail is what the deployer knows about it. Nothing of it can be changed or operated.
+        Map<String, Object> detail = fetchNode(client, brokenId);
+        Assert.assertEquals("FAILED", detail.get("state"));
+        Assert.assertNull(detail.get("lifecycle"));
+        Assert.assertEquals(Boolean.FALSE, detail.get("acceptsListener"));
+        Assert.assertEquals(4, getList(detail, "properties").size());
+        Assert.assertEquals("/broken", findProperty(detail, "path").get("value"));
+        Assert.assertEquals("broken", findProperty(detail, "docBase").get("value"));
+        Assert.assertEquals(contextFile, findProperty(detail, "configFile").get("value"));
+        Assert.assertEquals(Boolean.FALSE, findProperty(detail, "configFile").get("writable"));
+
+        // There is nothing below it.
+        for (String part : new String[] { "/valve/0", "/listener/0", "/namingResources/0", "/manager/0" }) {
+            request(client, "GET", MANAGER2 + "/api/config/node/" + brokenId + part, null, null, 404);
+        }
+
+        // It is not started, stopped, changed or given parts, and the answer says why.
+        String[][] refused = {
+                { "lifecycle", "{\"id\":\"" + brokenId + "\",\"op\":\"start\"}", "NOT_DEPLOYED" },
+                { "lifecycle", "{\"id\":\"" + brokenId + "\",\"op\":\"stop\"}", "NOT_DEPLOYED" },
+                { "lifecycle", "{\"id\":\"" + brokenId + "\",\"op\":\"restart\"}", "NOT_DEPLOYED" },
+                { "attribute", "{\"id\":\"" + brokenId + "\",\"name\":\"docBase\",\"value\":\"other\"}", "READ_ONLY" },
+                { "child", "{\"parent\":\"" + brokenId +
+                        "\",\"type\":\"valve\",\"className\":\"org.apache.catalina.valves.RemoteIpValve\"}",
+                        "NOT_DEPLOYED" },
+                { "child", "{\"parent\":\"" + brokenId +
+                        "\",\"type\":\"listener\",\"className\":\"org.apache.catalina.core.ThreadLocalLeakPreventionListener\"}",
+                        "NOT_DEPLOYED" },
+                { "child", "{\"parent\":\"" + brokenId + "\",\"type\":\"manager\"}", "NOT_DEPLOYED" } };
+        for (String[] change : refused) {
+            request(client, "POST", MANAGER2 + "/api/config/" + change[0], token, change[1], 400);
+            Assert.assertEquals(change[1], change[2], parseObject(client.getResponseBody()).get("error"));
+        }
+        Assert.assertEquals(LifecycleState.FAILED, broken.getState());
+        Assert.assertEquals("broken", broken.getDocBase());
+
+        // The configuration is shown and saved without it.
+        request(client, "GET", MANAGER2 + "/api/config/store/preview", null, null, 200);
+        Assert.assertFalse(client.getResponseBody().contains("broken"));
+        request(client, "POST", MANAGER2 + "/api/config/store", token, "{}", 200);
+        Assert.assertFalse(new File(host.getConfigBaseFile(), "broken.xml").exists());
+
+        // It can be removed.
+        request(client, "DELETE", MANAGER2 + "/api/config/child", token,
+                "{\"id\":\"" + brokenId + "\",\"confirm\":\"/broken\"}", 200);
+        Assert.assertNull(host.findChild("/broken"));
+        Assert.assertNull(findChildById(fetchTree(client), brokenId));
+
+        client.disconnect();
     }
 
 

@@ -91,6 +91,7 @@ import org.apache.catalina.realm.RealmBase;
 import org.apache.catalina.session.ManagerBase;
 import org.apache.catalina.startup.Bootstrap;
 import org.apache.catalina.startup.ContextConfig;
+import org.apache.catalina.startup.FailedContext;
 import org.apache.catalina.startup.HostConfig;
 import org.apache.catalina.storeconfig.IStoreFactory;
 import org.apache.catalina.storeconfig.StandardContextSF;
@@ -548,17 +549,20 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             }
             case "context" -> {
                 Context context = (Context) component;
-                for (Container child : context.findChildren()) {
-                    if (child instanceof Wrapper wrapper) {
-                        children.add(build(wrapper, id + "/wrapper/" + enc(wrapper.getName()), "wrapper"));
+                // What stands in for an application that could not be deployed has none of the parts of one.
+                if (!isPlaceholder(context)) {
+                    for (Container child : context.findChildren()) {
+                        if (child instanceof Wrapper wrapper) {
+                            children.add(build(wrapper, id + "/wrapper/" + enc(wrapper.getName()), "wrapper"));
+                        }
                     }
+                    children.addAll(childrenOfRealm(context, id));
+                    children.addAll(childrenOfCluster(context, id));
+                    children.addAll(childrenOfContextComponents(context, id));
+                    children.add(build(context.getNamingResources(), id + "/namingResources/0", "namingResources"));
+                    children.addAll(childrenOfValves(context, id));
+                    children.addAll(childrenOfListeners((LifecycleBase) context, id));
                 }
-                children.addAll(childrenOfRealm(context, id));
-                children.addAll(childrenOfCluster(context, id));
-                children.addAll(childrenOfContextComponents(context, id));
-                children.add(build(context.getNamingResources(), id + "/namingResources/0", "namingResources"));
-                children.addAll(childrenOfValves(context, id));
-                children.addAll(childrenOfListeners((LifecycleBase) context, id));
             }
             case "connector" -> {
                 Connector connector = (Connector) component;
@@ -1207,15 +1211,15 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         // or may not implement Lifecycle (e.g. a valve used as a listener).
         // An alias is excluded: it is just a name of its host, not a
         // component that holds listeners.
-        out.put("acceptsListener",
-                !"alias".equals(ref.type) && !CLUSTER_SUB_TYPES.contains(ref.type) && component instanceof Lifecycle);
+        out.put("acceptsListener", !"alias".equals(ref.type) && !CLUSTER_SUB_TYPES.contains(ref.type) &&
+                component instanceof Lifecycle && !isPlaceholder(component));
         // Whether the component supports the start / stop / restart
         // operations: it has a lifecycle, it is not the server, which
         // cannot be restarted from inside, and it is not a part that is
         // started and stopped by the component it belongs to (see the
         // lifecycle operations).
         if (component instanceof Lifecycle && !"server".equals(ref.type) &&
-                !DEPENDENT_LIFECYCLE_TYPES.contains(ref.type)) {
+                !DEPENDENT_LIFECYCLE_TYPES.contains(ref.type) && !isPlaceholder(component)) {
             out.put("lifecycle", Boolean.TRUE);
             // Whether a start or stop of the component would interrupt
             // access to this web application (only a restart is allowed
@@ -1552,6 +1556,17 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             new ExplicitAttribute("delegate", "boolean", true),
             new ExplicitAttribute("loaderClass", "java.lang.String", true),
             new ExplicitAttribute("jakartaConverter", "java.lang.String", true));
+
+
+    /**
+     * What is known about an application that could not be deployed (see {@link #isPlaceholder}): where it would be
+     * and where its files are. None of it can be changed here.
+     */
+    private static final List<ExplicitAttribute> FAILED_CONTEXT_ATTRIBUTES = List.of(
+            new ExplicitAttribute("path", "java.lang.String", false),
+            new ExplicitAttribute("webappVersion", "java.lang.String", false),
+            new ExplicitAttribute("docBase", "java.lang.String", false),
+            new ExplicitAttribute("configFile", "java.lang.String", false));
 
 
     private static final List<ExplicitAttribute> COOKIE_PROCESSOR_ATTRIBUTES = List.of(
@@ -1947,6 +1962,9 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
      * modeler descriptor (or is not one of the explicitly supported classes).
      */
     private static ExplicitSpec explicitAttributes(Object component, String type) {
+        if (isPlaceholder(component)) {
+            return new ExplicitSpec("failedContext", FAILED_CONTEXT_ATTRIBUTES);
+        }
         if ("sslHostConfig".equals(type)) {
             return new ExplicitSpec("sslHostConfig", SSL_HOST_CONFIG_ATTRIBUTES);
         }
@@ -2224,6 +2242,10 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             }
             String kind = segments[i];
             String value = dec(segments[i + 1]);
+            if (isPlaceholder(current)) {
+                // Nothing is below what stands in for an application that could not be deployed.
+                throw notFound();
+            }
 
             switch (kind) {
                 case "service" -> {
@@ -2727,6 +2749,25 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
     private static ConfigException notFound() {
         return new ConfigException(HttpServletResponse.SC_NOT_FOUND, "NOT_FOUND",
                 Strings.sm().getString("manager2.configNotFound"));
+    }
+
+
+    /**
+     * Whether the component stands in for an application that could not be deployed. When the context file of an
+     * application cannot be read, the deployer of the host keeps a placeholder for it, so that the application is
+     * listed and can be removed or deployed again. The placeholder has a name, a path, a version, the place of its
+     * files and a state (FAILED), and none of the parts of an application: no pipeline, no JNDI resources, no
+     * manager, loader or resources. It cannot be started. It is listed as it is, with what is known about it, and
+     * can be removed; it is not started, stopped, changed or given parts.
+     */
+    private static boolean isPlaceholder(Object component) {
+        return component instanceof FailedContext;
+    }
+
+
+    private static ConfigException notDeployed(Object placeholder) {
+        return new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "NOT_DEPLOYED",
+                Strings.sm().getString("manager2.configNotDeployed", displayName(placeholder, "context")));
     }
 
 
@@ -3389,6 +3430,9 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
                     Strings.sm().getString("manager2.configInvalidId"));
         }
         NodeRef parent = resolve(parentId);
+        if (isPlaceholder(parent.component)) {
+            throw notDeployed(parent.component);
+        }
 
         // The children of an SSL host configuration are a certificate or a
         // pre-shared key. For a certificate the request body carries the
@@ -5617,6 +5661,9 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         if (DEPENDENT_LIFECYCLE_TYPES.contains(ref.type)) {
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "DEPENDENT_COMPONENT",
                     Strings.sm().getString("manager2.configDependentComponent", label));
+        }
+        if (isPlaceholder(ref.component)) {
+            throw notDeployed(ref.component);
         }
         if (!restart && affectsSelf(ref, request)) {
             throw self();
