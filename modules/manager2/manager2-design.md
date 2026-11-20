@@ -984,7 +984,15 @@ saved request (sending the browser to a CSS file after login). Instead:
   `/cluster`, `/diagnostics`, `/logs`, `/access-log`, `/apps/*`): it forwards
   unauthenticated visitors to the login page and authenticated users get the
   shell rendered from `index.html` as a template, preserving the requested
-  URL so deep links survive a reload. The template rendering (rather than a
+  URL so deep links survive a reload. An authenticated user whose account
+  has no role that the API asks for gets the "access denied" page instead
+  (403): the login checks the name and the password only, so such an
+  account signs in, and the shell would show it nothing, because the shell
+  stays hidden until its first request (`/api/info`) is answered and that
+  request is refused. Whether the account has such a role is read from the
+  security constraints of the web application, by the rule of the Servlet
+  specification that only the constraints of the best matching URL pattern
+  apply, so the read-only role gets the shell. The template rendering (rather than a
   plain forward to the static file) injects a `<base>` element (the
   `<!-- MANAGER2_BASE -->` placeholder, see `Html`): a *multi-segment* deep
   link such as `/apps/localhost/myapp` would otherwise make the browser
@@ -1195,7 +1203,10 @@ modelled on the existing `TestManagerWebapp` but exercising the new flows:
    carries the `<base>` element before its first relative address;
    requests for a style sheet and two images below that page are
    answered with the login page without becoming the page to return
-   to; and the login returns to the page of the application.
+   to; and the login returns to the page of the application. An
+   account without a role of this web application gets the "access
+   denied" page (403) at the start page and at every page route; the
+   read-only account gets the shell.
 2. **CSRF flow**: `POST /api/hosts` (or any mutation) without token → 403
    `CSRF`; with the `X-CSRF-Token` header → 200. Re-login invalidates the
    old token.

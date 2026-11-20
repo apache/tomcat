@@ -23,6 +23,10 @@ import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
+import org.apache.catalina.ContainerServlet;
+import org.apache.catalina.Context;
+import org.apache.catalina.Wrapper;
+
 
 /**
  * Serves the SPA entry point and the SPA deep-link routes (e.g. {@code /apps}, {@code /hosts}, {@code /monitoring},
@@ -30,7 +34,8 @@ import jakarta.servlet.http.HttpServletResponse;
  * <p>
  * Unauthenticated visitors are forwarded to the login page. Authenticated users get the SPA shell (rendered from
  * {@code /index.html}, with the {@code <base>} element injected) so that the browser keeps the requested URL (deep
- * links survive a reload). Rendering the shell as a template - instead of forwarding to the static file - is what
+ * links survive a reload), unless their account has no role that the API asks for: they get the "access denied" page
+ * (403), because the shell would show them nothing. Rendering the shell as a template - instead of forwarding to the static file - is what
  * makes multi-segment deep links (e.g. {@code /apps/localhost/myapp}) work: without a base element the browser would
  * resolve the shell's relative asset URLs against the deep path.
  * <p>
@@ -39,10 +44,29 @@ import jakarta.servlet.http.HttpServletResponse;
  * FORM authentication "saved request" with asset URLs. Access control for the data is enforced by the constraints on
  * {@code /api/*}.
  */
-public class HomeServlet extends HttpServlet {
+public class HomeServlet extends HttpServlet implements ContainerServlet {
 
 
     private static final long serialVersionUID = 1L;
+
+    /**
+     * The request the shell makes before it shows anything: who is signed in, and to which server.
+     */
+    private static final String FIRST_REQUEST = "/api/info";
+
+    private transient Wrapper wrapper = null;
+
+
+    @Override
+    public Wrapper getWrapper() {
+        return wrapper;
+    }
+
+
+    @Override
+    public void setWrapper(Wrapper wrapper) {
+        this.wrapper = wrapper;
+    }
 
 
     @Override
@@ -64,6 +88,15 @@ public class HomeServlet extends HttpServlet {
         }
 
         if (request.getUserPrincipal() != null) {
+            // The login checks the name and the password only, so an account without a role of this web
+            // application signs in successfully. It cannot use the shell: the first request of the shell is refused,
+            // and the shell shows nothing until that request is answered. Such an account is told that it has no
+            // access, by the page that the other refused requests get.
+            if (wrapper != null && !Api.mayCall((Context) wrapper.getParent(), FIRST_REQUEST, "GET",
+                    request::isUserInRole)) {
+                response.sendError(HttpServletResponse.SC_FORBIDDEN);
+                return;
+            }
             String template = Html.readTemplate(getServletContext(), "/index.html");
             if (template == null) {
                 response.sendError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR,

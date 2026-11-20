@@ -55,7 +55,6 @@ import org.apache.catalina.UserDatabase;
 import org.apache.catalina.Wrapper;
 import org.apache.catalina.users.DataSourceUserDatabase;
 import org.apache.catalina.users.MemoryUserDatabase;
-import org.apache.tomcat.util.descriptor.web.SecurityConstraint;
 import org.apache.tomcat.util.json.JSONParser;
 
 
@@ -959,26 +958,10 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
 
 
     /**
-     * Whether a user with the given roles may make the request that is being served: for every security constraint of
-     * this web application that covers the request, the user holds one of the roles it asks for. The roles are taken
-     * from the constraints, as the container does, and not from their names.
+     * Whether a user with the given roles may make the request that is being served (see {@link Api#mayCall}).
      */
     private boolean mayCall(HttpServletRequest request, Set<String> roles) {
-        Context context = (Context) wrapper.getParent();
-        for (SecurityConstraint constraint : context.findConstraints()) {
-            if (!constraint.getAuthConstraint() || !constraint.included(fullPath(request), request.getMethod())) {
-                continue;
-            }
-            boolean held = false;
-            for (String role : constraint.findAuthRoles()) {
-                // "*" and "**" stand for the roles of the web application and for any signed-in user.
-                held = held || roles.contains(role) || "*".equals(role) || "**".equals(role);
-            }
-            if (!held) {
-                return false;
-            }
-        }
-        return true;
+        return Api.mayCall((Context) wrapper.getParent(), fullPath(request), request.getMethod(), roles::contains);
     }
 
 

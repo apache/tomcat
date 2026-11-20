@@ -168,4 +168,39 @@ public class TestManager2WebappShell extends Manager2WebappTestBase {
 
         client.disconnect();
     }
+
+    /*
+     * The login checks the name and the password only, so an account without a role of this web application signs in
+     * successfully. It has to be told that it has no access here. Given the page of the application, it saw nothing
+     * at all: before the page shows anything it asks the server who is signed in, and that request is refused.
+     */
+    @Test
+    public void testAccountWithoutAManagerRoleIsToldSo() throws Exception {
+        setup(true);
+        getTomcatInstance().addUser("visitor", "secret");
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        login(client, "visitor");
+
+        // The start page and every other page of the application: access denied, said by the page for it.
+        for (String route : new String[] { "/", "/users", "/apps/localhost/testapp" }) {
+            requestRaw(client, "GET", MANAGER2 + route, 403);
+            String page = client.getResponseBody();
+            Assert.assertFalse("Unexpected application page at " + route, page.contains("shell-main"));
+            Assert.assertTrue(page.contains("Access denied"));
+            Assert.assertTrue(page.contains("<base href=\"" + MANAGER2 + "/\">"));
+        }
+        client.disconnect();
+
+        // An account that may only read the status has pages to look at, and gets the application.
+        SimpleHttpClient reader = new TestClient();
+        reader.setPort(getPort());
+        reader.connect();
+        login(reader, "status1");
+        requestRaw(reader, "GET", MANAGER2 + "/", 200);
+        Assert.assertTrue(reader.getResponseBody().contains("shell-main"));
+        reader.disconnect();
+    }
 }

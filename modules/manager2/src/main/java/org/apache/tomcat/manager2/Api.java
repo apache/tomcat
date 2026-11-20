@@ -18,16 +18,101 @@ package org.apache.tomcat.manager2;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
 
 import jakarta.servlet.http.HttpServletResponse;
+
+import org.apache.catalina.Context;
+import org.apache.tomcat.util.descriptor.web.SecurityCollection;
+import org.apache.tomcat.util.descriptor.web.SecurityConstraint;
 
 
 /**
  * Shared helpers for writing the JSON responses of the Manager2 API.
  */
 public final class Api {
+
+
+    /**
+     * Whether a user may make a request to this web application, as far as the roles go. The security constraints of
+     * the web application are read the way the container reads them: only the constraints of the URL pattern that
+     * matches the request best apply (the exact path, else the longest path prefix, else an extension, else the
+     * default pattern), and the user needs one of the roles they ask for. The roles are taken from the constraints
+     * and not from their names.
+     *
+     * @param context   the context of this web application
+     * @param path      the path of the request inside the web application, e.g. {@code /api/info}
+     * @param method    the HTTP method of the request
+     * @param holdsRole whether the user holds the role of the given name
+     *
+     * @return {@code true} if the constraints that apply to the request do not keep the user out
+     */
+    public static boolean mayCall(Context context, String path, String method, Predicate<String> holdsRole) {
+        int best = -1;
+        List<SecurityConstraint> applicable = new ArrayList<>();
+        for (SecurityConstraint constraint : context.findConstraints()) {
+            int quality = matchQuality(constraint, path, method);
+            if (quality > best) {
+                best = quality;
+                applicable.clear();
+            }
+            if (quality >= 0 && quality == best) {
+                applicable.add(constraint);
+            }
+        }
+        boolean held = applicable.isEmpty();
+        for (SecurityConstraint constraint : applicable) {
+            if (!constraint.getAuthConstraint()) {
+                // No roles are asked for: the request is open.
+                held = true;
+            } else if (constraint.findAuthRoles().length == 0) {
+                // An empty list of roles keeps everybody out, whatever the other constraints say.
+                return false;
+            }
+            for (String role : constraint.findAuthRoles()) {
+                // "*" and "**" stand for the roles of the web application and for any signed-in user.
+                held = held || "*".equals(role) || "**".equals(role) || holdsRole.test(role);
+            }
+        }
+        return held;
+    }
+
+
+    /**
+     * How well the URL patterns of a security constraint match a request: -1 for no match, and a higher number for a
+     * better one, in the order of the Servlet specification.
+     */
+    private static int matchQuality(SecurityConstraint constraint, String path, String method) {
+        int best = -1;
+        for (SecurityCollection collection : constraint.findCollections()) {
+            if (!collection.findMethod(method)) {
+                continue;
+            }
+            for (String pattern : collection.findPatterns()) {
+                int quality = -1;
+                if (pattern.equals(path)) {
+                    quality = Integer.MAX_VALUE;
+                } else if (pattern.endsWith("/*")) {
+                    String prefix = pattern.substring(0, pattern.length() - 2);
+                    if (path.equals(prefix) || path.startsWith(prefix + "/")) {
+                        quality = pattern.length();
+                    }
+                } else if (pattern.startsWith("*.")) {
+                    if (path.substring(path.lastIndexOf('/') + 1).endsWith(pattern.substring(1))) {
+                        quality = 1;
+                    }
+                } else if ("/".equals(pattern)) {
+                    quality = 0;
+                }
+                best = Math.max(best, quality);
+            }
+        }
+        return best;
+    }
 
 
     /**
