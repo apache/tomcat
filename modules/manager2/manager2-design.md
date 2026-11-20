@@ -567,10 +567,13 @@ server-side timestamp, so restarts and clock skew are handled.
    the class name, a connector whose protocol handler is not the
    HTTP/1.1 variant does not accept one (400 `BAD_PARENT`), and a
    second protocol with the same name is refused (409 `DUPLICATE`).
-   An upgrade protocol is only referenced when the connector is
-   initialised, so the addition does not change a running connector
-   and no live activation is attempted: the protocol becomes active
-   the next time the connector is (re)started. The HTTP/2 protocol
+   A connector reads its upgrade protocols once, when it is
+   initialised, which is when Tomcat starts: the addition does not
+   change the connector, stopping and starting it does not initialise
+   it again, and no live activation is attempted. The protocol is used
+   once the configuration has been saved and Tomcat is started again,
+   and a removed protocol stays in use until then; the answers to the
+   add and to the removal say so. The HTTP/2 protocol
    exposes its settings as editable properties (the timeouts,
    `maxConcurrentStreams`, `maxConcurrentStreamExecution`,
    `initialWindowSize`, the header/trailer limits, the overhead frame
