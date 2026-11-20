@@ -53,6 +53,7 @@ import org.apache.catalina.Service;
 import org.apache.catalina.User;
 import org.apache.catalina.UserDatabase;
 import org.apache.catalina.Wrapper;
+import org.apache.catalina.users.DataSourceUserDatabase;
 import org.apache.catalina.users.MemoryUserDatabase;
 import org.apache.tomcat.util.descriptor.web.SecurityConstraint;
 import org.apache.tomcat.util.json.JSONParser;
@@ -227,6 +228,11 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
         }
         UserDatabase db = dbEntry.getValue();
 
+        // Read first: whether a database can be reached is only known once it has been asked.
+        List<Map<String, Object>> users = listUsers(db);
+        List<Map<String, Object>> groups = listGroups(db);
+        List<Map<String, Object>> roles = listRoles(db);
+
         List<Map<String, Object>> databases = new ArrayList<>();
         for (Map.Entry<String, UserDatabase> entry : found) {
             Map<String, Object> item = new LinkedHashMap<>();
@@ -234,6 +240,7 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
             item.put("id", entry.getValue().getId());
             item.put("type", entry.getValue().getClass().getSimpleName());
             item.put("readonly", readonly(entry.getValue()));
+            item.put("available", entry.getValue().isAvailable());
             item.put("writable", writable(entry.getValue()));
             databases.add(item);
         }
@@ -242,10 +249,11 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
         payload.put("databases", databases);
         payload.put("name", dbEntry.getKey());
         payload.put("readonly", readonly(db));
+        payload.put("available", db.isAvailable());
         payload.put("writable", writable(db));
-        payload.put("users", listUsers(db));
-        payload.put("groups", listGroups(db));
-        payload.put("roles", listRoles(db));
+        payload.put("users", users);
+        payload.put("groups", groups);
+        payload.put("roles", roles);
         Api.json(response, payload);
     }
 
@@ -761,14 +769,20 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
 
 
     /**
-     * Check that the database accepts mutations: it must not be read-only and (for the file based database) its storage
-     * location must be writable. Writes an error response and returns {@code false} on failure.
+     * Check that the database accepts mutations: it must not be read-only, it must be reachable, and (for the file
+     * based database) its storage location must be writable. Writes an error response and returns {@code false} on
+     * failure.
      */
     private boolean writableForMutation(UserDatabase db, HttpServletResponse response) throws IOException {
 
         if (readonly(db)) {
             Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "USER_DATABASE_READONLY",
                     Strings.sm().getString("manager2.userDatabaseReadonly", db.getId()));
+            return false;
+        }
+        if (!db.isAvailable()) {
+            Api.error(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, "USER_DATABASE_UNAVAILABLE",
+                    Strings.sm().getString("manager2.userDatabaseUnavailable", db.getId()));
             return false;
         }
         if (!writable(db)) {
@@ -788,6 +802,11 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
     private void save(UserDatabase db, HttpServletResponse response) throws IOException {
         try {
             db.save();
+            // A database that keeps its users in a database of its own returns from a save without an error, and
+            // without having saved, when it cannot reach that database.
+            if (!db.isAvailable()) {
+                throw new IllegalStateException(Strings.sm().getString("manager2.userDatabaseUnavailable", db.getId()));
+            }
         } catch (Exception e) {
             log(Strings.sm().getString("manager2.error.users"), e);
             String key = discardUnsaved(db) ? "manager2.userDatabaseSaveFailed" : "manager2.userDatabaseSaveFailedKept";
@@ -849,20 +868,28 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
 
 
     /**
-     * Whether the database is configured read-only (only the file based database exposes this; other implementations
-     * assume writable).
+     * Whether the database is configured read-only. The interface does not say; the two implementations of Tomcat do,
+     * and both are read-only unless they are configured otherwise. A read-only database takes changes in memory all
+     * the same, and its save returns without an error and without saving, so the question must be asked before a
+     * change. Any other implementation is assumed to be writable.
      */
     private static boolean readonly(UserDatabase db) {
-        return db instanceof MemoryUserDatabase memory && memory.getReadonly();
+        if (db instanceof MemoryUserDatabase memory) {
+            return memory.getReadonly();
+        }
+        return db instanceof DataSourceUserDatabase dataSource && dataSource.getReadonly();
     }
 
 
     /**
-     * Whether the database can be persisted (only the file based database exposes this; other implementations assume
-     * writable).
+     * Whether a change to the database can be saved: the storage location of the file based database is writable, and
+     * any other database can be reached.
      */
     private static boolean writable(UserDatabase db) {
-        return !(db instanceof MemoryUserDatabase memory) || memory.isWritable();
+        if (db instanceof MemoryUserDatabase memory) {
+            return memory.isWritable();
+        }
+        return db.isAvailable();
     }
 
 
