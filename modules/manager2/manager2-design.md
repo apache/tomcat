@@ -903,9 +903,13 @@ server-side timestamp, so restarts and clock skew are handled.
   credentials are sent once over the session, not in every request header.
 - The login page is rendered by `LoginServlet` (not served as a static
   resource) for three reasons:
-  - it injects a `<base>` element, because the page can be displayed at
+  - it injects a `<base>` element (the `<!-- MANAGER2_BASE -->`
+    placeholder of `login.html`), because the page can be displayed at
     arbitrary URLs (the browser keeps the URL of the request that triggered
-    the forward) and the relative CSS link would otherwise break;
+    the forward) and the relative CSS link would otherwise break: on the
+    page of one application, `/apps/{host}/{path}`, the browser would ask
+    for the style sheet and the images two levels down, get the login
+    page in their place, and submit the form there as well;
     - it normalizes the FORM-authentication *saved request* so the
       post-login redirect lands inside the application instead of at the
       last unauthenticated request, which for a single-page application is
@@ -914,7 +918,12 @@ server-side timestamp, so restarts and clock skew are handled.
       `HomeServlet` forwards with the route URI still on the request), the
       saved request is pointed at that route, so the user returns to exactly
       the page they were on; any other saved request (an API call, an asset,
-      ...) is replaced with a GET of the context root (`/`). The root URL
+      ...) is replaced with a GET of the context root (`/`). A route is one
+      of the pages of the router or the page of one application, exactly
+      `/apps/{host}/{path}`: `HomeServlet` answers everything below
+      `/apps/`, and a request there that is not such a page (an image that
+      a page asked for by a relative address) must not become the page to
+      return to. The root URL
       (not `/index.html`) keeps the SPA router on its dashboard route;
       `HomeServlet` serves the shell there.
   - it creates the session (and records its ID, mirroring what the
@@ -1181,7 +1190,12 @@ modelled on the existing `TestManagerWebapp` but exercising the new flows:
    /manager2/api/apps` → redirect to `login.html`; `POST
    j_security_check` with the session cookie → 302 back; authenticated
    call → 200. The context root without a trailing slash (`/manager2`)
-   is a 302 redirect to `/manager2/` (see §7.2).
+   is a 302 redirect to `/manager2/` (see §7.2). The login page that is
+   shown for the page of one application (`/apps/localhost/testapp`)
+   carries the `<base>` element before its first relative address;
+   requests for a style sheet and two images below that page are
+   answered with the login page without becoming the page to return
+   to; and the login returns to the page of the application.
 2. **CSRF flow**: `POST /api/hosts` (or any mutation) without token → 403
    `CSRF`; with the `X-CSRF-Token` header → 200. Re-login invalidates the
    old token.

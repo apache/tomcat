@@ -18,6 +18,7 @@ package org.apache.tomcat.manager2;
 
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.util.Set;
 
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServlet;
@@ -178,18 +179,31 @@ public class LoginServlet extends HttpServlet {
 
 
     /**
-     * The routes that the SPA renders client-side and that HomeServlet serves as the application shell.
+     * The pages of the SPA, as its router knows them.
+     */
+    private static final Set<String> SPA_PAGES = Set.of("", "/", "/apps", "/hosts", "/configuration", "/monitoring",
+            "/cluster", "/diagnostics", "/logs", "/access-log", "/users");
+
+
+    /**
+     * The routes that the SPA renders client-side and that HomeServlet serves as the application shell: its pages,
+     * and the page of one application, {@code /apps/{host}/{path}}. Only these are remembered as the page to return
+     * to after the login. HomeServlet answers everything below {@code /apps/}, so a request there that is not the
+     * page of an application (an image or a style sheet that a page asked for by a relative address) must not take
+     * that place: a successful login would lead to it.
      */
     private static boolean isSpaRoute(String path) {
         if (path == null) {
             return false;
         }
-        if (path.isEmpty() || "/".equals(path)) {
+        if (SPA_PAGES.contains(path)) {
             return true;
         }
-        return "/apps".equals(path) || path.startsWith("/apps/") || "/hosts".equals(path) ||
-                "/configuration".equals(path) || "/monitoring".equals(path) || "/diagnostics".equals(path) ||
-                "/logs".equals(path) || "/access-log".equals(path) || "/users".equals(path);
+        if (!path.startsWith("/apps/")) {
+            return false;
+        }
+        String[] segments = path.substring("/apps/".length()).split("/", -1);
+        return segments.length == 2 && !segments[0].isEmpty() && !segments[1].isEmpty();
     }
 
 
