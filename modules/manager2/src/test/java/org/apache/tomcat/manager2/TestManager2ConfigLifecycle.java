@@ -16,12 +16,17 @@
  */
 package org.apache.tomcat.manager2;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.junit.Assert;
 import org.junit.Test;
 
+import org.apache.catalina.Lifecycle;
+import org.apache.catalina.LifecycleListener;
+import org.apache.catalina.Server;
 import org.apache.catalina.startup.SimpleHttpClient;
 
 /**
@@ -58,16 +63,11 @@ public class TestManager2ConfigLifecycle extends Manager2ConfigTestBase {
 
             // The node detail flags -------------------------------------
             //
-            // The server is a lifecycle, and a start or stop of it always
-            // affects this web application.
-            Map<String, Object> serverNode = fetchNode(client, "server");
-            Assert.assertEquals(Boolean.TRUE, serverNode.get("lifecycle"));
-            Assert.assertEquals(Boolean.TRUE, serverNode.get("affectsSelf"));
-
             // The components that route this web application are reported
-            // as affecting it as well. Their ids are derived from the id
-            // of the self context (server/service/{s}/engine/{e}/host/{h}/
-            // context/{p}).
+            // as affecting it. Their ids are derived from the id of the
+            // self context (server/service/{s}/engine/{e}/host/{h}/
+            // context/{p}). The server is not one of them: it offers no
+            // lifecycle operations (testServerHasNoLifecycleOperations).
             String selfCtxId = selfContextId(fetchTree(client));
             int ctxIx = selfCtxId.lastIndexOf("/context/");
             String selfHostId = selfCtxId.substring(0, ctxIx);
@@ -119,8 +119,8 @@ public class TestManager2ConfigLifecycle extends Manager2ConfigTestBase {
             // web application is refused (a restart is not - but it is
             // not exercised here, as it would restart the very server
             // that serves this test).
-            for (String id : new String[] { "server", selfServiceId, selfEngineId, selfHostId,
-                    selfCtxId, selfConnectorId, (String) selfWrapper.get("id") }) {
+            for (String id : new String[] { selfServiceId, selfEngineId, selfHostId, selfCtxId, selfConnectorId,
+                    (String) selfWrapper.get("id") }) {
                 request(client, "POST", MANAGER2 + "/api/config/lifecycle", token,
                         "{\"id\":\"" + id + "\",\"op\":\"stop\"}", 403);
                 Assert.assertTrue(client.getResponseBody().contains("SELF_COMPONENT"));
@@ -179,6 +179,55 @@ public class TestManager2ConfigLifecycle extends Manager2ConfigTestBase {
                     "{\"id\":\"" + serviceId + "\",\"confirm\":\"LifecycleSvc\"}", 200);
         } finally {
             cleanup(client, token, serviceId, hostId, contextId, null, null, null, null, null);
+        }
+
+        client.disconnect();
+    }
+
+
+    /*
+     * The server cannot be restarted from inside. Stopping it is what a standalone Tomcat waits for to end its process,
+     * so the process ends instead of coming back. The server therefore offers none of the lifecycle operations.
+     */
+    @Test
+    public void testServerHasNoLifecycleOperations() throws Exception {
+        setup();
+
+        // What the server goes through from here on. It fires a periodic event on its own, which says nothing here.
+        List<String> events = new CopyOnWriteArrayList<>();
+        LifecycleListener listener = event -> {
+            if (!Lifecycle.PERIODIC_EVENT.equals(event.getType())) {
+                events.add(event.getType());
+            }
+        };
+        Server server = getTomcatInstance().getServer();
+        server.addLifecycleListener(listener);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        try {
+            // The node detail does not announce the operations, which is what keeps their buttons off the page.
+            Map<String, Object> serverNode = fetchNode(client, "server");
+            Assert.assertNull(serverNode.get("lifecycle"));
+            Assert.assertNull(serverNode.get("affectsSelf"));
+
+            // A request for one of them is refused, a restart included, and the answer says why.
+            for (String op : new String[] { "stop", "start", "restart" }) {
+                request(client, "POST", MANAGER2 + "/api/config/lifecycle", token,
+                        "{\"id\":\"server\",\"op\":\"" + op + "\"}", 400);
+                Map<String, Object> answer = parseObject(client.getResponseBody());
+                Assert.assertEquals("Unexpected answer to " + op, "SERVER_COMPONENT", answer.get("error"));
+                Assert.assertNotNull("Expected a message with the refusal of " + op, answer.get("message"));
+            }
+
+            // The server was refused before anything was stopped, and it is still running.
+            Assert.assertEquals(Collections.emptyList(), events);
+            Assert.assertEquals("STARTED", fetchNode(client, "server").get("state"));
+        } finally {
+            server.removeLifecycleListener(listener);
         }
 
         client.disconnect();
