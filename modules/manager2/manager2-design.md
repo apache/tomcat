@@ -674,7 +674,19 @@ server-side timestamp, so restarts and clock skew are handled.
     free-form parameter. Editing an attribute or a `param` re-binds the
     entry by removing and re-adding it (so the change is visible to the
     live JNDI environment without a restart); renaming a JNDI name is a
-    risky change (type-to-confirm).
+    risky change (type-to-confirm). The entries of all types share
+    their names, and Tomcat leaves out an entry whose name is in use
+    without an error, so an add is refused (409 `DUPLICATE`) when an
+    entry of any type has the name, and it is checked afterwards that
+    the entry is there. The value of an `environment` entry has to fit
+    its type: the listener that binds the entries converts the text
+    (`NamingContextListener`), and a value that does not convert is
+    only logged there, which leaves an entry that is listed and that
+    no application can look up. The same conversions are tried first
+    for the types of the specification (400 `INVALID_VALUE`), when an
+    entry is added and when its `value` or its `type` is changed; an
+    entry without a value is taken (the listener binds the default of
+    the type for it, and nothing for text).
   - *Remove* asks for typing the component's display name and is
    disabled for the self component. Server-side guards additionally
    reject: the last service (`LAST_SERVICE`), the service/engine/host/
@@ -1554,7 +1566,12 @@ modelled on the existing `TestManagerWebapp` but exercising the new flows:
         of the `environment`, `ejb` and `serviceRef` entries (the
         `ResourceBase` property map) are shown as `param` properties and can
         be added, edited and removed (cleared); the guards (duplicate JNDI name
-       → 409 `DUPLICATE`, missing `jndiType` → 400 `MISSING_FIELD`,
+       → 409 `DUPLICATE`, also when an entry of another type has the name,
+       and the entry that has it stays bound; an `environment` value that
+       does not fit its type → 400 `INVALID_VALUE` for an add, for a new
+       value of a bound entry and for a new type, and the entry keeps what
+       it had; a number in another base and an entry without a value are
+       taken and bound; missing `jndiType` → 400 `MISSING_FIELD`,
        `resourceLink` at the server level → 400 `BAD_PARENT`, unloadable
        factory → 400 `INVALID_CLASS`, removing the node → 400
        `REQUIRED_COMPONENT`); a parameter update re-binds the entry (the new

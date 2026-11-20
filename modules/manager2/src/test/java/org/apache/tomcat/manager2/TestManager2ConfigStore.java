@@ -373,6 +373,83 @@ public class TestManager2ConfigStore extends Manager2ConfigTestBase {
     }
 
 
+    /*
+     * The JNDI entries of all types share their names, and Tomcat leaves out an entry whose name is in use without an
+     * error: an environment entry with the name of a resource was answered as added, and nothing was added. An
+     * environment entry whose value cannot be turned into its type is left out in the same way when it is bound: it
+     * was listed, and no application could look it up. Changing the value of an entry that was bound to such a
+     * value took the entry away from the applications.
+     */
+    @Test
+    public void testJndiNameThatIsInUseAndValueThatDoesNotFit() throws Exception {
+        setup(true);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        String namingId = "server/namingResources/0";
+        javax.naming.Context global = getTomcatInstance().getServer().getGlobalNamingContext();
+
+        addEntry(client, token, namingId, "environment", "shared", "java.lang.Integer", "\"value\":\"1\"", 200);
+        Assert.assertEquals(Integer.valueOf(1), global.lookup("shared"));
+
+        // The name is in use, for an entry of any type.
+        addEntry(client, token, namingId, "resourceEnvRef", "shared", "org.example.Queue", null, 409);
+        Assert.assertEquals("DUPLICATE", parseObject(client.getResponseBody()).get("error"));
+        addEntry(client, token, namingId, "ejb", "shared", "org.example.Home", "\"home\":\"org.example.Home\"", 409);
+        addEntry(client, token, namingId, "resource", "shared", "javax.sql.DataSource", null, 409);
+        addEntry(client, token, namingId, "environment", "shared", "java.lang.Integer", "\"value\":\"2\"", 409);
+        Map<String, Object> naming = findChildById(fetchTree(client), namingId);
+        Assert.assertEquals(1, getList(naming, "children").stream()
+                .filter(child -> "shared".equals(((Map<?, ?>) child).get("name"))).count());
+        Assert.assertEquals(Integer.valueOf(1), global.lookup("shared"));
+
+        // A value that cannot be turned into the type of the entry.
+        String[][] unfit = { { "java.lang.Integer", "abc" }, { "java.lang.Integer", "" }, { "java.lang.Long", "1.5" },
+                { "java.lang.Double", "one" }, { "java.lang.Character", "ab" }, { "java.lang.Byte", "300" } };
+        for (String[] entry : unfit) {
+            addEntry(client, token, namingId, "environment", "unfit", entry[0], "\"value\":\"" + entry[1] + "\"",
+                    400);
+            Assert.assertEquals(entry[0], "INVALID_VALUE", parseObject(client.getResponseBody()).get("error"));
+        }
+        Assert.assertNull(findChildById(fetchTree(client), namingId + "/environment/unfit"));
+        // What the listener that binds the entries takes is taken: a number in another base, an entry without a value.
+        addEntry(client, token, namingId, "environment", "mask", "java.lang.Integer", "\"value\":\"0x1F\"", 200);
+        Assert.assertEquals(Integer.valueOf(31), global.lookup("mask"));
+        addEntry(client, token, namingId, "environment", "unset", "java.lang.Long", null, 200);
+        Assert.assertEquals(Long.valueOf(0), global.lookup("unset"));
+
+        // An entry that is bound keeps its value when the new one does not fit, and its type when the value it has
+        // does not fit the new one.
+        String sharedId = namingId + "/environment/shared";
+        request(client, "POST", MANAGER2 + "/api/config/attribute", token,
+                "{\"id\":\"" + sharedId + "\",\"name\":\"value\",\"value\":\"many\"}", 400);
+        Assert.assertEquals("INVALID_VALUE", parseObject(client.getResponseBody()).get("error"));
+        Assert.assertEquals(Integer.valueOf(1), global.lookup("shared"));
+        addEntry(client, token, namingId, "environment", "word", "java.lang.String", "\"value\":\"many\"", 200);
+        request(client, "POST", MANAGER2 + "/api/config/attribute", token, "{\"id\":\"" + namingId +
+                "/environment/word\",\"name\":\"type\",\"value\":\"java.lang.Integer\"}", 400);
+        Assert.assertEquals("INVALID_VALUE", parseObject(client.getResponseBody()).get("error"));
+        Assert.assertEquals("many", global.lookup("word"));
+        // A value that fits is taken, as before.
+        request(client, "POST", MANAGER2 + "/api/config/attribute", token,
+                "{\"id\":\"" + sharedId + "\",\"name\":\"value\",\"value\":\"7\"}", 200);
+        Assert.assertEquals(Integer.valueOf(7), global.lookup("shared"));
+
+        client.disconnect();
+    }
+
+
+    private void addEntry(SimpleHttpClient client, String token, String namingId, String type, String name,
+            String jndiType, String more, int expectedStatus) throws Exception {
+        request(client, "POST", MANAGER2 + "/api/config/child", token, "{\"parent\":\"" + namingId + "\",\"type\":\"" +
+                type + "\",\"name\":\"" + name + "\",\"jndiType\":\"" + jndiType + "\"" + (more == null ? "" : "," + more) +
+                "}", expectedStatus);
+    }
+
+
     @Test
     public void testStorePreviewDoesNotWrite() throws Exception {
         setup();
