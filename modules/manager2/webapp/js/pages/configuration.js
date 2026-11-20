@@ -330,7 +330,10 @@ export async function configuration(container) {
           : el('p', { class: 'muted' }, t('manager2.ui.config.noParameters'));
       detailCard.append(head, body);
     } else {
-      detailCard.append(el('p', { class: 'muted' }, t('manager2.ui.config.noProperties')));
+      // An alias is a name of its host, not a component, and the text says so: the one for a component without
+      // settings called it a component.
+      detailCard.append(el('p', { class: 'muted' },
+          t(d.type === 'alias' ? 'manager2.ui.config.aliasNote' : 'manager2.ui.config.noProperties')));
     }
 
     const kids = d.children || [];
