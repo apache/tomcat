@@ -34,6 +34,7 @@ import org.apache.catalina.UserDatabase;
 import org.apache.catalina.core.StandardContext;
 import org.apache.catalina.startup.SimpleHttpClient;
 import org.apache.catalina.startup.Tomcat;
+import org.apache.tomcat.util.buf.UriUtil;
 
 /**
  * Persistence through the manager2 configuration API: the global naming resources round trip and the store
@@ -669,6 +670,51 @@ public class TestManager2ConfigStore extends Manager2ConfigTestBase {
         Assert.assertNotNull(backups);
         Assert.assertEquals(rounds * clients, backups.length);
         Assert.assertFalse(new File(conf, "server.xml.new").exists());
+    }
+
+
+    /*
+     * An application that is deployed from an archive without being unpacked has its configuration file inside the
+     * archive, where nothing can be written. A change to such an application is saved as a file for it in the
+     * configuration directory of its host, which is the file Tomcat reads first when it deploys the application.
+     * Trying to write into the archive ended the save with an error after other files had been written.
+     */
+    @Test
+    public void testSaveOfAnApplicationWhoseFileIsInsideItsArchive() throws Exception {
+        setup();
+        File conf = storeConf("store-archive");
+
+        Tomcat tomcat = getTomcatInstance();
+        StandardContext packed = (StandardContext) tomcat.addContext("/packed", null);
+        File archive = new File(getTemporaryDirectory(), "packed.war");
+        packed.setConfigFile(UriUtil.buildJarUrl(archive, "META-INF/context.xml"));
+        File descriptor = new File(tomcat.getHost().getConfigBaseFile(), "packed.xml");
+        Assert.assertFalse(descriptor.exists());
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + hostIdOf(selfContextId(fetchTree(client))) + "/context/+packed\"," +
+                        "\"type\":\"valve\",\"className\":\"org.apache.catalina.valves.RemoteIpValve\"}",
+                200);
+
+        // The preview names the file that will be written, not an address inside the archive.
+        request(client, "GET", MANAGER2 + "/api/config/store/preview", null, null, 200);
+        @SuppressWarnings("unchecked")
+        List<Object> files = (List<Object>) parseObject(client.getResponseBody()).get("files");
+        Assert.assertEquals(String.valueOf(files), 1, files.size());
+        Assert.assertTrue(String.valueOf(files.get(0)), String.valueOf(files.get(0)).endsWith("/packed.xml"));
+        Assert.assertFalse(String.valueOf(files.get(0)).contains("jar:"));
+        Assert.assertFalse(descriptor.exists());
+
+        request(client, "POST", MANAGER2 + "/api/config/store", token, "{}", 200);
+        Assert.assertTrue(readFile(descriptor).contains("RemoteIpValve"));
+        Assert.assertTrue(readFile(new File(conf, "server.xml")).contains("<Server"));
+        Assert.assertFalse(archive.exists());
+
+        client.disconnect();
     }
 
 

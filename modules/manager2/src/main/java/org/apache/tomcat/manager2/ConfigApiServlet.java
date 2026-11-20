@@ -5901,9 +5901,15 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
 
 
     /**
-     * A {@link StandardContextSF} that leaves alone the contexts that are not part of {@code server.xml} and were not
-     * changed through this API (see {@link #leftAlone}), and remembers the ones it stored outside of
-     * {@code server.xml}.
+     * A {@link StandardContextSF} that decides itself what happens to a context that is not part of
+     * {@code server.xml}, instead of leaving it to the flags of the store description: the context is left alone when
+     * it was not changed through this API (see {@link #leftAlone}), and written to a file otherwise. It remembers the
+     * contexts it wrote.
+     * <p>
+     * The file is the configuration file of the context, when that is a file. A context that was deployed without
+     * one gets one in the configuration directory of its host, and so does a context whose configuration file is
+     * inside the archive it was deployed from, where nothing can be written: Tomcat reads the file in the
+     * configuration directory first when it deploys the application.
      */
     private static class ChangedContextSF extends StandardContextSF {
 
@@ -5915,17 +5921,65 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
 
         @Override
         public void store(PrintWriter aWriter, int indent, Object aContext) throws Exception {
-            if (aContext instanceof StandardContext context) {
-                if (leftAlone(context)) {
-                    return;
-                }
-                if (context.getConfigFile() != null || !context.getDeployedFromServerXml()) {
-                    if (!stored.contains(context)) {
-                        stored.add(context);
-                    }
-                }
+            if (!(aContext instanceof StandardContext context) ||
+                    (context.getConfigFile() == null && context.getDeployedFromServerXml())) {
+                // A context that is defined in server.xml is written there, with the rest of the server.
+                super.store(aWriter, indent, aContext);
+                return;
             }
-            super.store(aWriter, indent, aContext);
+            if (leftAlone(context)) {
+                return;
+            }
+            stored.add(context);
+            write(context, fileFor(context));
+        }
+
+        /**
+         * The file a context that is not part of {@code server.xml} is written to.
+         */
+        private static File fileFor(StandardContext context) throws Exception {
+            URL configFile = context.getConfigFile();
+            if (configFile != null && "file".equals(configFile.getProtocol())) {
+                File file = new File(configFile.toURI());
+                return file.isAbsolute() ? file : new File(Bootstrap.getCatalinaBase(), file.getPath());
+            }
+            Host host = (Host) context.getParent();
+            return new File(host.getConfigBaseFile(), new ContextName(context.getName(), false).getBaseName() + ".xml");
+        }
+
+        /**
+         * The content of the file of a context: the element as it would stand in {@code server.xml}, as a document
+         * of its own. The store description is switched to "not separate" for the moment, so that the superclass
+         * writes the element to the given writer.
+         */
+        String generate(StandardContext context) throws Exception {
+            StoreDescription desc = getRegistry().findDescription(context.getClass());
+            StringWriter buffer = new StringWriter();
+            PrintWriter writer = new PrintWriter(buffer);
+            storeXMLHead(writer);
+            boolean separate = desc.isStoreSeparate();
+            desc.setStoreSeparate(false);
+            try {
+                super.store(writer, -2, context);
+            } finally {
+                desc.setStoreSeparate(separate);
+            }
+            writer.flush();
+            return buffer.toString();
+        }
+
+        /**
+         * Write the context to its file, keeping the layout of the file that is there and a backup of it. From then
+         * on that file is the configuration file of the context.
+         */
+        void write(StandardContext context, File file) throws Exception {
+            context.setConfigFile(file.toURI().toURL());
+            StoreFileMover mover = new StoreFileMover("", file.getCanonicalPath(), getRegistry().getEncoding());
+            try (PrintWriter writer = mover.getWriter()) {
+                writer.write(XMLFormatPreserver.preserve(mover.getConfigOld(), generate(context),
+                        getRegistry().getEncoding()));
+            }
+            mover.move();
         }
     }
 
@@ -5933,7 +5987,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
     /**
      * A {@link ChangedContextSF} that stores external context files into in-memory buffers instead of on disk, for the
      * read-only store preview. Writing the (watched) context files would restart the running contexts, so during a
-     * preview they are only captured.
+     * preview they are only captured, and the contexts keep the configuration files they have.
      */
     private static final class CapturingContextSF extends ChangedContextSF {
 
@@ -5944,43 +5998,8 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         }
 
         @Override
-        public void store(PrintWriter aWriter, int indent, Object aContext) throws Exception {
-            if (aContext instanceof StandardContext context && leftAlone(context)) {
-                return;
-            }
-            if (aContext instanceof StandardContext context && getRegistry() != null) {
-                StoreDescription desc = getRegistry().findDescription(context.getClass());
-                if (desc != null && desc.isStoreSeparate() && desc.isExternalAllowed()) {
-                    URL configFile = context.getConfigFile();
-                    if (configFile == null && !desc.isExternalOnly() && !context.getDeployedFromServerXml()) {
-                        // The store creates a new configuration file for a context that was not deployed from
-                        // server.xml. Compute the path that file would get, without setting it on the context.
-                        Host host = (Host) context.getParent();
-                        ContextName cn = new ContextName(context.getName(), false);
-                        File config = new File(host.getConfigBaseFile(), cn.getBaseName() + ".xml");
-                        configFile = config.toURI().toURL();
-                    }
-                    if (configFile != null) {
-                        // Capture the (new) external context file in memory instead of writing it. The element is
-                        // written inline (storeSeparate is temporarily off) so the separate-file branch of
-                        // StandardContextSF.store is not re-entered.
-                        StringWriter buffer = new StringWriter();
-                        PrintWriter w = new PrintWriter(buffer);
-                        storeXMLHead(w);
-                        boolean savedSeparate = desc.isStoreSeparate();
-                        desc.setStoreSeparate(false);
-                        try {
-                            super.store(w, -2, aContext);
-                        } finally {
-                            desc.setStoreSeparate(savedSeparate);
-                        }
-                        w.flush();
-                        captured.put(displayPath(configFile), buffer.toString());
-                        return;
-                    }
-                }
-            }
-            super.store(aWriter, indent, aContext);
+        void write(StandardContext context, File file) throws Exception {
+            captured.put(displayPath(file.toURI().toURL()), generate(context));
         }
     }
 
