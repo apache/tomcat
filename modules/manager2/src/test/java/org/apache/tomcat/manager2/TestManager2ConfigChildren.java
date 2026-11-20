@@ -34,6 +34,7 @@ import org.apache.catalina.Engine;
 import org.apache.catalina.Host;
 import org.apache.catalina.LifecycleListener;
 import org.apache.catalina.LifecycleState;
+import org.apache.catalina.Wrapper;
 import org.apache.catalina.core.StandardContext;
 import org.apache.catalina.core.StandardHost;
 import org.apache.catalina.core.StandardThreadExecutor;
@@ -266,6 +267,76 @@ public class TestManager2ConfigChildren extends Manager2ConfigTestBase {
         Assert.assertTrue(client.getResponseBody().contains("INVALID_VALUE"));
 
         client.disconnect();
+    }
+
+
+    /*
+     * A servlet is added with the URL patterns that lead to it. A pattern that is not one was reported after the
+     * servlet had been added: the answer said that the request failed, the servlet was there without a pattern, and
+     * the same request again was refused because the servlet existed. Tomcat keeps the patterns of a servlet that is
+     * removed, and gives a pattern that is in use to the newcomer without a word: after a removal the next servlet
+     * that asked for one of the patterns ended in a server error.
+     */
+    @Test
+    public void testAddedServletAndItsUrlPatterns() throws Exception {
+        setup();
+        Context app = getTomcatInstance().addContext("/servlets", null);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+        String appId = hostIdOf(selfContextId(fetchTree(client))) + "/context/+servlets";
+
+        // A pattern that is none: nothing is added, also not for the patterns before it, and the same request with
+        // a pattern that is one works.
+        for (String wrong : new String[] { "hello", "/a/*.do" }) {
+            addServlet(client, token, appId, "first", "\"/ok\",\"" + wrong + "\"", 400);
+            Map<String, Object> answer = parseObject(client.getResponseBody());
+            Assert.assertEquals("INVALID_VALUE", answer.get("error"));
+            Assert.assertTrue(String.valueOf(answer.get("message")).contains(wrong));
+            Assert.assertNull(app.findChild("first"));
+            Assert.assertNull(app.findServletMapping("/ok"));
+        }
+        addServlet(client, token, appId, "first", "\"/ok\",\"*.ok\"", 200);
+        Assert.assertEquals("first", app.findServletMapping("/ok"));
+        Assert.assertEquals("first", app.findServletMapping("*.ok"));
+        // The answer says what an added servlet is: not part of the application, gone at its next start.
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("restarted or reloaded"));
+
+        // A pattern leads to one servlet: the newcomer does not take it away.
+        addServlet(client, token, appId, "second", "\"/other\",\"/ok\"", 409);
+        Assert.assertEquals("DUPLICATE", parseObject(client.getResponseBody()).get("error"));
+        Assert.assertNull(app.findChild("second"));
+        Assert.assertNull(app.findServletMapping("/other"));
+        Assert.assertEquals("first", app.findServletMapping("/ok"));
+
+        // The patterns of a servlet go with it, and the next servlet can have them.
+        request(client, "DELETE", MANAGER2 + "/api/config/child", token,
+                "{\"id\":\"" + appId + "/wrapper/first\",\"confirm\":\"first\"}", 200);
+        Assert.assertNull(app.findServletMapping("/ok"));
+        Assert.assertNull(app.findServletMapping("*.ok"));
+        addServlet(client, token, appId, "second", "\"/ok\"", 200);
+        Assert.assertEquals("second", app.findServletMapping("/ok"));
+
+        // A pattern that Tomcat still lists for a servlet that was removed in another way is free as well.
+        app.removeChild(app.findChild("second"));
+        Assert.assertEquals("second", app.findServletMapping("/ok"));
+        addServlet(client, token, appId, "third", "\"/ok\"", 200);
+        Assert.assertEquals("third", app.findServletMapping("/ok"));
+        Assert.assertEquals(List.of("/ok"), List.of(((Wrapper) app.findChild("third")).findMappings()));
+
+        client.disconnect();
+    }
+
+
+    private void addServlet(SimpleHttpClient client, String token, String contextId, String name, String patterns,
+            int expectedStatus) throws Exception {
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + contextId + "\",\"type\":\"wrapper\",\"name\":\"" + name +
+                        "\",\"servletClass\":\"org.apache.catalina.servlets.DefaultServlet\",\"urlPatterns\":[" +
+                        patterns + "]}",
+                expectedStatus);
     }
 
 
