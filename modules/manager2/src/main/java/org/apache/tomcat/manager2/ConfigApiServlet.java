@@ -38,6 +38,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -3039,7 +3040,17 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             value = convert(attribute.getType(), body.get("value"));
         }
         Object oldValue = param ? null : readExplicitValue(component, attribute);
-        setExplicitValue(component, attribute, value);
+        try {
+            setExplicitValue(component, attribute, value);
+        } catch (ConfigException e) {
+            // A setter may change the component before it refuses the value. The setting that says whether a client
+            // is asked for a certificate takes a value it does not know as "required", the strictest one, and then
+            // throws: after a typo every new TLS connection to that host would have to present a certificate.
+            if (!param && "SET_FAILED".equals(e.code)) {
+                restoreExplicitValue(component, attribute, oldValue);
+            }
+            throw e;
+        }
 
         // A JNDI entry update is only visible to the live JNDI
         // environment (the NamingContextListener reacts to the property
@@ -3098,6 +3109,25 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
 
         auditAttribute(ref, name, attribute.getType(), value);
         Api.ok(response, Strings.sm().getString("manager2.configAttributeUpdated", name, displayName(ref.component, ref.type)));
+    }
+
+
+    /**
+     * Put back the value that an explicitly listed attribute had before its setter refused a new one, when the
+     * refusal left another value behind. A getter does not always return what its setter takes (an enum, for a
+     * setter that takes its name), so the value goes back the way a new one comes in: in the form it is shown in,
+     * converted to the type of the attribute. A value that was not set or could not be read is left alone: there is
+     * nothing that could be put back with certainty.
+     */
+    private void restoreExplicitValue(Object component, ExplicitAttribute attribute, Object oldValue) {
+        if (oldValue == null || Objects.deepEquals(oldValue, readExplicitValue(component, attribute))) {
+            return;
+        }
+        try {
+            setExplicitValue(component, attribute, convert(attribute.getType(), jsonSafe(oldValue)));
+        } catch (ConfigException | RuntimeException e) {
+            log(Strings.sm().getString("manager2.configRestoreFailed", attribute.getName(), e.getMessage()), e);
+        }
     }
 
 
