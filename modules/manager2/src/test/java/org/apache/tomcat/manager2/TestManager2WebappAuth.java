@@ -22,6 +22,8 @@ import org.junit.Assert;
 import org.junit.Test;
 
 import static org.apache.catalina.startup.SimpleHttpClient.CRLF;
+import org.apache.catalina.Context;
+import org.apache.catalina.Session;
 import org.apache.catalina.startup.SimpleHttpClient;
 
 /**
@@ -254,6 +256,40 @@ public class TestManager2WebappAuth extends Manager2WebappTestBase {
         }
         Assert.assertEquals("Expected to return to the page of the application", route, location);
 
+        client.disconnect();
+    }
+
+
+    /*
+     * A page that is open when its session has ended notices it with its next request to the API. For that request
+     * the container starts a new session and gives it two minutes, the time it allows for typing a password, and it
+     * remembers the regular lifetime with the request it saved, to put it back after the login. The login page
+     * replaces that saved request (the user is not sent back to an API address) and has to carry the lifetime over:
+     * otherwise the session keeps the two minutes for good, and every pause on a page that does not poll ends it.
+     */
+    @Test
+    public void testSessionGetsItsLifetimeBackAfterTheLogin() throws Exception {
+        setup(false);
+        Context manager2 = (Context) getTomcatInstance().getHost().findChild(MANAGER2);
+        int regular = manager2.getSessionTimeout() * 60;
+        Assert.assertTrue(regular > 120);
+
+        // The login that starts with a request to the API, which is how the page notices that its session is gone.
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        login(client, "manager1");
+        // The browser follows the redirect that answers the login. That is when the container puts the lifetime back.
+        requestRaw(client, "GET", MANAGER2 + "/", 200);
+        Assert.assertTrue(client.getResponseBody().contains("shell-main"));
+        Session session = manager2.getManager().findSession(client.getSessionId());
+        if (session == null) {
+            // The session id changes at the login.
+            Assert.assertEquals(1, manager2.getManager().findSessions().length);
+            session = manager2.getManager().findSessions()[0];
+        }
+        Assert.assertNotNull(session.getPrincipal());
+        Assert.assertEquals(regular, session.getMaxInactiveInterval());
         client.disconnect();
     }
 
