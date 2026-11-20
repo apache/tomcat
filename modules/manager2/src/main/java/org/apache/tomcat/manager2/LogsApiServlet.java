@@ -22,6 +22,7 @@ import java.io.RandomAccessFile;
 import java.io.Serial;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -284,6 +285,74 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
     // --------------------------------------------------------- Server logs
 
 
+    /**
+     * The most text of the lines that follow a record that is kept at its beginning, and at its end.
+     */
+    private static final int CONTINUATION_PART = 32 * 1024;
+
+    /**
+     * The most that is kept of one line that follows a record.
+     */
+    private static final int CONTINUATION_LINE = 8 * 1024;
+
+
+    /**
+     * The lines that follow a log record and belong to it: a stack trace, or text that is no record at all, like what
+     * an application prints to the console. There can be a great many of them in a row, and a client that is not
+     * signed in can have them written (a login name with line breaks in it is logged as it is).
+     * <p>
+     * The lines are collected and joined once, when the record is complete. Appending each line to the text of the
+     * record copies all the text before it, so that the time grows with the square of the number of lines: minutes for
+     * a few megabytes. One record does not get more than a fixed amount of them either: its beginning and its end are
+     * kept, and the number of the lines between them is given in their place. The whole file can be downloaded.
+     */
+    private static final class Continuation {
+
+        private final Map<String, Object> record;
+        private final String field;
+        private final StringBuilder beginning = new StringBuilder();
+        private final ArrayDeque<String> end = new ArrayDeque<>();
+        private int endLength = 0;
+        private long omitted = 0;
+
+        Continuation(Map<String, Object> record, String field) {
+            this.record = record;
+            this.field = field;
+            if (record.get(field) instanceof String text) {
+                beginning.append(text);
+            }
+        }
+
+        void add(String line) {
+            String kept = line.length() > CONTINUATION_LINE ? line.substring(0, CONTINUATION_LINE) : line;
+            if (end.isEmpty() && beginning.length() + kept.length() < CONTINUATION_PART) {
+                if (beginning.length() > 0) {
+                    beginning.append('\n');
+                }
+                beginning.append(kept);
+                return;
+            }
+            end.addLast(kept);
+            endLength += kept.length() + 1;
+            while (endLength > CONTINUATION_PART && end.size() > 1) {
+                endLength -= end.removeFirst().length() + 1;
+                omitted++;
+            }
+        }
+
+        void finish() {
+            StringBuilder text = new StringBuilder(beginning);
+            if (omitted > 0) {
+                text.append('\n').append(Strings.sm().getString("manager2.logLinesOmitted", Long.valueOf(omitted)));
+            }
+            for (String line : end) {
+                text.append('\n').append(line);
+            }
+            record.put(field, text.toString());
+        }
+    }
+
+
     private Map<String, Object> readServerLog(File file, List<String> rawLines, int lines, boolean truncated,
             String level, String search) {
 
@@ -291,30 +360,30 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
         List<Map<String, Object>> records = new ArrayList<>();
         Map<String, Integer> levels = new LinkedHashMap<>();
         Map<String, Object> previous = null;
+        Continuation continuation = null;
         for (String line : rawLines) {
             Map<String, Object> record = "json".equals(format) ? LogParser.parseJsonLogLine(line)
                     : LogParser.parseTextLogLine(line);
             if (record == null) {
                 // Continuation line of a stack trace (plain format) or an
-                // unparsable line.
-                if (previous != null && !previous.containsKey("raw")) {
-                    Object throwable = previous.get("throwable");
-                    if (throwable instanceof String t) {
-                        previous.put("throwable", t + "\n" + line);
-                    } else if (throwable == null) {
-                        previous.put("throwable", line);
-                    }
+                // unparsable line. It belongs to the record before it, or
+                // starts a record of its own that only has this text.
+                if (previous == null) {
+                    record = new LinkedHashMap<>();
+                    record.put("raw", line);
+                    records.add(record);
+                    previous = record;
                     continue;
                 }
-                if (previous != null && previous.containsKey("raw")) {
-                    previous.put("raw", previous.get("raw") + "\n" + line);
-                    continue;
+                if (continuation == null) {
+                    continuation = new Continuation(previous, previous.containsKey("raw") ? "raw" : "throwable");
                 }
-                record = new LinkedHashMap<>();
-                record.put("raw", line);
-                records.add(record);
-                previous = record;
+                continuation.add(line);
                 continue;
+            }
+            if (continuation != null) {
+                continuation.finish();
+                continuation = null;
             }
             String recordLevel = String.valueOf(record.get("level"));
             if (!"null".equals(recordLevel)) {
@@ -322,6 +391,9 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
             }
             records.add(record);
             previous = record;
+        }
+        if (continuation != null) {
+            continuation.finish();
         }
 
         for (String levelName : LEVEL_ORDER) {
