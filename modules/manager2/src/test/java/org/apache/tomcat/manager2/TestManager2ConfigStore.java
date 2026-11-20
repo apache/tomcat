@@ -19,14 +19,20 @@ package org.apache.tomcat.manager2;
 import java.io.File;
 import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystems;
+import java.nio.file.Files;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.Assert;
+import org.junit.Assume;
 import org.junit.Test;
 
 import org.apache.catalina.Context;
@@ -489,7 +495,7 @@ public class TestManager2ConfigStore extends Manager2ConfigTestBase {
 
         Tomcat tomcat = getTomcatInstance();
         File withFile = contextFileOf(addApplicationWithItsOwnFile("/withfile"));
-        tomcat.addContext("/plain", null);
+        tomcat.addContext("/quiet", null);
         File own = new File(new File(manager2DocBase, "META-INF"), "context.xml");
         String ownBefore = readFile(own);
         String withFileBefore = readFile(withFile);
@@ -513,7 +519,7 @@ public class TestManager2ConfigStore extends Manager2ConfigTestBase {
         Assert.assertEquals(List.of("context.xml"), List.of(own.getParentFile().list()));
         Assert.assertEquals(withFileBefore, readFile(withFile));
         Assert.assertEquals(List.of("context.xml"), List.of(withFile.getParentFile().list()));
-        Assert.assertFalse(new File(descriptors, "plain.xml").exists());
+        Assert.assertFalse(new File(descriptors, "quiet.xml").exists());
 
         // The administrator is still signed in: nothing restarted the manager.
         fetchTree(client);
@@ -713,6 +719,94 @@ public class TestManager2ConfigStore extends Manager2ConfigTestBase {
         Assert.assertTrue(readFile(descriptor).contains("RemoteIpValve"));
         Assert.assertTrue(readFile(new File(conf, "server.xml")).contains("<Server"));
         Assert.assertFalse(archive.exists());
+
+        client.disconnect();
+    }
+
+
+    /*
+     * A configuration file holds passwords, and an administrator may have closed it to everybody but its owner. A
+     * save writes a new file and puts it in the place of the old one: the new file takes over the permissions of the
+     * old one, or the save silently opens up what was closed.
+     */
+    @Test
+    public void testSaveKeepsThePermissionsOfTheFiles() throws Exception {
+        Assume.assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
+        setup();
+        File conf = storeConf("store-permissions");
+        File serverXml = new File(conf, "server.xml");
+        try (PrintWriter pw = new PrintWriter(serverXml, StandardCharsets.UTF_8)) {
+            pw.println("<Server port=\"8005\" shutdown=\"SHUTDOWN\"></Server>");
+        }
+        File withFile = contextFileOf(addApplicationWithItsOwnFile("/withfile"));
+        Set<PosixFilePermission> ownerOnly = PosixFilePermissions.fromString("rw-------");
+        Files.setPosixFilePermissions(serverXml.toPath(), ownerOnly);
+        Files.setPosixFilePermissions(withFile.toPath(), ownerOnly);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + hostIdOf(selfContextId(fetchTree(client))) + "/context/+withfile\"," +
+                        "\"type\":\"valve\",\"className\":\"org.apache.catalina.valves.RemoteIpValve\"}",
+                200);
+        request(client, "POST", MANAGER2 + "/api/config/store", token, "{}", 200);
+
+        Assert.assertTrue(readFile(serverXml).contains("<Service"));
+        Assert.assertTrue(readFile(withFile).contains("RemoteIpValve"));
+        Assert.assertEquals(ownerOnly, Files.getPosixFilePermissions(serverXml.toPath()));
+        Assert.assertEquals(ownerOnly, Files.getPosixFilePermissions(withFile.toPath()));
+
+        client.disconnect();
+    }
+
+
+    /*
+     * A save that cannot write one of its files fails as a whole and leaves nothing half done: server.xml is the one
+     * that was there, and no unfinished file is left next to it.
+     */
+    @Test
+    public void testFailedSaveLeavesNoUnfinishedFile() throws Exception {
+        setup();
+        File conf = storeConf("store-failing");
+        File serverXml = new File(conf, "server.xml");
+        try (PrintWriter pw = new PrintWriter(serverXml, StandardCharsets.UTF_8)) {
+            pw.println("<Server port=\"8005\" shutdown=\"SHUTDOWN\"></Server>");
+        }
+        String before = readFile(serverXml);
+
+        Tomcat tomcat = getTomcatInstance();
+        tomcat.addContext("/blocked", null);
+        // Something else is where the file of the application would go.
+        File descriptor = new File(tomcat.getHost().getConfigBaseFile(), "blocked.xml");
+        Assert.assertTrue(descriptor.mkdirs());
+        Assert.assertTrue(new File(descriptor, "in-the-way").createNewFile());
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + hostIdOf(selfContextId(fetchTree(client))) + "/context/+blocked\"," +
+                        "\"type\":\"valve\",\"className\":\"org.apache.catalina.valves.RemoteIpValve\"}",
+                200);
+
+        request(client, "POST", MANAGER2 + "/api/config/store", token, "{}", 500);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"STORE_FAILED\""));
+        Assert.assertEquals(before, readFile(serverXml));
+        Assert.assertEquals(List.of("server.xml"), List.of(conf.list()));
+        Assert.assertTrue(descriptor.isDirectory());
+        for (String name : descriptor.getParentFile().list()) {
+            Assert.assertFalse("An unfinished file was left: " + name, name.endsWith(".new"));
+        }
+
+        // With the obstacle gone the same save works, and writes what the failed one did not.
+        Assert.assertTrue(new File(descriptor, "in-the-way").delete());
+        Assert.assertTrue(descriptor.delete());
+        request(client, "POST", MANAGER2 + "/api/config/store", token, "{}", 200);
+        Assert.assertTrue(readFile(descriptor).contains("RemoteIpValve"));
+        Assert.assertTrue(readFile(serverXml).contains("<Service"));
 
         client.disconnect();
     }
