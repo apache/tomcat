@@ -3080,6 +3080,14 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         } else {
             value = convert(attribute.getType(), body.get("value"));
         }
+        if (component instanceof ContextEnvironment environment && value instanceof String text) {
+            // The value and the type of an environment entry have to fit each other (see validateEnvironmentValue).
+            if ("value".equals(name)) {
+                validateEnvironmentValue(environment.getName(), environment.getType(), text);
+            } else if ("type".equals(name)) {
+                validateEnvironmentValue(environment.getName(), text, environment.getValue());
+            }
+        }
         Object oldValue = param ? null : readExplicitValue(component, attribute);
         try {
             setExplicitValue(component, attribute, value);
@@ -3201,6 +3209,57 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         // by another entry; detect that so the caller can roll back.
         if (findNamingEntry(namingResources, ref.type, newName) != entry) {
             throw new IllegalStateException(Strings.sm().getString("manager2.configJndiNameTaken", newName));
+        }
+    }
+
+
+    /**
+     * Whether a JNDI name is in use in the given naming resources, by an entry of any type. The entries of all types
+     * share their names, and an entry whose name is in use is left out by the naming resources without an error
+     * (the rule that lets the entries of a context file win over those of a web.xml): the add of an environment entry
+     * with the name of a resource would be answered as done, and nothing would be added.
+     */
+    private static boolean namingNameInUse(NamingResourcesImpl namingResources, String name) {
+        return namingResources.findResource(name) != null || namingResources.findResourceLink(name) != null ||
+                namingResources.findResourceEnvRef(name) != null || namingResources.findEnvironment(name) != null ||
+                namingResources.findEjb(name) != null || namingResources.findLocalEjb(name) != null ||
+                namingResources.findService(name) != null || namingResources.findMessageDestinationRef(name) != null;
+    }
+
+
+    /**
+     * Check that the value of an environment entry can be turned into the type of the entry. The listener that binds
+     * the entries converts the text. A value that does not convert is written to the log there and the entry is not
+     * bound, without an error for who added it: the entry is listed, and no application can look it up. The
+     * conversions are those of the listener ({@code NamingContextListener.addEnvironment}) for the types of the
+     * specification. An entry of another type is made by the listener from a constructor of its class, which only
+     * the application has. An entry without a value is fine: the listener binds the default of the type for it (and
+     * nothing for text, as the specification says).
+     */
+    private static void validateEnvironmentValue(String name, String type, String value) throws ConfigException {
+        if (type == null || value == null) {
+            return;
+        }
+        try {
+            switch (type) {
+                case "java.lang.Byte" -> Byte.decode(value);
+                case "java.lang.Short" -> Short.decode(value);
+                case "java.lang.Integer" -> Integer.decode(value);
+                case "java.lang.Long" -> Long.decode(value);
+                case "java.lang.Float" -> Float.valueOf(value);
+                case "java.lang.Double" -> Double.valueOf(value);
+                case "java.lang.Character" -> {
+                    if (value.length() != 1) {
+                        throw new IllegalArgumentException();
+                    }
+                }
+                default -> {
+                    // Text and a boolean take any value.
+                }
+            }
+        } catch (IllegalArgumentException e) {
+            throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_VALUE",
+                    Strings.sm().getString("manager2.configEnvironmentValue", name, type));
         }
     }
 
@@ -4429,6 +4488,10 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         if (findNamingEntry(namingResources, type, name) != null) {
             throw duplicate(name);
         }
+        if (namingNameInUse(namingResources, name)) {
+            throw new ConfigException(HttpServletResponse.SC_CONFLICT, "DUPLICATE",
+                    Strings.sm().getString("manager2.configJndiNameTaken", name));
+        }
         String jndiType = string(body.get("jndiType"));
         if (jndiType == null || jndiType.isEmpty()) {
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "MISSING_FIELD",
@@ -4492,6 +4555,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
                 environment.setName(name);
                 environment.setType(jndiType);
                 String value = string(body.get("value"));
+                validateEnvironmentValue(name, jndiType, value);
                 if (value != null) {
                     environment.setValue(value);
                 }
@@ -4593,6 +4657,12 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         } catch (Exception e) {
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "ADD_FAILED",
                     Strings.sm().getString("manager2.configAddFailed", name, rootMessage(e)));
+        }
+        // Tomcat leaves out an entry it does not take without an error, as it does for a name that came into use
+        // since the check above.
+        if (findNamingEntry(namingResources, type, name) != entry) {
+            throw new ConfigException(HttpServletResponse.SC_CONFLICT, "DUPLICATE",
+                    Strings.sm().getString("manager2.configJndiNameTaken", name));
         }
         log(Strings.sm().getString("manager2.configAuditAdd", type, name));
         Api.ok(response, Strings.sm().getString("manager2.configAdded", name));
