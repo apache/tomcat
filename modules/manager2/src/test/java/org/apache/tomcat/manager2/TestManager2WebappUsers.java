@@ -511,6 +511,49 @@ public class TestManager2WebappUsers extends Manager2WebappTestBase {
 
 
     /*
+     * An account with an empty password is open to anyone who knows its name: the login compares what is typed with
+     * what is stored, and nothing with nothing is equal. It is created by a slip, saving a password dialog whose field
+     * is still empty, and nothing in the list of users shows it.
+     */
+    @Test
+    public void testEmptyPasswordIsRefused() throws Exception {
+        setup(false, true);
+
+        File xmlFile = new File(getTemporaryDirectory(), "tomcat-users-empty.xml");
+        writeUserDatabaseXml(xmlFile, "  <role rolename=\"manager-gui\"/>\n" +
+                "  <user username=\"manager1\" password=\"secret\" roles=\"manager-gui\"/>\n" +
+                "  <user username=\"alice\" password=\"wonderland\"/>\n");
+        MemoryUserDatabase db = addUserDatabase("Users", xmlFile, false);
+        String stored = readFile(xmlFile);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        for (String empty : new String[] { "", " ", "   " }) {
+            request(client, "POST", MANAGER2 + "/api/users", token,
+                    "{\"username\":\"bob\",\"password\":\"" + empty + "\"}", 400);
+            Map<String, Object> answer = new JSONParser(client.getResponseBody()).parseObject();
+            Assert.assertEquals("INVALID_VALUE", answer.get("error"));
+            Assert.assertNotNull(answer.get("message"));
+            request(client, "POST", MANAGER2 + "/api/users/alice/password", token, "{\"password\":\"" + empty + "\"}",
+                    400);
+            Assert.assertTrue(client.getResponseBody().contains("\"error\":\"INVALID_VALUE\""));
+        }
+        Assert.assertNull(db.findUser("bob"));
+        Assert.assertEquals("wonderland", db.findUser("alice").getPassword());
+        Assert.assertEquals(stored, readFile(xmlFile));
+
+        // A password with a space in it is a password.
+        request(client, "POST", MANAGER2 + "/api/users/alice/password", token, "{\"password\":\"two words\"}", 200);
+        Assert.assertEquals("two words", db.findUser("alice").getPassword());
+
+        client.disconnect();
+    }
+
+
+    /*
      * With several user databases a change has to say which one it is for. A change that does not say went to the
      * default one, which is the database the server itself signs its administrators in against: the page showed one
      * database and changed the passwords, the roles and the users of another.

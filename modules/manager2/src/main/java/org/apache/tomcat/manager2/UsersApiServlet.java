@@ -336,6 +336,13 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
                     Strings.sm().getString("manager2.passwordMissing"));
             return;
         }
+        if (password.isBlank()) {
+            // An account with an empty password is open to anyone who knows its name: the realm compares what is
+            // typed with what is stored, and nothing with nothing is equal.
+            Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_VALUE",
+                    Strings.sm().getString("manager2.passwordEmpty"));
+            return;
+        }
         if (!validText(password)) {
             Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_VALUE",
                     Strings.sm().getString("manager2.passwordInvalid"));
@@ -403,6 +410,13 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
         if (!body.containsKey("password") || !(body.get("password") instanceof String password)) {
             Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "MISSING_FIELD",
                     Strings.sm().getString("manager2.passwordMissing"));
+            return;
+        }
+        if (password.isBlank()) {
+            // An account with an empty password is open to anyone who knows its name: the realm compares what is
+            // typed with what is stored, and nothing with nothing is equal.
+            Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_VALUE",
+                    Strings.sm().getString("manager2.passwordEmpty"));
             return;
         }
         if (!validText(password)) {
