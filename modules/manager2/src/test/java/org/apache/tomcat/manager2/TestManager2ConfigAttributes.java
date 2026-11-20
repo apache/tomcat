@@ -35,6 +35,8 @@ import org.apache.catalina.startup.SimpleHttpClient;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.valves.RemoteCIDRValve;
 import org.apache.catalina.valves.RemoteHostValve;
+import org.apache.tomcat.util.net.SSLHostConfig;
+import org.apache.tomcat.util.net.SSLHostConfig.CertificateVerification;
 
 /**
  * Attribute changes that are refused, and the address filter valves, through the manager2 configuration API: a change
@@ -144,6 +146,47 @@ public class TestManager2ConfigAttributes extends Manager2ConfigTestBase {
             request(client, "DELETE", MANAGER2 + "/api/config/child", token,
                     "{\"id\":\"" + executorId + "\",\"confirm\":\"attributes\"}", 200);
         }
+
+        client.disconnect();
+    }
+
+
+    /*
+     * And for the attributes of the components that are listed by hand, as those of TLS are. The setting that says
+     * whether a client is asked for a certificate takes a value it does not know as "required", the strictest one,
+     * and then refuses the value: after a typo every new TLS connection to that host had to present a certificate,
+     * while the answer said that the value was not accepted.
+     */
+    @Test
+    public void testRefusedCertificateVerificationIsPutBack() throws Exception {
+        setup();
+        // Given to the protocol handler of the connector of the test, which keeps it and goes on without TLS (the
+        // connector itself would switch TLS on for a configuration that is added to it).
+        SSLHostConfig sslHostConfig = new SSLHostConfig();
+        getTomcatInstance().getConnector().getProtocolHandler().addSslHostConfig(sslHostConfig);
+        Assert.assertEquals(CertificateVerification.NONE, sslHostConfig.getCertificateVerification());
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        String serviceId = (String) firstChildOfType(fetchTree(client), "service").get("id");
+        String sslHostConfigId = serviceId + "/connector/0/sslHostConfig/_default_";
+        Assert.assertEquals("NONE",
+                findProperty(fetchNode(client, sslHostConfigId), "certificateVerification").get("value"));
+
+        setAttribute(client, token, sslHostConfigId, "certificateVerification", "optionnal", 400);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"SET_FAILED\""));
+        Assert.assertEquals(CertificateVerification.NONE, sslHostConfig.getCertificateVerification());
+
+        // A mode that exists is taken, as before, and it stays when the next value is refused.
+        setAttribute(client, token, sslHostConfigId, "certificateVerification", "optional", 200);
+        Assert.assertEquals(CertificateVerification.OPTIONAL, sslHostConfig.getCertificateVerification());
+        setAttribute(client, token, sslHostConfigId, "certificateVerification", "sometimes", 400);
+        Assert.assertEquals(CertificateVerification.OPTIONAL, sslHostConfig.getCertificateVerification());
+        Assert.assertEquals("OPTIONAL",
+                findProperty(fetchNode(client, sslHostConfigId), "certificateVerification").get("value"));
 
         client.disconnect();
     }

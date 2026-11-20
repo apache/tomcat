@@ -584,7 +584,15 @@ server-side timestamp, so restarts and clock skew are handled.
    of the valve's class, which is what the parser of `server.xml`
    would set it on, and never reaches the valve in use when that
    instance refuses it; and for every component the previous value is
-   put back when its setter fails. The address filter valves deny
+   put back when its setter fails. This includes the components whose
+   attributes are listed by hand, as those of TLS are: the setting
+   that says whether a client is asked for a certificate
+   (`certificateVerification`) takes a value it does not know as
+   `required` and then refuses it, so a typo would make every new TLS
+   connection to that host present a certificate. There the value goes
+   back only when the refusal changed it, and in the form it is shown
+   in (a getter may return an enum where the setter takes its name).
+   The address filter valves deny
    every request they are not told to allow. On the way to this web
    application (its context, its host and engine, its servlets) such
    a valve is only changed or added when it still lets in the address
@@ -1387,7 +1395,9 @@ modelled on the existing `TestManagerWebapp` but exercising the new flows:
     an impossible mask and a pattern that does not compile leave the
     two address filter valves as they were, still valid and still
     letting the same addresses in; a `maxThreads` below the minimum of
-    a running executor is put back; the address filter that this web
+    a running executor is put back; a `certificateVerification` that
+    does not exist leaves the mode of a TLS host configuration as it
+    was (`NONE`, and `OPTIONAL` after it was set); the address filter that this web
     application ships with refuses an `allow` without the caller and a
     `deny` with him (403 `SELF_LOCKOUT`) and takes a list that keeps
     him; an address filter is not added to the manager's host or
