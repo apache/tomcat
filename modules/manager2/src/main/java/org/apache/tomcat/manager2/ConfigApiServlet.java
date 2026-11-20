@@ -295,6 +295,19 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
     private static final Set<String> RISKY_ATTRIBUTES = Set.of("name", "path", "defaultHost");
 
     /**
+     * The node types whose component implements {@code Lifecycle} without having a life of its own: it is started and
+     * stopped by the component it belongs to, and stopped alone it takes that component apart while it runs. A class
+     * loader that is stopped leaves the application without its classes, and one that is started again is a new class
+     * loader that the loaded servlets do not belong to. Stopped resources leave the application without its files.
+     * Stopping the naming resources of the server closes every shared resource (the database pools) and leaves the
+     * closed objects bound; those of a context would look for their resources in the naming context of this web
+     * application. A lifecycle listener that has a lifecycle is the listener that keeps the request mapping up to
+     * date: stopped, it misses every later deployment.
+     */
+    private static final Set<String> DEPENDENT_LIFECYCLE_TYPES = Set.of("loader", "resources", "namingResources",
+            "listener");
+
+    /**
      * The cluster sub component types. They are excluded from the generic "accepts a lifecycle listener" flag: only the
      * cluster itself (not its channel, manager, ...) accepts a {@code <Listener>} in the cluster model, even when the
      * sub component is itself a lifecycle.
@@ -1182,9 +1195,12 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         out.put("acceptsListener",
                 !"alias".equals(ref.type) && !CLUSTER_SUB_TYPES.contains(ref.type) && component instanceof Lifecycle);
         // Whether the component supports the start / stop / restart
-        // operations: it has a lifecycle and it is not the server, which
-        // cannot be restarted from inside (see the lifecycle operations).
-        if (component instanceof Lifecycle && !"server".equals(ref.type)) {
+        // operations: it has a lifecycle, it is not the server, which
+        // cannot be restarted from inside, and it is not a part that is
+        // started and stopped by the component it belongs to (see the
+        // lifecycle operations).
+        if (component instanceof Lifecycle && !"server".equals(ref.type) &&
+                !DEPENDENT_LIFECYCLE_TYPES.contains(ref.type)) {
             out.put("lifecycle", Boolean.TRUE);
             // Whether a start or stop of the component would interrupt
             // access to this web application (only a restart is allowed
@@ -5307,6 +5323,24 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
     }
 
 
+    /**
+     * Whether the executor is the thread pool of the connector the request arrived on. A connector without a shared
+     * executor has a pool of its own, which is not a component of the tree.
+     */
+    private boolean runsSelfConnector(Executor executor, HttpServletRequest request) {
+        if (!(selfHost.getParent() instanceof Engine engine) || engine.getService() == null) {
+            return false;
+        }
+        for (Connector connector : engine.getService().findConnectors()) {
+            if (isSelfConnector(connector, request) && connector.getProtocolHandler() != null &&
+                    connector.getProtocolHandler().getExecutor() == executor) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+
     private static int countHosts(Engine engine) {
         int count = 0;
         for (Container child : engine.findChildren()) {
@@ -5356,6 +5390,9 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
      * components: the client's connection may be interrupted during the operation, but the component is running again
      * at the end and the client reconnects (re-logging in when the admin session was reset by the restart).
      * <p>
+     * A part that is started and stopped by the component it belongs to offers none of the three operations (400
+     * {@code DEPENDENT_COMPONENT}, see {@link #DEPENDENT_LIFECYCLE_TYPES}): that component is restarted instead.
+     * <p>
      * The server itself offers none of the three operations (400 {@code SERVER_COMPONENT}). It cannot be restarted from
      * inside: stopping the server is what the thread that keeps a standalone Tomcat alive waits for. That thread then
      * removes the shutdown hook and returns, and the process ends instead of coming back. If something else keeps the
@@ -5383,15 +5420,18 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "SERVER_COMPONENT",
                     Strings.sm().getString("manager2.configServerComponent"));
         }
+        String label = ref.aliasValue != null ? ref.aliasValue : displayName(ref.component, ref.type);
         if (!(ref.component instanceof Lifecycle lifecycle)) {
-            String label = ref.aliasValue != null ? ref.aliasValue : displayName(ref.component, ref.type);
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "NOT_A_LIFECYCLE",
                     Strings.sm().getString("manager2.configNotALifecycle", label));
+        }
+        if (DEPENDENT_LIFECYCLE_TYPES.contains(ref.type)) {
+            throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "DEPENDENT_COMPONENT",
+                    Strings.sm().getString("manager2.configDependentComponent", label));
         }
         if (!restart && affectsSelf(ref, request)) {
             throw self();
         }
-        String label = ref.aliasValue != null ? ref.aliasValue : displayName(ref.component, ref.type);
 
         if (stop) {
             if (!lifecycle.getState().isAvailable()) {
@@ -5457,7 +5497,10 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
      * Whether stopping or starting this component would interrupt access to this web application: the component is the
      * server itself, or one that the request passes through, which are the connector it arrived on, the service,
      * engine, host and context that lead to this web application, and the servlets of this web application. They are
-     * told by what they are, not by their names. A {@code restart} of such a component remains possible (the client
+     * told by what they are, not by their names. Two more components do not carry the request but are needed for it:
+     * a thread pool that is shared by the connector the request arrived on (stopped, the connector accepts
+     * connections and answers none), and the session manager of this web application (stopped, it ends every session
+     * and takes no new one, so nobody can sign in). A {@code restart} of such a component remains possible (the client
      * reconnects at the end of the operation), except for the server, which offers no lifecycle operation at all.
      */
     private boolean affectsSelf(NodeRef ref, HttpServletRequest request) {
@@ -5469,6 +5512,8 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             case "host" -> component == selfHost;
             case "context" -> component == selfContext;
             case "connector" -> component instanceof Connector connector && isSelfConnector(connector, request);
+            case "executor" -> component instanceof Executor executor && runsSelfConnector(executor, request);
+            case "manager" -> ref.parent == selfContext;
             case "wrapper" -> component instanceof Wrapper wrapper && wrapper.getParent() == selfContext;
             default -> false;
         };

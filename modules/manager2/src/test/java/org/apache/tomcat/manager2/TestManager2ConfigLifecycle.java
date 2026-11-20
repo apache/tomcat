@@ -24,13 +24,18 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.Assert;
 import org.junit.Test;
 
+import org.apache.catalina.Context;
 import org.apache.catalina.Lifecycle;
 import org.apache.catalina.LifecycleListener;
+import org.apache.catalina.LifecycleState;
 import org.apache.catalina.Realm;
 import org.apache.catalina.Server;
+import org.apache.catalina.core.StandardThreadExecutor;
+import org.apache.catalina.mapper.MapperListener;
 import org.apache.catalina.realm.LockOutRealm;
 import org.apache.catalina.realm.MemoryRealm;
 import org.apache.catalina.startup.SimpleHttpClient;
+import org.apache.catalina.startup.Tomcat;
 
 /**
  * Lifecycle operations (start / stop / restart) and realm configuration through the manager2 configuration API.
@@ -580,6 +585,127 @@ public class TestManager2ConfigLifecycle extends Manager2ConfigTestBase {
         Assert.assertNotNull(second);
         request(client, "DELETE", MANAGER2 + "/api/config/child", token,
                 "{\"id\":\"" + otherId + "\",\"confirm\":\"" + second.get("name") + "\"}", 200);
+
+        client.disconnect();
+    }
+
+
+    /*
+     * Some parts of a component implement the lifecycle interface without having a life of their own: the class
+     * loader, the resources and the naming resources are started and stopped by the application (or the server) they
+     * belong to, and the listener that keeps the request mapping up to date by its service. Stopped alone, they leave
+     * a running application without its classes or files, close the shared database pools, or let the mapping go
+     * stale. They offer no lifecycle operation.
+     */
+    @Test
+    public void testPartsOfAComponentHaveNoLifecycleOperations() throws Exception {
+        setup();
+
+        Tomcat tomcat = getTomcatInstance();
+        Context owner = tomcat.addContext("/owner", null);
+        MapperListener mapperListener = null;
+        for (LifecycleListener listener : tomcat.getEngine().findLifecycleListeners()) {
+            if (listener instanceof MapperListener found) {
+                mapperListener = found;
+            }
+        }
+        Assert.assertNotNull(mapperListener);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        Map<String, Object> engine = firstChildOfType(firstChildOfType(fetchTree(client), "service"), "engine");
+        String ownerId = findChild(engine, "host", "localhost").get("id") + "/context/+owner";
+        Map<String, Object> mapperNode = findChild(engine, "listener", "MapperListener");
+        Assert.assertNotNull("Expected the mapper listener among the listeners of the engine", mapperNode);
+
+        String[] parts = new String[] { ownerId + "/loader/0", ownerId + "/resources/0",
+                ownerId + "/namingResources/0", "server/namingResources/0", (String) mapperNode.get("id") };
+        for (String id : parts) {
+            // The node detail does not announce the operations, which is what keeps their buttons off the page.
+            Map<String, Object> node = fetchNode(client, id);
+            Assert.assertNull("Unexpected lifecycle operations for " + id, node.get("lifecycle"));
+            Assert.assertNull(node.get("affectsSelf"));
+            // A request for one of them is refused, and the answer says why.
+            for (String op : new String[] { "stop", "start", "restart" }) {
+                lifecycle(client, token, id, op, 400);
+                Map<String, Object> answer = parseObject(client.getResponseBody());
+                Assert.assertEquals("Unexpected answer to " + op + " of " + id, "DEPENDENT_COMPONENT",
+                        answer.get("error"));
+                Assert.assertNotNull("Expected a message with the refusal", answer.get("message"));
+            }
+        }
+
+        // Nothing was stopped.
+        Assert.assertEquals(LifecycleState.STARTED, ((Lifecycle) owner.getLoader()).getState());
+        Assert.assertEquals(LifecycleState.STARTED, owner.getResources().getState());
+        Assert.assertEquals(LifecycleState.STARTED, owner.getNamingResources().getState());
+        Assert.assertEquals(LifecycleState.STARTED, tomcat.getServer().getGlobalNamingResources().getState());
+        Assert.assertEquals(LifecycleState.STARTED, mapperListener.getState());
+
+        // The application they belong to is restarted as before, and takes them with it.
+        lifecycle(client, token, ownerId, "restart", 200);
+        Assert.assertEquals(LifecycleState.STARTED, ((Lifecycle) owner.getLoader()).getState());
+
+        client.disconnect();
+    }
+
+
+    /*
+     * Two more components that the administrator depends on. The session manager of this web application holds his
+     * session: stopped, it ends every session and accepts no new one, so nobody can sign in. A thread pool that is
+     * shared by the connector his requests arrive on runs them: stopped, the connector accepts connections and
+     * answers none.
+     */
+    @Test
+    public void testOwnSessionManagerAndThreadPoolAffectThisApplication() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        StandardThreadExecutor shared = new StandardThreadExecutor();
+        shared.setName("shared");
+        tomcat.getService().addExecutor(shared);
+        tomcat.getConnector().getProtocolHandler().setExecutor(shared);
+        setup();
+        Context other = tomcat.addContext("/other", null);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        String selfCtxId = selfContextId(fetchTree(client));
+        String selfHostId = hostIdOf(selfCtxId);
+        String selfServiceId = selfHostId.substring(0, selfHostId.lastIndexOf("/engine/"));
+        String sharedId = selfServiceId + "/executor/shared";
+        String spareId = selfServiceId + "/executor/spare";
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + selfServiceId + "\",\"type\":\"executor\",\"name\":\"spare\"}", 200);
+
+        for (String id : new String[] { selfCtxId + "/manager/0", sharedId }) {
+            Map<String, Object> node = fetchNode(client, id);
+            Assert.assertEquals(Boolean.TRUE, node.get("lifecycle"));
+            Assert.assertEquals("Expected " + id + " to affect this web application", Boolean.TRUE,
+                    node.get("affectsSelf"));
+            for (String op : new String[] { "stop", "start" }) {
+                lifecycle(client, token, id, op, 403);
+                Assert.assertTrue(client.getResponseBody().contains("\"error\":\"SELF_COMPONENT\""));
+            }
+        }
+        Assert.assertEquals(LifecycleState.STARTED, shared.getState());
+        // The session of the administrator is still there.
+        fetchTree(client);
+
+        // The session manager of another application and a thread pool that no connector uses are not in his way.
+        for (String id : new String[] { selfHostId + "/context/+other/manager/0", spareId }) {
+            Map<String, Object> node = fetchNode(client, id);
+            Assert.assertEquals(Boolean.TRUE, node.get("lifecycle"));
+            Assert.assertNull("Expected " + id + " not to affect this web application", node.get("affectsSelf"));
+            lifecycle(client, token, id, "stop", 200);
+            Assert.assertEquals("STOPPED", fetchNode(client, id).get("state"));
+            lifecycle(client, token, id, "start", 200);
+        }
+        Assert.assertEquals(LifecycleState.STARTED, ((Lifecycle) other.getManager()).getState());
 
         client.disconnect();
     }
