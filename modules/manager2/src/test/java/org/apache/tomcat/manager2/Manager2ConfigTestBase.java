@@ -420,10 +420,16 @@ public abstract class Manager2ConfigTestBase extends TomcatBaseTest {
         Assert.assertNotNull("Expected an engine", engine);
         Map<String, Object> host = firstChildOfType(engine, "host");
         Assert.assertNotNull("Expected a host", host);
-        Map<String, Object> context = firstChildOfType(host, "context");
-        Assert.assertNotNull("Expected the manager2 context", context);
-        Assert.assertEquals(Boolean.TRUE, context.get("self"));
-        return (String) context.get("id");
+        // The host may hold other applications as well, in no particular order.
+        for (Object child : getList(host, "children")) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> context = (Map<String, Object>) child;
+            if ("context".equals(context.get("type")) && Boolean.TRUE.equals(context.get("self"))) {
+                return (String) context.get("id");
+            }
+        }
+        Assert.fail("Expected the manager2 context");
+        return null;
     }
 
 
