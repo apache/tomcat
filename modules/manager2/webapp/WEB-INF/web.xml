@@ -332,13 +332,18 @@
     <url-pattern>/api/*</url-pattern>
   </filter-mapping>
 
-  <!-- Security headers: X-Frame-Options, X-Content-Type-Options, HSTS -->
+  <!-- Security headers: X-Frame-Options, X-Content-Type-Options.
+       HSTS is disabled, as in the other administration web applications: the
+       filter would send it with its default lifetime of zero, which tells a
+       browser to forget the HTTPS-only policy of the host, also one that
+       was set somewhere else. A policy for the host is the business of the
+       host (or of the proxy in front of it), not of one application. -->
   <filter>
     <filter-name>HTTP header security filter</filter-name>
     <filter-class>org.apache.catalina.filters.HttpHeaderSecurityFilter</filter-class>
     <init-param>
       <param-name>hstsEnabled</param-name>
-      <param-value>true</param-value>
+      <param-value>false</param-value>
     </init-param>
     <init-param>
       <param-name>antiClickJackingOption</param-name>

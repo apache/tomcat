@@ -1086,9 +1086,14 @@ client instead of a hidden form field.
 
 ### 7.4 Security headers
 
-`HttpHeaderSecurityFilter` mapped to `/*`, with the new default
-`hstsEnabled=true` (overridable, like the legacy app but safer by
-default) plus an explicit CSP:
+`HttpHeaderSecurityFilter` mapped to `/*` (`X-Frame-Options: DENY`,
+`X-Content-Type-Options: nosniff`), with `hstsEnabled=false` as in the
+legacy apps: with HSTS enabled the filter sends
+`Strict-Transport-Security` with its default `max-age=0` on secure
+requests, which tells the browser to drop the HTTPS-only policy of the
+host, including one that was set elsewhere; a policy for the host
+belongs to the host or to the proxy in front of it. Plus an explicit
+CSP:
 
 ```
 Content-Security-Policy: default-src 'self'; script-src 'self';
