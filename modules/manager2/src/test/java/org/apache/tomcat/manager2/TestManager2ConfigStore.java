@@ -25,13 +25,16 @@ import java.util.Map;
 import org.junit.Assert;
 import org.junit.Test;
 
+import org.apache.catalina.Context;
 import org.apache.catalina.UserDatabase;
 import org.apache.catalina.core.StandardContext;
 import org.apache.catalina.startup.SimpleHttpClient;
+import org.apache.catalina.startup.Tomcat;
 
 /**
  * Persistence through the manager2 configuration API: the global naming resources round trip and the store
- * preview and save of {@code server.xml} (with backups) to the redirected store base.
+ * preview and save of {@code server.xml} (with backups) to the redirected store base, together with the files of the
+ * web applications that were changed, and of no other.
  */
 public class TestManager2ConfigStore extends Manager2ConfigTestBase {
 
@@ -374,7 +377,7 @@ public class TestManager2ConfigStore extends Manager2ConfigTestBase {
         SimpleHttpClient client = new TestClient();
         client.setPort(getPort());
         client.connect();
-        login(client, "manager1");
+        String token = loginAndGetToken(client, "manager1");
 
         request(client, "GET", MANAGER2 + "/api/config/store/preview", null, null, 200);
         Map<String, Object> res = parseObject(client.getResponseBody());
@@ -384,17 +387,27 @@ public class TestManager2ConfigStore extends Manager2ConfigTestBase {
         // The live state (the default host) is part of the preview.
         Assert.assertTrue(xml.contains("localhost"));
 
-        // The preview reports the external context files that would be
-        // rewritten (the manager runs from its own context.xml) and that the
-        // save restarts the manager.
+        // Nothing was changed, so the save would write server.xml and no other file: the manager runs from its own
+        // context.xml, which stays as it is, and the manager is not restarted.
+        Assert.assertEquals(List.of(), res.get("files"));
+        Assert.assertEquals(Boolean.FALSE, res.get("restartsManager"));
+
+        // Once the manager's own application is changed, the preview reports its file and the restart.
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + selfContextId(fetchTree(client)) + "/namingResources/0\",\"type\":\"environment\"," +
+                        "\"name\":\"preview\",\"jndiType\":\"java.lang.String\",\"value\":\"x\"}",
+                200);
+        request(client, "GET", MANAGER2 + "/api/config/store/preview", null, null, 200);
+        res = parseObject(client.getResponseBody());
         @SuppressWarnings("unchecked")
         List<Object> files = (List<Object>) res.get("files");
-        Assert.assertNotNull(files);
-        Assert.assertTrue(files.stream().anyMatch(f -> String.valueOf(f).endsWith("context.xml")));
+        Assert.assertEquals(1, files.size());
+        Assert.assertTrue(String.valueOf(files.get(0)).endsWith("context.xml"));
         Assert.assertEquals(Boolean.TRUE, res.get("restartsManager"));
 
-        // The preview must not have written anything to the conf directory.
+        // The preview must not have written anything: not to the conf directory, not next to that file.
         Assert.assertEquals(before, conf.list().length);
+        Assert.assertEquals(List.of("context.xml"), List.of(new File(manager2DocBase, "META-INF").list()));
 
         client.disconnect();
     }
@@ -442,37 +455,191 @@ public class TestManager2ConfigStore extends Manager2ConfigTestBase {
             // A timestamped backup of the previous file was kept.
             Assert.assertTrue(new File(conf, backup).isFile());
 
-            // Contexts are kept in their current location: the manager runs
-            // from its own context.xml, so the store rewrote that (external)
-            // file as well - creating a timestamped backup next to it -
-            // which is why the save resets the admin session.
-            File selfCtxDir = new File(manager2DocBase, "META-INF");
-            String[] selfCtxFiles = selfCtxDir.list();
-            boolean selfCtxBackup = false;
-            if (selfCtxFiles != null) {
-                for (String name : selfCtxFiles) {
-                    if (name.startsWith("context.xml.")) {
-                        selfCtxBackup = true;
-                        break;
-                    }
-                }
-            }
-            Assert.assertTrue(
-                    "Expected the manager context file to be rewritten " + "(a timestamped backup was created)",
-                    selfCtxBackup);
+            // The manager runs from its own context.xml, which was not changed and is therefore not rewritten: no
+            // backup was made next to it, and the manager was not restarted by the save.
+            Assert.assertEquals(List.of("context.xml"), List.of(new File(manager2DocBase, "META-INF").list()));
+            fetchTree(client);
         } finally {
-            // The store rewrote the manager's own (watched) context file,
-            // which restarts the context and resets the session, so clean up
-            // with a fresh login.
             try {
-                String token2 = loginAndGetToken(client, "manager1");
-                request(client, "DELETE", MANAGER2 + "/api/config/child", token2,
+                request(client, "DELETE", MANAGER2 + "/api/config/child", token,
                         "{\"id\":\"" + hostId + "/alias/store-test-alias\"}", 200);
             } catch (Throwable e) {
-                // Best effort: the context may still be restarting.
+                // Best effort.
             }
         }
 
         client.disconnect();
+    }
+
+    /*
+     * A save writes server.xml. An application that has a file of its own, or none at all, is not part of server.xml:
+     * its file is written only when the application was changed here. Writing it for no reason is not harmless.
+     * Tomcat watches these files and deploys an application again when its file changes, which ends its sessions, and
+     * an application that had no file gets one, which from then on overrides the file inside its archive.
+     */
+    @Test
+    public void testSaveLeavesUnchangedApplicationsAlone() throws Exception {
+        setup();
+        File conf = storeConf("store-unchanged");
+
+        Tomcat tomcat = getTomcatInstance();
+        File withFile = contextFileOf(addApplicationWithItsOwnFile("/withfile"));
+        tomcat.addContext("/plain", null);
+        File own = new File(new File(manager2DocBase, "META-INF"), "context.xml");
+        String ownBefore = readFile(own);
+        String withFileBefore = readFile(withFile);
+        File descriptors = tomcat.getHost().getConfigBaseFile();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        request(client, "GET", MANAGER2 + "/api/config/store/preview", null, null, 200);
+        Map<String, Object> preview = parseObject(client.getResponseBody());
+        Assert.assertEquals(List.of(), preview.get("files"));
+        Assert.assertEquals(Boolean.FALSE, preview.get("restartsManager"));
+
+        request(client, "POST", MANAGER2 + "/api/config/store", token, "{}", 200);
+        Assert.assertTrue(readFile(new File(conf, "server.xml")).contains("<Server"));
+
+        // The two files are as they were, with no backup next to them, and no file was made for the third.
+        Assert.assertEquals(ownBefore, readFile(own));
+        Assert.assertEquals(List.of("context.xml"), List.of(own.getParentFile().list()));
+        Assert.assertEquals(withFileBefore, readFile(withFile));
+        Assert.assertEquals(List.of("context.xml"), List.of(withFile.getParentFile().list()));
+        Assert.assertFalse(new File(descriptors, "plain.xml").exists());
+
+        // The administrator is still signed in: nothing restarted the manager.
+        fetchTree(client);
+
+        client.disconnect();
+    }
+
+
+    @Test
+    public void testSaveWritesTheApplicationsThatWereChanged() throws Exception {
+        setup();
+        storeConf("store-changed");
+
+        Tomcat tomcat = getTomcatInstance();
+        File withFile = contextFileOf(addApplicationWithItsOwnFile("/withfile"));
+        tomcat.addContext("/plain", null);
+        tomcat.addContext("/untouched", null);
+        File own = new File(new File(manager2DocBase, "META-INF"), "context.xml");
+        String ownBefore = readFile(own);
+        File descriptors = tomcat.getHost().getConfigBaseFile();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        // A valve for the application with a file and for one without.
+        String hostId = hostIdOf(selfContextId(fetchTree(client)));
+        for (String path : new String[] { "+withfile", "+plain" }) {
+            request(client, "POST", MANAGER2 + "/api/config/child", token, "{\"parent\":\"" + hostId + "/context/" +
+                    path + "\",\"type\":\"valve\",\"className\":\"org.apache.catalina.valves.RemoteIpValve\"}", 200);
+        }
+
+        request(client, "GET", MANAGER2 + "/api/config/store/preview", null, null, 200);
+        Map<String, Object> preview = parseObject(client.getResponseBody());
+        @SuppressWarnings("unchecked")
+        List<Object> files = (List<Object>) preview.get("files");
+        Assert.assertEquals(String.valueOf(files), 2, files.size());
+        Assert.assertTrue(String.valueOf(files), files.stream().anyMatch(f -> String.valueOf(f).endsWith("plain.xml")));
+        Assert.assertTrue(String.valueOf(files),
+                files.stream().anyMatch(f -> String.valueOf(f).endsWith("withfile/META-INF/context.xml")));
+        Assert.assertEquals(Boolean.FALSE, preview.get("restartsManager"));
+
+        request(client, "POST", MANAGER2 + "/api/config/store", token, "{}", 200);
+
+        // Both were written with the change, the first with a backup of its file. The others were left alone.
+        Assert.assertTrue(readFile(withFile).contains("RemoteIpValve"));
+        Assert.assertEquals(2, withFile.getParentFile().list().length);
+        Assert.assertTrue(readFile(new File(descriptors, "plain.xml")).contains("RemoteIpValve"));
+        Assert.assertFalse(new File(descriptors, "untouched.xml").exists());
+        Assert.assertEquals(ownBefore, readFile(own));
+
+        // They are saved now: the next save has nothing to write for them.
+        request(client, "GET", MANAGER2 + "/api/config/store/preview", null, null, 200);
+        Assert.assertEquals(List.of(), parseObject(client.getResponseBody()).get("files"));
+        request(client, "POST", MANAGER2 + "/api/config/store", token, "{}", 200);
+        Assert.assertEquals(2, withFile.getParentFile().list().length);
+
+        client.disconnect();
+    }
+
+
+    /*
+     * Which applications were changed has to outlive the manager: a restart of its host, its engine or its service
+     * restarts the manager as well, and that is what an administrator does to make a change take effect before
+     * saving it.
+     */
+    @Test
+    public void testChangesAreRememberedAcrossARestartOfTheManager() throws Exception {
+        setup();
+        storeConf("store-restart");
+
+        Tomcat tomcat = getTomcatInstance();
+        tomcat.addContext("/plain", null);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+        String plainId = hostIdOf(selfContextId(fetchTree(client))) + "/context/+plain";
+        request(client, "POST", MANAGER2 + "/api/config/child", token, "{\"parent\":\"" + plainId +
+                "\",\"type\":\"valve\",\"className\":\"org.apache.catalina.valves.RemoteIpValve\"}", 200);
+        client.disconnect();
+
+        Context manager2 = (Context) tomcat.getHost().findChild(MANAGER2);
+        manager2.stop();
+        manager2.start();
+
+        // The restart ended the session.
+        SimpleHttpClient second = new TestClient();
+        second.setPort(getPort());
+        second.connect();
+        login(second, "manager1");
+        request(second, "GET", MANAGER2 + "/api/config/store/preview", null, null, 200);
+        @SuppressWarnings("unchecked")
+        List<Object> files = (List<Object>) parseObject(second.getResponseBody()).get("files");
+        Assert.assertEquals(String.valueOf(files), 1, files.size());
+        Assert.assertTrue(String.valueOf(files.get(0)).endsWith("plain.xml"));
+
+        second.disconnect();
+    }
+
+
+    private File storeConf(String name) throws Exception {
+        File storeBase = new File(getTemporaryDirectory(), name);
+        File conf = new File(storeBase, "conf");
+        Assert.assertTrue(conf.mkdirs());
+        addDeleteOnTearDown(storeBase);
+        setStoreBase(storeBase);
+        return conf;
+    }
+
+
+    /*
+     * A web application that is deployed from a directory with a context.xml of its own.
+     */
+    private Context addApplicationWithItsOwnFile(String path) throws Exception {
+        File docBase = new File(getTemporaryDirectory(), path.substring(1));
+        File metaInf = new File(docBase, "META-INF");
+        Assert.assertTrue(metaInf.mkdirs());
+        addDeleteOnTearDown(docBase);
+        try (PrintWriter pw = new PrintWriter(new File(metaInf, "context.xml"), StandardCharsets.UTF_8)) {
+            pw.println("<Context>");
+            pw.println("  <!-- A comment of the administrator. -->");
+            pw.println("</Context>");
+        }
+        return getTomcatInstance().addWebapp(null, path, docBase.getAbsolutePath());
+    }
+
+
+    private static File contextFileOf(Context context) throws Exception {
+        return new File(context.getConfigFile().toURI());
     }
 }
