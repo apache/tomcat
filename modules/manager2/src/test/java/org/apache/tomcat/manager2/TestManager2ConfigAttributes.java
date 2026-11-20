@@ -16,7 +16,12 @@
  */
 package org.apache.tomcat.manager2;
 
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 
 import org.junit.Assert;
 import org.junit.Test;
@@ -26,13 +31,14 @@ import org.apache.catalina.Context;
 import org.apache.catalina.Host;
 import org.apache.catalina.Valve;
 import org.apache.catalina.startup.SimpleHttpClient;
+import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.valves.RemoteCIDRValve;
 import org.apache.catalina.valves.RemoteHostValve;
 
 /**
  * Attribute changes that are refused, and the address filter valves, through the manager2 configuration API: a change
  * that is refused changes nothing, and a filter on the way to this web application keeps letting in the address the
- * request comes from.
+ * request comes from. And what the log says about a change.
  */
 public class TestManager2ConfigAttributes extends Manager2ConfigTestBase {
 
@@ -257,6 +263,83 @@ public class TestManager2ConfigAttributes extends Manager2ConfigTestBase {
         fetchTree(client);
 
         client.disconnect();
+    }
+
+
+    /*
+     * Every attribute change is written to the log of this web application, which more people read than may sign in
+     * here. A value that is text may be a secret (the password of a keystore or of a database, a shared key), and
+     * nothing tells a secret from other text, so the log names the attribute and leaves the value out. A number or a
+     * switch cannot hold a secret and is logged with its value.
+     */
+    @Test
+    public void testTextValuesAreNotLogged() throws Exception {
+        setup();
+
+        List<String> lines = new CopyOnWriteArrayList<>();
+        Handler handler = new Handler() {
+
+            @Override
+            public void publish(LogRecord record) {
+                lines.add(String.valueOf(record.getMessage()));
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        // A servlet writes with log() to the logger of its web application. The log manager of Tomcat keeps the
+        // loggers of each web application apart, by class loader, so the logger is asked for as the web application
+        // would ask for it.
+        Tomcat tomcat = getTomcatInstance();
+        Context own = (Context) tomcat.getHost().findChild(MANAGER2);
+        Thread thread = Thread.currentThread();
+        ClassLoader original = thread.getContextClassLoader();
+        Logger logger;
+        thread.setContextClassLoader(own.getLoader().getClassLoader());
+        try {
+            logger = Logger.getLogger(own.getLogName());
+        } finally {
+            thread.setContextClassLoader(original);
+        }
+        logger.addHandler(handler);
+        try {
+            SimpleHttpClient client = new TestClient();
+            client.setPort(getPort());
+            client.connect();
+            String token = loginAndGetToken(client, "manager1");
+
+            Map<String, Object> tree = fetchTree(client);
+            String serviceId = (String) firstChildOfType(tree, "service").get("id");
+            String namingId = selfContextId(tree) + "/namingResources/0";
+            request(client, "POST", MANAGER2 + "/api/config/child", token,
+                    "{\"parent\":\"" + serviceId + "\",\"type\":\"executor\",\"name\":\"logged\"}", 200);
+            request(client, "POST", MANAGER2 + "/api/config/child", token, "{\"parent\":\"" + namingId +
+                    "\",\"type\":\"environment\",\"name\":\"logged\",\"jndiType\":\"java.lang.String\"," +
+                    "\"value\":\"s3cr3t-zero\"}", 200);
+
+            // Text, on a component that is described by Tomcat and on one that this web application describes.
+            setAttribute(client, token, serviceId + "/executor/logged", "namePrefix", "s3cr3t-one-", 200);
+            setAttribute(client, token, namingId + "/environment/logged", "value", "s3cr3t-two", 200);
+            // A number and a switch.
+            setAttribute(client, token, serviceId + "/executor/logged", "maxThreads", "77", 200);
+            setAttribute(client, token, serviceId + "/executor/logged", "daemon", "false", 200);
+
+            client.disconnect();
+        } finally {
+            logger.removeHandler(handler);
+        }
+
+        String log = String.join("\n", lines);
+        Assert.assertTrue(log, log.contains("[namePrefix]"));
+        Assert.assertTrue(log, log.contains("[value]"));
+        Assert.assertTrue(log, log.contains("[maxThreads]") && log.contains("[77]"));
+        Assert.assertTrue(log, log.contains("[daemon]") && log.contains("[false]"));
+        Assert.assertFalse(log, log.contains("s3cr3t"));
     }
 
 

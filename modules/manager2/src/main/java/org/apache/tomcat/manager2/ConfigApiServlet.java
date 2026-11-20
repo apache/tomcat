@@ -291,6 +291,12 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             "double", "java.lang.String", "[Ljava.lang.String;");
 
     /**
+     * The attribute types whose values are written to the log with a change (see {@link #auditAttribute}).
+     */
+    private static final Set<String> AUDITED_VALUE_TYPES = Set.of("boolean", "int", "long", "short", "byte", "float",
+            "double");
+
+    /**
      * Attribute names whose update requires a type to confirm (renames and the like).
      */
     private static final Set<String> RISKY_ATTRIBUTES = Set.of("name", "path", "defaultHost");
@@ -2737,9 +2743,25 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
                     Strings.sm().getString("manager2.configSelfLockout", name, request.getRemoteAddr()));
         }
 
-        log(Strings.sm().getString("manager2.configAuditAttribute", name, displayName(ref.component, ref.type),
-                String.valueOf(value)));
+        auditAttribute(ref, name, attribute.getType(), value);
         Api.ok(response, Strings.sm().getString("manager2.configAttributeUpdated", name, displayName(ref.component, ref.type)));
+    }
+
+
+    /**
+     * Write the change of an attribute to the log. The log has more readers than this web application has
+     * administrators, and a value that is text may be a secret: the password of a keystore, of a database or of a
+     * directory, a shared key, the shutdown command, a connection URL with credentials in it. Nothing tells such a
+     * value from other text, and a list of the names that secrets go by is never complete, so the value of an
+     * attribute is only logged when its type cannot hold a secret: a number or a boolean.
+     */
+    private void auditAttribute(NodeRef ref, String name, String type, Object value) {
+        String label = displayName(ref.component, ref.type);
+        if (AUDITED_VALUE_TYPES.contains(type)) {
+            log(Strings.sm().getString("manager2.configAuditAttribute", name, label, String.valueOf(value)));
+        } else {
+            log(Strings.sm().getString("manager2.configAuditAttributeText", name, label));
+        }
     }
 
 
@@ -2995,8 +3017,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             }
         }
 
-        log(Strings.sm().getString("manager2.configAuditAttribute", name, displayName(ref.component, ref.type),
-                String.valueOf(value)));
+        auditAttribute(ref, name, attribute.getType(), value);
         Api.ok(response, Strings.sm().getString("manager2.configAttributeUpdated", name, displayName(ref.component, ref.type)));
     }
 

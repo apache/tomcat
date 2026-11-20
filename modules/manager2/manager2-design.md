@@ -1032,7 +1032,13 @@ must keep doing so or the style is silently ignored.
 
 Every mutation is logged at INFO by the API layer, including: timestamp,
 authenticated principal, remote address, action, target (host/context),
-parameters that are not secrets, and outcome (ok/error code). This is
+parameters that are not secrets, and outcome (ok/error code). For the
+attribute changes of the configuration API "not a secret" is decided by
+the type of the attribute, not by its name: the new value is logged
+when it is a number or a boolean, and left out when it is text, because
+text may be a password, a shared key or a connection URL with
+credentials in it, and nothing tells such a value from other text.
+This is
 strictly more auditable than the legacy `debug`-level logging and is the
 single place to hook external audit sinks later.
 
@@ -1180,6 +1186,8 @@ modelled on the existing `TestManagerWebapp` but exercising the new flows:
     unknown attribute → 404 `ATTRIBUTE_NOT_FOUND`, value that does not
     convert to the attribute type → 400 `INVALID_VALUE`, the self
     context's `path` → 403 `SELF_COMPONENT` with or without a confirm);
+    the log of a change names the attribute and, for a number or a
+    boolean, its new value, and leaves out a value that is text;
     refused changes (`TestManager2ConfigAttributes`): a network with
     an impossible mask and a pattern that does not compile leave the
     two address filter valves as they were, still valid and still
