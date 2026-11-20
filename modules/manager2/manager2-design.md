@@ -809,6 +809,22 @@ server-side timestamp, so restarts and clock skew are handled.
 - Both the plain one-line format and the JSON log format
   (`org.apache.juli.JsonFormatter`) are handled; the format is detected per
   file from the first line.
+- The logging configuration panel of the page edits `conf/logging.properties`
+  (`/api/logs/config/*`: read, save with a backup, apply, and a quick level
+  change for one logger). *Apply* makes the saved file take effect without
+  a restart: the class loader that owns the configuration is reconfigured,
+  which closes its handlers and creates new ones, and then every other
+  class loader with loggers of its own, the one of the container classes
+  and the one of each running web application, is rewired to the new
+  handlers: its loggers below the root by the log manager
+  (`refreshLoggers`), and its root logger by the servlet, which replaces
+  the handlers of the owner that the root logger holds by the handlers the
+  owner has now. The log manager leaves the root loggers as they are, and
+  with the configuration of a server (`.handlers` names the handlers of the
+  root logger) they hold the handler objects of the owner. A closed handler
+  drops what it is given without an error, so without the second step an
+  *Apply*, even of an unchanged file, ends all logging to files until the
+  server is restarted.
 
 **Access log**
 - File selector over the access log files, max-lines selector, refresh and
@@ -1284,7 +1300,11 @@ modelled on the existing `TestManagerWebapp` but exercising the new flows:
     of a pattern with three unquoted headers and of one with `%U%q`
     are read, also when a header holds 400 words; a line of that shape
     that does not match (a quote in the last header) is given up in
-    well under a second where it took seconds to minutes.
+    well under a second where it took seconds to minutes. Applying a
+    logging configuration that names the handlers of the root logger:
+    the web application logs through the new handlers of the server
+    afterwards, and a line it logs is in the file that the applied
+    configuration names.
 10. **Deploy wizard (browser E2E)**: the modal opens with only the
     *Upload* pane visible; *From server* shows only its pane; switching
     back to *Upload* shows the complete upload form again (regression for

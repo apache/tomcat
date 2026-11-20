@@ -46,6 +46,15 @@ import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
+import org.apache.catalina.Container;
+import org.apache.catalina.ContainerServlet;
+import org.apache.catalina.Context;
+import org.apache.catalina.Engine;
+import org.apache.catalina.Host;
+import org.apache.catalina.Loader;
+import org.apache.catalina.Server;
+import org.apache.catalina.Service;
+import org.apache.catalina.Wrapper;
 import org.apache.catalina.startup.Bootstrap;
 import org.apache.catalina.startup.Catalina;
 import org.apache.juli.ClassLoaderLogManager;
@@ -83,11 +92,25 @@ import org.apache.tomcat.util.json.JSONParser;
  * executes arbitrary code), a valid CSRF token, and every save, apply and level change is written to the manager log
  * as an audit entry.
  */
-public class LogConfigApiServlet extends HttpServlet {
+public class LogConfigApiServlet extends HttpServlet implements ContainerServlet {
 
 
     @Serial
     private static final long serialVersionUID = 1L;
+
+    private transient Wrapper wrapper = null;
+
+
+    @Override
+    public Wrapper getWrapper() {
+        return wrapper;
+    }
+
+
+    @Override
+    public void setWrapper(Wrapper wrapper) {
+        this.wrapper = wrapper;
+    }
 
 
     /**
@@ -343,9 +366,10 @@ public class LogConfigApiServlet extends HttpServlet {
 
     /**
      * Make the saved file take effect on the running server. The class loader context that owns the configuration is
-     * reconfigured (its handlers are replaced by new ones built from the new properties) and the other server context
-     * gets its loggers rewired against it. Never call {@code reset()} or {@code readConfiguration()} here: the
-     * container classes hold static references to logger instances that a reset would leave without handlers.
+     * reconfigured (its handlers are replaced by new ones built from the new properties) and every other context, the
+     * one of the container classes and the one of each web application, gets its loggers rewired against it (see
+     * {@link #rewire}). Never call {@code reset()} or {@code readConfiguration()} here: the container classes hold
+     * static references to logger instances that a reset would leave without handlers.
      */
     private void apply(HttpServletResponse response) throws Exception {
 
@@ -362,20 +386,16 @@ public class LogConfigApiServlet extends HttpServlet {
         ClassLoaderLogManager manager = (ClassLoaderLogManager) LogManager.getLogManager();
         ClassLoader system = ClassLoader.getSystemClassLoader();
         ClassLoader container = containerClassLoader();
+        // The class loader that owns the configuration. With a non-standard launcher it is the container class
+        // loader: reconfiguring the unused system context would create a second set of handlers.
+        ClassLoader owner = container != system && contextIsEmpty(system) ? container : system;
 
         try {
-            if (container != system && contextIsEmpty(system)) {
-                // The configuration is owned by the container class loader (a non-standard launcher setup):
-                // reconfiguring the unused system context would create a second set of handlers.
-                reconfigure(manager, file, container);
-            } else {
-                reconfigure(manager, file, system);
-                if (container != system) {
-                    withClassLoader(container, () -> {
-                        invoke(REFRESH_LOGGERS, manager, container);
-                        return null;
-                    });
-                }
+            List<Handler> replaced = rootHandlers(owner);
+            reconfigure(manager, file, owner);
+            List<Handler> current = rootHandlers(owner);
+            for (ClassLoader other : otherContexts(owner, container)) {
+                rewire(manager, other, replaced, current);
             }
         } catch (InvocationTargetException e) {
             Throwable cause = e.getCause() == null ? e : e.getCause();
@@ -386,6 +406,98 @@ public class LogConfigApiServlet extends HttpServlet {
 
         log(Strings.sm().getString("manager2.logConfigAuditApply"));
         Api.ok(response, Strings.sm().getString("manager2.logConfigApplied"));
+    }
+
+
+    /**
+     * The class loaders, other than the owner of the configuration, that have loggers of their own: the class loader
+     * of the Catalina classes and the class loader of every web application that is running.
+     */
+    private List<ClassLoader> otherContexts(ClassLoader owner, ClassLoader container) {
+        List<ClassLoader> result = new ArrayList<>();
+        if (container != owner) {
+            result.add(container);
+        }
+        Server server = server();
+        if (server == null) {
+            return result;
+        }
+        for (Service service : server.findServices()) {
+            if (service.getContainer() == null) {
+                continue;
+            }
+            for (Container host : service.getContainer().findChildren()) {
+                for (Container child : host.findChildren()) {
+                    Loader loader = child instanceof Context context ? context.getLoader() : null;
+                    ClassLoader classLoader = loader == null ? null : loader.getClassLoader();
+                    if (classLoader != null && classLoader != owner && !result.contains(classLoader)) {
+                        result.add(classLoader);
+                    }
+                }
+            }
+        }
+        return result;
+    }
+
+
+    private static List<Handler> rootHandlers(ClassLoader classLoader) throws Exception {
+        return withClassLoader(classLoader, () -> {
+            Logger root = LogManager.getLogManager().getLogger("");
+            return root == null ? List.<Handler>of() : List.of(root.getHandlers());
+        });
+    }
+
+
+    /**
+     * Make the loggers of a class loader that does not own the configuration use the handlers of the new
+     * configuration.
+     * <p>
+     * Reconfiguring the owner closes its handlers and creates new ones. The loggers of the other class loaders hold
+     * the closed ones: a closed handler drops what it is given, without an error, so the container and every web
+     * application would write to no log file until the server is restarted. The log manager rewires the loggers below
+     * the root logger of a class loader ({@code refreshLoggers}), but leaves its root logger as it is, and with the
+     * configuration of a server ({@code .handlers} names the handlers of the root logger) the root logger of a class
+     * loader without a configuration of its own is given the handlers of the owner when it is created. Those are
+     * replaced here, by the handlers that the root logger of the owner has now. A root logger that holds none of them
+     * has a configuration of its own, or passes its records on, and is left alone.
+     */
+    private static void rewire(ClassLoaderLogManager manager, ClassLoader classLoader, List<Handler> replaced,
+            List<Handler> current) throws Exception {
+        withClassLoader(classLoader, () -> {
+            invoke(REFRESH_LOGGERS, manager, classLoader);
+            Logger root = LogManager.getLogManager().getLogger("");
+            if (root == null) {
+                return null;
+            }
+            boolean held = false;
+            for (Handler handler : root.getHandlers()) {
+                if (replaced.contains(handler)) {
+                    root.removeHandler(handler);
+                    held = true;
+                }
+            }
+            if (held) {
+                for (Handler handler : current) {
+                    if (!List.of(root.getHandlers()).contains(handler)) {
+                        root.addHandler(handler);
+                    }
+                }
+            }
+            return null;
+        });
+    }
+
+
+    /**
+     * The server this web application runs in, or {@code null} when it cannot be reached.
+     */
+    private Server server() {
+        if (wrapper != null && wrapper.getParent() instanceof Context context &&
+                context.getParent() instanceof Host host && host.getParent() instanceof Engine engine &&
+                engine.getService() != null) {
+            return engine.getService().getServer();
+        }
+        return null;
     }
 
 
