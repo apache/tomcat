@@ -23,9 +23,11 @@ import java.io.Serial;
 import java.io.StringWriter;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.net.InetAddress;
 import java.net.URL;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -243,7 +245,7 @@ import org.apache.tomcat.util.net.SSLHostConfigPreSharedKey;
  * {@code sslHostConfig}, add or remove a {@code certificate} or {@code preSharedKey}) restart the affected connector
  * and roll back the change
  * if the restart fails (for example because the keystore does not exist or the password is wrong). The connector that
- * hosts this web application itself is never touched.
+ * the request arrived on is never touched: the answer has to travel back on it.
  * <p>
  * <b>Upgrade protocols.</b> A connector whose protocol handler is the HTTP/1.1 variant can carry upgrade protocols (the
  * {@code UpgradeProtocol} interface; the only implementation shipped with Tomcat is the HTTP/2 one,
@@ -359,7 +361,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
                 Api.json(response, payload);
             } else if (path.startsWith("/api/config/node/")) {
                 NodeRef ref = resolve(path.substring("/api/config/node/".length()));
-                Api.json(response, node(ref));
+                Api.json(response, node(request, ref));
             } else if ("/api/config/store/preview".equals(path)) {
                 preview(response);
             } else {
@@ -390,7 +392,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             } else if ("/api/config/store".equals(path)) {
                 store(response);
             } else if ("/api/config/lifecycle".equals(path)) {
-                lifecycle(response, body);
+                lifecycle(request, response, body);
             } else {
                 Api.notFound(response);
             }
@@ -415,7 +417,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             requireServer();
             if ("/api/config/child".equals(path)) {
                 Map<String, Object> body = readJson(request);
-                removeChild(response, body);
+                removeChild(request, response, body);
             } else {
                 Api.notFound(response);
             }
@@ -1153,7 +1155,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
     // --------------------------------------------------------- Node details
 
 
-    private Map<String, Object> node(NodeRef ref) throws ConfigException {
+    private Map<String, Object> node(HttpServletRequest request, NodeRef ref) throws ConfigException {
 
         Object component = ref.component;
 
@@ -1190,7 +1192,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             // Not derivable on the client for the service, the engine
             // and the connector (which of them route the requests of
             // this web application is a server-side decision).
-            if (affectsSelf(ref)) {
+            if (affectsSelf(ref, request)) {
                 out.put("affectsSelf", Boolean.TRUE);
             }
         }
@@ -2844,14 +2846,8 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
      * is not the port in use when the connector picks a free one.
      */
     private int connectorPort(HttpServletRequest request) {
-        for (Service service : server.findServices()) {
-            for (Connector connector : service.findConnectors()) {
-                if (connector.getLocalPort() == request.getLocalPort()) {
-                    return connector.getPortWithOffset();
-                }
-            }
-        }
-        return request.getLocalPort();
+        Connector serving = servingConnector(request);
+        return serving == null ? request.getLocalPort() : serving.getPortWithOffset();
     }
 
 
@@ -3266,7 +3262,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             case "ejb" -> addNamingEntry(response, parent, body, "ejb");
             case "localEjb" -> addNamingEntry(response, parent, body, "localEjb");
             case "serviceRef" -> addNamingEntry(response, parent, body, "serviceRef");
-            case "sslHostConfig" -> addSslHostConfig(response, parent, body);
+            case "sslHostConfig" -> addSslHostConfig(request, response, parent, body);
             case "upgradeProtocol" -> addUpgradeProtocol(response, parent, body);
             case "certificate" -> addCertificate(response, parent, body);
             case "preSharedKey" -> addPreSharedKey(response, parent, body);
@@ -4527,8 +4523,8 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
      * connector is left running as it was.
      */
     @SuppressWarnings({ "unchecked", "rawtypes" })
-    private void addSslHostConfig(HttpServletResponse response, NodeRef parent, Map<String, Object> body)
-            throws Exception {
+    private void addSslHostConfig(HttpServletRequest request, HttpServletResponse response, NodeRef parent,
+            Map<String, Object> body) throws Exception {
 
         if (!(parent.component instanceof Connector connector)) {
             throw badParent("sslHostConfig");
@@ -4538,7 +4534,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "BAD_PARENT",
                     Strings.sm().getString("manager2.configSslUnsupported", connector.getProtocolHandlerClassName()));
         }
-        if (isSelfConnector(connector)) {
+        if (isSelfConnector(connector, request)) {
             throw self();
         }
         String hostName = string(body.get("hostName"));
@@ -4902,17 +4898,62 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
 
 
     /**
-     * Whether the connector routes requests for the host that deploys this web application (the connector must never be
-     * stopped or restarted, as that would destroy the admin session mid-request).
+     * Whether the connector is the one the request arrived on: stopping it, or changing its TLS configuration, cuts
+     * the connection the answer has to travel back on. The other connectors of the service are not in the way of this
+     * request. When the connector of the request cannot be told, every connector of the service that leads to this web
+     * application counts.
      */
-    private boolean isSelfConnector(Connector connector) {
+    private boolean isSelfConnector(Connector connector, HttpServletRequest request) {
         Service service = connector.getService();
-        return service != null && service.getContainer() != null && selfHost.getParent() == service.getContainer();
+        if (service == null || service.getContainer() == null || selfHost.getParent() != service.getContainer()) {
+            return false;
+        }
+        Connector serving = servingConnector(request);
+        return serving == null || serving == connector;
+    }
+
+
+    /**
+     * The connector the request arrived on, or {@code null} when it cannot be told. It is one of the connectors of the
+     * service that leads to this web application, and it listens on the port, and on the address, that the request
+     * was received on.
+     */
+    private Connector servingConnector(HttpServletRequest request) {
+        if (!(selfHost.getParent() instanceof Engine engine) || engine.getService() == null) {
+            return null;
+        }
+        Connector serving = null;
+        for (Connector connector : engine.getService().findConnectors()) {
+            if (listensOn(connector, request)) {
+                if (serving != null) {
+                    return null;
+                }
+                serving = connector;
+            }
+        }
+        return serving;
+    }
+
+
+    private static boolean listensOn(Connector connector, HttpServletRequest request) {
+        if (!connector.getState().isAvailable() || connector.getLocalPort() != request.getLocalPort()) {
+            return false;
+        }
+        // Two connectors can share a port when each is bound to an address of its own.
+        if (!(connector.getProperty("address") instanceof InetAddress bound) || bound.isAnyLocalAddress()) {
+            return true;
+        }
+        try {
+            return bound.equals(InetAddress.getByName(request.getLocalAddr()));
+        } catch (UnknownHostException e) {
+            return true;
+        }
     }
 
 
     @SuppressWarnings("rawtypes")
-    private void removeChild(HttpServletResponse response, Map<String, Object> body) throws Exception {
+    private void removeChild(HttpServletRequest request, HttpServletResponse response, Map<String, Object> body)
+            throws Exception {
 
         String id = string(body.get("id"));
         if (id == null) {
@@ -4942,8 +4983,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         if (ref.type.equals("service") && containsSelf((StandardService) ref.component)) {
             throw self();
         }
-        if (ref.type.equals("engine") && ref.component instanceof Engine engine &&
-                engine.findChild(selfHost.getName()) instanceof Host) {
+        if (ref.type.equals("engine") && ref.component == selfHost.getParent()) {
             throw self();
         }
 
@@ -5013,7 +5053,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         }
 
         if ("sslHostConfig".equals(ref.type)) {
-            removeSslHostConfig(response, ref, label);
+            removeSslHostConfig(request, response, ref, label);
             return;
         }
         if ("certificate".equals(ref.type)) {
@@ -5141,12 +5181,13 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
      * restores the configuration.
      */
     @SuppressWarnings("rawtypes")
-    private void removeSslHostConfig(HttpServletResponse response, NodeRef ref, String label) throws Exception {
+    private void removeSslHostConfig(HttpServletRequest request, HttpServletResponse response, NodeRef ref,
+            String label) throws Exception {
 
         if (!(ref.component instanceof SSLHostConfig sslHostConfig) || !(ref.parent instanceof Connector connector)) {
             throw notFound();
         }
-        if (isSelfConnector(connector)) {
+        if (isSelfConnector(connector, request)) {
             throw self();
         }
         AbstractHttp11Protocol http11 = sslProtocolHandler(connector);
@@ -5257,9 +5298,12 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
     }
 
 
+    /**
+     * Whether the service is the one that leads to this web application: its engine is the engine of the host that
+     * deploys it. Another service whose engine has a host of the same name is not.
+     */
     private boolean containsSelf(StandardService service) {
-        Engine engine = service.getContainer();
-        return engine != null && engine.findChild(selfHost.getName()) instanceof Host;
+        return service.getContainer() != null && service.getContainer() == selfHost.getParent();
     }
 
 
@@ -5317,7 +5361,8 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
      * removes the shutdown hook and returns, and the process ends instead of coming back. If something else keeps the
      * process alive, Tomcat comes back without its shutdown hook and without the listener on its shutdown port.
      */
-    private void lifecycle(HttpServletResponse response, Map<String, Object> body) throws Exception {
+    private void lifecycle(HttpServletRequest request, HttpServletResponse response, Map<String, Object> body)
+            throws Exception {
 
         String id = string(body.get("id"));
         String op = string(body.get("op"));
@@ -5343,7 +5388,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "NOT_A_LIFECYCLE",
                     Strings.sm().getString("manager2.configNotALifecycle", label));
         }
-        if (!restart && affectsSelf(ref)) {
+        if (!restart && affectsSelf(ref, request)) {
             throw self();
         }
         String label = ref.aliasValue != null ? ref.aliasValue : displayName(ref.component, ref.type);
@@ -5410,19 +5455,20 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
 
     /**
      * Whether stopping or starting this component would interrupt access to this web application: the component is the
-     * server itself, or the service, engine, host, context, connector or wrapper that route or host the requests of
-     * this web application. A {@code restart} of such a component remains possible (the client reconnects at the end of
-     * the operation), except for the server, which offers no lifecycle operation at all.
+     * server itself, or one that the request passes through, which are the connector it arrived on, the service,
+     * engine, host and context that lead to this web application, and the servlets of this web application. They are
+     * told by what they are, not by their names. A {@code restart} of such a component remains possible (the client
+     * reconnects at the end of the operation), except for the server, which offers no lifecycle operation at all.
      */
-    private boolean affectsSelf(NodeRef ref) {
+    private boolean affectsSelf(NodeRef ref, HttpServletRequest request) {
         Object component = ref.component;
         return switch (ref.type) {
             case "server" -> true;
             case "service" -> component instanceof StandardService service && containsSelf(service);
-            case "engine" -> component instanceof Engine engine && engine.findChild(selfHost.getName()) instanceof Host;
+            case "engine" -> component == selfHost.getParent();
             case "host" -> component == selfHost;
             case "context" -> component == selfContext;
-            case "connector" -> component instanceof Connector connector && isSelfConnector(connector);
+            case "connector" -> component instanceof Connector connector && isSelfConnector(connector, request);
             case "wrapper" -> component instanceof Wrapper wrapper && wrapper.getParent() == selfContext;
             default -> false;
         };
