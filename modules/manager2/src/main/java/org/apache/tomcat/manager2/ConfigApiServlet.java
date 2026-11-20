@@ -4801,6 +4801,14 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "LAST_REALM",
                     Strings.sm().getString("manager2.configLastRealm"));
         }
+        // A combined realm knows no user itself: it asks its sub realms. Without one it authenticates nobody and
+        // grants no role, so everything it protects is closed from the next request on, also to the user who
+        // removed the sub realm. A replacement is added first.
+        if (ref.type.equals("realm") && ref.parent instanceof CombinedRealm combined &&
+                combined.getNestedRealms().length <= 1) {
+            throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "LAST_REALM",
+                    Strings.sm().getString("manager2.configLastSubRealm"));
+        }
 
         String label = ref.aliasValue != null ? ref.aliasValue : displayName(ref.component, ref.type);
         if (Set.of("host", "context", "service", "engine", "connector", "executor", "wrapper", "valve", "sslHostConfig",
@@ -4916,7 +4924,8 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
 
     /**
      * Remove a realm. A directly attached realm is detached from its container (the container then falls back to the
-     * parent realm) and a sub realm is removed from its combined realm and stopped.
+     * parent realm) and a sub realm is removed from its combined realm and stopped. The caller has checked that a
+     * realm is left afterwards: for the container, and inside the combined realm.
      */
     private static void removeRealm(Realm realm, Object parent) throws Exception {
         if (parent instanceof CombinedRealm combined) {
