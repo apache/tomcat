@@ -590,6 +590,80 @@ public class TestManager2ConfigChildren extends Manager2ConfigTestBase {
     }
 
 
+    /*
+     * Tomcat knows a web application by the name it derives from its path: without the slashes at the end, and with
+     * the empty path for the root application, which can also be written "/ROOT". An application that is added under
+     * the path as it was typed is a second application for a path that is taken: the "already exists" check does not
+     * see the first one, and the requests for the path go to the new one from then on.
+     */
+    @Test
+    public void testAddedApplicationIsKnownByTheNameTomcatDerives() throws Exception {
+        setup();
+
+        Host host = getTomcatInstance().getHost();
+        File appBase = host.getAppBaseFile();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+        String hostId = hostIdOf(selfContextId(fetchTree(client)));
+
+        // A path that is taken, written with a slash at the end.
+        addContext(client, token, hostId, "/shop", 200);
+        Container shop = host.findChild("/shop");
+        Assert.assertNotNull(shop);
+        addContext(client, token, hostId, "/shop/", 409);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"DUPLICATE\""));
+        Assert.assertNull(host.findChild("/shop/"));
+        Assert.assertSame(shop, host.findChild("/shop"));
+        // The same for the manager itself.
+        addContext(client, token, hostId, MANAGER2 + "/", 409);
+        Assert.assertNull(host.findChild(MANAGER2 + "/"));
+
+        // The root application is asked for as it is shown, "/". It gets the empty name and the ROOT folder, and
+        // its row leads to it.
+        Assert.assertNull(host.findChild(""));
+        addContext(client, token, hostId, "/", 200);
+        Context root = (Context) host.findChild("");
+        Assert.assertNotNull("Expected the root application under the empty name", root);
+        Assert.assertEquals("", root.getPath());
+        Assert.assertEquals("ROOT", root.getDocBase());
+        Assert.assertEquals("/", fetchNode(client, hostId + "/context/+").get("name"));
+        // Every other way to write it names the same application.
+        for (String again : new String[] { "/", "/ROOT", "/ROOT/", "//" }) {
+            addContext(client, token, hostId, again, 409);
+        }
+        Assert.assertNull(host.findChild("/ROOT"));
+        Assert.assertSame(root, host.findChild(""));
+
+        // A path of several levels gets the folder that Tomcat itself would deploy it from. A folder inside a
+        // folder would make the automatic deployment add an application for the outer one.
+        addContext(client, token, hostId, "/api/v1", 200);
+        Context nested = (Context) host.findChild("/api/v1");
+        Assert.assertNotNull(nested);
+        Assert.assertEquals("api#v1", nested.getDocBase());
+        Assert.assertTrue(new File(appBase, "api#v1").isDirectory());
+        Assert.assertFalse(new File(appBase, "api").exists());
+
+        // What cannot be part of a path: the character that stands for a slash in a folder name, and with it the
+        // marker of a version.
+        for (String invalid : new String[] { "/a#b", "/shop##2", "/a//b", "shop" }) {
+            addContext(client, token, hostId, invalid, 400);
+            Assert.assertTrue(client.getResponseBody().contains("\"error\":\"INVALID_PATH\""));
+        }
+
+        client.disconnect();
+    }
+
+
+    private void addContext(SimpleHttpClient client, String token, String hostId, String path, int expectedStatus)
+            throws Exception {
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + hostId + "\",\"type\":\"context\",\"path\":\"" + path + "\"}", expectedStatus);
+    }
+
+
     @Test
     public void testBasicValveIsTheLastValve() throws Exception {
         setup();

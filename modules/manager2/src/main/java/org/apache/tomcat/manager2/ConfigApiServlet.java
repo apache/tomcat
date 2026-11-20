@@ -3521,26 +3521,38 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             throw badParent("context");
         }
         Host host = (Host) parent.component;
-        String path = string(body.get("path"));
-        if (path == null || !path.startsWith("/") || path.length() < 2 || path.contains("..") || path.contains(" ")) {
+        String requested = string(body.get("path"));
+        // A "#" stands for a slash in the name of the folder of an application, and two of them mark its version.
+        if (requested == null || !requested.startsWith("/") || requested.contains("..") || requested.contains(" ") ||
+                requested.contains("#") || requested.replaceAll("/+$", "").contains("//")) {
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_PATH",
-                    Strings.sm().getString("manager2.configInvalidPath", path));
+                    Strings.sm().getString("manager2.configInvalidPath", requested));
         }
-        if (host.findChild(path) instanceof Context) {
+        // Tomcat knows an application by the name it derives from the path: without the slashes at the end, and
+        // with the empty path for the root application, which is shown as "/" and can also be written "/ROOT". The
+        // context takes the path as it is given, but the host holds it by its name, and the mapper replaces the
+        // application that is mapped to the same path. Added under the path as it was typed, "/shop/" would be a
+        // second application next to "/shop" that the check below does not see and that takes its requests.
+        ContextName contextName = new ContextName(requested, null);
+        String path = contextName.getDisplayName();
+        if (host.findChild(contextName.getName()) instanceof Context) {
             throw duplicate(path);
         }
 
         StandardContext context = new StandardContext();
-        context.setPath(path);
-        context.setName(path);
+        context.setPath(contextName.getPath());
+        context.setName(contextName.getName());
         // A docBase is interpreted exactly like in server.xml: a relative
         // value is resolved against the appBase of the host. The default
-        // (as for HostConfig) is the context path below the appBase.
+        // is the folder the automatic deployment of the host would deploy
+        // this application from: "ROOT" for the root application, and
+        // "api#v1" for the path "/api/v1" (a folder "api/v1" would make it
+        // deploy a second application, "/api").
         String docBase = string(body.get("docBase"));
         if (docBase != null && !docBase.isEmpty()) {
             context.setDocBase(docBase);
         } else {
-            context.setDocBase(path.length() > 1 ? path.substring(1) : "ROOT");
+            context.setDocBase(contextName.getBaseName());
         }
         context.setParent(host);
         File docBaseFile = contextDocBaseFile(context);
