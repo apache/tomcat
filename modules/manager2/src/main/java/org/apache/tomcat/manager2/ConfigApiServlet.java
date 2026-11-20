@@ -406,9 +406,13 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         try {
             requireServer();
             if ("/api/config/attribute".equals(path)) {
+                Context changed = enclosingContext(string(body.get("id")));
                 updateAttribute(request, response, body);
+                markModified(changed);
             } else if ("/api/config/child".equals(path)) {
+                Context changed = enclosingContext(string(body.get("parent")));
                 addChild(request, response, body);
+                markModified(changed);
             } else if ("/api/config/store".equals(path)) {
                 store(response);
             } else if ("/api/config/lifecycle".equals(path)) {
@@ -437,7 +441,9 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             requireServer();
             if ("/api/config/child".equals(path)) {
                 Map<String, Object> body = readJson(request);
+                Context changed = enclosingContext(string(body.get("id")));
                 removeChild(request, response, body);
+                markModified(changed);
             } else {
                 Api.notFound(response);
             }
@@ -3466,6 +3472,8 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         }
         context.addLifecycleListener(new ContextConfig());
         addChecked(path, context, () -> host.addChild(context), () -> removeAdded(host, context));
+        // A web application that was added here exists nowhere else until it is saved.
+        markModified(context);
         log(Strings.sm().getString("manager2.configAuditAdd", "context", path));
         Api.ok(response, Strings.sm().getString("manager2.configAdded", path));
     }
@@ -5541,6 +5549,112 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
 
 
     /**
+     * The system property that remembers which web applications were changed through this API and not saved yet.
+     * <p>
+     * A save writes {@code server.xml}. A web application that is not defined in {@code server.xml} is written to a
+     * file of its own, and that is only done for an application that was changed here: Tomcat watches these files and
+     * deploys an application again when its file changes, and an application that had no file gets one, which then
+     * overrides the one in its archive (see {@link #leftAlone}).
+     * <p>
+     * What was changed has to be remembered for as long as the change is in memory only, which can be longer than
+     * this servlet lives: a restart of the host, the engine or the service restarts this web application too, with a
+     * new class loader, and a restart is what makes many changes take effect before they are saved. A field, even a
+     * static one, would be gone with it. A system property lasts as long as the JVM, which is exactly as long as an
+     * unsaved change does.
+     * <p>
+     * An application is remembered by the identity of its context object, not by its name: an application that is
+     * deployed again is a new object that was read from its file and has no unsaved change, and one that was renamed
+     * here still has.
+     */
+    private static final String MODIFIED_CONTEXTS = "org.apache.tomcat.manager2.modifiedContexts";
+
+
+    private static String modifiedKey(Context context) {
+        return Integer.toString(System.identityHashCode(context));
+    }
+
+
+    private static boolean isListed(Object list, String key) {
+        return list != null && ("," + list + ",").contains("," + key + ",");
+    }
+
+
+    private static void markModified(Context context) {
+        if (context == null) {
+            return;
+        }
+        String key = modifiedKey(context);
+        System.getProperties().merge(MODIFIED_CONTEXTS, key,
+                (current, added) -> isListed(current, key) ? current : current + "," + added);
+    }
+
+
+    private static boolean isModified(Context context) {
+        return isListed(System.getProperty(MODIFIED_CONTEXTS), modifiedKey(context));
+    }
+
+
+    /**
+     * Forget the contexts that have just been saved, and with them the ones that no longer exist.
+     */
+    private void forgetModified(List<Context> saved) {
+        Set<String> remaining = new HashSet<>();
+        for (Service service : server.findServices()) {
+            if (service.getContainer() == null) {
+                continue;
+            }
+            for (Container host : service.getContainer().findChildren()) {
+                for (Container context : host.findChildren()) {
+                    if (context instanceof Context existing && !saved.contains(existing)) {
+                        remaining.add(modifiedKey(existing));
+                    }
+                }
+            }
+        }
+        System.getProperties().computeIfPresent(MODIFIED_CONTEXTS, (name, current) -> {
+            List<String> keys = new ArrayList<>(Arrays.asList(String.valueOf(current).split(",")));
+            keys.retainAll(remaining);
+            return keys.isEmpty() ? null : String.join(",", keys);
+        });
+    }
+
+
+    /**
+     * The web application that the node of the given id belongs to: the context itself, or the one above it.
+     * {@code null} for a node that is in no context, and for an id that does not resolve.
+     */
+    private Context enclosingContext(String id) {
+        if (id == null) {
+            return null;
+        }
+        // An id is "server", followed by pairs of a type and a name.
+        String[] segments = id.split("/");
+        for (int i = 1; i + 1 < segments.length; i += 2) {
+            if ("context".equals(segments[i])) {
+                try {
+                    return resolve(String.join("/", Arrays.copyOf(segments, i + 2))).component instanceof Context context
+                            ? context
+                            : null;
+                } catch (Exception e) {
+                    return null;
+                }
+            }
+        }
+        return null;
+    }
+
+
+    /**
+     * Whether a save leaves the context alone: it is not part of {@code server.xml} (it has a file of its own, or was
+     * deployed without one), and it was not changed through this API.
+     */
+    private static boolean leftAlone(StandardContext context) {
+        boolean inServerXml = context.getConfigFile() == null && context.getDeployedFromServerXml();
+        return !inServerXml && !isModified(context);
+    }
+
+
+    /**
      * Build a ready to use {@link StoreConfig} that writes the live state of this server. The storeconfig MBean is not
      * required (and is not registered unless the {@code StoreConfigLifecycleListener} is configured in server.xml), so
      * the instance is created on demand from the default classpath registry.
@@ -5566,14 +5680,16 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         // storeServerPreservingContexts).
         StoreFileMover mover = new StoreFileMover(storeBase(), storeConfig.getServerFilename(),
                 storeConfig.getRegistry().getEncoding());
+        ChangedContextSF contexts = new ChangedContextSF();
         try (PrintWriter writer = mover.getWriter()) {
-            storeServerPreservingContexts(storeConfig, writer);
+            storeServer(storeConfig, writer, contexts);
         } catch (Exception e) {
             log(Strings.sm().getString("manager2.error.config"), e);
             throw new ConfigException(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "STORE_FAILED",
                     Strings.sm().getString("manager2.configStoreFailed"));
         }
         mover.move();
+        forgetModified(contexts.getStored());
 
         Set<String> after = serverXmlBackups(confDir);
         after.removeAll(before);
@@ -5620,51 +5736,32 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
     private void preview(HttpServletResponse response) throws Exception {
         StoreConfig storeConfig = buildStoreConfig();
         StringWriter writer = new StringWriter();
-        CapturingContextSF capturing = previewServerPreservingContexts(storeConfig, writer);
+        CapturingContextSF capturing = new CapturingContextSF();
+        storeServer(storeConfig, new PrintWriter(writer), capturing);
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("xml", writer.toString());
         payload.put("files", new ArrayList<String>(capturing.getCaptured().keySet()));
         // The save restarts the manager (and resets the admin session) only
-        // when the file of the context this manager runs in is rewritten.
-        payload.put("restartsManager", selfContext != null && selfContext.getConfigFile() != null);
+        // when the file of the context this manager runs in is written,
+        // which it is when that context was changed here.
+        payload.put("restartsManager", Boolean.valueOf(capturing.getStored().contains(selfContext)));
         Api.json(response, payload);
-    }
-
-
-    /**
-     * Store the live server state to the given writer, keeping every context in its current storage location, as
-     * regular StoreConfig does. The external context files are written to disk.
-     */
-    private void storeServerPreservingContexts(StoreConfig storeConfig, PrintWriter writer) throws Exception {
-        storeServer(storeConfig, writer, null);
-    }
-
-
-    /**
-     * Read-only variant of {@link #storeServerPreservingContexts} used by the store preview: the external context files
-     * are captured in memory (see {@link CapturingContextSF}) instead of being written to disk, so the preview never
-     * modifies the configuration on disk.
-     */
-    private CapturingContextSF previewServerPreservingContexts(StoreConfig storeConfig, StringWriter writer)
-            throws Exception {
-        CapturingContextSF capturing = new CapturingContextSF();
-        storeServer(storeConfig, new PrintWriter(writer), capturing);
-        return capturing;
     }
 
 
     /**
      * Store the live server state to the given writer, keeping each context in the location it currently lives in, as
      * regular StoreConfig does: a context backed by its own configuration file is written back to that file, a context
-     * defined inline stays inline in {@code server.xml}.
+     * defined inline stays inline in {@code server.xml}. Unlike regular StoreConfig, a context outside of
+     * {@code server.xml} is only written when it was changed through this API (see {@link #leftAlone}).
      * <p>
      * The flags are set so that external contexts are written to their file ({@code storeSeparate=true},
      * {@code externalAllowed=true}) while inline contexts are not turned into new external files
-     * ({@code externalOnly=false}). The previous flag values (and the store factory, when {@code capturing} is used)
-     * are restored afterwards. When {@code capturing} is non-null (the read-only preview), the external files are
-     * captured in memory by that factory instead of being written.
+     * ({@code externalOnly=false}). The previous flag values and the store factory are restored afterwards. The given
+     * factory decides what happens to an external context: it is written to its file (the save), or captured in
+     * memory (the read-only preview, see {@link CapturingContextSF}).
      */
-    private void storeServer(StoreConfig storeConfig, PrintWriter writer, CapturingContextSF capturing)
+    private void storeServer(StoreConfig storeConfig, PrintWriter writer, ChangedContextSF contexts)
             throws Exception {
         StoreFileMover mover =
                 new StoreFileMover(Bootstrap.getCatalinaBase(), storeConfig.getServerFilename(), storeConfig.getRegistry().getEncoding());
@@ -5678,13 +5775,11 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             desc.setStoreSeparate(true);
             desc.setExternalAllowed(true);
             desc.setExternalOnly(false);
-            if (capturing != null) {
-                capturing.setRegistry(storeConfig.getRegistry());
-                if (oldFactory != null) {
-                    capturing.setStoreAppender(oldFactory.getStoreAppender());
-                }
-                desc.setStoreFactory(capturing);
+            contexts.setRegistry(storeConfig.getRegistry());
+            if (oldFactory != null) {
+                contexts.setStoreAppender(oldFactory.getStoreAppender());
             }
+            desc.setStoreFactory(contexts);
             StringWriter buffer = new StringWriter();
             storeConfig.store(new PrintWriter(buffer), -2, server);
             writer.write(XMLFormatPreserver.preserve(mover.getConfigOld(), buffer.toString(),
@@ -5699,11 +5794,41 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
 
 
     /**
-     * A {@link StandardContextSF} that stores external context files into in-memory buffers instead of on disk, for the
+     * A {@link StandardContextSF} that leaves alone the contexts that are not part of {@code server.xml} and were not
+     * changed through this API (see {@link #leftAlone}), and remembers the ones it stored outside of
+     * {@code server.xml}.
+     */
+    private static class ChangedContextSF extends StandardContextSF {
+
+        private final List<Context> stored = new ArrayList<>();
+
+        public List<Context> getStored() {
+            return stored;
+        }
+
+        @Override
+        public void store(PrintWriter aWriter, int indent, Object aContext) throws Exception {
+            if (aContext instanceof StandardContext context) {
+                if (leftAlone(context)) {
+                    return;
+                }
+                if (context.getConfigFile() != null || !context.getDeployedFromServerXml()) {
+                    if (!stored.contains(context)) {
+                        stored.add(context);
+                    }
+                }
+            }
+            super.store(aWriter, indent, aContext);
+        }
+    }
+
+
+    /**
+     * A {@link ChangedContextSF} that stores external context files into in-memory buffers instead of on disk, for the
      * read-only store preview. Writing the (watched) context files would restart the running contexts, so during a
      * preview they are only captured.
      */
-    private static final class CapturingContextSF extends StandardContextSF {
+    private static final class CapturingContextSF extends ChangedContextSF {
 
         private final Map<String, String> captured = new LinkedHashMap<>();
 
@@ -5713,6 +5838,9 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
 
         @Override
         public void store(PrintWriter aWriter, int indent, Object aContext) throws Exception {
+            if (aContext instanceof StandardContext context && leftAlone(context)) {
+                return;
+            }
             if (aContext instanceof StandardContext context && getRegistry() != null) {
                 StoreDescription desc = getRegistry().findDescription(context.getClass());
                 if (desc != null && desc.isStoreSeparate() && desc.isExternalAllowed()) {

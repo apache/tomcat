@@ -81,6 +81,9 @@ public abstract class Manager2ConfigTestBase extends TomcatBaseTest {
             System.clearProperty("manager2.store.base");
             storeBaseProp = null;
         }
+        // What the configuration API remembers about changed web applications lasts as long as the JVM, and the
+        // test methods of a class share one.
+        System.clearProperty("org.apache.tomcat.manager2.modifiedContexts");
     }
 
 
