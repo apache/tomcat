@@ -17,13 +17,20 @@
 package org.apache.tomcat.manager2;
 
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStream;
+import java.util.List;
+import java.util.logging.Handler;
 import java.util.logging.Level;
+import java.util.logging.LogManager;
 import java.util.logging.Logger;
 
 import org.junit.Assert;
 import org.junit.Test;
 
+import org.apache.catalina.Context;
 import org.apache.catalina.startup.SimpleHttpClient;
+import org.apache.juli.ClassLoaderLogManager;
 
 /**
  * The log configuration API of the manager2 webapp: saving (with backup) and applying {@code conf/logging.properties}
@@ -126,5 +133,105 @@ public class TestManager2WebappLogConfig extends Manager2WebappTestBase {
         }
 
         client.disconnect();
+    }
+
+    /*
+     * A web application without a logging configuration of its own logs through the handlers of the server: its root
+     * logger holds them, the very objects that the root logger of the server holds. Applying the configuration closes
+     * these handlers and gives the server new ones. A logger that still holds the old ones writes nowhere from then
+     * on, without an error: the applications, and with them the log of this web application, go silent until the
+     * server is restarted.
+     */
+    @Test
+    public void testApplyKeepsWebApplicationsLogging() throws Exception {
+        // The configuration that a server starts with names the handlers of the root logger. Another test of this
+        // class may have applied another one to this JVM, so it is put in place before the web application starts:
+        // that is when the root logger of the web application is given its handlers.
+        File stock = new File(System.getProperty("java.util.logging.config.file"));
+        try (InputStream is = new FileInputStream(stock)) {
+            ((ClassLoaderLogManager) LogManager.getLogManager()).reconfigure(is, ClassLoader.getSystemClassLoader());
+        }
+        setup(false);
+
+        File base = new File(getTemporaryDirectory(), "manager2-logapply");
+        deleteRecursive(base);
+        File conf = new File(base, "conf");
+        Assert.assertTrue(conf.mkdirs());
+        File written = new File(base, "written");
+        Assert.assertTrue(written.mkdirs());
+        addDeleteOnTearDown(base);
+        File file = new File(conf, "logging.properties");
+        // Another configuration of the same shape.
+        String handlers = "1applied.org.apache.juli.FileHandler, java.util.logging.ConsoleHandler";
+        writeLogFile(file, "handlers = " + handlers + "\n" + ".handlers = " + handlers + "\n" +
+                "1applied.org.apache.juli.FileHandler.level = FINE\n" + "1applied.org.apache.juli.FileHandler.directory = " +
+                written.getAbsolutePath().replace('\\', '/') + "\n" + "1applied.org.apache.juli.FileHandler.prefix = applied.\n" +
+                "java.util.logging.ConsoleHandler.level = FINE\n" +
+                "java.util.logging.ConsoleHandler.formatter = org.apache.juli.OneLineFormatter\n");
+
+        Context own = (Context) getTomcatInstance().getHost().findChild(MANAGER2);
+        Logger serverRoot = Logger.getLogger("");
+        Logger ownRoot = rootLoggerOf(own);
+        Assert.assertNotSame(serverRoot, ownRoot);
+        Assert.assertTrue(serverRoot.getHandlers().length > 0);
+        Assert.assertArrayEquals("Expected this web application to log through the handlers of the server",
+                serverRoot.getHandlers(), ownRoot.getHandlers());
+        Handler[] before = serverRoot.getHandlers();
+
+        System.setProperty("manager2.store.base", base.getAbsolutePath());
+        try {
+            SimpleHttpClient client = new TestClient();
+            client.setPort(getPort());
+            client.connect();
+            String token = loginAndGetToken(client, "manager1");
+
+            request(client, "POST", MANAGER2 + "/api/logs/config/apply", token, "{}", 200);
+
+            // The server has new handlers, and the web application logs through the same ones.
+            Handler[] after = serverRoot.getHandlers();
+            Assert.assertEquals(2, after.length);
+            for (Handler handler : after) {
+                Assert.assertFalse(List.of(before).contains(handler));
+            }
+            Assert.assertArrayEquals("The web application still logs through the handlers that were closed", after,
+                    ownRoot.getHandlers());
+
+            // What a servlet of the web application logs from here on is written where the configuration says.
+            own.getLogger().info("written after the apply");
+            File[] files = written.listFiles((dir, name) -> name.startsWith("applied."));
+            Assert.assertNotNull(files);
+            Assert.assertEquals(1, files.length);
+            Assert.assertTrue(readFile(files[0]).contains("written after the apply"));
+
+            client.disconnect();
+        } finally {
+            try {
+                writeLogFile(file, readFile(stock));
+                SimpleHttpClient client = new TestClient();
+                client.setPort(getPort());
+                client.connect();
+                request(client, "POST", MANAGER2 + "/api/logs/config/apply", loginAndGetToken(client, "manager1"), "{}",
+                        200);
+                client.disconnect();
+            } finally {
+                System.clearProperty("manager2.store.base");
+            }
+        }
+    }
+
+
+    /*
+     * The root logger of a web application. The log manager keeps the loggers of each class loader apart, so it is
+     * asked as the web application would ask.
+     */
+    private static Logger rootLoggerOf(Context context) {
+        Thread thread = Thread.currentThread();
+        ClassLoader original = thread.getContextClassLoader();
+        thread.setContextClassLoader(context.getLoader().getClassLoader());
+        try {
+            return Logger.getLogger("");
+        } finally {
+            thread.setContextClassLoader(original);
+        }
     }
 }
