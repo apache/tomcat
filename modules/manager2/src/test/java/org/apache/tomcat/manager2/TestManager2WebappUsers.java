@@ -332,13 +332,16 @@ public class TestManager2WebappUsers extends Manager2WebappTestBase {
         client.connect();
         String token = loginAndGetToken(client, "manager1");
 
-        // The own list of roles: without the role, emptied, left out of the request, or with the role misspelt.
-        for (String body : new String[] { "{\"roles\":[\"ops\"]}", "{\"roles\":[]}", "{}",
+        // The own list of roles: without the role, emptied, or with the role misspelt.
+        for (String body : new String[] { "{\"roles\":[\"ops\"]}", "{\"roles\":[]}",
                 "{\"roles\":[\"manger-gui\",\"ops\"]}" }) {
             request(client, "POST", MANAGER2 + "/api/users/manager1/roles", token, body, 400);
             Assert.assertTrue(body + " -> " + client.getResponseBody(),
                     client.getResponseBody().contains("\"error\":\"SELF_LOCKOUT\""));
         }
+        // Left out of the request, the list is not taken to be empty: the request is not one to remove the roles
+        request(client, "POST", MANAGER2 + "/api/users/manager1/roles", token, "{}", 400);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"error\":\"MISSING_FIELD\""));
         // Nothing was changed, in memory or in the file. The misspelt role was not created on the way.
         Assert.assertEquals(List.of("manager-gui"), rolesOf(db.findUser("manager1")));
         Assert.assertNull(db.findRole("manger-gui"));
@@ -978,5 +981,50 @@ public class TestManager2WebappUsers extends Manager2WebappTestBase {
         database.setPathname(xmlFile.getAbsolutePath());
         database.open();
         return database;
+    }
+
+    /*
+     * A request that replaces the roles of a user or of a group, or the members of a group, has to say what the new
+     * list is. Without the list (a body without it, with a misspelled name for it, or no body at all) the request
+     * was taken to mean "none" and removed them all, with the answer of a success.
+     */
+    @Test
+    public void testReplacingAListNeedsTheList() throws Exception {
+        setup(false, true);
+
+        File xmlFile = new File(getTemporaryDirectory(), "tomcat-users-list.xml");
+        writeUserDatabaseXml(xmlFile, "  <role rolename=\"manager-gui\"/>\n  <role rolename=\"ops\"/>\n" +
+                "  <group groupname=\"staff\" roles=\"ops\"/>\n" +
+                "  <user username=\"manager1\" password=\"secret\" roles=\"manager-gui\"/>\n" +
+                "  <user username=\"alice\" password=\"secret\" groups=\"staff\" roles=\"ops\"/>\n");
+        MemoryUserDatabase db = addUserDatabase("Users", xmlFile, false);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        String[] addresses = { "/api/users/alice/roles", "/api/groups/staff/roles", "/api/groups/staff/members" };
+        for (String address : addresses) {
+            for (String body : new String[] { "{}", "{\"role\":[\"ops\"],\"member\":[\"alice\"]}",
+                    "{\"roles\":null,\"members\":null}", null }) {
+                request(client, "POST", MANAGER2 + address, token, body, 400);
+                Assert.assertTrue(address + " " + body + ": " + client.getResponseBody(),
+                        client.getResponseBody().contains("\"error\":\"MISSING_FIELD\""));
+            }
+        }
+        Assert.assertTrue(db.findUser("alice").getRoles().hasNext());
+        Assert.assertTrue(db.findGroup("staff").getRoles().hasNext());
+        Assert.assertTrue(db.findGroup("staff").getUsers().hasNext());
+
+        // An empty list is how to say "none"
+        request(client, "POST", MANAGER2 + "/api/users/alice/roles", token, "{\"roles\":[]}", 200);
+        Assert.assertFalse(db.findUser("alice").getRoles().hasNext());
+        request(client, "POST", MANAGER2 + "/api/groups/staff/members", token, "{\"members\":[]}", 200);
+        Assert.assertFalse(db.findGroup("staff").getUsers().hasNext());
+        request(client, "POST", MANAGER2 + "/api/groups/staff/roles", token, "{\"roles\":[]}", 200);
+        Assert.assertFalse(db.findGroup("staff").getRoles().hasNext());
+
+        client.disconnect();
     }
 }
