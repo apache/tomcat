@@ -479,7 +479,12 @@ public class AppsApiServlet extends HTMLManagerServlet {
 
             List<Map<String, Object>> result = new ArrayList<>();
             for (Session session : sessions) {
-                result.add(sessionToJson(session));
+                try {
+                    result.add(sessionToJson(session));
+                } catch (IllegalStateException e) {
+                    // The session ended after the list was taken: it no longer says when it was created or used,
+                    // and it is no session to list any more.
+                }
             }
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("path", cn.getPath());
@@ -515,8 +520,16 @@ public class AppsApiServlet extends HTMLManagerServlet {
                         Strings.sm().getString("manager2.sessionNotFound", sessionId));
                 return;
             }
-            Map<String, Object> payload = sessionToJson(session);
-            payload.put("attributes", attributesToJson(session));
+            Map<String, Object> payload;
+            try {
+                payload = sessionToJson(session);
+                payload.put("attributes", attributesToJson(session));
+            } catch (IllegalStateException e) {
+                // The session ended since it was looked up.
+                Api.error(response, HttpServletResponse.SC_NOT_FOUND, "SESSION_NOT_FOUND",
+                        Strings.sm().getString("manager2.sessionNotFound", sessionId));
+                return;
+            }
             Api.json(response, payload);
         } catch (IllegalArgumentException e) {
             Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_PATH", e.getMessage());
@@ -574,7 +587,15 @@ public class AppsApiServlet extends HTMLManagerServlet {
                 return;
             }
 
-            boolean removed = removeSessionAttribute(cn, sessionId, attributeName, legacySm(request));
+            boolean removed;
+            try {
+                removed = removeSessionAttribute(cn, sessionId, attributeName, legacySm(request));
+            } catch (IllegalStateException e) {
+                // The session ended since it was listed: it has no attributes to ask for any more.
+                Api.error(response, HttpServletResponse.SC_NOT_FOUND, "SESSION_NOT_FOUND",
+                        Strings.sm().getString("manager2.sessionNotFound", sessionId));
+                return;
+            }
             if (removed) {
                 Api.ok(response, Strings.sm().getString("manager2.attributeRemoved", attributeName));
             } else {

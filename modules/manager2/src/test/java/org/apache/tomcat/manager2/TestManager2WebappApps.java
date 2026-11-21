@@ -22,8 +22,10 @@ import java.util.List;
 import org.junit.Assert;
 import org.junit.Test;
 
+import org.apache.catalina.Context;
 import org.apache.catalina.Engine;
 import org.apache.catalina.Host;
+import org.apache.catalina.Session;
 import org.apache.catalina.startup.SimpleHttpClient;
 
 /**
@@ -319,6 +321,49 @@ public class TestManager2WebappApps extends Manager2WebappTestBase {
         request(client, "POST", MANAGER2 + "/api/apps/testapp/sessions/invalidate?path=%2Ftestapp", token,
                 "{\"ids\":[\"" + sessionId + "\"]}", 200);
         Assert.assertTrue(client.getResponseBody().contains("\"count\":1"));
+
+        client.disconnect();
+    }
+
+
+    /*
+     * Sessions end all the time: a user signs out, a session expires. One that ends after the list of sessions was
+     * taken and before its row is written is still in the list and no longer answers questions about itself. One such
+     * session turned the whole list, and its own detail, into a server error; the classic manager leaves it out.
+     */
+    @Test
+    public void testSessionThatEndsWhileItIsListed() throws Exception {
+        setup(false);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        requestRaw(client, "GET", TESTAPP + "/session.jsp", 200);
+        String token = loginAndGetToken(client, "manager1");
+
+        // A session in that state: its session manager still has it, and it is not valid any more.
+        Context testapp = (Context) getTomcatInstance().getHost().findChild(TESTAPP);
+        Session ending = testapp.getManager().createSession(null);
+        ending.setValid(false);
+        String endingId = ending.getIdInternal();
+        Assert.assertEquals(2, testapp.getManager().findSessions().length);
+
+        // The list has the session that lives, and not the one that ended.
+        request(client, "GET", MANAGER2 + "/api/apps/testapp/sessions?path=%2Ftestapp", null, null, 200);
+        String body = client.getResponseBody();
+        Assert.assertFalse(body.contains(endingId));
+        Assert.assertEquals(body, 1, body.split("\"id\":\"", -1).length - 1);
+        request(client, "GET", MANAGER2 + "/api/apps/testapp/sessions?path=%2Ftestapp&sort=CreationTime", null, null,
+                200);
+        Assert.assertFalse(client.getResponseBody().contains(endingId));
+
+        // Asked for by its id, it is a session that is not there, for the detail and for its attributes.
+        request(client, "GET", MANAGER2 + "/api/apps/testapp/sessions/" + endingId + "?path=%2Ftestapp", null, null,
+                404);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"SESSION_NOT_FOUND\""));
+        request(client, "POST", MANAGER2 + "/api/apps/testapp/sessions/attributes/remove?path=%2Ftestapp", token,
+                "{\"id\":\"" + endingId + "\",\"name\":\"testAttr\"}", 404);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"SESSION_NOT_FOUND\""));
 
         client.disconnect();
     }
