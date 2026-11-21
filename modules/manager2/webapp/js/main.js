@@ -200,6 +200,15 @@ async function boot() {
   logoutBtn.textContent = '';
   logoutBtn.append(icon('logout', 18), logoutLabel);
 
+  // A page that the browser brings back from its memory (Back, after a logout for example) is shown as it was,
+  // with what was on it, and the server is not asked. Asking for the page again lets the server decide: it shows
+  // the page to who is signed in, and the login to who is not.
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) {
+      window.location.reload();
+    }
+  });
+
   document.getElementById('logout').addEventListener('click', async () => {
     try {
       await fetch(BASE + '/logout', { method: 'POST', credentials: 'same-origin' });
