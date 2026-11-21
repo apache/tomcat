@@ -1667,6 +1667,19 @@ to its `<Resource>` definition in `server.xml` (and the server restarted).
 Until then the page still shows the current users, groups and roles, the
 mutation controls are disabled, and a banner explains what to configure.
 
+What `readonly="false"` brings with it comes from Tomcat
+(`MemoryUserDatabaseFactory`, `MemoryUserDatabase.save()`), and the README
+says it next to the instruction: the file is written anew at every start
+and at every change, from what is in memory, so its comments, order and
+layout are lost; it is a new file each time, with the owner and the
+permissions of a new file, and in the place of a symbolic link; and it is
+put into place with two renames, between which there is no file. A change
+through the Users page is such a save, so what used to happen at a start
+and at the rare JMX operation now happens at a click. The page also goes
+past the MBeans that Tomcat keeps for users, groups and roles
+(`Users:type=User,...`): one that was there for a removed user stays
+registered, and what the page creates has none.
+
 ## 9. Testing
 
 The tests are in `modules/manager2/src/test/java/org/apache/tomcat/manager2/`
