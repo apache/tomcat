@@ -155,8 +155,9 @@ public abstract class Manager2ConfigTestBase extends TomcatBaseTest {
 
 
     /**
-     * Best effort cleanup for the add/remove test if a removal failed midway: remove any components that are still
-     * present so the shared instance and subsequent tests are not affected.
+     * Take away what an add/remove test has left behind when it failed half-way, as far as that is possible. Each
+     * component is removed under the name that the tree shows for it, which is what a removal asks for. (It was sent
+     * a name that never matched, and the refusal was passed over: nothing was removed.)
      *
      * @param client        The client to use
      * @param token         The CSRF token
@@ -179,10 +180,10 @@ public abstract class Manager2ConfigTestBase extends TomcatBaseTest {
                 continue;
             }
             try {
-                request(client, "DELETE", MANAGER2 + "/api/config/child", token,
-                        "{\"id\":\"" + id + "\",\"confirm\":\"confirm\"}", 200);
-            } catch (AssertionError e) {
-                // Already removed (or never created): ignore.
+                remove(client, token, id, 200);
+            } catch (AssertionError | Exception e) {
+                // Removed already, never created, or not removable now. This runs after the test has failed, and
+                // that failure is the one to report.
             }
         }
     }
