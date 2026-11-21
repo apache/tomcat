@@ -2125,6 +2125,11 @@ The flows that the tests exercise:
        `server.xml` as it was and no unfinished file, and works once
        the obstacle is gone.
 
+     A value of nothing (`null`) for a text takes the value away and is
+     not the text "null"; a switch takes `true` or `false`, as a JSON
+     value or as text, and anything else is refused (`INVALID_VALUE`)
+     and changes nothing.
+
      A class that a request names for a new component is looked at
      before anything of it runs: a class of the server that is not of the
      kind that is asked for (a valve, a listener, a realm, a cookie

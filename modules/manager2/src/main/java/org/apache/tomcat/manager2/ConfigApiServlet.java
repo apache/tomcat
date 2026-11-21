@@ -3456,7 +3456,15 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
                     if (json instanceof Boolean b) {
                         return b;
                     }
-                    return Boolean.valueOf(Boolean.parseBoolean(String.valueOf(json)));
+                    // "true" or "false", as text as well, and nothing else: whatever was not "true" used to be
+                    // false, a slip of the pen included.
+                    if (json instanceof String text && "true".equalsIgnoreCase(text.strip())) {
+                        return Boolean.TRUE;
+                    }
+                    if (json instanceof String text && "false".equalsIgnoreCase(text.strip())) {
+                        return Boolean.FALSE;
+                    }
+                    throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_VALUE", message);
                 case "int":
                     return Integer.valueOf(Integer.parseInt(String.valueOf(json).strip()));
                 case "long":
@@ -3470,8 +3478,12 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
                 case "double":
                     return Double.valueOf(Double.parseDouble(String.valueOf(json).strip()));
                 case "java.lang.String":
-                    return String.valueOf(json);
+                    // Nothing is no text, not the text "null"
+                    return json == null ? null : String.valueOf(json);
                 case "[Ljava.lang.String;":
+                    if (json == null) {
+                        return null;
+                    }
                     if (json instanceof List<?> list) {
                         String[] result = new String[list.size()];
                         for (int i = 0; i < list.size(); i++) {
@@ -3479,7 +3491,8 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
                         }
                         return result;
                     }
-                    return String.valueOf(json).split(",");
+                    // No text is no entries, not one entry that is empty
+                    return String.valueOf(json).isEmpty() ? new String[0] : String.valueOf(json).split(",");
                 default:
                     throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "UNSUPPORTED_TYPE", message);
             }
