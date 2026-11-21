@@ -1026,12 +1026,21 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
 
 
     /**
+     * The longest name of a user, a group or a role that this API creates.
+     */
+    private static final int MAX_NAME_LENGTH = 255;
+
+
+    /**
      * {@code true} for a name that is safe in the XML storage format (the names are persisted in comma separated lists)
      * and in a URL path segment (the user and group names are also addressed that way): a non empty string of letters,
      * digits and the characters {@code . _ - @ +}.
      */
     private static boolean validName(String name) {
-        if (name == null || name.isEmpty()) {
+        // No longer than a column of a database usually is, and not made of dots only: "." and ".." in an address
+        // are not a name but the way to another address, so that something with such a name could be created and
+        // then not be reached.
+        if (name == null || name.isEmpty() || name.length() > MAX_NAME_LENGTH || name.chars().allMatch(c -> c == '.')) {
             return false;
         }
         for (int i = 0; i < name.length(); i++) {

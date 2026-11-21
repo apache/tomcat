@@ -1027,4 +1027,45 @@ public class TestManager2WebappUsers extends Manager2WebappTestBase {
 
         client.disconnect();
     }
+
+    /*
+     * A name made of dots only (".", "..") is not the name of a user, a group or a role: it was created, and could
+     * then not be reached any more, because an address with such a part is the address of something else. Nor is a
+     * name that is longer than a database column holds.
+     */
+    @Test
+    public void testNamesThatCannotBeAddressedAreRefused() throws Exception {
+        setup(false, true);
+
+        File xmlFile = new File(getTemporaryDirectory(), "tomcat-users-names.xml");
+        writeUserDatabaseXml(xmlFile, "  <role rolename=\"manager-gui\"/>\n  <role rolename=\"ops\"/>\n" +
+                "  <group groupname=\"staff\" roles=\"ops\"/>\n" +
+                "  <user username=\"manager1\" password=\"secret\" roles=\"manager-gui\"/>\n" +
+                "  <user username=\"alice\" password=\"secret\" groups=\"staff\" roles=\"ops\"/>\n");
+        MemoryUserDatabase db = addUserDatabase("Users", xmlFile, false);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        String longName = "n".repeat(300);
+        for (String name : new String[] { ".", "..", "...", longName }) {
+            request(client, "POST", MANAGER2 + "/api/users", token,
+                    "{\"username\":\"" + name + "\",\"password\":\"secret\"}", 400);
+            Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"error\":\"INVALID_NAME\""));
+            request(client, "POST", MANAGER2 + "/api/groups", token, "{\"groupname\":\"" + name + "\"}", 400);
+            Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"error\":\"INVALID_NAME\""));
+            request(client, "POST", MANAGER2 + "/api/roles", token, "{\"rolename\":\"" + name + "\"}", 400);
+            Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"error\":\"INVALID_NAME\""));
+            Assert.assertNull(db.findUser(name));
+            Assert.assertNull(db.findGroup(name));
+            Assert.assertNull(db.findRole(name));
+        }
+        // A dot in a name is fine
+        request(client, "POST", MANAGER2 + "/api/roles", token, "{\"rolename\":\"team.one\"}", 200);
+        Assert.assertNotNull(db.findRole("team.one"));
+
+        client.disconnect();
+    }
 }
