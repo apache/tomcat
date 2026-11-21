@@ -369,6 +369,53 @@ public class TestManager2WebappApps extends Manager2WebappTestBase {
     }
 
 
+    /*
+     * The value of an attribute is shown as the text it gives of itself, and some values fail at that: an object of
+     * a persistence layer that has lost its connection is the usual case. One such attribute made the detail of the
+     * session a server error, so that no attribute of the session could be looked at or removed. The classic manager
+     * shows the attribute without a value.
+     */
+    @Test
+    public void testSessionAttributeThatCannotBeShown() throws Exception {
+        setup(false);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        requestRaw(client, "GET", TESTAPP + "/session.jsp", 200);
+        String token = loginAndGetToken(client, "manager1");
+
+        Context testapp = (Context) getTomcatInstance().getHost().findChild(TESTAPP);
+        Session session = testapp.getManager().findSessions()[0];
+        session.getSession().setAttribute("broken", new Object() {
+            @Override
+            public String toString() {
+                throw new IllegalStateException("no connection");
+            }
+        });
+        String detail = MANAGER2 + "/api/apps/testapp/sessions/" + session.getIdInternal() + "?path=%2Ftestapp";
+
+        // The session is shown with all its attributes; the one that fails says so in the place of its value.
+        request(client, "GET", detail, null, null, 200);
+        String body = client.getResponseBody();
+        Assert.assertTrue(body, body.contains("\"name\":\"testAttr\""));
+        int broken = body.indexOf("\"name\":\"broken\"");
+        Assert.assertTrue(body, broken >= 0);
+        String entry = body.substring(broken, body.indexOf('}', broken));
+        Assert.assertTrue(entry, entry.contains("\"unreadable\":true"));
+        Assert.assertTrue(entry, entry.contains("java.lang.IllegalStateException"));
+
+        // And it can be removed.
+        request(client, "POST", MANAGER2 + "/api/apps/testapp/sessions/attributes/remove?path=%2Ftestapp", token,
+                "{\"id\":\"" + session.getIdInternal() + "\",\"name\":\"broken\"}", 200);
+        request(client, "GET", detail, null, null, 200);
+        Assert.assertFalse(client.getResponseBody().contains("\"name\":\"broken\""));
+        Assert.assertTrue(client.getResponseBody().contains("\"name\":\"testAttr\""));
+
+        client.disconnect();
+    }
+
+
     @Test
     public void testRemoveSessionAttribute() throws Exception {
         setup(false);

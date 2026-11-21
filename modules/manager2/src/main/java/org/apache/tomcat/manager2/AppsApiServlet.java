@@ -649,11 +649,24 @@ public class AppsApiServlet extends HTMLManagerServlet {
             Map<String, Object> attribute = new LinkedHashMap<>();
             attribute.put("name", name);
             attribute.put("class", value != null ? value.getClass().getName() : null);
-            String text = value == null ? null : String.valueOf(value);
+            String text;
+            boolean unreadable = false;
+            try {
+                text = value == null ? null : String.valueOf(value);
+            } catch (Exception e) {
+                // The value fails to say what it is (an object of a persistence layer that has lost its connection
+                // is the usual case). The other attributes of the session are shown, and this one says so in the
+                // place of its value: it can still be removed.
+                text = Strings.sm().getString("manager2.attributeUnreadable", e.getClass().getName());
+                unreadable = true;
+            }
             if (text != null && text.length() > 500) {
                 text = text.substring(0, 500) + "...";
             }
             attribute.put("value", text);
+            if (unreadable) {
+                attribute.put("unreadable", Boolean.TRUE);
+            }
             result.add(attribute);
         }
         result.sort((a, b) -> String.valueOf(a.get("name")).compareTo(String.valueOf(b.get("name"))));
