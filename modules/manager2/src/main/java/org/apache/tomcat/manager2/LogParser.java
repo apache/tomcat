@@ -24,6 +24,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.apache.tomcat.util.json.JSONParser;
+import org.apache.tomcat.util.json.TokenMgrError;
 
 
 /**
@@ -296,8 +297,29 @@ public final class LogParser {
                 record.put("throwable", thrown);
             }
             return record;
-        } catch (Exception e) {
+        } catch (Exception | TokenMgrError e) {
+            // A line that begins like JSON and is not: the reader of JSON refuses part of what it cannot read with an
+            // Error, which ended the whole request where one line was to be passed over.
             return null;
+        }
+    }
+
+
+    /**
+     * Whether a line is a JSON object, which is how a JSON log writes a record.
+     *
+     * @param line a line of a log file
+     *
+     * @return {@code true} when the line can be read as a JSON object
+     */
+    public static boolean isJsonObject(String line) {
+        if (line.isEmpty() || line.charAt(0) != '{') {
+            return false;
+        }
+        try {
+            return new JSONParser(line).parseObject() != null;
+        } catch (Exception | TokenMgrError e) {
+            return false;
         }
     }
 
@@ -326,7 +348,9 @@ public final class LogParser {
             AccessLogSupport.normalize(record);
             AccessLogSupport.deriveFromRequest(record);
             return record;
-        } catch (Exception e) {
+        } catch (Exception | TokenMgrError e) {
+            // A line that begins like JSON and is not: the reader of JSON refuses part of what it cannot read with an
+            // Error, which ended the whole request where one line was to be passed over.
             return null;
         }
     }

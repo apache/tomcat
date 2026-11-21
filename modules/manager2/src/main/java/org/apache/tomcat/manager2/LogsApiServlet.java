@@ -443,25 +443,24 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
         // The other patterns the file may have lines of: a file that was begun with one pattern can go on with
         // another, when the pattern of the valve was changed on the way.
         List<LogParser.AccessParser> others = new ArrayList<>();
-        if (!"json".equals(format)) {
-            // The newest line says which pattern the file is written with now.
-            pattern = choosePattern(rawLines.last());
-            List<String> candidates = patternCandidates();
-            if (pattern != null && !candidates.contains(pattern)) {
-                candidates.add(0, pattern);
-            }
-            for (String candidate : candidates) {
-                try {
-                    LogParser.AccessParser compiled = LogParser.compile(candidate);
-                    if (candidate.equals(pattern)) {
-                        parser = compiled;
-                    } else {
-                        others.add(compiled);
-                    }
-                } catch (IllegalArgumentException e) {
-                    if (candidate.equals(pattern)) {
-                        problem = e.getMessage();
-                    }
+        // The patterns are made ready for a JSON log as well: a line of it that is not JSON is read with them.
+        // The newest line says which pattern the file is written with now.
+        pattern = choosePattern(rawLines.last());
+        List<String> candidates = patternCandidates();
+        if (pattern != null && !candidates.contains(pattern)) {
+            candidates.add(0, pattern);
+        }
+        for (String candidate : candidates) {
+            try {
+                LogParser.AccessParser compiled = LogParser.compile(candidate);
+                if (candidate.equals(pattern)) {
+                    parser = compiled;
+                } else {
+                    others.add(compiled);
+                }
+            } catch (IllegalArgumentException e) {
+                if (candidate.equals(pattern)) {
+                    problem = e.getMessage();
                 }
             }
         }
@@ -474,9 +473,13 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
         Map<String, Integer> methodCounts = new LinkedHashMap<>();
         long unparsed = 0;
         for (String line : rawLines) {
-            Map<String, Object> record = "json".equals(format) ? LogParser.parseJsonAccessLine(line)
-                    : (parser != null ? parser.parse(line) : null);
-            for (int i = 0; record == null && i < others.size() && !"json".equals(format); i++) {
+            // A line is JSON when it can be read as JSON, whatever the other lines of the file are, and any other
+            // line is read with the pattern.
+            Map<String, Object> record = LogParser.parseJsonAccessLine(line);
+            if (record == null && parser != null) {
+                record = parser.parse(line);
+            }
+            for (int i = 0; record == null && i < others.size(); i++) {
                 record = others.get(i).parse(line);
             }
             if (record == null) {
@@ -499,6 +502,11 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
                 methodCounts.merge(m, 1, Integer::sum);
             }
             window.add(record);
+        }
+        if ("json".equals(format)) {
+            // The pattern is not what such a file is written with
+            pattern = null;
+            problem = null;
         }
         if (problem == null && pattern != null && unparsed > 0 && unparsed == window.total()) {
             problem = Strings.sm().getString("manager2.accessPatternMismatch", pattern);
@@ -885,7 +893,9 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
                 if (line.isEmpty()) {
                     continue;
                 }
-                return line.charAt(0) == '{' ? "json" : "text";
+                // A JSON log, when its first line is JSON: a brace alone does not make it one, and the first field
+                // of an access log line can be something that the client sent.
+                return LogParser.isJsonObject(line) ? "json" : "text";
             }
         } catch (IOException e) {
             return "text";
