@@ -814,6 +814,71 @@ public class TestManager2ConfigChildren extends Manager2ConfigTestBase {
     }
 
 
+    /*
+     * Valves, listeners and other parts without a name are addressed by their position. After a part before them is
+     * removed, by a second administrator or in another tab, a position is another part: a page that still shows the
+     * old tree removed, stopped or changed something else than the row that was clicked. The detail of a node now
+     * carries a mark of the component, and a change that sends the mark back is only made for that component.
+     */
+    @Test
+    public void testChangeForAPartThatHasMovedIsRefused() throws Exception {
+        setup();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        String engineId = (String) firstChildOfType(firstChildOfType(fetchTree(client), "service"), "engine").get("id");
+        for (String valve : new String[] { "RemoteIpValve", "StuckThreadDetectionValve", "SSLValve" }) {
+            request(client, "POST", MANAGER2 + "/api/config/child", token, "{\"parent\":\"" + engineId +
+                    "\",\"type\":\"valve\",\"className\":\"org.apache.catalina.valves." + valve + "\"}", 200);
+        }
+        Map<String, Object> engine = fetchNode(client, engineId);
+        List<Map<String, Object>> valves = valvesOf(engine);
+        Assert.assertEquals("StuckThreadDetectionValve", valves.get(1).get("name"));
+        String first = (String) valves.get(0).get("id");
+        String second = (String) valves.get(1).get("id");
+        // What a page knows of the second valve when it shows it.
+        String mark = (String) fetchNode(client, second).get("ref");
+        Assert.assertNotNull(mark);
+        Assert.assertNotEquals(mark, fetchNode(client, first).get("ref"));
+        Assert.assertEquals(mark, fetchNode(client, second).get("ref"));
+
+        // Somebody else removes the first valve: the id of the second one now leads to the third.
+        request(client, "DELETE", MANAGER2 + "/api/config/child", token,
+                "{\"id\":\"" + first + "\",\"confirm\":\"RemoteIpValve\"}", 200);
+        Assert.assertEquals("SSLValve", fetchNode(client, second).get("name"));
+
+        String[][] meant = {
+                { "DELETE", "child", "{\"id\":\"" + second + "\",\"confirm\":\"SSLValve\",\"ref\":\"" + mark + "\"}" },
+                { "POST", "attribute", "{\"id\":\"" + second + "\",\"name\":\"asyncSupported\",\"value\":false," +
+                        "\"ref\":\"" + mark + "\"}" },
+                { "POST", "lifecycle", "{\"id\":\"" + second + "\",\"op\":\"stop\",\"ref\":\"" + mark + "\"}" },
+                { "POST", "child", "{\"parent\":\"" + second + "\",\"type\":\"listener\",\"className\":" +
+                        "\"org.apache.catalina.core.ThreadLocalLeakPreventionListener\",\"parentRef\":\"" + mark +
+                        "\"}" } };
+        for (String[] change : meant) {
+            request(client, change[0], MANAGER2 + "/api/config/" + change[1], token, change[2], 409);
+            Assert.assertEquals(change[2], "STALE_ID", parseObject(client.getResponseBody()).get("error"));
+        }
+        valves = valvesOf(fetchNode(client, engineId));
+        Assert.assertEquals(3, valves.size());
+        Assert.assertEquals("SSLValve", valves.get(1).get("name"));
+        Assert.assertEquals("STARTED", fetchNode(client, second).get("state"));
+
+        // With the mark of what the node is now the change is made, and so is one without a mark, as before.
+        String now = (String) fetchNode(client, second).get("ref");
+        request(client, "DELETE", MANAGER2 + "/api/config/child", token,
+                "{\"id\":\"" + second + "\",\"confirm\":\"SSLValve\",\"ref\":\"" + now + "\"}", 200);
+        request(client, "DELETE", MANAGER2 + "/api/config/child", token, "{\"id\":\"" +
+                valvesOf(fetchNode(client, engineId)).get(0).get("id") + "\",\"confirm\":\"StuckThreadDetectionValve\"}", 200);
+        assertBasicValve(fetchNode(client, engineId), "StandardEngineValve");
+
+        client.disconnect();
+    }
+
+
     @Test
     public void testAuthenticatorValveCannotBeRemoved() throws Exception {
         setup();
