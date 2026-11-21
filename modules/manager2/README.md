@@ -263,3 +263,8 @@ The other tests:
   static-membership cluster (loopback only, CI safe)
 - `TestManager2Descriptions` — the attribute descriptions of the
   configuration editor against the descriptors of the server
+- `TestManager2AttributeLists` — the attribute lists that the
+  configuration editor keeps by hand against the classes of Tomcat they
+  stand for: a setting that Tomcat adds, renames or takes away fails it
+- `TestLoginServlet` — the login page where it cannot prepare a login,
+  and what it saves for the request that follows a login
