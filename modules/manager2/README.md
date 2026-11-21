@@ -229,8 +229,9 @@ The tests of the deployed web application:
 
 The other tests:
 
-- `TestLogParser`, `TestStatusSnapshot`, `TestClusterSnapshot` — the log
-  line parser and the status and cluster snapshots, without a server
+- `TestLogParser`, `TestLogWindow`, `TestStatusSnapshot`,
+  `TestClusterSnapshot` — the log line parser, how a log file is gone
+  through, and the status and cluster snapshots, without a server
 - `TestManager2Cluster` — the cluster view against a live two-node
   static-membership cluster (loopback only, CI safe)
 - `TestManager2Descriptions` — the attribute descriptions of the

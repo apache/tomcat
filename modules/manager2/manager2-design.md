@@ -240,7 +240,7 @@ string).
 | GET | `/api/diagnostics/vminfo` | manager-gui | VM info text |
 | GET | `/api/diagnostics/threaddump` | manager-gui | thread dump text |
 | GET | `/api/logs` | manager-gui | server log files (JULI): name, size, modified, detected format (text/JSON) |
-| GET | `/api/logs/file?name=&lines=&level=&search=` | manager-gui | parsed + filtered tail of one server log file: the most recent `lines` (default 500) matching records, ordered most recent first (time, level, thread, source, message, throwable), level counts. A line that is no record belongs to the record before it (a stack trace, console output); such lines are collected and joined once, and one record keeps at most 32 KiB of them at its beginning and 32 KiB at its end (8 KiB of one line), with the number of lines left out between the two, because a long run of them is common (console output) and can be written by a client that is not signed in (a login name with line breaks) |
+| GET | `/api/logs/file?name=&lines=&level=&search=` | manager-gui | parsed + filtered tail of one server log file: the most recent `lines` (default 500) matching records, ordered most recent first (time, level, thread, source, message, throwable), level counts. A line that is no record belongs to the record before it (a stack trace, console output); such lines are collected and joined once, and one record keeps at most 32 KiB of them at its beginning and 32 KiB at its end (8 KiB of one line), with the number of lines left out between the two, because a long run of them is common (console output) and can be written by a client that is not signed in (a login name with line breaks). Of a file, the last 16 MiB are read (`truncated` says when that is not all of it, `readBytes` and `totalBytes` how much it is). That part is held once, as its bytes, and gone through line by line; of the records only those that are sent are kept, so a request needs little more memory than the part it reads, whatever the filters are. The same holds for `/api/access-log/file` |
 | GET | `/api/logs/download?name=` | manager-gui | the full, unfiltered raw server log file (`Content-Disposition: attachment`) |
 | GET | `/api/logs/config` | manager-gui | the logging configuration: `file` (`conf/logging.properties`: whether it exists, when it was modified, its text), `liveApply` (whether the log manager of this server can read it again without a restart, with a `note` when it cannot) and `contexts` (the loggers and their levels as the server has them now) |
 | POST | `/api/logs/config/file` | manager-gui | `{"text"}`: checks the text and writes it to `conf/logging.properties`, keeping the previous file as a backup; nothing is applied. 400 `INVALID_PROPERTIES` with every problem of the text when it would break logging (see §5.2, Logs) |
@@ -1529,6 +1529,8 @@ modules/manager2/
     Manager2WebappTestBase.java, Manager2ConfigTestBase.java
                               what those two groups share
     TestLogParser.java        the log line parser
+    TestLogWindow.java        how a log file is gone through: line by line,
+                              keeping the records that are shown
     TestStatusSnapshot.java   the status snapshot while processors and
                               pools come and go
     TestClusterSnapshot.java  ClusterSnapshot unit tests
@@ -1582,6 +1584,7 @@ build runs with different class paths:
   is the case when these tests are run with the classes of the module on
   the class path (from an IDE, for example).
 - The other tests use classes of the module directly (`TestLogParser`,
+  `TestLogWindow`,
   `TestStatusSnapshot`, `TestClusterSnapshot`, `TestManager2Cluster`,
   `TestManager2Descriptions`) and run with `manager2.jar` on the class
   path.
