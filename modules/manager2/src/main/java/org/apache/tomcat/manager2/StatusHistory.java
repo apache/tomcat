@@ -24,6 +24,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
+
+import org.apache.tomcat.util.ExceptionUtils;
 
 
 /**
@@ -84,6 +87,28 @@ public final class StatusHistory {
     public StatusHistory(long tickMs, long windowMs) {
         this.tickMs = tickMs;
         this.windowMs = windowMs;
+    }
+
+
+    /**
+     * One collection: take a snapshot and record it. Whatever goes wrong on the way stays here, an {@code Error} as
+     * much as an exception: the collection is a task that is run again and again, and one run that ends with
+     * anything thrown is the last one. The samples then stop, and what was collected until then is served as if it
+     * were the present.
+     *
+     * @param snapshot gives the snapshot to record
+     *
+     * @return what went wrong, to be logged, or {@code null} when the sample was recorded
+     */
+    Throwable collect(Callable<Map<String, Object>> snapshot) {
+        try {
+            record(snapshot.call());
+            return null;
+        } catch (Throwable t) {
+            // What no program can go on after is handed on
+            ExceptionUtils.handleThrowable(t);
+            return t;
+        }
     }
 
 
