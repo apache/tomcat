@@ -33,6 +33,7 @@ import org.apache.catalina.core.StandardHost;
 import org.apache.catalina.ha.CatalinaCluster;
 import org.apache.catalina.ha.ClusterListener;
 import org.apache.catalina.ha.ClusterManager;
+import org.apache.catalina.ha.session.BackupManager;
 import org.apache.catalina.ha.session.DeltaManager;
 import org.apache.catalina.ha.tcp.ReplicationValve;
 import org.apache.catalina.tribes.Channel;
@@ -251,6 +252,49 @@ public class TestClusterSnapshot {
         Assert.assertEquals(Integer.valueOf(0), replication.get("receivedQueueSize"));
         Assert.assertEquals(Long.valueOf(0), replication.get("rejectedSessions"));
         Assert.assertEquals(Long.valueOf(0), replication.get("duplicates"));
+    }
+
+
+    /*
+     * The figures of the replication panel have two sources, and each can be silent. The replication valve only
+     * counts when it is told to (statistics="true"), which the valve that a cluster creates by itself is not: its
+     * counters stay at zero whatever is replicated. And only the session manager that sends changes as messages has
+     * message counters: with the other standard cluster manager (BackupManager) there was no replication panel at
+     * all. The answer says which figures are counted, so that a zero can be told from "not counted".
+     */
+    @Test
+    public void testReplicationBlockSaysWhatIsCounted() {
+        StandardHost host = hostWithEngine();
+        host.setCluster(new FakeCluster("counted"));
+        ReplicationValve valve = new ReplicationValve();
+        host.getPipeline().addValve(valve);
+        StandardContext backedUp = new StandardContext();
+        backedUp.setPath("/backedup");
+        backedUp.setManager(new BackupManager());
+        host.addChild(backedUp);
+
+        // A cluster of applications with the other cluster manager has its panel: the applications are counted,
+        // and there are no message counters to read.
+        @SuppressWarnings("unchecked")
+        Map<String, Object> replication =
+                (Map<String, Object>) clusters(ClusterSnapshot.snapshot(host)).get(0).get("replication");
+        Assert.assertNotNull("Expected a replication block", replication);
+        Assert.assertEquals(Integer.valueOf(1), replication.get("contexts"));
+        Assert.assertEquals(Integer.valueOf(0), replication.get("deltaManagers"));
+        Assert.assertEquals(Boolean.FALSE, replication.get("valveStatistics"));
+
+        // With a second application that sends messages, and the valve told to count.
+        StandardContext delta = new StandardContext();
+        delta.setPath("/delta");
+        delta.setManager(new DeltaManager());
+        host.addChild(delta);
+        valve.setStatistics(true);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> counted =
+                (Map<String, Object>) clusters(ClusterSnapshot.snapshot(host)).get(0).get("replication");
+        Assert.assertEquals(Integer.valueOf(2), counted.get("contexts"));
+        Assert.assertEquals(Integer.valueOf(1), counted.get("deltaManagers"));
+        Assert.assertEquals(Boolean.TRUE, counted.get("valveStatistics"));
     }
 
 
