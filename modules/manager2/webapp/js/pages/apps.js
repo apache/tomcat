@@ -88,9 +88,13 @@ export async function apps(container) {
           key: 'actions', label: t('manager2.ui.col.actions'),
           render: (a) => actionMenu([
               a.available
-                  ? { label: t('manager2.ui.common.stop'), onclick: () => lifecycle(a, 'stop') }
+                  ? { label: t('manager2.ui.common.stop'), disabled: a.self, onclick: () => lifecycle(a, 'stop') }
                   : { label: t('manager2.ui.common.start'), class: 'btn-primary', onclick: () => lifecycle(a, 'start') },
-              { label: t('manager2.ui.common.reload'), disabled: !a.available, onclick: () => lifecycle(a, 'reload') },
+              // The manager does not stop or reload itself: the server refuses both, so the page does not offer them.
+              {
+                label: t('manager2.ui.common.reload'), disabled: !a.available || a.self,
+                onclick: () => lifecycle(a, 'reload'),
+              },
               {
                 label: t('manager2.ui.apps.undeploy'), class: 'btn-danger', disabled: a.self,
                 title: a.self ? t('manager2.ui.apps.cannotUndeploySelf') : t('manager2.ui.apps.undeploy'),
