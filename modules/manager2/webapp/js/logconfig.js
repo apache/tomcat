@@ -57,13 +57,20 @@ export async function logConfigPanel(container) {
   contextSelect.addEventListener('change', () => { state.context = contextSelect.value; renderLoggers(); });
   reloadBtn.addEventListener('click', () => load());
 
+  // Nothing can be saved before the file has been loaded, and one save runs at a time. The time of the file as it
+  // was loaded goes with the save: the server writes nothing when the file has changed since.
+  saveBtn.disabled = true;
   saveBtn.addEventListener('click', async () => {
+    saveBtn.disabled = true;
     try {
-      const res = await api('POST', '/api/logs/config/file', { text: editor.value });
+      const res = await api('POST', '/api/logs/config/file', { text: editor.value, modified: state.modified });
+      if (typeof res.modified === 'number') state.modified = res.modified;
       statusLine.textContent = res.message || '';
       toast(res.message || '', 'success');
     } catch (e) {
       toast(e.message || String(e), 'error');
+    } finally {
+      saveBtn.disabled = false;
     }
   });
 
@@ -94,6 +101,8 @@ export async function logConfigPanel(container) {
     }
     fileMissing.style.display = data.file && data.file.exists ? 'none' : 'block';
     editor.value = data.file ? data.file.text : '';
+    state.modified = data.file ? data.file.modified : undefined;
+    saveBtn.disabled = false;
     noteLine.style.display = data.note ? 'block' : 'none';
     if (data.note) noteLine.textContent = data.note;
     editor.readOnly = false;

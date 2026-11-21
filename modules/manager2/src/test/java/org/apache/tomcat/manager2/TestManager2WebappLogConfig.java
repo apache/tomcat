@@ -18,19 +18,25 @@ package org.apache.tomcat.manager2;
 
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.List;
+import java.util.Map;
 import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogManager;
 import java.util.logging.Logger;
 
 import org.junit.Assert;
+import org.junit.Assume;
 import org.junit.Test;
 
 import org.apache.catalina.Context;
 import org.apache.catalina.startup.SimpleHttpClient;
 import org.apache.juli.ClassLoaderLogManager;
+import org.apache.tomcat.util.json.JSONParser;
 
 /**
  * The log configuration API of the manager2 webapp: saving (with backup) and applying {@code conf/logging.properties}
@@ -98,6 +104,84 @@ public class TestManager2WebappLogConfig extends Manager2WebappTestBase {
             request(client, "POST", MANAGER2 + "/api/logs/config/file", token, "{\"text\":\"handlers = ", 400);
             Assert.assertTrue(client.getResponseBody().contains("\"error\":\"INVALID_JSON\""));
             request(client, "POST", MANAGER2 + "/api/logs/config/apply", null, "{}", 403);
+
+            client.disconnect();
+        } finally {
+            System.clearProperty("manager2.store.base");
+        }
+    }
+
+
+    /*
+     * The file is saved the way the log manager reads it: every byte a character. It was read and written as UTF-8,
+     * so that an accented letter in it came back from a save as three other bytes, and one that was typed was read
+     * by the log manager as two characters. The save also made a plain file of a link, turned the line ends of
+     * Windows into line feeds, and kept a copy of the file at every save, also when nothing had changed.
+     */
+    @Test
+    public void testSaveKeepsTheFileAsTheLogManagerReadsIt() throws Exception {
+        setup(false);
+
+        File base = new File(getTemporaryDirectory(), "manager2-logconfig-bytes");
+        deleteRecursive(base);
+        File conf = new File(base, "conf");
+        Assert.assertTrue(conf.mkdirs());
+        addDeleteOnTearDown(base);
+        // The file is somewhere else, and conf/logging.properties is a link to it
+        File real = new File(base, "the-real-logging.properties");
+        String handlers = "handlers = java.util.logging.ConsoleHandler";
+        byte[] original = ("# caf\u00e9\r\n" + handlers + "\r\n").getBytes(StandardCharsets.ISO_8859_1);
+        Files.write(real.toPath(), original);
+        Assert.assertTrue(real.setLastModified(System.currentTimeMillis() - 60000));
+        File file = new File(conf, "logging.properties");
+        try {
+            Files.createSymbolicLink(file.toPath(), real.toPath());
+        } catch (UnsupportedOperationException | IOException e) {
+            Assume.assumeNoException("Links cannot be made here", e);
+        }
+        System.setProperty("manager2.store.base", base.getAbsolutePath());
+        try {
+            SimpleHttpClient client = new TestClient();
+            client.setPort(getPort());
+            client.connect();
+            String token = loginAndGetToken(client, "manager1");
+
+            request(client, "GET", MANAGER2 + "/api/logs/config", null, null, 200);
+            // The client reads the answer as ISO-8859-1, and it is UTF-8
+            String answer = new String(client.getResponseBody().getBytes(StandardCharsets.ISO_8859_1),
+                    StandardCharsets.UTF_8);
+            Map<?,?> loaded = (Map<?,?>) new JSONParser(answer).parseObject().get("file");
+            Assert.assertEquals("# caf\u00e9\r\n" + handlers + "\r\n", loaded.get("text"));
+            String modified = ",\"modified\":" + loaded.get("modified") + "}";
+
+            // Saved as it is, with the line feeds that a browser makes of the line ends: nothing is written and no
+            // copy is kept.
+            request(client, "POST", MANAGER2 + "/api/logs/config/file", token,
+                    "{\"text\":\"# caf\\u00e9\\n" + handlers + "\\n\"" + modified, 200);
+            Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"backup\":null"));
+            Assert.assertArrayEquals(original, Files.readAllBytes(real.toPath()));
+            Assert.assertEquals(0, conf.listFiles((dir, name) -> name.startsWith("logging.properties.")).length);
+
+            // Changed: the letter stays one byte, a character that the encoding does not have is written as its
+            // escape, the line ends stay, and so does the link.
+            request(client, "POST", MANAGER2 + "/api/logs/config/file", token,
+                    "{\"text\":\"# caf\\u00e9 for 5 \\u20ac\\n" + handlers + "\\n\"" + modified, 200);
+            byte[] expected =
+                    ("# caf\u00e9 for 5 \\u20AC\r\n" + handlers + "\r\n").getBytes(StandardCharsets.ISO_8859_1);
+            Assert.assertArrayEquals(expected, Files.readAllBytes(real.toPath()));
+            Assert.assertTrue(Files.isSymbolicLink(file.toPath()));
+            File[] copies = conf.listFiles((dir, name) -> name.startsWith("logging.properties."));
+            Assert.assertEquals(1, copies.length);
+            Assert.assertArrayEquals(original, Files.readAllBytes(copies[0].toPath()));
+            byte[] saved = Files.readAllBytes(real.toPath());
+
+            // A save that still has the time of the file as it was first loaded: the file has changed since, and
+            // nothing is written over it.
+            request(client, "POST", MANAGER2 + "/api/logs/config/file", token,
+                    "{\"text\":\"" + handlers + "\\n\"" + modified, 409);
+            Assert.assertTrue(client.getResponseBody(),
+                    client.getResponseBody().contains("\"error\":\"FILE_CHANGED\""));
+            Assert.assertArrayEquals(saved, Files.readAllBytes(real.toPath()));
 
             client.disconnect();
         } finally {

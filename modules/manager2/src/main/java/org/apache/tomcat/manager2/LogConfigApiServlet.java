@@ -28,14 +28,18 @@ import java.lang.reflect.Modifier;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Enumeration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
+import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.logging.Handler;
 import java.util.logging.Level;
@@ -135,6 +139,12 @@ public class LogConfigApiServlet extends HttpServlet implements ContainerServlet
     private static final int MAX_TEXT_LENGTH = 64 * 1024;
 
     /**
+     * Held while the file is saved: the copy that is kept, the file that is written and its move into place belong
+     * together.
+     */
+    private static final Object SAVE_LOCK = new Object();
+
+    /**
      * The reconfigure and refreshLoggers methods of a {@code ClassLoaderLogManager} that supports live reconfiguration,
      * or {@code null} when the running JULI does not provide them. Looked up reflectively so that this class links
      * against any tomcat-juli version.
@@ -209,8 +219,9 @@ public class LogConfigApiServlet extends HttpServlet implements ContainerServlet
         fileEntry.put("path", "conf/logging.properties");
         fileEntry.put("exists", Boolean.valueOf(file.isFile()));
         fileEntry.put("modified", Long.valueOf(file.lastModified()));
-        fileEntry.put("text", file.isFile() ? new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8)
-                : "");
+        // In the encoding the log manager reads it in (see fileBytes)
+        fileEntry.put("text",
+                file.isFile() ? new String(Files.readAllBytes(file.toPath()), StandardCharsets.ISO_8859_1) : "");
         payload.put("file", fileEntry);
 
         payload.put("liveApply", Boolean.valueOf(isLiveApplySupported()));
@@ -419,26 +430,67 @@ public class LogConfigApiServlet extends HttpServlet implements ContainerServlet
         }
 
         String backup = null;
-        File temporary = new File(directory, "logging.properties.writing");
+        Path temporary = null;
         try {
-            if (file.isFile()) {
-                backup = file.getName() + "." + System.currentTimeMillis();
-                Files.copy(file.toPath(), new File(directory, backup).toPath());
-            }
-            Files.write(temporary.toPath(), text.getBytes(StandardCharsets.UTF_8));
-            try {
-                Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING,
-                        StandardCopyOption.ATOMIC_MOVE);
-            } catch (AtomicMoveNotSupportedException e) {
-                Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            // One save at a time. With one name for the file that is being written, two saves took each other's
+            // file away, and both failed.
+            synchronized (SAVE_LOCK) {
+                // The file that holds the text: where conf/logging.properties is a link, the file it leads to. A new
+                // file moved into the place of the link left that file as it was, and no link.
+                Path target = file.toPath();
+                if (Files.isSymbolicLink(target)) {
+                    target = target.toRealPath();
+                }
+                // Who sends the time of the file as it was loaded saves over that file and no other
+                if (body.get("modified") instanceof Number loaded && loaded.longValue() != file.lastModified()) {
+                    throw new LogConfigException(HttpServletResponse.SC_CONFLICT, "FILE_CHANGED",
+                            Strings.sm().getString("manager2.logConfigFileChanged"));
+                }
+                byte[] current = Files.isRegularFile(target) ? Files.readAllBytes(target) : null;
+                byte[] bytes = fileBytes(text, current);
+                if (current != null && Arrays.equals(current, bytes)) {
+                    // Nothing to write, and nothing to keep a copy of: every save left one behind
+                    Map<String, Object> payload = new LinkedHashMap<>();
+                    payload.put("ok", Boolean.TRUE);
+                    payload.put("message",
+                            Strings.sm().getString("manager2.logConfigUnchanged", "conf/logging.properties"));
+                    payload.put("file", "conf/logging.properties");
+                    payload.put("backup", null);
+                    payload.put("modified", Long.valueOf(file.lastModified()));
+                    Api.json(response, payload);
+                    return;
+                }
+                if (current != null) {
+                    long stamp = System.currentTimeMillis();
+                    Path copy = directory.toPath().resolve(file.getName() + "." + stamp);
+                    while (Files.exists(copy)) {
+                        copy = directory.toPath().resolve(file.getName() + "." + ++stamp);
+                    }
+                    Files.write(copy, current, StandardOpenOption.CREATE_NEW);
+                    backup = copy.getFileName().toString();
+                }
+                temporary = target.resolveSibling(target.getFileName() + "." + UUID.randomUUID() + ".writing");
+                Files.write(temporary, bytes, StandardOpenOption.CREATE_NEW);
+                try {
+                    Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                } catch (AtomicMoveNotSupportedException e) {
+                    Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
+                }
             }
         } catch (IOException e) {
             log(Strings.sm().getString("manager2.error.logconfig"), e);
+            // The message of such an error is often a path and nothing else
+            String reason = e.getMessage() == null ? e.getClass().getSimpleName()
+                    : e.getClass().getSimpleName() + ": " + e.getMessage();
             throw new LogConfigException(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "SAVE_FAILED",
-                    Strings.sm().getString("manager2.logConfigSaveFailed", String.valueOf(e.getMessage())));
+                    Strings.sm().getString("manager2.logConfigSaveFailed", reason));
         } finally {
-            if (temporary.exists() && !temporary.delete()) {
-                log("manager2: could not remove the temporary file " + temporary);
+            if (temporary != null) {
+                try {
+                    Files.deleteIfExists(temporary);
+                } catch (IOException e) {
+                    log(Strings.sm().getString("manager2.logConfigTempDelete", temporary), e);
+                }
             }
         }
 
@@ -449,7 +501,51 @@ public class LogConfigApiServlet extends HttpServlet implements ContainerServlet
                 backup == null ? "-" : backup));
         payload.put("file", "conf/logging.properties");
         payload.put("backup", backup);
+        payload.put("modified", Long.valueOf(file.lastModified()));
         Api.json(response, payload);
+    }
+
+
+    /**
+     * The bytes that are written for a text.
+     * <p>
+     * The log manager reads the file as a properties file is read from a stream of bytes: every byte is a character
+     * (ISO-8859-1). So it is read and written like that here, and a character that this encoding does not have is
+     * written the way a properties file writes it: a backslash, the letter u and the four hexadecimal digits of the
+     * character. Read and written as UTF-8, an "e" with an accent that was in the file came back from a save as
+     * three other bytes, and one that was typed was read by the log manager as two characters.
+     * <p>
+     * The file keeps the line ends it has: a browser sends a text with plain line feeds, whatever was loaded.
+     *
+     * @param text    the text
+     * @param current the bytes of the file as it is, or {@code null} when there is none
+     *
+     * @return the bytes for the file
+     */
+    static byte[] fileBytes(String text, byte[] current) {
+        String lines = text;
+        if (current != null && new String(current, StandardCharsets.ISO_8859_1).contains("\r\n")) {
+            lines = text.replace("\r\n", "\n").replace("\n", "\r\n");
+        }
+        StringBuilder out = new StringBuilder(lines.length() + 16);
+        for (int i = 0; i < lines.length(); i++) {
+            char c = lines.charAt(i);
+            if (c <= 0xFF) {
+                out.append(c);
+                continue;
+            }
+            // A backslash in front of the character is the escape of that character, and means the character: it
+            // must not become the escape of the backslash that begins the new escape.
+            int backslashes = 0;
+            while (backslashes < out.length() && out.charAt(out.length() - 1 - backslashes) == '\\') {
+                backslashes++;
+            }
+            if (backslashes % 2 == 1) {
+                out.setLength(out.length() - 1);
+            }
+            out.append("\\u").append(String.format("%04X", Integer.valueOf(c)));
+        }
+        return out.toString().getBytes(StandardCharsets.ISO_8859_1);
     }
 
 
