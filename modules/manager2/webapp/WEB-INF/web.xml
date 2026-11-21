@@ -290,6 +290,20 @@
     <servlet-name>Home</servlet-name>
     <url-pattern>/users</url-pattern>
   </servlet-mapping>
+  <!-- The same pages with a solidus at the end of the address, which is how
+       an address is often typed or linked: HomeServlet sends the browser to
+       the address without it. (They were "not found".) -->
+  <servlet-mapping>
+    <servlet-name>Home</servlet-name>
+    <url-pattern>/hosts/</url-pattern>
+    <url-pattern>/configuration/</url-pattern>
+    <url-pattern>/monitoring/</url-pattern>
+    <url-pattern>/cluster/</url-pattern>
+    <url-pattern>/diagnostics/</url-pattern>
+    <url-pattern>/logs/</url-pattern>
+    <url-pattern>/access-log/</url-pattern>
+    <url-pattern>/users/</url-pattern>
+  </servlet-mapping>
   <servlet-mapping>
     <servlet-name>Login</servlet-name>
     <url-pattern>/login</url-pattern>

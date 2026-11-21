@@ -111,7 +111,11 @@ function buildNav() {
     labelNode.textContent = label;
     btn.append(labelNode);
     btn.addEventListener('click', () => {
-      window.history.pushState({}, '', BASE + item.route);
+      // The entry of the page that is shown adds nothing to the history of the browser: it added an entry for
+      // every click, and Back then led to the same page as many times.
+      if (window.location.pathname !== BASE + item.route) {
+        window.history.pushState({}, '', BASE + item.route);
+      }
       render();
     });
   }

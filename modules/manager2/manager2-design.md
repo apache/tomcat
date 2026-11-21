@@ -1681,7 +1681,9 @@ The flows that the tests exercise:
    another page or a page it loads ahead). A logout ends the session: the pages and the API show the
    login again, and a change that is sent with the cookie and the token of
    the ended session is not made. The context root without a trailing slash (`/manager2`)
-   is a 302 redirect to `/manager2/` (see §7.2). The login page that is
+   is a 302 redirect to `/manager2/` (see §7.2), and the address of a
+   page with a solidus at its end (`/manager2/configuration/`) is one to
+   the page. The login page that is
    shown for the page of one application (`/apps/localhost/testapp`)
    carries the `<base>` element before its first relative address;
    requests for a style sheet and two images below that page are
