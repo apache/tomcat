@@ -85,8 +85,17 @@ public class I18nServlet extends HttpServlet implements Servlet {
         response.setStatus(HttpServletResponse.SC_OK);
         response.setContentType("application/json; charset=" + Constants.CHARSET);
         response.setCharacterEncoding(Constants.CHARSET);
-        response.setHeader("Cache-Control", "private, max-age=3600");
+        // Kept by the browser, and asked for again every time with the mark of what it has: kept for an hour without
+        // asking, the texts were those of the version before an upgrade, with the names of the new texts on the page.
+        String mark = '"' + Integer.toHexString(body.hashCode()) + '-' + body.length() + '"';
+        response.setHeader("Cache-Control", "no-cache");
+        response.setHeader("ETag", mark);
         response.setHeader("Vary", "Accept-Language");
+        String known = request.getHeader("If-None-Match");
+        if (known != null && known.contains(mark)) {
+            response.setStatus(HttpServletResponse.SC_NOT_MODIFIED);
+            return;
+        }
         response.setContentLength(body.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
         response.getWriter().print(body);
     }

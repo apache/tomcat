@@ -325,6 +325,25 @@ public class TestManager2WebappShell extends Manager2WebappTestBase {
         assertPolicyHeaders(client);
         Assert.assertEquals("no-store", header(client, "cache-control"));
 
+        // A browser keeps nothing of the web application without asking whether it has changed: the files of the
+        // page, the page, and the texts of the page, which say when they have not.
+        requestRaw(client, "GET", MANAGER2 + "/js/main.js", 200);
+        Assert.assertEquals("no-cache", header(client, "cache-control"));
+        requestRaw(client, "GET", MANAGER2 + "/css/manager2.css", 200);
+        Assert.assertEquals("no-cache", header(client, "cache-control"));
+        requestRaw(client, "GET", MANAGER2 + "/", 200);
+        Assert.assertEquals("no-cache", header(client, "cache-control"));
+        requestRaw(client, "GET", MANAGER2 + "/i18n", 200);
+        Assert.assertEquals("no-cache", header(client, "cache-control"));
+        String tag = header(client, "etag");
+        Assert.assertNotNull("No ETag for the texts of the page", tag);
+        client.setRequest(new String[] { "GET " + MANAGER2 + "/i18n HTTP/1.1" + CRLF,
+                "Host: localhost:" + getPort() + CRLF, "If-None-Match: " + tag + CRLF, "Connection: Close" + CRLF,
+                CRLF });
+        client.connect();
+        client.processRequest(true);
+        Assert.assertEquals(304, client.getStatusCode());
+
         // And what the server answers without a filter having seen the request first: the login page for a request
         // of the API without a session, the page after a wrong password, and a page that is not there.
         SimpleHttpClient stranger = new TestClient();
