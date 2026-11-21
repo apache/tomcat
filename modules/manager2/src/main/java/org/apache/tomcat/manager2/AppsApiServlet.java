@@ -86,19 +86,9 @@ public class AppsApiServlet extends HTMLManagerServlet {
         } else if (path.equals("/api/ssl/trusted")) {
             Api.json(response, getConnectorTrustedCerts(legacySm(request)));
         } else if (path.equals("/api/leaks")) {
-            StringWriter writer = new StringWriter();
-            try (PrintWriter pw = new PrintWriter(writer)) {
-                super.findleaks(false, pw, legacySm(request));
-            }
-            List<String> leaks = new ArrayList<>();
-            for (String line : writer.toString().split("\\R")) {
-                if (!line.isEmpty()) {
-                    leaks.add(line);
-                }
-            }
-            Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("leaks", leaks);
-            Api.json(response, payload);
+            // Looking for leaks runs a full garbage collection: it is asked for with a POST, as in the classic
+            // manager, and so with the token of the session.
+            Api.errorOfStatus(response, HttpServletResponse.SC_METHOD_NOT_ALLOWED, request.getMethod());
         } else if (path.equals("/api/resources")) {
             StringWriter writer = new StringWriter();
             try (PrintWriter pw = new PrintWriter(writer)) {
@@ -166,6 +156,20 @@ public class AppsApiServlet extends HTMLManagerServlet {
             handleRemoveAttribute(request, response, contextName(request));
         } else if (path.equals("/api/ssl/reload")) {
             handleSslReload(request, response);
+        } else if (path.equals("/api/leaks")) {
+            StringWriter writer = new StringWriter();
+            try (PrintWriter pw = new PrintWriter(writer)) {
+                super.findleaks(false, pw, legacySm(request));
+            }
+            List<String> leaks = new ArrayList<>();
+            for (String line : writer.toString().split("\\R")) {
+                if (!line.isEmpty()) {
+                    leaks.add(line);
+                }
+            }
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("leaks", leaks);
+            Api.json(response, payload);
         } else {
             Api.notFound(response);
         }
