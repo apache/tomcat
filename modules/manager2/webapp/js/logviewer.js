@@ -21,7 +21,7 @@
 // provides is filterable.
 
 import { api, BASE } from './api.js';
-import { el, clear, table, drawer, formatBytes, formatMs } from './ui.js';
+import { el, clear, table, drawer, formatBytes, formatMs, formatMicros } from './ui.js';
 import { t } from './i18n.js';
 
 // Column definitions per field name. `render` receives the row and returns a
@@ -65,7 +65,8 @@ const COLUMNS = {
   elapsedTime: {
     labelKey: 'manager2.ui.logviewer.col.elapsed',
     numeric: true,
-    render: (r) => formatMs(r.elapsedTime),
+    // %D: the valve writes the time taken in microseconds.
+    render: (r) => formatMicros(r.elapsedTime),
   },
   elapsedTimeS: {
     labelKey: 'manager2.ui.logviewer.col.elapsedSeconds',
