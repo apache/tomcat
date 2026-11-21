@@ -39,6 +39,7 @@ import org.apache.catalina.Wrapper;
 import org.apache.catalina.core.StandardContext;
 import org.apache.catalina.core.StandardHost;
 import org.apache.catalina.core.StandardThreadExecutor;
+import org.apache.catalina.realm.CombinedRealm;
 import org.apache.catalina.startup.SimpleHttpClient;
 import org.apache.catalina.startup.Tomcat;
 
@@ -1025,6 +1026,55 @@ public class TestManager2ConfigChildren extends Manager2ConfigTestBase {
         } finally {
             cleanup(client, token, serviceId, engineId + "/host/full.test", null, null, null, null, null, null);
         }
+
+        client.disconnect();
+    }
+
+
+    /*
+     * server.xml is read with three levels of realms inside each other, so a fourth is not added: it would be saved
+     * and left out at the next start. The levels were counted from the wrong end, below the realm that gets the new
+     * one and along its first sub realm only: a realm at the third level was given a realm, and the realm at the
+     * first level was refused a second one because its first sub realm had realms of its own.
+     */
+    @Test
+    public void testRealmsInsideEachOtherAreCountedFromTheTop() throws Exception {
+        setup();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+        String engineId = "server/service/RealmLevels/engine/RealmLevels";
+        String first = engineId + "/host/levels.test/realm/0";
+        String combined = "\"type\":\"realm\",\"className\":\"org.apache.catalina.realm.CombinedRealm\"}";
+        String plain = "\"type\":\"realm\",\"className\":\"org.apache.catalina.realm.NullRealm\"}";
+
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"server\",\"type\":\"service\",\"name\":\"RealmLevels\"}", 200);
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + engineId + "\",\"type\":\"host\",\"name\":\"levels.test\"}", 200);
+        // The first, the second and the third level
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + engineId + "/host/levels.test\"," + combined, 200);
+        request(client, "POST", MANAGER2 + "/api/config/child", token, "{\"parent\":\"" + first + "\"," + combined, 200);
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + first + "/realm/0\"," + combined, 200);
+
+        // No fourth
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + first + "/realm/0/realm/0\"," + plain, 400);
+        Assert.assertEquals(client.getResponseBody(), "INVALID_VALUE",
+                parseObject(client.getResponseBody()).get("error"));
+        // A second realm at the second level, next to the one that has realms of its own
+        request(client, "POST", MANAGER2 + "/api/config/child", token, "{\"parent\":\"" + first + "\"," + plain, 200);
+
+        Container host =
+                getTomcatInstance().getServer().findService("RealmLevels").getContainer().findChild("levels.test");
+        CombinedRealm top = (CombinedRealm) host.getRealm();
+        Assert.assertEquals(2, top.getNestedRealms().length);
+        CombinedRealm third = (CombinedRealm) ((CombinedRealm) top.getNestedRealms()[0]).getNestedRealms()[0];
+        Assert.assertEquals(0, third.getNestedRealms().length);
 
         client.disconnect();
     }
