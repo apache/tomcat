@@ -235,9 +235,20 @@ export function modal({ title, content, actions = [], wide = false, onClose = nu
       actions.map((a) => el('button', {
         type: 'button',
         class: 'btn ' + (a.class || ''),
-        onclick: () => {
-          if (a.onClick) a.onClick(close);
-          else close();
+        onclick: (event) => {
+          if (!a.onClick) {
+            close();
+            return;
+          }
+          // An action that takes time is under way until it has its answer, and its button does nothing in the
+          // meantime: a second click sent the action a second time (the same host added twice, the second time
+          // with an error next to the success of the first).
+          const button = event.currentTarget;
+          const result = a.onClick(close);
+          if (result && typeof result.finally === 'function') {
+            button.disabled = true;
+            result.finally(() => { button.disabled = false; });
+          }
         },
       }, a.label)));
 
