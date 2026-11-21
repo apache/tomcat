@@ -1593,9 +1593,11 @@ group has a name that starts with `TestManager2Webapp` or
 The flows that the tests exercise:
 
 1. **FORM auth flow** with `SimpleHttpClient`: unauthenticated `GET
-   /manager2/api/apps` → redirect to `login.html`; `POST
-   j_security_check` with the session cookie → 302 back; authenticated
-   call → 200. The context root without a trailing slash (`/manager2`)
+   /manager2/api/apps` → the login page (200, by a forward); `POST
+   j_security_check` with the session cookie → 303 back; authenticated
+   call → 200. A logout ends the session: the pages and the API show the
+   login again, and a change that is sent with the cookie and the token of
+   the ended session is not made. The context root without a trailing slash (`/manager2`)
    is a 302 redirect to `/manager2/` (see §7.2). The login page that is
    shown for the page of one application (`/apps/localhost/testapp`)
    carries the `<base>` element before its first relative address;
@@ -1607,12 +1609,19 @@ The flows that the tests exercise:
    read-only account gets the shell. After a login that started with
    an API request the session has its regular lifetime, not the two
    minutes of the login.
-2. **CSRF flow**: `POST /api/hosts` (or any mutation) without token → 403
-   `CSRF`; with the `X-CSRF-Token` header → 200. Re-login invalidates the
-   old token.
-3. **Authorization**: user with only `manager-status` can `GET
-   /api/status` but gets 403 on `/api/apps` and all mutations;
-   unassigned user gets 401/redirect on everything.
+2. **CSRF flow**: a change without a token, with a token that is made up,
+   with the token of another session and with the token of the session
+   before a logout and a new login is refused with 403 `CSRF` and changes
+   nothing, for `POST`, `DELETE`, `PUT` and the multipart upload; with the
+   token of its session it is made. `GET /api/csrf` hands out the token
+   that the header carries.
+3. **Authorization**: a user with only `manager-status` reads the status
+   endpoints (`/api/info`, `/api/csrf`, `/api/status` and what is below
+   it) and gets 403 on the applications and their sessions, the hosts,
+   the TLS settings, the leaks, the resources, the diagnostics, the roles
+   and groups, the logs, the logging configuration, the users, the
+   configuration, and on every change. A user without a role of this web
+   application gets the "access denied" page (403).
 4. **Functional parity** (same test WARs as `TestManagerWebapp`): list,
    deploy (server-side + upload), start/stop/reload/undeploy, session
    list/sort/detail/invalidate/attribute-removal, expire idle, global JNDI
@@ -1643,22 +1652,36 @@ The flows that the tests exercise:
    deployment to the path of an application that is there, of a file that
    is not there, without a path, with a path that is not one
    (`INVALID_PATH`) and with a body that is not JSON (`INVALID_JSON`).
-5. **Hosts**: add (all parameters), list (asserts the running default host
+5. **Hosts**: add, list (asserts the running default host
    is reported `started: true`, not matched on the raw state name), stop,
-   start, remove, persist. A new host whose name is an alias of a host, or
+   start, remove and persist, each also where it cannot be done (400
+   `OPERATION_FAILED`, where the host manager answers 200 and a line that
+   begins with FAIL): a host that is stopped or started already, a host
+   that is not there, the host of this web application, and a server
+   without the component that writes `server.xml`. A new host whose name is an alias of a host, or
    with an alias that is the name or an alias of a host (in a list or in
    text separated by commas, in any spelling), is refused with 409
    `DUPLICATE` and not created; a host that is there is refused as
    before; free names are given to the new host.
 6. **Status**: `GET /api/status`, `/api/status/workers`,
    `/api/status/apps/{path}` — assert the JSON contract (key presence,
-   types, connector names) rather than exact values; counters
-   monotonically increase across two polls. The root application has
+   types, connector names) rather than exact values; the request and byte
+   counters of a connector go up from one reading to the next. The root application has
    its session figures; a version of an application is found with its
    version and only with it, and `/api/status` lists its version; a
    path with a star, a comma or a quote in it finds nothing (404).
- 7. **Headers**: `X-Frame-Options: DENY`, CSP, `X-CSRF-Token` presence on
-    responses, `Cache-Control: no-store` on API responses.
+ 7. **Headers**: on the login page, a static file, the shell, an answer of
+    the API and an error of the API: the CSP (own origin only, nothing
+    inline, `frame-ancestors 'none'`), `X-Frame-Options: DENY`,
+    `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`;
+    `Cache-Control: no-store` on what the API answers; the session cookie
+    is `HttpOnly`, `SameSite=Strict` and bound to the path of the web
+    application; over a secure connection no `Strict-Transport-Security`
+    header is sent (§7.4).
+    **TLS and diagnostics**: `/api/ssl/ciphers`, `/certs` and `/trusted`
+    for a connector without TLS, `/api/ssl/reload` when there is no TLS
+    configuration to read again (400 `OPERATION_FAILED`), `/api/leaks`,
+    and the two texts of `/api/diagnostics`.
  8. **Users**: with no `UserDatabase` JNDI resource configured, `GET
     /api/users` and mutations return 404 `USER_DATABASE_MISSING`. With a
     file based `MemoryUserDatabase` registered on the global naming context
@@ -1970,6 +1993,14 @@ The flows that the tests exercise:
        that cannot write the file of an application fails, leaves
        `server.xml` as it was and no unfinished file, and works once
        the obstacle is gone.
+
+     Three refusals of the editor that had no test have one: the TLS
+     configuration for clients that name no host is not taken out of a
+     running connector while another one is left (`SSL_DEFAULT`; the
+     connector goes on serving TLS), a component that fails at stopping
+     is answered `STOP_FAILED` with its reason while the server goes on,
+     and the engine of a service is not removed while it has hosts
+     (`NOT_EMPTY`).
 
      This page was also checked in a browser (login, tree, property edit,
      add/remove with confirm, save preview, no console errors). Those

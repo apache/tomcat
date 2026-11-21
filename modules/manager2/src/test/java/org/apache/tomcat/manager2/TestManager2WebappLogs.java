@@ -305,6 +305,13 @@ public class TestManager2WebappLogs extends Manager2WebappTestBase {
         Assert.assertTrue(body.contains("GET /ok HTTP/1.1"));
         Assert.assertTrue(body.contains("POST /submit HTTP/1.1"));
 
+        // A name that leads out of the directory of the logs is refused, for reading and for the download.
+        request(client, "GET", MANAGER2 + "/api/access-log/file?name=..%2Fweb.xml", null, null, 400);
+        Assert.assertFalse(client.getResponseBody(), client.getResponseBody().contains("\"lines\""));
+        request(client, "GET", MANAGER2 + "/api/access-log/download?name=..%2F..%2Fconf%2Flogging.properties", null,
+                null, 400);
+        Assert.assertFalse(client.getResponseBody(), client.getResponseBody().contains("handlers"));
+
         client.disconnect();
     }
 

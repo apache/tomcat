@@ -267,4 +267,39 @@ public class TestManager2WebappStatus extends Manager2WebappTestBase {
 
         client.disconnect();
     }
+
+
+    /*
+     * The counters of a connector only go up, from one reading to the next: the rates that the charts show are the
+     * difference of two readings.
+     */
+    @Test
+    public void testCountersOfAConnectorGoUp() throws Exception {
+        setup(false);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        login(client, "manager1");
+
+        long[] first = counters(client);
+        requestRaw(client, "GET", MANAGER2 + "/js/main.js", 200);
+        long[] second = counters(client);
+        Assert.assertTrue("Requests: " + first[0] + ", then " + second[0], second[0] >= first[0] + 2);
+        Assert.assertTrue("Bytes sent: " + first[1] + ", then " + second[1], second[1] > first[1]);
+
+        client.disconnect();
+    }
+
+
+    /*
+     * The number of requests and of bytes sent of the first connector, as the status reports them.
+     */
+    private long[] counters(SimpleHttpClient client) throws Exception {
+        request(client, "GET", MANAGER2 + "/api/status", null, null, 200);
+        Matcher matcher = Pattern.compile("\"requests\":\\{[^}]*\"count\":(\\d+),[^}]*\"bytesSent\":(\\d+)")
+                .matcher(client.getResponseBody());
+        Assert.assertTrue(client.getResponseBody(), matcher.find());
+        return new long[] { Long.parseLong(matcher.group(1)), Long.parseLong(matcher.group(2)) };
+    }
 }

@@ -16,26 +16,34 @@
  */
 package org.apache.tomcat.manager2;
 
+import java.io.IOException;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+
+import jakarta.servlet.ServletException;
 
 import org.junit.Assert;
 import org.junit.Test;
 
 import org.apache.catalina.Context;
 import org.apache.catalina.Lifecycle;
+import org.apache.catalina.LifecycleException;
 import org.apache.catalina.LifecycleListener;
 import org.apache.catalina.LifecycleState;
 import org.apache.catalina.Realm;
 import org.apache.catalina.Server;
+import org.apache.catalina.Valve;
+import org.apache.catalina.connector.Request;
+import org.apache.catalina.connector.Response;
 import org.apache.catalina.core.StandardThreadExecutor;
 import org.apache.catalina.mapper.MapperListener;
 import org.apache.catalina.realm.LockOutRealm;
 import org.apache.catalina.realm.MemoryRealm;
 import org.apache.catalina.startup.SimpleHttpClient;
 import org.apache.catalina.startup.Tomcat;
+import org.apache.catalina.valves.ValveBase;
 
 /**
  * Lifecycle operations (start / stop / restart) and realm configuration through the manager2 configuration API.
@@ -748,5 +756,77 @@ public class TestManager2ConfigLifecycle extends Manager2ConfigTestBase {
             throws Exception {
         request(client, "POST", MANAGER2 + "/api/config/lifecycle", token,
                 "{\"id\":\"" + id + "\",\"op\":\"" + op + "\"}", expectedStatus);
+    }
+
+
+    /*
+     * A component that fails at stopping: the answer says that it did not stop, and why, with the status of a
+     * failure, and the server goes on answering.
+     */
+    @Test
+    public void testStopThatFailsIsAnsweredAsAFailure() throws Exception {
+        setup();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        String engineId = (String) firstChildOfType(firstChildOfType(fetchTree(client), "service"), "engine").get("id");
+        StubbornValve.refuse = true;
+        try {
+            request(client, "POST", MANAGER2 + "/api/config/child", token, "{\"parent\":\"" + engineId +
+                    "\",\"type\":\"valve\",\"className\":\"" + StubbornValve.class.getName() + "\"}", 200);
+            Valve[] valves = getTomcatInstance().getEngine().getPipeline().getValves();
+            int index = -1;
+            for (int i = 0; i < valves.length; i++) {
+                if (valves[i] instanceof StubbornValve) {
+                    index = i;
+                }
+            }
+            Assert.assertTrue("The valve was not added", index >= 0);
+            String valveId = engineId + "/valve/" + index;
+
+            request(client, "POST", MANAGER2 + "/api/config/lifecycle", token,
+                    "{\"id\":\"" + valveId + "\",\"op\":\"stop\"}", 400);
+            Map<String, Object> answer = parseObject(client.getResponseBody());
+            Assert.assertEquals(client.getResponseBody(), "STOP_FAILED", answer.get("error"));
+            Assert.assertTrue(client.getResponseBody(), String.valueOf(answer.get("message")).contains("will not stop"));
+
+            // The server goes on, and the valve is taken out once it lets go.
+            request(client, "GET", MANAGER2 + "/api/config/tree", null, null, 200);
+            StubbornValve.refuse = false;
+            request(client, "DELETE", MANAGER2 + "/api/config/child", token,
+                    "{\"id\":\"" + valveId + "\",\"confirm\":\"StubbornValve\"}", 200);
+            for (Valve valve : getTomcatInstance().getEngine().getPipeline().getValves()) {
+                Assert.assertFalse(valve instanceof StubbornValve);
+            }
+        } finally {
+            StubbornValve.refuse = false;
+        }
+
+        client.disconnect();
+    }
+
+
+    /**
+     * A valve that passes every request on and, while it is told to, fails at stopping.
+     */
+    public static class StubbornValve extends ValveBase {
+
+        static volatile boolean refuse = false;
+
+        @Override
+        public void invoke(Request request, Response response) throws IOException, ServletException {
+            getNext().invoke(request, response);
+        }
+
+        @Override
+        protected void stopInternal() throws LifecycleException {
+            if (refuse) {
+                throw new LifecycleException("will not stop");
+            }
+            super.stopInternal();
+        }
     }
 }

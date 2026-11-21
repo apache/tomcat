@@ -132,4 +132,32 @@ public class TestManager2WebappRbac extends Manager2WebappTestBase {
 
         client.disconnect();
     }
+
+
+    /*
+     * The read-only role reads the status, and nothing that the pages of the status do not show: not the
+     * applications and their sessions, the hosts, the TLS settings, the diagnostics, the resources or the roles.
+     */
+    @Test
+    public void testReadOnlyRoleReadsTheStatusOnly() throws Exception {
+        setup(true);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        login(client, "status1");
+
+        for (String allowed : new String[] { "/api/info", "/api/csrf", "/api/status", "/api/status/system",
+                "/api/status/workers", "/api/status/history", "/api/status/cluster" }) {
+            request(client, "GET", MANAGER2 + allowed, null, null, 200);
+        }
+        for (String refused : new String[] { "/api/apps", "/api/apps/testapp/sessions?path=%2Ftestapp", "/api/hosts",
+                "/api/ssl/ciphers", "/api/ssl/certs", "/api/ssl/trusted", "/api/leaks", "/api/resources",
+                "/api/diagnostics/vminfo", "/api/diagnostics/threaddump", "/api/roles", "/api/groups" }) {
+            request(client, "GET", MANAGER2 + refused, null, null, 403);
+            Assert.assertFalse(refused, client.getResponseBody().contains("\"ok\":true"));
+        }
+
+        client.disconnect();
+    }
 }

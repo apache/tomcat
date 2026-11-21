@@ -993,4 +993,38 @@ public class TestManager2ConfigChildren extends Manager2ConfigTestBase {
             return found;
         }
     }
+
+
+    /*
+     * The engine of a service is not taken out while it has hosts: they and their applications would go with it,
+     * without having been named.
+     */
+    @Test
+    public void testEngineWithHostsIsNotRemoved() throws Exception {
+        setup();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+        String serviceId = "server/service/CatalinaFull";
+        String engineId = serviceId + "/engine/CatalinaFull";
+
+        try {
+            request(client, "POST", MANAGER2 + "/api/config/child", token,
+                    "{\"parent\":\"server\",\"type\":\"service\",\"name\":\"CatalinaFull\"}", 200);
+            request(client, "POST", MANAGER2 + "/api/config/child", token,
+                    "{\"parent\":\"" + engineId + "\",\"type\":\"host\",\"name\":\"full.test\"}", 200);
+
+            request(client, "DELETE", MANAGER2 + "/api/config/child", token,
+                    "{\"id\":\"" + engineId + "\",\"confirm\":\"CatalinaFull\"}", 400);
+            Assert.assertEquals(client.getResponseBody(), "NOT_EMPTY", parseObject(client.getResponseBody()).get("error"));
+            Assert.assertNotNull(
+                    getTomcatInstance().getServer().findService("CatalinaFull").getContainer().findChild("full.test"));
+        } finally {
+            cleanup(client, token, serviceId, engineId + "/host/full.test", null, null, null, null, null, null);
+        }
+
+        client.disconnect();
+    }
 }
