@@ -260,7 +260,12 @@ public class AppsApiServlet extends HTMLManagerServlet {
             app.put("self", Boolean.valueOf(context.getName().equals(this.context.getName())));
             result.add(app);
         }
-        result.sort((a, b) -> String.valueOf(a.get("path")).compareTo(String.valueOf(b.get("path"))));
+        // By path, and the versions of an application by version: an order that does not change from one request to
+        // the next.
+        result.sort((a, b) -> {
+            int byPath = String.valueOf(a.get("path")).compareTo(String.valueOf(b.get("path")));
+            return byPath != 0 ? byPath : String.valueOf(a.get("version")).compareTo(String.valueOf(b.get("version")));
+        });
         return result;
     }
 

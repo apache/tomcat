@@ -411,7 +411,11 @@ server-side timestamp, so restarts and clock skew are handled.
   the address is the name the application has as a WAR file or folder in
   the application directory of its host: `ROOT` for the root application,
   `docs` for `/docs`, `shop#admin` for `/shop/admin` (written `shop%23admin`
-  in the address). The context path itself cannot be used: with a slash in
+  in the address), and `shop##2` for version 2 of `/shop`: the versions of
+  an application share its context path, so the version is part of the
+  address of the page, of its title (`/shop##2`), of what a confirmation
+  asks to type, and of every request the page makes (`version`). The
+  context path itself cannot be used: with a slash in
   it, it would have to be written with `%2F`, and Tomcat refuses an
   address with an encoded slash before any page or API is asked. The same
   name stands in the addresses of the API requests of the page, which

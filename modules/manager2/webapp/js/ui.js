@@ -93,18 +93,33 @@ export function formatRate(n) {
  * The name an application has in an address of this web application: the name of its WAR file or folder in the
  * application directory of its host. A slash of a context path cannot go into the path of an address as %2F, since
  * the server refuses such an address before any page or API is asked, and this name has none: "" (the root
- * application) is "ROOT", "/docs" is "docs" and "/shop/admin" is "shop#admin".
+ * application) is "ROOT", "/docs" is "docs" and "/shop/admin" is "shop#admin". Several versions of an application
+ * share their context path, and the name tells them apart: version 2 of "/shop" is "shop##2".
  */
-export function appSegment(contextPath) {
-  return encodeURIComponent(contextPath === '' ? 'ROOT' : contextPath.replace(/^\//, '').replace(/\//g, '#'));
+export function appSegment(contextPath, version) {
+  const name = contextPath === '' ? 'ROOT' : contextPath.replace(/^\//, '').replace(/\//g, '#');
+  return encodeURIComponent(version ? name + '##' + version : name);
 }
 
 /**
- * The context path that such a name stands for. The name is taken as the router hands it over, with the
- * percent-encoding of the address already taken back.
+ * The application that such a name stands for: its context path, and its version ('' when it has none). The name
+ * is taken as the router hands it over, with the percent-encoding of the address already taken back.
  */
-export function appPath(segment) {
-  return segment === 'ROOT' ? '' : '/' + segment.replace(/#/g, '/');
+export function appOf(segment) {
+  const at = segment.indexOf('##');
+  const name = at >= 0 ? segment.substring(0, at) : segment;
+  return {
+    path: name === 'ROOT' ? '' : '/' + name.replace(/#/g, '/'),
+    version: at >= 0 ? segment.substring(at + 2) : '',
+  };
+}
+
+/**
+ * What an application is called where a text names it: its context path ("/" for the root application), followed
+ * by "##" and the version for one of several versions, as Tomcat and the configuration tree write it.
+ */
+export function appLabel(contextPath, version) {
+  return (contextPath === '' ? '/' : contextPath) + (version ? '##' + version : '');
 }
 
 export function formatMs(n) {
