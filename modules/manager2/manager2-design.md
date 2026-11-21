@@ -1530,6 +1530,13 @@ The session cookie is `HttpOnly` and `SameSite=Strict` (§7.1), and `Secure`
 when the web application is reached over TLS, which is how it is meant to
 be served.
 
+A session is named by its cookie only (`<tracking-mode>COOKIE</tracking-mode>`):
+the id of a session in an address (`;jsessionid=`) opens nothing, and the
+server does not write one into an address. A session that has nobody
+signed in yet lives the two minutes that the authenticator gives a login,
+whether the authenticator or the login page started it, and gets the
+lifetime of the application's sessions when the login succeeds.
+
 ## 8. Packaging and build
 
 **Design decision (implemented):** everything lives in a standalone module

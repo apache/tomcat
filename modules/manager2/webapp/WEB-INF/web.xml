@@ -487,6 +487,15 @@
     </form-login-config>
   </login-config>
 
+  <!-- A session is named by its cookie only. With the default, the server
+       also takes the id of a session from an address (";jsessionid=..."),
+       and writes it into one for a browser that has sent no cookie yet: an
+       address is kept in the history of the browser and in logs, and goes
+       to other sites with a link. -->
+  <session-config>
+    <tracking-mode>COOKIE</tracking-mode>
+  </session-config>
+
   <!-- ======================== Security Roles ==================== -->
 
   <security-role>

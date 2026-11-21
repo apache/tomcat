@@ -55,6 +55,12 @@ public class LoginServlet extends HttpServlet {
     private static final long serialVersionUID = 1L;
 
     private static final String TEMPLATE = "/login.html";
+
+    /**
+     * How long a session lives that is there for a login and has nobody signed in yet: what the authenticator of the
+     * server gives to the sessions that it starts for a login.
+     */
+    private static final int LOGIN_SESSION_SECONDS = 120;
     private static final String APP_ROOT = "/";
 
     private volatile boolean landingConfigured = false;
@@ -152,6 +158,14 @@ public class LoginServlet extends HttpServlet {
         Object note = session.getNote(Constants.FORM_REQUEST_NOTE);
         Integer lifetime = note instanceof SavedRequest previous ? previous.getOriginalMaxInactiveIntervalOptional()
                 : null;
+        // A session that this page has started itself, for a page of the application, gets the same: the time for
+        // a login, and the regular lifetime back after it. It had the regular lifetime from the start, so that every
+        // visitor of the login page left a session behind for half an hour.
+        if (lifetime == null && session.getPrincipal() == null &&
+                session.getMaxInactiveInterval() > LOGIN_SESSION_SECONDS) {
+            lifetime = Integer.valueOf(session.getMaxInactiveInterval());
+            session.setMaxInactiveInterval(LOGIN_SESSION_SECONDS);
+        }
 
         // This login page was rendered for a page route (deep-link gate by
         // HomeServlet): point the saved request at that route so that a

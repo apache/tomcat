@@ -616,6 +616,58 @@ public class TestManager2WebappAuth extends Manager2WebappTestBase {
     }
 
 
+    /*
+     * A session that nobody has signed in to is there for the login, and for as long as a login takes: the two
+     * minutes that the server gives to the sessions it starts for a login itself. The ones that the login page
+     * started lived the half hour of a signed-in session, one for every visitor of the login page. And a session is
+     * named by its cookie, not by the address: an id in an address is in the history, in the logs, and in the
+     * address that a link carries to the next site.
+     */
+    @Test
+    public void testSessionBeforeTheLoginIsShortAndNotNamedInAddresses() throws Exception {
+        setup(false);
+        Context manager2 = (Context) getTomcatInstance().getHost().findChild(MANAGER2);
+        int regular = manager2.getSessionTimeout() * 60;
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        // The login page, for a page of the application
+        requestRaw(client, "GET", MANAGER2 + "/hosts", 200);
+        Assert.assertTrue(client.getResponseBody().contains("j_security_check"));
+        Session session = manager2.getManager().findSession(client.getSessionId());
+        Assert.assertNotNull(session);
+        Assert.assertNull(session.getPrincipal());
+        Assert.assertTrue(String.valueOf(session.getMaxInactiveInterval()), session.getMaxInactiveInterval() <= 120);
+
+        // After the login it has the lifetime of a session of the application
+        String body = "j_username=manager1&j_password=secret";
+        client.setRequest(new String[] { "POST " + MANAGER2 + "/j_security_check HTTP/1.1" + CRLF,
+                "Host: localhost:" + getPort() + CRLF, "Cookie: JSESSIONID=" + client.getSessionId() + CRLF,
+                "Content-Type: application/x-www-form-urlencoded" + CRLF, "Content-Length: " + body.length() + CRLF,
+                "Connection: Close" + CRLF, CRLF, body });
+        client.connect();
+        client.processRequest(true);
+        Assert.assertEquals(303, client.getStatusCode());
+        requestRaw(client, "GET", MANAGER2 + "/hosts", 200);
+        Assert.assertTrue(client.getResponseBody().contains("shell-main"));
+        Assert.assertEquals(1, manager2.getManager().findSessions().length);
+        session = manager2.getManager().findSessions()[0];
+        Assert.assertNotNull(session.getPrincipal());
+        Assert.assertEquals(regular, session.getMaxInactiveInterval());
+
+        // The id of the session in an address opens nothing
+        client.setRequest(new String[] {
+                "GET " + MANAGER2 + "/api/info;jsessionid=" + session.getIdInternal() + " HTTP/1.1" + CRLF,
+                "Host: localhost:" + getPort() + CRLF, "Connection: Close" + CRLF, CRLF });
+        client.connect();
+        client.processRequest(true);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("j_security_check"));
+
+        client.disconnect();
+    }
+
+
     private void send(SimpleHttpClient client, String token, String path, String contentType, String body,
             int expectedStatus) throws Exception {
         StringBuilder request = new StringBuilder();
