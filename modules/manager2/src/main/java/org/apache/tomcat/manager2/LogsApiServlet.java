@@ -160,13 +160,13 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
             } else if ("/api/logs/file".equals(path)) {
                 read(response, false, request);
             } else if ("/api/logs/download".equals(path)) {
-                download(response, request);
+                download(response, false, request);
             } else if ("/api/access-log".equals(path)) {
                 list(response, true);
             } else if ("/api/access-log/file".equals(path)) {
                 read(response, true, request);
             } else if ("/api/access-log/download".equals(path)) {
-                download(response, request);
+                download(response, true, request);
             } else {
                 Api.notFound(response);
             }
@@ -190,15 +190,9 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
         File[] children = dir.listFiles();
         if (children != null) {
             for (File file : children) {
-                if (!file.isFile()) {
-                    continue;
-                }
                 String name = file.getName();
-                if (access) {
-                    if (!ACCESS_LOG_NAME.matcher(name).matches()) {
-                        continue;
-                    }
-                } else if (!SERVER_LOG_NAME.matcher(name).matches()) {
+                // What is listed is what can be read, and the other way round (see resolveRequestFile).
+                if (!isLogName(name, access) || resolveLogFile(dir, name) == null) {
                     continue;
                 }
                 Map<String, Object> entry = new LinkedHashMap<>();
@@ -235,7 +229,7 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
 
     private void read(HttpServletResponse response, boolean access, HttpServletRequest request) throws IOException {
 
-        File file = resolveRequestFile(response, request);
+        File file = resolveRequestFile(response, access, request);
         if (file == null) {
             return;
         }
@@ -269,9 +263,10 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
     /**
      * Stream the full, unfiltered raw file so that it can be saved.
      */
-    private void download(HttpServletResponse response, HttpServletRequest request) throws IOException {
+    private void download(HttpServletResponse response, boolean access, HttpServletRequest request)
+            throws IOException {
 
-        File file = resolveRequestFile(response, request);
+        File file = resolveRequestFile(response, access, request);
         if (file == null) {
             return;
         }
@@ -649,12 +644,22 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
 
 
     /**
-     * Resolve the log file named by the {@code name} request parameter inside the logs directory. On failure the
-     * appropriate error response is already sent.
-     *
-     * @return the file or {@code null} when an error was sent
+     * Whether a file name is the name of a log file of the kind that is asked for: the logs of the server, or the
+     * access logs.
      */
-    private static File resolveRequestFile(HttpServletResponse response, HttpServletRequest request)
+    private static boolean isLogName(String name, boolean access) {
+        return (access ? ACCESS_LOG_NAME : SERVER_LOG_NAME).matcher(name).matches();
+    }
+
+
+    /**
+     * The file that a request names, when it is one that the list of its kind shows. The directory of the logs has
+     * other files as well (a heap dump that the JVM wrote there, the logs of applications, archives), and the
+     * requests for a file used to take any of them, and a log of the server as an access log.
+     *
+     * @return the file, or {@code null} when the request has been answered with an error
+     */
+    private static File resolveRequestFile(HttpServletResponse response, boolean access, HttpServletRequest request)
             throws IOException {
         File dir = logsDirectory();
         if (dir == null) {
@@ -668,7 +673,7 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
                     Strings.sm().getString("manager2.invalidLogName"));
             return null;
         }
-        File file = resolveLogFile(dir, name);
+        File file = isLogName(name, access) ? resolveLogFile(dir, name) : null;
         if (file == null) {
             Api.notFound(response);
             return null;

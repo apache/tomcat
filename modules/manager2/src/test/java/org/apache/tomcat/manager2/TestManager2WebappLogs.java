@@ -534,4 +534,67 @@ public class TestManager2WebappLogs extends Manager2WebappTestBase {
 
         client.disconnect();
     }
+
+    /*
+     * A log file can be read and downloaded when the list of its kind shows it. The directory of the logs has other
+     * files too: a heap dump that the JVM wrote there, the logs of applications, archives. The requests for a file
+     * took the name of any of them, and read a log of the server as an access log. The other way round, a log that
+     * is a link to a file outside the directory was listed, and then "not found".
+     */
+    @Test
+    public void testOnlyListedLogFilesAreRead() throws Exception {
+        setup(false);
+
+        File logsDir = new File(getTemporaryDirectory(), "logs");
+        Assert.assertTrue(logsDir.isDirectory() || logsDir.mkdirs());
+        String line = "01-Jan-2026 10:00:00.001 INFO [main] org.apache.test.A.start Server starting\n";
+        writeLogFile(new File(logsDir, "catalina.2026-01-01.log"), line);
+        writeLogFile(new File(logsDir, "localhost_access_log.2026-01-01.txt"),
+                "127.0.0.1 - - [01/Jan/2026:10:00:00 +0000] \"GET /ok HTTP/1.1\" 200 12\n");
+        for (String other : new String[] { "java_pid4242.hprof", "myapp.log", "catalina.out.1.gz" }) {
+            writeLogFile(new File(logsDir, other), "what is in " + other + "\n");
+        }
+        File outside = new File(getTemporaryDirectory(), "outside-the-logs.txt");
+        writeLogFile(outside, "a file that is somewhere else\n");
+        addDeleteOnTearDown(outside);
+        boolean linked;
+        try {
+            java.nio.file.Files.createSymbolicLink(new File(logsDir, "catalina.out").toPath(), outside.toPath());
+            linked = true;
+        } catch (UnsupportedOperationException | java.io.IOException e) {
+            linked = false;
+        }
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        login(client, "manager1");
+
+        for (String other : new String[] { "java_pid4242.hprof", "myapp.log", "catalina.out.1.gz" }) {
+            for (String address : new String[] { "/api/logs/file", "/api/logs/download", "/api/access-log/file",
+                    "/api/access-log/download" }) {
+                request(client, "GET", MANAGER2 + address + "?name=" + other, null, null, 404);
+                Assert.assertFalse(other, client.getResponseBody().contains("what is in"));
+            }
+        }
+        // A log of one kind is not read as a log of the other kind
+        request(client, "GET", MANAGER2 + "/api/access-log/file?name=catalina.2026-01-01.log", null, null, 404);
+        request(client, "GET", MANAGER2 + "/api/access-log/download?name=catalina.2026-01-01.log", null, null, 404);
+        request(client, "GET", MANAGER2 + "/api/logs/file?name=localhost_access_log.2026-01-01.txt", null, null, 404);
+        // As what they are, they are read
+        request(client, "GET", MANAGER2 + "/api/logs/download?name=catalina.2026-01-01.log", null, null, 200);
+        Assert.assertTrue(client.getResponseBody().contains("Server starting"));
+        request(client, "GET", MANAGER2 + "/api/access-log/file?name=localhost_access_log.2026-01-01.txt", null, null,
+                200);
+
+        // What is listed can be read: a link that leads out of the directory is neither
+        request(client, "GET", MANAGER2 + "/api/logs", null, null, 200);
+        Assert.assertTrue(client.getResponseBody().contains("\"name\":\"catalina.2026-01-01.log\""));
+        if (linked) {
+            Assert.assertFalse(client.getResponseBody(), client.getResponseBody().contains("\"name\":\"catalina.out\""));
+            request(client, "GET", MANAGER2 + "/api/logs/download?name=catalina.out", null, null, 404);
+        }
+
+        client.disconnect();
+    }
 }
