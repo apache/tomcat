@@ -62,6 +62,12 @@ public class TestManager2WebappApps extends Manager2WebappTestBase {
         Assert.assertTrue(client.getResponseBody().contains("\"ok\":true"));
         requestRaw(client, "GET", TESTAPP + "/", 404);
 
+        // A reload of an application that is not running is answered in plain words, not with the exception
+        // that the reload ran into.
+        request(client, "POST", MANAGER2 + "/api/apps/testapp/reload?path=%2Ftestapp", token, "{}", 400);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"error\":\"NOT_RUNNING\""));
+        Assert.assertFalse(client.getResponseBody(), client.getResponseBody().contains("Exception"));
+
         // Start it again.
         request(client, "POST", MANAGER2 + "/api/apps/testapp/start?path=%2Ftestapp", token, "{}", 200);
         Assert.assertTrue(client.getResponseBody().contains("\"ok\":true"));

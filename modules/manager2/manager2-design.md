@@ -213,7 +213,7 @@ string).
 | GET | `/api/apps?host={name}` | manager-gui | list contexts: path, version, displayName, state, sessions, docBase, self |
 | POST | `/api/apps/{path}/start` | manager-gui | start context (`?version=`) |
 | POST | `/api/apps/{path}/stop` | manager-gui | stop context |
-| POST | `/api/apps/{path}/reload` | manager-gui | reload context |
+| POST | `/api/apps/{path}/reload` | manager-gui | reload context; 400 `NOT_RUNNING` for an application that is not running (the inherited operation would answer with the exception it ran into) |
 | DELETE | `/api/apps/{path}` | manager-gui | undeploy context; the only `DELETE` below `/api/apps/` and only for this exact path (any other path is a 404, never an undeploy) |
 | POST | `/api/apps/{path}/expire` | manager-gui | expire idle sessions: `{"idle": 30}`, in minutes; 400 `INVALID_VALUE` for anything but a whole number an `int` can hold (a fraction or a number that is too large would be cut down to zero, which ends every session) |
 | POST | `/api/apps/deploy` | manager-gui | deploy from server: `{path, version, config, war, replace}` |
@@ -407,6 +407,12 @@ server-side timestamp, so restarts and clock skew are handled.
 - Deploy wizard (modal, two tabs): *Upload* (drag-and-drop or file picker,
   progress bar, optional version + replace) and *From server* (path,
   version, WAR file/dir, context config file, replace).
+- The list is asked for again every ten seconds while the tab is visible,
+  and drawn again only when it has changed, so that an application that
+  was stopped or deployed somewhere else shows up, and a list that has not
+  changed is left alone with whatever is open on it. After an action that
+  failed the list is loaded again, since the failure may come from a row
+  that was out of date.
 - Detail view (route `/apps/{host}/{path}`) with tabs. The `{path}` part of
   the address is the name the application has as a WAR file or folder in
   the application directory of its host: `ROOT` for the root application,
