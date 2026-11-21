@@ -290,6 +290,22 @@
     <servlet-name>Home</servlet-name>
     <url-pattern>/users</url-pattern>
   </servlet-mapping>
+  <!-- The files that the pages are made from are templates: they have the
+       names of texts where the texts go, and no address of their own. Asked
+       for by its file name, the shell is the shell, as made by HomeServlet,
+       and the other three are not pages: "not found", as made by
+       ErrorServlet. They were served as the files they are. -->
+  <servlet-mapping>
+    <servlet-name>Home</servlet-name>
+    <url-pattern>/index.html</url-pattern>
+  </servlet-mapping>
+  <servlet-mapping>
+    <servlet-name>Error</servlet-name>
+    <url-pattern>/login.html</url-pattern>
+    <url-pattern>/error-403.html</url-pattern>
+    <url-pattern>/error-404.html</url-pattern>
+  </servlet-mapping>
+
   <!-- The same pages with a solidus at the end of the address, which is how
        an address is often typed or linked: HomeServlet sends the browser to
        the address without it. (They were "not found".) -->
