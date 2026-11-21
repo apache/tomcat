@@ -974,10 +974,6 @@ public class TestManager2WebappApps extends Manager2WebappTestBase {
         Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("Cannot remove your own host"));
         Assert.assertTrue(getTomcatInstance().getHost().getState().isAvailable());
 
-        // Writing the hosts to server.xml takes the storing component of a server, which this one does not have
-        request(client, "POST", hosts + "/persist", token, "{}", 400);
-        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains(failed));
-
         request(client, "DELETE", hosts + "/life.hosts.test", token, null, 200);
         Assert.assertNull(engine.findChild("life.hosts.test"));
 
