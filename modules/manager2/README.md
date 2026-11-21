@@ -182,7 +182,21 @@ line per request: who, from which address, what, and how it ended (logger
 
 The Users page saves changes only to a writable `UserDatabase`: the file
 based database is read-only unless `readonly="false"` is set on its
-`<Resource>` in `conf/server.xml`.
+`<Resource>` in `conf/server.xml`. That setting has effects of its own,
+which come from Tomcat and not from this web application:
+
+- Tomcat then writes `conf/tomcat-users.xml` anew at every start, and at
+  every change: from what it holds in memory, so the comments in the file,
+  its order and its layout are gone after the first start.
+- The file that is written is a new file. It has the owner and the
+  permissions that a new file gets (the umask of the server), not those of
+  the file before, and a symbolic link is replaced by a plain file.
+- The file is put into place with two renames. For a moment between them
+  there is no `tomcat-users.xml`; a server that stops there starts with no
+  users and, being allowed to write, saves that.
+
+Keep a copy of the file before the setting is changed, and check its
+permissions afterwards.
 
 The Dashboard charts are driven by `GET /api/status/history`. The web
 application collects a sample in the background (on the server utility
