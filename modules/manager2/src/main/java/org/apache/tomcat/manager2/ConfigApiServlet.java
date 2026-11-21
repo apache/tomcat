@@ -5597,11 +5597,12 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         // The single-valued parts of a cluster are taken out by a setter, which leaves a running cluster with
         // nothing where it expects one.
         requireStoppedCluster(id, ref.type);
-        // A service holds exactly one engine (its container); it cannot be
-        // removed while it still contains hosts.
-        if (ref.type.equals("engine") && ref.component instanceof Engine engine && countHosts(engine) > 0) {
-            throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "NOT_EMPTY",
-                    Strings.sm().getString("manager2.configNotEmpty", "engine"));
+        // A service has one engine and does not work without it: its connectors fail at every request, it is saved
+        // without an Engine element, and there is nothing that gives it an engine again. (An engine without hosts
+        // could be taken out.) What can be removed is the service.
+        if (ref.type.equals("engine")) {
+            throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "REQUIRED_COMPONENT",
+                    Strings.sm().getString("manager2.configRequiredEngine"));
         }
         // A directly attached realm can only be removed when the container
         // falls back to a parent realm afterwards; otherwise the container
@@ -5620,7 +5621,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         }
 
         String label = ref.aliasValue != null ? ref.aliasValue : displayName(ref.component, ref.type);
-        if (Set.of("host", "context", "service", "engine", "connector", "executor", "wrapper", "valve", "sslHostConfig",
+        if (Set.of("host", "context", "service", "connector", "executor", "wrapper", "valve", "sslHostConfig",
                 "upgradeProtocol", "realm", "cluster", "resource", "resourceLink", "resourceEnvRef", "environment",
                 "ejb", "localEjb", "serviceRef").contains(ref.type)) {
             String confirm = string(body.get("confirm"));
@@ -5662,7 +5663,6 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
                     http11.removeUpgradeProtocol((UpgradeProtocol) ref.component);
                 }
                 case "realm" -> removeRealm((Realm) ref.component, ref.parent);
-                case "engine" -> ((StandardService) ref.parent).setContainer(null);
                 case "service" -> {
                     // The server only stops the service. Its connectors keep their ports until they are destroyed,
                     // which happens when the service is.
@@ -5903,17 +5903,6 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             }
         }
         return false;
-    }
-
-
-    private static int countHosts(Engine engine) {
-        int count = 0;
-        for (Container child : engine.findChildren()) {
-            if (child instanceof Host) {
-                count++;
-            }
-        }
-        return count;
     }
 
 
