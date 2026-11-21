@@ -1606,6 +1606,7 @@ modules/manager2/
                               Cluster, Store
     Manager2WebappTestBase.java, Manager2ConfigTestBase.java
                               what those two groups share
+    TestJson.java             the JSON that the API writes
     TestLogParser.java        the log line parser
     TestLogWindow.java        how a log file is gone through: line by line,
                               keeping the records that are shown
@@ -1661,8 +1662,8 @@ build runs with different class paths:
   that fails where the web application does not run its own classes, which
   is the case when these tests are run with the classes of the module on
   the class path (from an IDE, for example).
-- The other tests use classes of the module directly (`TestLogParser`,
-  `TestLogWindow`,
+- The other tests use classes of the module directly (`TestJson`,
+  `TestLogParser`, `TestLogWindow`,
   `TestStatusSnapshot`, `TestClusterSnapshot`, `TestManager2Cluster`,
   `TestManager2Descriptions`) and run with `manager2.jar` on the class
   path.

@@ -83,7 +83,12 @@ public final class Json {
             sb.append(b);
         } else if (value instanceof Number n) {
             // Render integral numbers without a fractional part
-            if (n instanceof Double d && d == Math.floor(d) && !Double.isInfinite(d)) {
+            if (n instanceof Double d && (d.isNaN() || d.isInfinite()) ||
+                    n instanceof Float f && (f.isNaN() || f.isInfinite())) {
+                // JSON has no way to write these, and "NaN" or "Infinity" makes the whole text unreadable to its
+                // reader: a figure that is not a number is no figure.
+                sb.append("null");
+            } else if (n instanceof Double d && d == Math.floor(d)) {
                 sb.append(n.longValue());
             } else {
                 sb.append(n);
