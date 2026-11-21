@@ -663,7 +663,8 @@ pages print a dash for a figure that is not there.
   here). The levels are counted from the realm of the container down to
   the realm that gets the new one. Structural components are started immediately; when the
   start fails the addition is rolled back server-side and a controlled
-  error is returned. A servlet (`wrapper`) is added with its URL
+  error is returned. Below a component that is stopped a new one is
+  added and left as it is: it starts when that component is started. A servlet (`wrapper`) is added with its URL
   patterns or not at all: a pattern leads to one servlet (Tomcat would
   hand a pattern that is in use to the newcomer without a word, the
   rule that lets a `web.xml` replace a default), and when the context

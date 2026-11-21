@@ -3604,8 +3604,20 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
      * behind, the valve pipeline even cleans up silently. All cases are handled here: on a failed start the
      * {@code undo} operation is attempted and a controlled error is raised, so that no broken component is left
      * registered.
+     * <p>
+     * A component is started by what it is added to when that is running. Below something that is stopped it is added
+     * and left as it is, to be started with it, and that is no failure. (It was taken for one: nothing could be added
+     * below a component that was stopped, and the answer said that the new component did not start.)
+     *
+     * @param label     the name of the new component, for messages
+     * @param component the new component
+     * @param parent    what it is added to
+     * @param add       the operation that adds it
+     * @param undo      the operation that takes it out again
      */
-    private void addChecked(String label, Object component, Runnable add, Runnable undo) throws ConfigException {
+    private void addChecked(String label, Object component, Lifecycle parent, Runnable add, Runnable undo)
+            throws ConfigException {
+        boolean starts = parent.getState().isAvailable();
         try {
             add.run();
         } catch (Exception e) {
@@ -3614,7 +3626,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "START_FAILED",
                     Strings.sm().getString("manager2.configStartFailed", label, rootMessage(e)));
         }
-        if (component instanceof Lifecycle lifecycle && !lifecycle.getState().isAvailable()) {
+        if (starts && component instanceof Lifecycle lifecycle && !lifecycle.getState().isAvailable()) {
             rollback(label, undo);
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "START_FAILED",
                     Strings.sm().getString("manager2.configStartFailed", label, Strings.sm().getString("manager2.configNotStarted")));
@@ -3806,7 +3818,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         engine.setRealm(new MemoryRealm());
         service.setContainer(engine);
         Server serverComponent = (Server) parent.component;
-        addChecked(name, service, () -> serverComponent.addService(service),
+        addChecked(name, service, serverComponent, () -> serverComponent.addService(service),
                 () -> serverComponent.removeService(service));
         log(Strings.sm().getString("manager2.configAuditAdd", "service", name));
         Api.ok(response, Strings.sm().getString("manager2.configAdded", name));
@@ -3866,7 +3878,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         host.setUnpackWARs(bool(body.get("unpackWARs"), true));
         host.setCopyXML(bool(body.get("copyXML"), false));
         try {
-            addChecked(name, host, () -> engine.addChild(host), () -> removeAdded(engine, host));
+            addChecked(name, host, engine, () -> engine.addChild(host), () -> removeAdded(engine, host));
         } catch (ConfigException e) {
             removeFolderOfWhatWasNotAdded(madeHere, appBaseFile);
             throw e;
@@ -3929,7 +3941,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         }
         context.addLifecycleListener(new ContextConfig());
         try {
-            addChecked(path, context, () -> host.addChild(context), () -> removeAdded(host, context));
+            addChecked(path, context, host, () -> host.addChild(context), () -> removeAdded(host, context));
         } catch (ConfigException e) {
             removeFolderOfWhatWasNotAdded(madeHere, docBaseFile);
             throw e;
@@ -3993,7 +4005,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         wrapper.setName(name);
         wrapper.setServletClass(servletClass);
         wrapper.setLoadOnStartup(intValue(body.get("loadOnStartup"), 0));
-        addChecked(name, wrapper, () -> context.addChild(wrapper), () -> removeAdded(context, wrapper));
+        addChecked(name, wrapper, context, () -> context.addChild(wrapper), () -> removeAdded(context, wrapper));
         // The context says what a URL pattern is. When it refuses one, the servlet goes again, with the patterns it
         // was given before that one: an add that is answered as failed has added nothing.
         List<String> mapped = new ArrayList<>();
@@ -4077,7 +4089,8 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
                     Strings.sm().getString("manager2.configSelfLockoutAdd", className, request.getRemoteAddr()));
         }
         Pipeline pipeline = ((Container) parent.component).getPipeline();
-        addChecked(className, valve, () -> pipeline.addValve(valve), () -> pipeline.removeValve(valve));
+        addChecked(className, valve, (Container) parent.component, () -> pipeline.addValve(valve),
+                () -> pipeline.removeValve(valve));
         log(Strings.sm().getString("manager2.configAuditAdd", "valve", className));
         Api.ok(response, Strings.sm().getString("manager2.configAdded", className));
     }
@@ -4158,7 +4171,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         }
         CatalinaCluster cluster = newClusterComponent(className, SimpleTcpCluster.class.getName(),
                 CatalinaCluster.class);
-        addChecked(label, cluster, () -> container.setCluster(cluster), () -> container.setCluster(null));
+        addChecked(label, cluster, container, () -> container.setCluster(cluster), () -> container.setCluster(null));
         log(Strings.sm().getString("manager2.configAuditAdd", "cluster", label));
         Api.ok(response, Strings.sm().getString("manager2.configAdded", label));
     }
@@ -4994,7 +5007,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         }
         Connector connector = new Connector(protocol);
         connector.setPort(port);
-        addChecked(connectorLabel(connector), connector, () -> service.addConnector(connector),
+        addChecked(connectorLabel(connector), connector, service, () -> service.addConnector(connector),
                 () -> removeConnector(service, connector));
         log(Strings.sm().getString("manager2.configAuditAdd", "connector", protocol + " (port " + port + ")"));
         Api.ok(response, Strings.sm().getString("manager2.configAdded", protocol + " (port " + port + ")"));
@@ -5044,7 +5057,8 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_VALUE",
                     Strings.sm().getString("manager2.configExecutorInvalid"));
         }
-        addChecked(name, executor, () -> service.addExecutor(executor), () -> service.removeExecutor(executor));
+        addChecked(name, executor, service, () -> service.addExecutor(executor),
+                () -> service.removeExecutor(executor));
         log(Strings.sm().getString("manager2.configAuditAdd", "executor", name));
         Api.ok(response, Strings.sm().getString("manager2.configAdded", name));
     }

@@ -1032,6 +1032,49 @@ public class TestManager2ConfigChildren extends Manager2ConfigTestBase {
 
 
     /*
+     * What is added below a component that is stopped is added and not started: it starts when that component is
+     * started. It was refused as something that "did not start", so that nothing could be added below anything that
+     * was stopped.
+     */
+    @Test
+    public void testAddBelowAStoppedComponent() throws Exception {
+        setup();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+        String serviceId = "server/service/Resting";
+        String engineId = serviceId + "/engine/Resting";
+
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"server\",\"type\":\"service\",\"name\":\"Resting\"}", 200);
+        request(client, "POST", MANAGER2 + "/api/config/lifecycle", token,
+                "{\"id\":\"" + serviceId + "\",\"op\":\"stop\"}", 200);
+        Container engine = getTomcatInstance().getServer().findService("Resting").getContainer();
+        Assert.assertFalse(engine.getState().isAvailable());
+
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + engineId + "\",\"type\":\"host\",\"name\":\"resting.test\"}", 200);
+        Container host = engine.findChild("resting.test");
+        Assert.assertNotNull("The host was not added", host);
+        Assert.assertFalse(host.getState().isAvailable());
+        int valves = engine.getPipeline().getValves().length;
+        request(client, "POST", MANAGER2 + "/api/config/child", token, "{\"parent\":\"" + engineId +
+                "\",\"type\":\"valve\",\"className\":\"org.apache.catalina.valves.StuckThreadDetectionValve\"}", 200);
+        Assert.assertEquals(valves + 1, engine.getPipeline().getValves().length);
+
+        // Started with what they were added to. (That a component which does not start below something that runs
+        // is not kept is the subject of testFailedConnectorAddReleasesItsPort.)
+        request(client, "POST", MANAGER2 + "/api/config/lifecycle", token,
+                "{\"id\":\"" + serviceId + "\",\"op\":\"start\"}", 200);
+        Assert.assertTrue(host.getState().isAvailable());
+
+        client.disconnect();
+    }
+
+
+    /*
      * server.xml is read with three levels of realms inside each other, so a fourth is not added: it would be saved
      * and left out at the next start. The levels were counted from the wrong end, below the realm that gets the new
      * one and along its first sub realm only: a realm at the third level was given a realm, and the realm at the
