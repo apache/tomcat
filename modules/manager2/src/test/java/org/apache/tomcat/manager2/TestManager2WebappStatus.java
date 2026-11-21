@@ -23,7 +23,11 @@ import org.junit.Assert;
 import org.junit.Test;
 
 import static org.apache.catalina.startup.SimpleHttpClient.CRLF;
+import org.apache.catalina.Context;
+import org.apache.catalina.core.StandardContext;
 import org.apache.catalina.startup.SimpleHttpClient;
+import org.apache.catalina.startup.Tomcat;
+import org.apache.catalina.util.ContextName;
 
 /**
  * The read-only status endpoints of the manager2 webapp: the server and per-application status, the cluster view, the
@@ -50,6 +54,59 @@ public class TestManager2WebappStatus extends Manager2WebappTestBase {
         request(client, "GET", MANAGER2 + "/api/status/apps/testapp?path=%2Ftestapp", null, null, 200);
         Assert.assertTrue(client.getResponseBody().contains("\"wrappers\""));
         Assert.assertTrue(client.getResponseBody().contains("\"state\":\"STARTED\""));
+
+        client.disconnect();
+    }
+
+
+    /*
+     * The status of one application was looked up by MBean names put together from the path of the request. The
+     * session manager of the root application was not found that way (its path is empty, its MBean says "/"), so
+     * the session figures of the root application of every installation were missing. An application that is one of
+     * several versions was not found at all. And a path with a star in it found some other application, one with a
+     * comma ended in a server error.
+     */
+    @Test
+    public void testApplicationStatusIsReadFromTheApplication() throws Exception {
+        setup(false);
+        Tomcat tomcat = getTomcatInstance();
+        tomcat.addContext("", null);
+        ContextName name = new ContextName("/versioned", "2");
+        Context versioned = new StandardContext();
+        versioned.setName(name.getName());
+        versioned.setPath(name.getPath());
+        versioned.setWebappVersion(name.getVersion());
+        versioned.addLifecycleListener(new Tomcat.FixContextListener());
+        tomcat.getHost().addChild(versioned);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        login(client, "manager1");
+        String apps = MANAGER2 + "/api/status/apps/";
+
+        // The root application has its session figures.
+        request(client, "GET", apps + "root/localhost?path=", null, null, 200);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"manager\":{\"activeSessions\""));
+        request(client, "GET", apps + "root", null, null, 200);
+        Assert.assertTrue(client.getResponseBody().contains("\"manager\":{\"activeSessions\""));
+
+        // A version of an application is found with its version, and only with it.
+        request(client, "GET", apps + "versioned/localhost?path=%2Fversioned&version=2", null, null, 200);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"name\":\"localhost/versioned##2\""));
+        Assert.assertTrue(client.getResponseBody().contains("\"manager\":{\"activeSessions\""));
+        request(client, "GET", apps + "versioned/localhost?path=%2Fversioned", null, null, 404);
+        request(client, "GET", MANAGER2 + "/api/status", null, null, 200);
+        Assert.assertTrue(client.getResponseBody(),
+                client.getResponseBody().contains("\"path\":\"/versioned\",\"version\":\"2\""));
+
+        // A path is a path: what a search for MBeans would read as a pattern finds nothing.
+        for (String path : new String[] { "%2F*", "%2Ftest*", "a,b", "%2Ftestapp%22", "%2Ftestapp,*", "%2Fnosuch" }) {
+            request(client, "GET", apps + "x?path=" + path, null, null, 404);
+        }
+        request(client, "GET", apps + "testapp?path=%2Ftestapp", null, null, 200);
+        Assert.assertTrue(client.getResponseBody().contains("\"name\":\"localhost/testapp\""));
+        Assert.assertTrue(client.getResponseBody().contains("\"wrappers\":[{\"name\":"));
 
         client.disconnect();
     }

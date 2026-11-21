@@ -45,6 +45,7 @@ import org.apache.catalina.ContainerServlet;
 import org.apache.catalina.Context;
 import org.apache.catalina.Host;
 import org.apache.catalina.Wrapper;
+import org.apache.catalina.util.ContextName;
 import org.apache.catalina.util.ServerInfo;
 import org.apache.tomcat.util.modeler.Registry;
 
@@ -209,7 +210,13 @@ public class StatusApiServlet extends HttpServlet implements ContainerServlet, N
                     Api.notFound(response);
                     return;
                 }
-                Map<String, Object> detail = StatusSnapshot.application(mBeanServer, hostName, contextPath);
+                // The application is looked up among those of the host, by its name: the path and, for one of
+                // several versions of an application, the version. Nothing of the request goes into a search for
+                // MBeans by pattern, where a star or a comma in a path would mean something else.
+                ContextName cn = new ContextName(contextPath, request.getParameter("version"));
+                Map<String, Object> detail = host.findChild(cn.getName()) instanceof Context application
+                        ? StatusSnapshot.application(mBeanServer, application)
+                        : null;
                 if (detail == null) {
                     Api.notFound(response);
                 } else {
