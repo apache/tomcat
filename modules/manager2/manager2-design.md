@@ -543,6 +543,21 @@ server-side timestamp, so restarts and clock skew are handled.
   keeps the patterns of a removed servlet and stumbles over them when
   one is given to another servlet, so a pattern that is still listed
   for a servlet that is gone counts as free.
+- *Cluster*: a container has one cluster, so a second one is refused
+  (409 `DUPLICATE`) and not put in the place of the first. The parts a
+  cluster is wired with when it starts (`channel`, `membership`,
+  `sender`, `receiver`, `transport`, `interceptor`, `deployer`,
+  `clusterValve`) are put in place and taken out by plain setters: the
+  cluster and its channel keep the reference and start what they hold
+  when they are started. On a running cluster a replaced part would go
+  on running (the old channel stays a member of the group) while the
+  new one is never started, and a removed part would leave the cluster
+  with nothing where it expects one: replication would stop without an
+  error. Such a change is refused while the cluster runs (400
+  `CLUSTER_RUNNING`); the cluster is stopped, changed and started
+  again. The template of the session managers and the cluster
+  listeners are read when they are needed and can be changed at any
+  time.
 - *TLS*: adding an `sslHostConfig` to a running connector switches it
   to TLS without a restart: the endpoint's SSL implementation is
   initialised from the configuration (validating the certificates) and

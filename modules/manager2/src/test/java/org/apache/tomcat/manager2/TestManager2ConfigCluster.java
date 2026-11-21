@@ -26,8 +26,13 @@ import java.util.Map;
 import org.junit.Assert;
 import org.junit.Test;
 
+import org.apache.catalina.Cluster;
+import org.apache.catalina.Lifecycle;
+import org.apache.catalina.LifecycleState;
 import org.apache.catalina.connector.Connector;
+import org.apache.catalina.ha.CatalinaCluster;
 import org.apache.catalina.startup.SimpleHttpClient;
+import org.apache.catalina.tribes.Channel;
 import org.apache.coyote.http2.Http2Protocol;
 
 /**
@@ -110,18 +115,49 @@ public class TestManager2ConfigCluster extends Manager2ConfigTestBase {
         Assert.assertTrue(xml.contains("McastService"));
         Assert.assertTrue(xml.contains("DeltaManager"));
 
-        // Add an extra interceptor (by class name).
+        // The parts a cluster is wired with are put in place by plain setters: the cluster and its channel only
+        // keep the reference. On a running cluster the part that was replaced went on running (the old channel
+        // stayed a member of the group) while the new one was never started, and a part that was removed left
+        // the cluster with nothing where it expects one: replication stopped without an error. So these parts
+        // are not changed while the cluster runs.
+        Cluster running = getTomcatInstance().getEngine().getCluster();
+        Channel runningChannel = ((CatalinaCluster) running).getChannel();
+        String gzip = "\"className\":\"org.apache.catalina.tribes.group.interceptors.GzipInterceptor\"";
+        String[][] refused = { { "POST", "{\"parent\":\"" + channelId + "\",\"type\":\"interceptor\"," + gzip + "}" },
+                { "POST", "{\"parent\":\"" + clusterId + "\",\"type\":\"channel\"}" },
+                { "POST", "{\"parent\":\"" + channelId + "\",\"type\":\"membership\"}" },
+                { "POST", "{\"parent\":\"" + clusterId + "\",\"type\":\"clusterValve\"," +
+                        "\"className\":\"org.apache.catalina.ha.tcp.ReplicationValve\"}" },
+                { "DELETE", "{\"id\":\"" + membershipId + "\"}" }, { "DELETE", "{\"id\":\"" + channelId + "\"}" } };
+        for (String[] change : refused) {
+            request(client, change[0], MANAGER2 + "/api/config/child", token, change[1], 400);
+            Assert.assertEquals(change[1], "CLUSTER_RUNNING", parseObject(client.getResponseBody()).get("error"));
+        }
+        Assert.assertSame(runningChannel, ((CatalinaCluster) running).getChannel());
+        Assert.assertEquals(2, countChildrenOfType(fetchNode(client, channelId), "interceptor"));
+        // And a second cluster is not put in the place of the one that is there.
         request(client, "POST", MANAGER2 + "/api/config/child", token,
-                "{\"parent\":\"" + channelId + "\",\"type\":\"interceptor\"," +
-                        "\"className\":\"org.apache.catalina.tribes.group" + ".interceptors.GzipInterceptor\"}",
-                200);
+                "{\"parent\":\"" + engineId + "\",\"type\":\"cluster\"}", 409);
+        Assert.assertEquals("DUPLICATE", parseObject(client.getResponseBody()).get("error"));
+        Assert.assertSame(running, getTomcatInstance().getEngine().getCluster());
+        Assert.assertEquals(LifecycleState.STARTED, ((Lifecycle) running).getState());
+
+        // A stopped cluster takes the change, and starts with it: an extra interceptor (by class name).
+        request(client, "POST", MANAGER2 + "/api/config/lifecycle", token,
+                "{\"id\":\"" + clusterId + "\",\"op\":\"stop\"}", 200);
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + channelId + "\",\"type\":\"interceptor\"," + gzip + "}", 200);
         Assert.assertTrue(client.getResponseBody().contains("\"ok\":true"));
         Assert.assertEquals(3, countChildrenOfType(fetchNode(client, channelId), "interceptor"));
-
         // Guards: a valve that is not a cluster valve is rejected...
         request(client, "POST", MANAGER2 + "/api/config/child", token, "{\"parent\":\"" + clusterId +
                 "\",\"type\":\"clusterValve\"," + "\"className\":\"org.apache.catalina.valves.AccessLogValve\"}", 400);
         Assert.assertTrue(client.getResponseBody().contains("INVALID_CLASS"));
+        request(client, "POST", MANAGER2 + "/api/config/lifecycle", token,
+                "{\"id\":\"" + clusterId + "\",\"op\":\"start\"}", 200);
+        Assert.assertEquals(LifecycleState.STARTED, ((Lifecycle) running).getState());
+        Assert.assertEquals(3, countChildrenOfType(fetchNode(client, channelId), "interceptor"));
+
         // ...and a cluster valve cannot be removed from a running cluster.
         Map<String, Object> clusterValve = firstChildOfType(cluster, "clusterValve");
         request(client, "DELETE", MANAGER2 + "/api/config/child", token,

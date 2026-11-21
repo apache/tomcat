@@ -326,6 +326,19 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             "transport", "interceptor", "deployer", "clusterManager", "clusterValve", "clusterListener", "member");
 
     /**
+     * The parts a cluster is wired with when it starts. They are put in place, and taken out, by plain setters: the
+     * cluster and its channel only keep the reference, and start and connect what they hold when they are started.
+     * On a running cluster a part that is replaced goes on running (the old channel stays a member of the group)
+     * while the new one is never started and has none of the listeners of the cluster, an added interceptor or valve
+     * is never put to work, and a part that is removed leaves the cluster with nothing where it expects one:
+     * replication stops, without an error. These parts are only changed while the cluster is stopped. The template
+     * of the session managers and the listeners of the cluster are read when they are needed and can be changed at
+     * any time.
+     */
+    private static final Set<String> CLUSTER_WIRING_TYPES = Set.of("channel", "membership", "sender", "receiver",
+            "transport", "interceptor", "deployer", "clusterValve");
+
+    /**
      * The maximum number of nested Realm levels, the same bound the XML parser applies to Realm elements
      * (org.apache.catalina.startup.RealmRuleSet).
      */
@@ -3528,6 +3541,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         if (isPlaceholder(parent.component)) {
             throw notDeployed(parent.component);
         }
+        requireStoppedCluster(parentId, type);
 
         // The children of an SSL host configuration are a certificate or a
         // pre-shared key. For a certificate the request body carries the
@@ -3994,6 +4008,12 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         }
         String className = string(body.get("className"));
         String label = (className == null || className.isEmpty()) ? SimpleTcpCluster.class.getName() : className;
+        // A container has one cluster. The setter would put the new one in the place of a cluster that is there,
+        // without a word, and when the new one did not start the container would end with none.
+        if (ownCluster(container) != null) {
+            throw new ConfigException(HttpServletResponse.SC_CONFLICT, "DUPLICATE",
+                    Strings.sm().getString("manager2.configClusterExists"));
+        }
         CatalinaCluster cluster = newClusterComponent(className, SimpleTcpCluster.class.getName(),
                 CatalinaCluster.class);
         addChecked(label, cluster, () -> container.setCluster(cluster), () -> container.setCluster(null));
@@ -5416,6 +5436,9 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "REMOVE_NOT_SUPPORTED",
                     Strings.sm().getString("manager2.configRemoveNotSupported", ref.type));
         }
+        // The single-valued parts of a cluster are taken out by a setter, which leaves a running cluster with
+        // nothing where it expects one.
+        requireStoppedCluster(id, ref.type);
         // A service holds exactly one engine (its container); it cannot be
         // removed while it still contains hosts.
         if (ref.type.equals("engine") && ref.component instanceof Engine engine && countHosts(engine) > 0) {
@@ -5995,6 +6018,31 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             keys.retainAll(remaining);
             return keys.isEmpty() ? null : String.join(",", keys);
         });
+    }
+
+
+    /**
+     * Refuse a change to the wiring of a cluster that runs (see {@link #CLUSTER_WIRING_TYPES}).
+     *
+     * @param id   the id of the part, or of the component it is added to
+     * @param type the type of the part
+     */
+    private void requireStoppedCluster(String id, String type) throws ConfigException {
+        if (!CLUSTER_WIRING_TYPES.contains(type) || id == null) {
+            return;
+        }
+        // An id is "server", followed by pairs of a type and a name.
+        String[] segments = id.split("/");
+        for (int i = 1; i + 1 < segments.length; i += 2) {
+            if ("cluster".equals(segments[i])) {
+                Object cluster = resolve(String.join("/", Arrays.copyOf(segments, i + 2))).component;
+                if (cluster instanceof Lifecycle lifecycle && lifecycle.getState().isAvailable()) {
+                    throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "CLUSTER_RUNNING", Strings.sm()
+                            .getString("manager2.configClusterRunning", type, displayName(cluster, "cluster")));
+                }
+                return;
+            }
+        }
     }
 
 
