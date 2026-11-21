@@ -17,7 +17,7 @@
 
 import { BASE, api, getCsrfToken, setCsrfToken } from '../api.js';
 import { el, clear, table, stateBadge, toast, modal, confirm, drawer, actionMenu,
-    formatTimestamp, formatDuration, appSegment, appOf, appLabel } from '../ui.js';
+    formatTimestamp, formatSeconds, formatMs, appSegment, appOf, appLabel } from '../ui.js';
 import { t } from '../i18n.js';
 
 function appUrl(host, contextPath, version) {
@@ -620,10 +620,11 @@ export async function appDetail(container, params) {
     pane.append(el('div', { class: 'grid kpis' },
         kpi(t('manager2.ui.dashboard.kpi.activeSessions'), m.activeSessions != null ? String(m.activeSessions) : '-'),
         kpi(t('manager2.ui.apps.expiredSessions'), m.expiredSessions != null ? String(m.expiredSessions) : '-'),
+        // The session manager reports the two lifetimes in seconds.
         kpi(t('manager2.ui.apps.avgSessionLifetime'), m.sessionAverageAliveTime != null ?
-            formatDuration(m.sessionAverageAliveTime) : '-'),
+            formatSeconds(m.sessionAverageAliveTime) : '-'),
         kpi(t('manager2.ui.apps.maxSessionLife'), m.sessionMaxAliveTime != null ?
-            formatDuration(m.sessionMaxAliveTime) : '-')));
+            formatSeconds(m.sessionMaxAliveTime) : '-')));
 
     if (data.jsp) {
       pane.append(el('div', { class: 'card' },
@@ -649,8 +650,8 @@ export async function appDetail(container, params) {
                     el('td', { class: 'muted', 'data-label': t('manager2.ui.apps.mappings') }, (w.mappings || []).join(', ')),
                     el('td', { class: 'num', 'data-label': t('manager2.ui.col.requests') }, String(w.requestCount)),
                     el('td', { class: 'num', 'data-label': t('manager2.ui.col.errors') }, String(w.errorCount)),
-                    el('td', { class: 'num', 'data-label': t('manager2.ui.monitoring.col.processingTime') }, formatDuration(w.processingTime)),
-                    el('td', { class: 'num', 'data-label': t('manager2.ui.apps.colMaxTime') }, formatDuration(w.maxTime)))))))));
+                    el('td', { class: 'num', 'data-label': t('manager2.ui.monitoring.col.processingTime') }, formatMs(w.processingTime)),
+                    el('td', { class: 'num', 'data-label': t('manager2.ui.apps.colMaxTime') }, formatMs(w.maxTime)))))))));
   }
 
   function kpi(label, value) {
