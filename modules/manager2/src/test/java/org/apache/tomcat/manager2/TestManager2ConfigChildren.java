@@ -999,6 +999,39 @@ public class TestManager2ConfigChildren extends Manager2ConfigTestBase {
 
 
     /*
+     * A new JNDI entry is checked when it is added. One without a name was answered as an id that is not valid,
+     * and the options of a data source were only checked when the request named the factory: without one Tomcat uses
+     * its own, the same, and an option it cannot read was stored, to fail when the resource is first asked for.
+     */
+    @Test
+    public void testNewJndiEntryIsChecked() throws Exception {
+        setup(true);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+        String start = "{\"parent\":\"server/namingResources/0\",\"type\":\"resource\",\"jndiType\":\"javax.sql.DataSource\"";
+
+        request(client, "POST", MANAGER2 + "/api/config/child", token, start + "}", 400);
+        Assert.assertEquals(client.getResponseBody(), "INVALID_NAME",
+                parseObject(client.getResponseBody()).get("error"));
+
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                start + ",\"name\":\"jdbc/checked\",\"params\":{\"maxTotal\":\"many\"}}", 400);
+        Assert.assertEquals(client.getResponseBody(), "SET_FAILED", parseObject(client.getResponseBody()).get("error"));
+        Assert.assertNull(getTomcatInstance().getServer().getGlobalNamingResources().findResource("jdbc/checked"));
+
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                start + ",\"name\":\"jdbc/checked\",\"params\":{\"maxTotal\":\"8\"}}", 200);
+        Assert.assertEquals("8", getTomcatInstance().getServer().getGlobalNamingResources().findResource("jdbc/checked")
+                .getProperty("maxTotal"));
+
+        client.disconnect();
+    }
+
+
+    /*
      * What is removed is named in the request, whatever it is. An alias, a lifecycle listener, a certificate, a
      * pre-shared key and the parts of a cluster were removed without the name, although most of them are found by
      * their position, and a position is another part after one before it has gone. The page has always asked for
