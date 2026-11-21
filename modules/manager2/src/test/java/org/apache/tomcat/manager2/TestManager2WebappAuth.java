@@ -550,6 +550,27 @@ public class TestManager2WebappAuth extends Manager2WebappTestBase {
     }
 
 
+    /*
+     * A logout is a request that changes something, and a browser makes a GET for a link, a picture or a page it
+     * loads ahead: a GET of the logout address leads to the first page and leaves the session alone.
+     */
+    @Test
+    public void testLogoutIsNotDoneByAGet() throws Exception {
+        setup(false);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        requestRaw(client, "GET", MANAGER2 + "/logout", 303);
+        request(client, "GET", MANAGER2 + "/api/apps", token, null, 200);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"apps\""));
+
+        client.disconnect();
+    }
+
+
     private void send(SimpleHttpClient client, String token, String path, String contentType, String body,
             int expectedStatus) throws Exception {
         StringBuilder request = new StringBuilder();

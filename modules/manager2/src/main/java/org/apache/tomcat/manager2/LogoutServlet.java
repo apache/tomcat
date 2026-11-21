@@ -44,8 +44,13 @@ public class LogoutServlet extends HttpServlet {
     }
 
 
+    /**
+     * A GET does not end the session. A logout changes something, and a browser makes a GET without being asked to:
+     * for a link in a mail or on another page, for a picture, for a page that it loads ahead. Such a request is led
+     * to the first page; the button of the page sends a POST.
+     */
     @Override
     protected void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        doPost(request, response);
+        response.sendRedirect(request.getContextPath() + "/", HttpServletResponse.SC_SEE_OTHER);
     }
 }
