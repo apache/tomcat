@@ -178,9 +178,18 @@ public final class StatusHistory {
         Double eps = null;
         Double bpsSent = null;
         Double bpsRecv = null;
+        // A rate is what happened between two samples over the time between them, and that time has to be about
+        // what the collection takes. Two samples a millisecond or two apart (the collection catching up after the
+        // JVM stood still) put what happened in between over almost no time: twenty requests were ten thousand a
+        // second, one point that flattened a chart for as long as it was in the window. Such a sample gets no rate,
+        // and the one after it is measured from the last regular one, so that nothing is left out. Samples that
+        // are much further apart than the collection period are not next to each other, and give no rate either.
+        boolean tooClose = false;
         if (previousTs > 0) {
             double dt = (ts - previousTs) / 1000.0;
-            if (dt > 0 && dt < 30) {
+            double tick = tickMs / 1000.0;
+            tooClose = dt < tick / 4;
+            if (!tooClose && dt <= Math.max(30, 3 * tick)) {
                 rps = Math.max(0, (count - previousCount) / dt);
                 eps = Math.max(0, (errors - previousErrors) / dt);
                 bpsSent = Math.max(0, (bytesSent - previousBytesSent) / dt);
@@ -207,11 +216,13 @@ public final class StatusHistory {
             samples.removeFirst();
         }
 
-        previousTs = ts;
-        previousCount = count;
-        previousErrors = errors;
-        previousBytesSent = bytesSent;
-        previousBytesReceived = bytesReceived;
+        if (!tooClose) {
+            previousTs = ts;
+            previousCount = count;
+            previousErrors = errors;
+            previousBytesSent = bytesSent;
+            previousBytesReceived = bytesReceived;
+        }
         latestApps = apps;
     }
 
@@ -222,13 +233,29 @@ public final class StatusHistory {
      *
      * @return the payload
      */
-    public synchronized Map<String, Object> payload() {
+    public Map<String, Object> payload() {
+        return payload(0);
+    }
+
+
+    /**
+     * The history for a client that has part of it: the samples that are newer than the last one it has. A page that
+     * is open asks every collection period, and was sent the whole window every time (some sixty kilobytes every two
+     * seconds, to show one sample more).
+     *
+     * @param since the time of the last sample that the client has, or 0 for all samples of the window
+     *
+     * @return the settings of the history, the samples and the applications
+     */
+    public synchronized Map<String, Object> payload(long since) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("windowMs", Long.valueOf(windowMs));
         result.put("tickMs", Long.valueOf(tickMs));
-        List<Map<String, Object>> json = new ArrayList<>(samples.size());
+        List<Map<String, Object>> json = new ArrayList<>();
         for (Sample sample : samples) {
-            json.add(sample.json);
+            if (sample.ts > since) {
+                json.add(sample.json);
+            }
         }
         result.put("samples", json);
         result.put("apps", latestApps);

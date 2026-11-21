@@ -61,6 +61,11 @@ public class StatusApiServlet extends HttpServlet implements ContainerServlet, N
     @Serial
     private static final long serialVersionUID = 1L;
 
+    /**
+     * The most samples that the status history keeps, whatever window and period are configured.
+     */
+    private static final long MAX_SAMPLES = 3600;
+
 
     private transient MBeanServer mBeanServer = null;
 
@@ -130,6 +135,13 @@ public class StatusApiServlet extends HttpServlet implements ContainerServlet, N
         // init parameters.
         long tickMs = getLongInitParameter("tickMs", StatusHistory.DEFAULT_TICK_MS, 500);
         long windowMs = getLongInitParameter("windowMs", StatusHistory.DEFAULT_WINDOW_MS, tickMs);
+        // The window is as many samples as the server keeps and as a page gets when it is opened: a limit on their
+        // number keeps a window of a week at a period of half a second from being both.
+        if (windowMs / tickMs > MAX_SAMPLES) {
+            windowMs = tickMs * MAX_SAMPLES;
+            log(Strings.sm().getString("manager2.statusWindowLimited", Long.valueOf(MAX_SAMPLES),
+                    Long.valueOf(windowMs)));
+        }
         history = new StatusHistory(tickMs, windowMs);
         // The server wide utility executor is exposed as a ServletContext
         // attribute (see StandardContext.configStart). Only if it is not
@@ -141,7 +153,9 @@ public class StatusApiServlet extends HttpServlet implements ContainerServlet, N
             ownExecutor = new ScheduledThreadPoolExecutor(1);
             executor = ownExecutor;
         }
-        historyTask = executor.scheduleAtFixedRate(this::recordHistory, 0, tickMs, TimeUnit.MILLISECONDS);
+        // One collection, then the period, then the next: at a fixed rate, a pause of the JVM was followed by all
+        // the collections it had missed, one after the other.
+        historyTask = executor.scheduleWithFixedDelay(this::recordHistory, 0, tickMs, TimeUnit.MILLISECONDS);
     }
 
 
@@ -229,7 +243,7 @@ public class StatusApiServlet extends HttpServlet implements ContainerServlet, N
                     Api.error(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, "NOT_AVAILABLE",
                             Strings.sm().getString("manager2.historyNotAvailable"));
                 } else {
-                    Api.json(response, history.payload());
+                    Api.json(response, history.payload(since(request)));
                 }
             } else if (path.startsWith("/api/status/system")) {
                 Api.json(response, StatusSnapshot.system());
@@ -283,6 +297,23 @@ public class StatusApiServlet extends HttpServlet implements ContainerServlet, N
         result.put("host", hostInfo);
 
         return result;
+    }
+
+
+    /**
+     * The time of the last sample that the client has, from the {@code since} parameter: 0, which is all samples,
+     * when there is none or it is not a number.
+     */
+    private static long since(HttpServletRequest request) {
+        String since = request.getParameter("since");
+        if (since != null) {
+            try {
+                return Math.max(0, Long.parseLong(since.strip()));
+            } catch (NumberFormatException e) {
+                // All of it
+            }
+        }
+        return 0;
     }
 
 
