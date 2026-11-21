@@ -52,6 +52,10 @@ public class ErrorServlet extends HttpServlet {
         Object errorStatus = request.getAttribute(RequestDispatcher.ERROR_STATUS_CODE);
         if (errorStatus instanceof Integer code) {
             status = code;
+        } else {
+            // Asked for by its own address (or by the address of a template), this is no page of the web
+            // application: "not found", with the status of that. It answered 200.
+            response.setStatus(status);
         }
 
         // An answer of the API is JSON also when the server refused the request before a filter or a servlet of the

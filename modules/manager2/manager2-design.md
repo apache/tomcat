@@ -1685,7 +1685,11 @@ The flows that the tests exercise:
    the ended session is not made. The context root without a trailing slash (`/manager2`)
    is a 302 redirect to `/manager2/` (see §7.2), and the address of a
    page with a solidus at its end (`/manager2/configuration/`) is one to
-   the page. The login page that is
+   the page. The templates that the pages are made from are not pages:
+   `/index.html` is the shell as `HomeServlet` makes it (or the login),
+   and `/login.html`, the two error templates and `/error` itself are
+   404, where the templates used to be sent as files, with the names of
+   the texts in them, and `/error` answered 200. The login page that is
    shown for the page of one application (`/apps/localhost/testapp`)
    carries the `<base>` element before its first relative address;
    requests for a style sheet and two images below that page are

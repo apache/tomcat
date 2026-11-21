@@ -379,6 +379,38 @@ public class TestManager2WebappShell extends Manager2WebappTestBase {
     }
 
 
+    /*
+     * The pages are made from templates, which have the names of texts where the texts go. A template is not a page:
+     * asked for by its file name it was sent as the file it is, names and all, and the address of the error page
+     * itself answered "not found" with the status of a success.
+     */
+    @Test
+    public void testTemplatesAreNotPages() throws Exception {
+        setup(false);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+
+        for (String address : new String[] { "/error", "/login.html", "/error-403.html", "/error-404.html" }) {
+            requestRaw(client, "GET", MANAGER2 + address, 404);
+            Assert.assertFalse(address + ": " + client.getResponseBody(), client.getResponseBody().contains("#{"));
+            Assert.assertFalse(address, client.getResponseBody().contains("j_security_check"));
+        }
+        // The file of the shell is the address of the shell: the login for who is not signed in, then the shell
+        requestRaw(client, "GET", MANAGER2 + "/index.html", 200);
+        Assert.assertTrue(client.getResponseBody().contains("j_security_check"));
+        Assert.assertFalse(client.getResponseBody(), client.getResponseBody().contains("#{"));
+        loginAndGetToken(client, "manager1");
+        requestRaw(client, "GET", MANAGER2 + "/index.html", 200);
+        Assert.assertTrue(client.getResponseBody().contains("shell-main"));
+        Assert.assertFalse(client.getResponseBody(), client.getResponseBody().contains("#{"));
+
+        client.disconnect();
+    }
+
+
+
     private static void assertPolicyHeaders(SimpleHttpClient client) {
         String policy = header(client, "content-security-policy");
         Assert.assertNotNull("No Content-Security-Policy", policy);
