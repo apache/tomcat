@@ -416,6 +416,40 @@ public class TestManager2WebappApps extends Manager2WebappTestBase {
     }
 
 
+    /*
+     * "Expire idle" ends the sessions that were not used for a number of minutes. A number that is not a whole
+     * number of minutes was cut down without a word: half a minute, and a number too large to hold, became zero, and
+     * zero minutes ends every session of the application. Text was ignored, and answered as done.
+     */
+    @Test
+    public void testExpireIdleTakesWholeMinutesOnly() throws Exception {
+        setup(false);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        requestRaw(client, "GET", TESTAPP + "/session.jsp", 200);
+        String token = loginAndGetToken(client, "manager1");
+        Context testapp = (Context) getTomcatInstance().getHost().findChild(TESTAPP);
+        Assert.assertEquals(1, testapp.getManager().findSessions().length);
+
+        String expire = MANAGER2 + "/api/apps/testapp/expire?path=%2Ftestapp";
+        for (String idle : new String[] { "0.5", "4294967296", "1e30", "\"30\"", "true", "[30]" }) {
+            request(client, "POST", expire, token, "{\"idle\":" + idle + "}", 400);
+            Assert.assertTrue(idle, client.getResponseBody().contains("\"error\":\"INVALID_VALUE\""));
+            Assert.assertEquals(idle, 1, testapp.getManager().findSessions().length);
+        }
+
+        // Whole minutes are taken: thirty leaves a session that was just used, zero ends it.
+        request(client, "POST", expire, token, "{\"idle\":30}", 200);
+        Assert.assertEquals(1, testapp.getManager().findSessions().length);
+        request(client, "POST", expire, token, "{\"idle\":0}", 200);
+        Assert.assertEquals(0, testapp.getManager().findSessions().length);
+
+        client.disconnect();
+    }
+
+
     @Test
     public void testRemoveSessionAttribute() throws Exception {
         setup(false);

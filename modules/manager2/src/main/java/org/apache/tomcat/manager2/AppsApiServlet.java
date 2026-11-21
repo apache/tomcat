@@ -21,6 +21,7 @@ import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.Serial;
 import java.io.StringWriter;
+import java.math.BigDecimal;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -302,8 +303,16 @@ public class AppsApiServlet extends HTMLManagerServlet {
             Map<String, Object> body = Api.readJson(request);
             int idle = -1;
             Object idleValue = body.get("idle");
-            if (idleValue instanceof Number n) {
-                idle = n.intValue();
+            if (idleValue != null) {
+                // Whole minutes. A number that is cut down to fit ends more than was asked for: half a minute, and
+                // a number too large to hold, would become zero, and zero minutes ends every session.
+                Integer minutes = wholeNumber(idleValue);
+                if (minutes == null) {
+                    Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_VALUE",
+                            Strings.sm().getString("manager2.idleInvalid"));
+                    return;
+                }
+                idle = minutes.intValue();
             }
             int idleFinal = idle;
             String message = invoke(pw -> super.sessions(pw, cn, idleFinal, resultSm()));
@@ -621,6 +630,22 @@ public class AppsApiServlet extends HTMLManagerServlet {
 
 
     // ------------------------------------------------------------- Helpers
+
+
+    /**
+     * The value of a JSON number that is a whole number an {@code int} can hold, or {@code null} for any other value.
+     * The parser hands out numbers of any size and with fractions.
+     */
+    private static Integer wholeNumber(Object value) {
+        if (!(value instanceof Number number)) {
+            return null;
+        }
+        try {
+            return Integer.valueOf(new BigDecimal(number.toString()).intValueExact());
+        } catch (ArithmeticException | NumberFormatException e) {
+            return null;
+        }
+    }
 
 
     private Map<String, Object> sessionToJson(Session session) {

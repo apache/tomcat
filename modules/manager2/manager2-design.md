@@ -215,7 +215,7 @@ string).
 | POST | `/api/apps/{path}/stop` | manager-gui | stop context |
 | POST | `/api/apps/{path}/reload` | manager-gui | reload context |
 | DELETE | `/api/apps/{path}` | manager-gui | undeploy context; the only `DELETE` below `/api/apps/` and only for this exact path (any other path is a 404, never an undeploy) |
-| POST | `/api/apps/{path}/expire` | manager-gui | expire idle sessions: `{"idle": 30}` |
+| POST | `/api/apps/{path}/expire` | manager-gui | expire idle sessions: `{"idle": 30}`, in minutes; 400 `INVALID_VALUE` for anything but a whole number an `int` can hold (a fraction or a number that is too large would be cut down to zero, which ends every session) |
 | POST | `/api/apps/deploy` | manager-gui | deploy from server: `{path, version, config, war, replace}` |
 | POST | `/api/apps/upload` | manager-gui | multipart WAR upload: `war`, `path`, `version`, `replace` |
 | GET | `/api/apps/{path}/sessions?sort=&order=&cursor=` | manager-gui | session list, server-side sorted, cursor-paginated; a session that ended after the list was taken (it is still listed by its session manager and no longer answers when it was created or used) is left out, as the classic manager does |
@@ -1378,7 +1378,8 @@ modelled on the existing `TestManagerWebapp` but exercising the new flows:
    not, and answers 404 `SESSION_NOT_FOUND` for its detail and for the
    removal of an attribute. An attribute whose `toString()` throws is
    listed as unreadable next to the other attributes of its session, and
-   can be removed.
+   can be removed. "Expire idle" refuses a fraction, a number that is too
+   large and text, ends nothing for them, and takes whole minutes.
 5. **Hosts**: add (all parameters), list (asserts the running default host
    is reported `started: true`, not matched on the raw state name), stop,
    start, remove, persist. A new host whose name is an alias of a host, or
