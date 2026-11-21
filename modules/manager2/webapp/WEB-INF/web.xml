@@ -377,9 +377,17 @@
       <param-value>DENY</param-value>
     </init-param>
   </filter>
+  <!-- Also for what the server answers by a forward or as an error page,
+       without a filter having seen the request first: the login page that
+       the authenticator shows for a protected address, the page after a
+       failed login, the page for an account without the role. Without the
+       dispatchers these answers had none of the headers. -->
   <filter-mapping>
     <filter-name>HTTP header security filter</filter-name>
     <url-pattern>/*</url-pattern>
+    <dispatcher>REQUEST</dispatcher>
+    <dispatcher>FORWARD</dispatcher>
+    <dispatcher>ERROR</dispatcher>
   </filter-mapping>
 
   <!-- Content-Security-Policy and Referrer-Policy -->
@@ -390,6 +398,9 @@
   <filter-mapping>
     <filter-name>Headers</filter-name>
     <url-pattern>/*</url-pattern>
+    <dispatcher>REQUEST</dispatcher>
+    <dispatcher>FORWARD</dispatcher>
+    <dispatcher>ERROR</dispatcher>
   </filter-mapping>
 
   <!-- ===================== Security Constraints ================ -->

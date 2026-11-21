@@ -325,7 +325,28 @@ public class TestManager2WebappShell extends Manager2WebappTestBase {
         assertPolicyHeaders(client);
         Assert.assertEquals("no-store", header(client, "cache-control"));
 
+        // And what the server answers without a filter having seen the request first: the login page for a request
+        // of the API without a session, the page after a wrong password, and a page that is not there.
+        SimpleHttpClient stranger = new TestClient();
+        stranger.setPort(getPort());
+        stranger.connect();
+        requestRaw(stranger, "GET", MANAGER2 + "/api/apps", 200);
+        Assert.assertTrue(stranger.getResponseBody().contains("j_security_check"));
+        assertPolicyHeaders(stranger);
+        String wrong = "j_username=manager1&j_password=wrong";
+        stranger.setRequest(new String[] { "POST " + MANAGER2 + "/j_security_check HTTP/1.1" + CRLF,
+                "Host: localhost:" + getPort() + CRLF, "Cookie: JSESSIONID=" + stranger.getSessionId() + CRLF,
+                "Content-Type: application/x-www-form-urlencoded" + CRLF, "Content-Length: " + wrong.length() + CRLF,
+                "Connection: Close" + CRLF, CRLF, wrong });
+        stranger.connect();
+        stranger.processRequest(true);
+        Assert.assertTrue(stranger.getResponseBody().contains("j_security_check"));
+        assertPolicyHeaders(stranger);
+        requestRaw(client, "GET", MANAGER2 + "/nothing-here", 404);
+        assertPolicyHeaders(client);
+
         client.disconnect();
+        stranger.disconnect();
     }
 
 

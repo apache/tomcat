@@ -1389,6 +1389,14 @@ client instead of a hidden form field.
 
 ### 7.4 Security headers
 
+Both header filters are mapped to `/*` for requests, forwards and error
+pages. The last two matter because the server answers some requests
+without a filter having seen them: the authenticator forwards a request
+for a protected address to the login page, shows the login page again
+after a failed login, and sends an account without the role to the error
+page. Mapped for requests only, the filters left exactly those answers
+without any of the headers.
+
 `HttpHeaderSecurityFilter` mapped to `/*` (`X-Frame-Options: DENY`,
 `X-Content-Type-Options: nosniff`), with `hstsEnabled=false` as in the
 legacy apps: with HSTS enabled the filter sends
@@ -1743,7 +1751,10 @@ The flows that the tests exercise:
     `Cache-Control: no-store` on what the API answers; the session cookie
     is `HttpOnly`, `SameSite=Strict` and bound to the path of the web
     application; over a secure connection no `Strict-Transport-Security`
-    header is sent (§7.4).
+    header is sent (§7.4). The same headers are on what the server
+    answers before a filter runs: the login page for a request of the API
+    without a session, the page after a wrong password, and a page that
+    is not there.
     **TLS and diagnostics**: `/api/ssl/ciphers`, `/certs` and `/trusted`
     for a connector without TLS, `/api/ssl/reload` when there is no TLS
     configuration to read again (400 `OPERATION_FAILED`), `/api/leaks`,
