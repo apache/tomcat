@@ -41,7 +41,7 @@ import org.apache.catalina.Container;
 import org.apache.catalina.Context;
 import org.apache.catalina.Session;
 import org.apache.catalina.manager.HTMLManagerServlet;
-import org.apache.catalina.manager.JspHelper;
+import org.apache.catalina.manager.util.SessionUtils;
 import org.apache.catalina.util.ContextName;
 import org.apache.tomcat.util.http.InvalidParameterException;
 import org.apache.tomcat.util.http.fileupload.impl.SizeException;
@@ -747,9 +747,23 @@ public class AppsApiServlet extends HTMLManagerServlet {
         HttpSession httpSession = session.getSession();
         result.put("active", Boolean.valueOf(httpSession != null));
         result.put("isNew", Boolean.valueOf(httpSession != null && httpSession.isNew()));
-        result.put("locale", JspHelper.guessDisplayLocaleFromSession(session));
-        result.put("user", JspHelper.guessDisplayUserFromSession(session));
+        // Guessed as the classic manager guesses them, and taken before its helper for HTML pages (JspHelper)
+        // escapes them: a client of this API shows a text as it is.
+        result.put("locale", text(SessionUtils.guessLocaleFromSession(session)));
+        result.put("user", text(SessionUtils.guessUserFromSession(session)));
         return result;
+    }
+
+
+    /**
+     * The text of a value, and no text for none and for a value that fails at giving its text.
+     */
+    private static String text(Object value) {
+        try {
+            return value == null ? "" : String.valueOf(value);
+        } catch (RuntimeException e) {
+            return "";
+        }
     }
 
 

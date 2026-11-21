@@ -22,6 +22,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.List;
+import java.util.Locale;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -579,6 +580,50 @@ public class TestManager2WebappApps extends Manager2WebappTestBase {
         request(client, "GET", detail, null, null, 200);
         Assert.assertFalse(client.getResponseBody().contains("\"name\":\"broken\""));
         Assert.assertTrue(client.getResponseBody().contains("\"name\":\"testAttr\""));
+
+        client.disconnect();
+    }
+
+
+    /*
+     * The list of sessions shows whose a session is and which language it has, guessed as the classic manager
+     * guesses them. The classic manager writes both into an HTML page and escapes them for that, and the list
+     * showed the escaped text with its entities: "O&#39;Brien &amp; Sons".
+     */
+    @Test
+    public void testUserAndLocaleOfASessionAreShownAsTheyAre() throws Exception {
+        setup(false);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        requestRaw(client, "GET", TESTAPP + "/session.jsp", 200);
+        String token = loginAndGetToken(client, "manager1");
+
+        Context testapp = (Context) getTomcatInstance().getHost().findChild(TESTAPP);
+        Session session = testapp.getManager().findSessions()[0];
+        session.getSession().setAttribute("userName", "O'Brien & <Sons>");
+        session.getSession().setAttribute("Locale", Locale.forLanguageTag("fr-CA"));
+
+        request(client, "GET", MANAGER2 + "/api/apps/testapp/sessions?path=%2Ftestapp", token, null, 200);
+        Assert.assertTrue(client.getResponseBody(),
+                client.getResponseBody().contains("\"user\":\"O'Brien & <Sons>\""));
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"locale\":\"fr_CA\""));
+        request(client, "GET",
+                MANAGER2 + "/api/apps/testapp/sessions/" + session.getIdInternal() + "?path=%2Ftestapp", null, null,
+                200);
+        Assert.assertTrue(client.getResponseBody(),
+                client.getResponseBody().contains("\"user\":\"O'Brien & <Sons>\""));
+
+        // An object that cannot give its text is no user, as for the classic manager
+        session.getSession().setAttribute("userName", new Object() {
+            @Override
+            public String toString() {
+                throw new IllegalStateException("no connection");
+            }
+        });
+        request(client, "GET", MANAGER2 + "/api/apps/testapp/sessions?path=%2Ftestapp", token, null, 200);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"user\":\"\""));
 
         client.disconnect();
     }
