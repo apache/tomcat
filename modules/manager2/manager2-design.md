@@ -1572,7 +1572,7 @@ modules/manager2/
                               the SPA shell
     LoginServlet.java         /login: the login page, and where a login
                               leads
-    LogoutServlet.java        /logout
+    LogoutServlet.java        /logout: ends the session (POST only)
     ErrorServlet.java         /error: the 403 and 404 pages
     Html.java                 rendering of the page templates
     Api.java, Json.java, Constants.java
@@ -1656,7 +1656,9 @@ The flows that the tests exercise:
 1. **FORM auth flow** with `SimpleHttpClient`: unauthenticated `GET
    /manager2/api/apps` → the login page (200, by a forward); `POST
    j_security_check` with the session cookie → 303 back; authenticated
-   call → 200. A logout ends the session: the pages and the API show the
+   call → 200. A logout is a `POST`; a `GET` of `/logout` leads to the
+   first page and ends nothing (a browser makes a `GET` for a link on
+   another page or a page it loads ahead). A logout ends the session: the pages and the API show the
    login again, and a change that is sent with the cookie and the token of
    the ended session is not made. The context root without a trailing slash (`/manager2`)
    is a 302 redirect to `/manager2/` (see §7.2). The login page that is
