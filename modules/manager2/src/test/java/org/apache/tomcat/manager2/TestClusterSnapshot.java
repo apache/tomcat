@@ -247,6 +247,9 @@ public class TestClusterSnapshot {
         // No send requests yet: no average, no last send.
         Assert.assertNull(replication.get("avgSendTimeMs"));
         Assert.assertNull(replication.get("lastSendTime"));
+        // The time of the server, by which the page says how long ago the last send was
+        Assert.assertTrue(String.valueOf(replication.get("now")),
+                replication.get("now") instanceof Long now && Math.abs(System.currentTimeMillis() - now.longValue()) < 60000);
         Assert.assertEquals(Long.valueOf(0), replication.get("messagesSent"));
         Assert.assertEquals(Long.valueOf(0), replication.get("messagesReceived"));
         Assert.assertEquals(Integer.valueOf(0), replication.get("receivedQueueSize"));

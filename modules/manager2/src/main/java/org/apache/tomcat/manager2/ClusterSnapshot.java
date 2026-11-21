@@ -296,6 +296,9 @@ public final class ClusterSnapshot {
         result.put("avgSendTimeMs", sendRequests > 0
                 ? Double.valueOf(Math.round((double) totalSendTimeMs / (double) sendRequests * 100) / 100.0) : null);
         result.put("lastSendTime", lastSendTime > 0 ? Long.valueOf(lastSendTime) : null);
+        // The time of the server at this moment, to say how long ago that was: the clock of the browser is another
+        // clock, and the difference of the two was shown as part of the age.
+        result.put("now", Long.valueOf(System.currentTimeMillis()));
         result.put("messagesSent", Long.valueOf(messagesSent));
         result.put("messagesReceived", Long.valueOf(messagesReceived));
         result.put("receivedQueueSize", Integer.valueOf(receivedQueueSize));

@@ -57,9 +57,11 @@ function portOrDash(value) {
   return value >= 0 ? String(value) : '-';
 }
 
-function lastSendText(lastSendTime) {
+// How long ago the last send was, by the clock of the server, which is the one that noted its time. (By the clock
+// of the browser, a browser that is a minute ahead of the server showed every send as a minute old.)
+function lastSendText(lastSendTime, now) {
   if (!lastSendTime) return '-';
-  const age = Date.now() - lastSendTime;
+  const age = Math.max(0, (now || Date.now()) - lastSendTime);
   if (age < 1000) return t('manager2.ui.cluster.lastSendNow');
   return t('manager2.ui.cluster.lastSendAgo', formatDuration(age));
 }
@@ -130,7 +132,7 @@ function clusterCard(cluster) {
             fact(t('manager2.ui.cluster.sendRequests'), numberFormatter().format(replication.sendRequests)),
             fact(t('manager2.ui.cluster.avgSendTime'),
                 replication.avgSendTimeMs != null ? formatMs(replication.avgSendTimeMs) : '-'),
-            fact(t('manager2.ui.cluster.lastSend'), lastSendText(replication.lastSendTime)),
+            fact(t('manager2.ui.cluster.lastSend'), lastSendText(replication.lastSendTime, replication.now)),
             fact(t('manager2.ui.cluster.messagesSent'), numberFormatter().format(replication.messagesSent)),
             fact(t('manager2.ui.cluster.messagesReceived'), numberFormatter().format(replication.messagesReceived))),
         el('div', { class: 'sys-facts' },
