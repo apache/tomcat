@@ -698,7 +698,8 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
         }
         // Removing a role detaches it from every user and group that holds it,
         // so a manager must not be able to remove a role they hold themselves:
-        // that would drop their own access on the next sign in.
+        // that would drop their own access at their next request (the realm
+        // of a user database asks it for the roles of a user every time).
         String principalName = request.getUserPrincipal() != null ? request.getUserPrincipal().getName() : null;
         if (principalName != null && holdsRole(db, principalName, rolename)) {
             Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "SELF_ROLE_REMOVAL",
