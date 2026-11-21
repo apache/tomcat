@@ -265,6 +265,19 @@ public class TestManager2WebappStatus extends Manager2WebappTestBase {
         int nullRates = body.split("\"rps\":null", -1).length - 1;
         Assert.assertTrue("Expected at least one sample with a non-null rate", nullRates < sampleCount);
 
+        // A page that has samples asks for the ones after the last it has, and is not sent the window again
+        Matcher lastTs = Pattern.compile(".*\"ts\":(\\d+)", Pattern.DOTALL).matcher(body);
+        Assert.assertTrue(lastTs.find());
+        request(client, "GET", MANAGER2 + "/api/status/history?since=" + lastTs.group(1), null, null, 200);
+        String newer = client.getResponseBody();
+        Assert.assertTrue(newer, newer.contains("\"windowMs\":600000"));
+        Assert.assertTrue("Sent " + newer.length() + " characters where the window is " + body.length(),
+                newer.length() < body.length() / 2 || sampleCount < 4);
+        Assert.assertFalse(newer, newer.contains("\"ts\":" + lastTs.group(1)));
+        // What is no time gets the window
+        request(client, "GET", MANAGER2 + "/api/status/history?since=yesterday", null, null, 200);
+        Assert.assertTrue(client.getResponseBody().contains("\"ts\":" + lastTs.group(1)));
+
         client.disconnect();
     }
 

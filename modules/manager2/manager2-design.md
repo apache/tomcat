@@ -281,7 +281,7 @@ like every failure of the classic manager.)
 | GET | `/api/status/system` | manager-gui, manager-status | instant CPU and memory snapshot (cores, CPU loads, load average, thread counts; physical memory — total and free from the MXBean, plus the kernel's `MemAvailable` figure where exposed — swap, heap, non-heap, memory pools) |
 | GET | `/api/status/cluster` | manager-gui, manager-status | cluster view: `{"clustered", "clusters": [...]}` — per cluster the members, the membership summary and (when a clustered context exists) the replication aggregate |
 | GET | `/api/status/apps/{path}?path=&version=` | manager-gui, manager-status | detailed per-app: state, times, sessions, JSPs, servlets. The application is looked up among those of the host by its name (`path`, the empty path for the root application, and `version` for one of several versions of an application) and everything is read from the application itself: its own MBean, the one of its session manager, its servlets. Nothing of the request goes into a search for MBeans by pattern; 404 for a path that names no application |
-| GET | `/api/status/history` | manager-gui, manager-status | the status history that drives the Dashboard charts: `{"tickMs", "windowMs", "samples": [...]}` with the samples of the last window that the server has collected in the background (every 2 s for 10 minutes unless the `tickMs` and `windowMs` init parameters of the `StatusApi` servlet say otherwise). A sample has `ts`, `heapUsed`, `heapCommitted`, `heapMax`, `threadsBusy`, `threadsMax`, `sessions` and the rates per second `rps`, `eps`, `bpsSent`, `bpsRecv`, which the server derives from the counters of two consecutive samples |
+| GET | `/api/status/history?since=` | manager-gui, manager-status | the status history that drives the Dashboard charts (with `since`, the time of the last sample that the client has, only the samples after it: the Dashboard asks for the window once and then for what is new, where it was sent the whole window, some sixty kilobytes, every two seconds; the history keeps at most 3600 samples, and the window is shortened to that): `{"tickMs", "windowMs", "samples": [...]}` with the samples of the last window that the server has collected in the background (every 2 s for 10 minutes unless the `tickMs` and `windowMs` init parameters of the `StatusApi` servlet say otherwise). A sample has `ts`, `heapUsed`, `heapCommitted`, `heapMax`, `threadsBusy`, `threadsMax`, `sessions` and the rates per second `rps`, `eps`, `bpsSent`, `bpsRecv`, which the server derives from the counters of two consecutive samples |
 | GET | `/api/ssl/ciphers` | manager-gui | SSL ciphers per connector |
 | GET | `/api/ssl/certs` | manager-gui | SSL certs per connector |
 | GET | `/api/ssl/trusted` | manager-gui | SSL trusted certs per connector |
@@ -409,6 +409,14 @@ or to remove the entry. It can be removed, and a save leaves it out
               "activeSessions": 7 } ]
 }
 ```
+
+A rate needs two samples that are about one collection period apart. A
+sample that follows the one before it by less than a quarter of the
+period (the collection catching up after the JVM stood still) gets no
+rate, and the next one is measured from the last regular sample; samples
+further apart than three periods (or 30 seconds, whichever is more) give
+no rate either. The collection runs with a fixed delay, so a pause is not
+followed by all the collections it has missed.
 
 `/api/status` exposes monotonic counters and the server-side timestamp. The
 rates that the Dashboard charts show (requests/s, errors/s, bytes/s) are not

@@ -128,10 +128,10 @@ export async function dashboard(container) {
 
   // ---------------- Rendering ----------------
   // The charts are driven by the history the server collects in the
-  // background (one sample per tick, keeping the configured window). Each
-  // poll therefore renders the full window; nothing is accumulated in the
-  // browser, so the charts always show the last windowMs of server activity
-  // no matter when the page was opened.
+  // background (one sample per tick, keeping the configured window), so they
+  // show the last windowMs of server activity no matter when the page was
+  // opened. The page asks for the whole window once and then for the samples
+  // that are new (see tick): it used to be sent the whole window every time.
   // The list of applications as it was drawn last (see render).
   let appsShown = null;
   let subtitleSet = false;
@@ -203,6 +203,8 @@ export async function dashboard(container) {
   // ---------------- Polling ----------------
   let stopped = false;
   let timer = 0;
+  // The samples of the window, as the server has sent them so far
+  let samples = [];
 
   function schedule(delay) {
     if (stopped) return;
@@ -217,14 +219,21 @@ export async function dashboard(container) {
       return;
     }
     let data;
+    const since = samples.length > 0 ? samples[samples.length - 1].ts : 0;
     try {
-      data = await get('/api/status/history');
+      data = await get('/api/status/history' + (since > 0 ? '?since=' + since : ''));
     } catch (err) {
       schedule(FALLBACK_TICK_MS); // transient; next tick retries
       return;
     }
     if (stopped) return;
-    render(data);
+    // What the page has, plus what is new, as far as it is still in the window
+    samples = samples.concat(data.samples.filter((s) => s.ts > since));
+    if (samples.length > 0) {
+      const from = samples[samples.length - 1].ts - data.windowMs;
+      samples = samples.filter((s) => s.ts >= from);
+    }
+    render({ ...data, samples });
     schedule(data.tickMs);
   }
 

@@ -146,6 +146,60 @@ public class TestStatusSnapshot {
     }
 
 
+    /*
+     * A rate is what happened between two samples over the time between them. After a pause of the JVM the
+     * collection catches up, and two samples are a millisecond or two apart: twenty requests that ended in between
+     * were shown as ten thousand a second, one point that flattened the chart for the ten minutes it stayed in the
+     * window. And with a collection period of half a minute or more no rate was computed at all.
+     */
+    @Test
+    public void testRatesOfSamplesThatAreTooCloseOrFarApart() {
+        StatusHistory history = new StatusHistory(1000, 60000);
+        history.record(requests(10000, 100));
+        history.record(requests(11000, 150));
+        Assert.assertEquals(Double.valueOf(50), lastSample(history).get("rps"));
+
+        // Two milliseconds later: no rate for that
+        history.record(requests(11002, 170));
+        Assert.assertNull(lastSample(history).get("rps"));
+        // The next regular sample has what happened since the last regular one: 30 requests in a second
+        history.record(requests(12000, 180));
+        Assert.assertEquals(Double.valueOf(30), lastSample(history).get("rps"));
+
+        // A page that has the samples up to one of them is given the ones after it
+        Assert.assertEquals(4, ((List<?>) history.payload().get("samples")).size());
+        Assert.assertEquals(4, ((List<?>) history.payload(0).get("samples")).size());
+        Assert.assertEquals(2, ((List<?>) history.payload(11000).get("samples")).size());
+        Assert.assertEquals(0, ((List<?>) history.payload(12000).get("samples")).size());
+        Assert.assertEquals(Long.valueOf(60000), history.payload(12000).get("windowMs"));
+
+        // A collection once a minute
+        StatusHistory slow = new StatusHistory(60000, 3600000);
+        slow.record(requests(60000, 0));
+        slow.record(requests(120000, 600));
+        Assert.assertEquals(Double.valueOf(10), lastSample(slow).get("rps"));
+        // Samples that are not next to each other (the collection stood still for ten minutes) give no rate
+        slow.record(requests(720000, 6600));
+        Assert.assertNull(lastSample(slow).get("rps"));
+    }
+
+
+    private static Map<String, Object> requests(long ts, long count) {
+        Map<String, Object> requests = new LinkedHashMap<>();
+        requests.put("count", Long.valueOf(count));
+        requests.put("errors", Long.valueOf(0));
+        requests.put("bytesSent", Long.valueOf(0));
+        requests.put("bytesReceived", Long.valueOf(0));
+        Map<String, Object> connector = new LinkedHashMap<>();
+        connector.put("name", "one");
+        connector.put("requests", requests);
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("ts", Long.valueOf(ts));
+        snapshot.put("connectors", List.of(connector));
+        return snapshot;
+    }
+
+
     private static Map<String, Object> connector(String name, String pool, Integer max, Integer busy) {
         Map<String, Object> threads = new LinkedHashMap<>();
         threads.put("max", max);
