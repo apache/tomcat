@@ -480,4 +480,69 @@ public class TestManager2WebappAuth extends Manager2WebappTestBase {
         client.disconnect();
         other.disconnect();
     }
+
+
+    /*
+     * A request that changes something sends no body, JSON, or the parts of an upload. A body of another kind was
+     * taken as if it were JSON, or not seen at all: the server reads a form body as the parameters of the request,
+     * and the servlet then finds nothing and does nothing, or the wrong thing, without a word (a tool that sends a
+     * form unless it is told otherwise is all it takes). It is also the only kind of body that a page of another site
+     * can make a browser send without asking first.
+     */
+    @Test
+    public void testBodyOfAChangeIsJson() throws Exception {
+        setup(false);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+        Host host = getTomcatInstance().getHost();
+        String stop = MANAGER2 + "/api/apps/testapp/stop?path=%2Ftestapp";
+
+        for (String type : new String[] { "text/plain", "application/x-www-form-urlencoded", null }) {
+            send(client, token, stop, type, "{}", 415);
+            Assert.assertTrue(type + ": " + client.getResponseBody(),
+                    client.getResponseBody().contains("\"error\":\"UNSUPPORTED_MEDIA_TYPE\""));
+            // The answer says what to send
+            Assert.assertTrue(type + ": " + client.getResponseBody(),
+                    client.getResponseBody().contains("application/json"));
+            Assert.assertTrue(type, host.findChild(TESTAPP).getState().isAvailable());
+        }
+        // A kind that is named without a body is not what this API reads either
+        send(client, token, stop, "text/plain", null, 415);
+        Assert.assertTrue(host.findChild(TESTAPP).getState().isAvailable());
+
+        // JSON, however it is spelled and with its character set, and no body at all
+        send(client, token, stop, "Application/JSON; charset=UTF-8", "{}", 200);
+        Assert.assertFalse(host.findChild(TESTAPP).getState().isAvailable());
+        send(client, token, MANAGER2 + "/api/apps/testapp/start?path=%2Ftestapp", null, null, 200);
+        Assert.assertTrue(host.findChild(TESTAPP).getState().isAvailable());
+
+        client.disconnect();
+    }
+
+
+    private void send(SimpleHttpClient client, String token, String path, String contentType, String body,
+            int expectedStatus) throws Exception {
+        StringBuilder request = new StringBuilder();
+        request.append("POST ").append(path).append(" HTTP/1.1").append(CRLF);
+        request.append("Host: localhost:").append(getPort()).append(CRLF);
+        request.append("Cookie: JSESSIONID=").append(client.getSessionId()).append(CRLF);
+        request.append("X-CSRF-Token: ").append(token).append(CRLF);
+        if (contentType != null) {
+            request.append("Content-Type: ").append(contentType).append(CRLF);
+        }
+        if (body != null) {
+            request.append("Content-Length: ").append(body.length()).append(CRLF);
+        }
+        request.append("Connection: Close").append(CRLF).append(CRLF);
+        if (body != null) {
+            request.append(body);
+        }
+        client.setRequest(new String[] { request.toString() });
+        client.connect();
+        client.processRequest(true);
+        Assert.assertEquals(client.getResponseBody(), expectedStatus, client.getStatusCode());
+    }
 }

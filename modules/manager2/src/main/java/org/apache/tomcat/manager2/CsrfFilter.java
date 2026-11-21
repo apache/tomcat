@@ -42,9 +42,13 @@ import org.apache.juli.logging.LogFactory;
  * {@code X-CSRF-Token} request header. Requests without a valid token are rejected with a 403.
  * <p>
  * The token is not the only thing in the way of a request from another site: the web application sets no CORS headers,
- * so a page of another origin cannot send the header, and the session cookie is {@code SameSite=Strict}. The content
- * type of a request is not checked. Nor is the login: the security constraints of the web application have done that
- * before this filter runs.
+ * so a page of another origin cannot send the header, and the session cookie is {@code SameSite=Strict}. The login is
+ * not checked here: the security constraints of the web application have done that before this filter runs.
+ * <p>
+ * A state-changing request is also refused (415) when it sends something that this API does not read: its servlets
+ * read JSON and, for the upload, the parts of a form. A form body or plain text would be taken for JSON or, read by
+ * the server as the parameters of the request, not be seen by the servlet at all; they are also the only bodies that a
+ * page of another site can make a browser send without asking the server first.
  */
 public class CsrfFilter implements Filter {
 
@@ -105,7 +109,28 @@ public class CsrfFilter implements Filter {
             return;
         }
 
+        if (!isBodyOfThisApi(req)) {
+            Api.error(resp, HttpServletResponse.SC_UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_MEDIA_TYPE",
+                    Strings.sm().getString("csrfFilter.mediaType"));
+            return;
+        }
+
         chain.doFilter(request, response);
+    }
+
+
+    /**
+     * Whether what the request sends is something the servlets of this API read: nothing, JSON, or the parts of an
+     * upload. A request that names a kind of body is held to it, also when the body is empty.
+     */
+    private static boolean isBodyOfThisApi(HttpServletRequest request) {
+        String type = request.getContentType();
+        if (type == null) {
+            return request.getContentLengthLong() <= 0 && request.getHeader("Transfer-Encoding") == null;
+        }
+        int parameters = type.indexOf(';');
+        String kind = (parameters < 0 ? type : type.substring(0, parameters)).strip();
+        return kind.equalsIgnoreCase("application/json") || kind.equalsIgnoreCase("multipart/form-data");
     }
 
 
