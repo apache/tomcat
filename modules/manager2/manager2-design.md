@@ -1390,6 +1390,9 @@ must keep doing so or the style is silently ignored.
   escapes it, the solidus included (`[&#47;shop]`). The API hands out that
   text as plain text (`[/shop]`), since its clients show a message as it
   is.
+  The same goes for the user and the locale of a session, which are
+  guessed as the classic manager guesses them and taken before its helper
+  for HTML pages escapes them (`O'Brien`, not `O&#39;Brien`).
 - The servlet refuses to undeploy/reload the context it runs in; the host
   it runs in cannot be stopped or removed. manager2 must therefore be
   deployed in its own context (default: `/manager2`).
