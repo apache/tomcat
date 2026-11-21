@@ -487,4 +487,51 @@ public class TestManager2WebappLogs extends Manager2WebappTestBase {
 
         client.disconnect();
     }
+
+
+    /*
+     * The list of the log files is sorted by time, the most recent first, and by name where the time is the same.
+     * Two files of the same time were each put before the other: their order was by chance, and with many such files
+     * (a rotation or a restore gives all files of a directory the same time) the sorting can fail altogether, which
+     * was a server error in the place of the list.
+     */
+    @Test
+    public void testLogFilesOfTheSameTimeAreListedByName() throws Exception {
+        setup(false);
+
+        File logsDir = new File(getTemporaryDirectory(), "logs");
+        Assert.assertTrue(logsDir.isDirectory() || logsDir.mkdirs());
+        java.util.List<String> names = new java.util.ArrayList<>();
+        for (int i = 0; i < 64; i++) {
+            // Written in an order that is neither the one of the names nor its reverse
+            names.add(String.format("catalina.2026-02-%02d.log", Integer.valueOf((i * 37) % 64 + 1)));
+        }
+        for (String name : names) {
+            File file = new File(logsDir, name);
+            writeLogFile(file, "01-Feb-2026 10:00:00.001 INFO [main] org.apache.test.A.start Server starting\n");
+            Assert.assertTrue(file.setLastModified(1770000000000L));
+        }
+        File newest = new File(logsDir, "catalina.2026-03-01.log");
+        writeLogFile(newest, "01-Mar-2026 10:00:00.001 INFO [main] org.apache.test.A.start Server starting\n");
+        Assert.assertTrue(newest.setLastModified(1780000000000L));
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        login(client, "manager1");
+
+        request(client, "GET", MANAGER2 + "/api/logs", null, null, 200);
+        java.util.List<String> listed = new java.util.ArrayList<>();
+        java.util.regex.Matcher matcher =
+                java.util.regex.Pattern.compile("\"name\":\"(catalina\\.2026-0[23]-\\d\\d\\.log)\"").matcher(client.getResponseBody());
+        while (matcher.find()) {
+            listed.add(matcher.group(1));
+        }
+        java.util.List<String> expected = new java.util.ArrayList<>(names);
+        java.util.Collections.sort(expected);
+        expected.add(0, "catalina.2026-03-01.log");
+        Assert.assertEquals(expected, listed);
+
+        client.disconnect();
+    }
 }
