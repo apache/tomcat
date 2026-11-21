@@ -191,9 +191,9 @@ public class StatusApiServlet extends HttpServlet implements ContainerServlet, N
         }
 
         try {
-            if (path.startsWith("/api/info")) {
+            if (path.equals("/api/info")) {
                 Api.json(response, info());
-            } else if (path.startsWith("/api/csrf")) {
+            } else if (path.equals("/api/csrf")) {
                 String token = (String) request.getSession(false).getAttribute(Constants.CSRF_TOKEN_SESSION_KEY);
                 Map<String, Object> payload = new LinkedHashMap<>();
                 payload.put("token", token);
@@ -236,20 +236,22 @@ public class StatusApiServlet extends HttpServlet implements ContainerServlet, N
                 } else {
                     Api.json(response, detail);
                 }
-            } else if (path.startsWith("/api/status/workers")) {
+            } else if (path.equals("/api/status/workers")) {
                 Api.json(response, StatusSnapshot.workers(mBeanServer, requestProcessors));
-            } else if (path.startsWith("/api/status/history")) {
+            } else if (path.equals("/api/status/history")) {
                 if (history == null) {
                     Api.error(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, "NOT_AVAILABLE",
                             Strings.sm().getString("manager2.historyNotAvailable"));
                 } else {
                     Api.json(response, history.payload(since(request)));
                 }
-            } else if (path.startsWith("/api/status/system")) {
+            } else if (path.equals("/api/status/system")) {
                 Api.json(response, StatusSnapshot.system());
-            } else if (path.startsWith("/api/status/cluster")) {
+            } else if (path.equals("/api/status/cluster")) {
                 Api.json(response, ClusterSnapshot.snapshot(host));
-            } else if (path.startsWith("/api/status")) {
+            } else if (path.equals("/api/status")) {
+                // The address itself: whatever began with it used to be answered with the status as well, so that a
+                // misspelled address looked like a working one.
                 Api.json(response, StatusSnapshot.snapshot(mBeanServer, threadPools, host));
             } else {
                 Api.notFound(response);

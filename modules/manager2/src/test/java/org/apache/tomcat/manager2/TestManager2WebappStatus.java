@@ -283,6 +283,34 @@ public class TestManager2WebappStatus extends Manager2WebappTestBase {
 
 
     /*
+     * An address of the status that is none is "not found". Anything that began like an address of the status was
+     * answered as that address: a misspelled one looked like one that works, and gave the figures of something else.
+     */
+    @Test
+    public void testAddressesOfTheStatusAreExact() throws Exception {
+        setup(false);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        login(client, "manager1");
+
+        for (String address : new String[] { "/api/status/nothing", "/api/status/workers-of-yesterday",
+                "/api/status/systems", "/api/status/history/2", "/api/status/clusters", "/api/status/" }) {
+            request(client, "GET", MANAGER2 + address, null, null, 404);
+            Assert.assertTrue(address + ": " + client.getResponseBody(),
+                    client.getResponseBody().contains("\"error\":\"NOT_FOUND\""));
+        }
+        for (String address : new String[] { "/api/status", "/api/status/workers", "/api/status/system",
+                "/api/status/history", "/api/status/cluster", "/api/info", "/api/csrf" }) {
+            request(client, "GET", MANAGER2 + address, null, null, 200);
+        }
+
+        client.disconnect();
+    }
+
+
+    /*
      * The counters of a connector only go up, from one reading to the next: the rates that the charts show are the
      * difference of two readings.
      */
