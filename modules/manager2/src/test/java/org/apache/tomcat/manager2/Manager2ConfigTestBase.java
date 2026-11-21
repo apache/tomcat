@@ -102,6 +102,25 @@ public abstract class Manager2ConfigTestBase extends TomcatBaseTest {
 
 
     /**
+     * Remove a component the way the page does: with the name that the tree shows for it, which the server asks for
+     * at every removal (the type, where a component has no name).
+     *
+     * @param client         The client, logged in
+     * @param token          The CSRF token
+     * @param id             The id of the node
+     * @param expectedStatus The expected HTTP status of the removal
+     *
+     * @throws Exception If the requests cannot be exchanged
+     */
+    protected void remove(SimpleHttpClient client, String token, String id, int expectedStatus) throws Exception {
+        Map<String, Object> node = fetchNode(client, id);
+        String name = String.valueOf(node.get("name"));
+        request(client, "DELETE", MANAGER2 + "/api/config/child", token, "{\"id\":\"" + id + "\",\"confirm\":\"" +
+                (name.isEmpty() ? node.get("type") : name) + "\"}", expectedStatus);
+    }
+
+
+    /**
      * Count the direct children of a node with the given type.
      *
      * @param node      The node

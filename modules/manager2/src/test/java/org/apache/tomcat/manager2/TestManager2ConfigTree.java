@@ -401,7 +401,7 @@ public class TestManager2ConfigTree extends Manager2ConfigTestBase {
         Assert.assertArrayEquals(new String[] { "www.alias-host.test" }, host.findAliases());
 
         // The alias itself can be removed, and that removes the name only.
-        request(client, "DELETE", MANAGER2 + "/api/config/child", token, "{\"id\":\"" + aliasId + "\"}", 200);
+        remove(client, token, aliasId, 200);
         Assert.assertEquals(0, host.findAliases().length);
         Assert.assertSame(host, getTomcatInstance().getEngine().findChild("alias-host.test"));
         Assert.assertEquals(LifecycleState.STARTED, host.getState());
@@ -439,7 +439,7 @@ public class TestManager2ConfigTree extends Manager2ConfigTestBase {
         Assert.assertEquals(LifecycleState.STARTED, host.getState());
 
         // This web application still answers, here to the removal of the alias.
-        request(client, "DELETE", MANAGER2 + "/api/config/child", token, "{\"id\":\"" + aliasId + "\"}", 200);
+        remove(client, token, aliasId, 200);
         Assert.assertEquals(0, host.findAliases().length);
 
         client.disconnect();
@@ -499,8 +499,7 @@ public class TestManager2ConfigTree extends Manager2ConfigTestBase {
         Assert.assertNull(getTomcatInstance().getEngine().findChild("www.shared.test"));
 
         // Moving the name: it is removed from the host that has it, and then the other host takes it.
-        request(client, "DELETE", MANAGER2 + "/api/config/child", token,
-                "{\"id\":\"" + localhostId + "/alias/www.shared.test\"}", 200);
+        remove(client, token, localhostId + "/alias/www.shared.test", 200);
         addAlias(client, token, otherId, "www.shared.test", 200);
         Assert.assertEquals(List.of(), List.of(localhost.findAliases()));
         Assert.assertEquals(List.of("www.shared.test"), List.of(other.findAliases()));
@@ -511,8 +510,7 @@ public class TestManager2ConfigTree extends Manager2ConfigTestBase {
         other.addAlias("both.alias.test");
         localhost.addAlias("both.alias.test");
         Assert.assertSame(other, hostReachedAs("both.alias.test"));
-        request(client, "DELETE", MANAGER2 + "/api/config/child", token,
-                "{\"id\":\"" + localhostId + "/alias/both.alias.test\"}", 200);
+        remove(client, token, localhostId + "/alias/both.alias.test", 200);
         Assert.assertEquals(List.of(), List.of(localhost.findAliases()));
         Assert.assertTrue(List.of(other.findAliases()).contains("both.alias.test"));
         Assert.assertSame(other, hostReachedAs("both.alias.test"));
