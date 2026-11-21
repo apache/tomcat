@@ -2,12 +2,12 @@
 
 `manager2` is an experimental, self-contained replacement for the classic
 `/manager` and `/host-manager` web applications, extended with live runtime
-monitoring. It is a single web application deployed at `/manager2` that
-combines:
+monitoring, a configuration editor, user management and log viewers. It is a
+single web application deployed at `/manager2` that combines:
 
 - **Web application management** — list, deploy (server-side path or upload),
   start, stop, reload, undeploy, and session management (list, detail,
-  attributes, invalidate).
+  attributes, invalidate, expire idle sessions).
 - **Virtual host management** — list, add, start, stop, remove and persist
   hosts.
 - **Runtime monitoring** — JVM, memory and thread-pool gauges, per-connector
@@ -17,6 +17,22 @@ combines:
   members with their addresses and state, the membership configuration
   summary and the session replication activity of the clustered
   applications.
+- **Configuration editor** — the component tree of the running server
+  (services, connectors with their TLS configurations and certificates, the
+  engine, hosts and their aliases, contexts, valves, listeners, realms,
+  naming resources, the cluster) with the attributes of every component.
+  An attribute is changed on the live component; components are added,
+  removed, started and stopped; and the result is written to
+  `conf/server.xml` and to the context files of the applications that were
+  changed, keeping the previous files as backups.
+- **Users, groups and roles** — of the `UserDatabase` resources of the
+  server. Changes are saved when the database is writable.
+- **Log viewers** — the log files of the server (JULI) and the access log
+  files, read into records, with filters and a download of the file as it
+  is.
+- **Logging configuration** — the level of a logger at run time, and
+  `conf/logging.properties` (checked before it is written, saved with a
+  backup, applied on request).
 
 The interface is a dependency-free JavaScript SPA (no JSPs, no build step)
 backed by a small JSON API. This module is experimental: it is not included
@@ -26,8 +42,11 @@ in the default distribution and its API is not yet stable.
 
 ```
 modules/manager2/
-  build.xml                 Standalone Ant build (jar, war, deploy, test)
-  build.properties.default  Version + main-build location properties
+  build.xml                 Standalone Ant build (jar, war, deploy, test,
+                            validate)
+  build.properties.default  Where the main source tree and its build are
+  LICENSE, NOTICE           Shipped in the jar and in the WAR
+  manager2-design.md        Design document
   resources/MANIFEST.MF     Jar manifest (bundle metadata)
   src/main/java/org/apache/tomcat/manager2/
     AppsApiServlet.java     /api/apps/*, /api/ssl/*, /api/leaks,
@@ -40,27 +59,51 @@ modules/manager2/
     StatusSnapshot.java     MBean collection for the status endpoints
     ClusterSnapshot.java    Cluster membership + replication snapshot served
                             by /api/status/cluster
+    ConfigApiServlet.java   /api/config/*: the configuration editor (the
+                            component tree, attributes, adding and removing
+                            components, start and stop, TLS, saving)
+    UsersApiServlet.java    /api/users/*, /api/groups/*, /api/roles/*
+    LogsApiServlet.java     /api/logs and /api/access-log, each with /file
+                            and /download
+    LogParser.java          Reads the lines of the server logs (text and
+                            JSON) and of the access logs (from the pattern
+                            of the valve)
+    AccessLogSupport.java   The fields of an access log pattern
+    LogConfigApiServlet.java  /api/logs/config, with /file, /apply and
+                            /level
     AuditFilter.java        Audit log: who changed what, from where, and
                             how it ended; one line per changing request
     Audit.java              What a request adds to its audit line
     CsrfFilter.java         Per-session CSRF token (X-CSRF-Token header)
     HeadersFilter.java      Content-Security-Policy / Referrer-Policy
+    LocaleFilter.java       Uses the locale of the request (Accept-Language)
+                            for the messages of the response
+    Strings.java            The messages of the web application: finds the
+                            bundle in the web application's own jar
+    I18nServlet.java        /i18n: the messages of the pages as JSON
     HomeServlet.java        / + SPA deep links: login gate / SPA shell
     LoginServlet.java       /login: renders the login page, keeps the
                             post-login redirect at the app root
     LogoutServlet.java      /logout: invalidates the session
     ErrorServlet.java       /error: renders the 403/404 pages
     Html.java               Template rendering (base element injection)
-    Api.java, Json.java, Constants.java, LocalStrings.properties
+    Api.java                JSON requests, responses and errors
+    Json.java               JSON reader and writer
+    Constants.java
+    LocalStrings.properties The messages (English)
   src/test/java/org/apache/tomcat/manager2/
-    TestManager2Webapp.java Integration tests (TomcatBaseTest)
+                            The tests (see Testing)
   webapp/
     index.html              SPA shell
     login.html              Login page template (served by LoginServlet)
     error-403.html          Error page templates (served by ErrorServlet)
     error-404.html
     css/manager2.css        Design system (light/dark, responsive)
-    js/*.js                 SPA (vanilla ES modules, no dependencies)
+    images/                 Icon and logo
+    js/*.js                 SPA (vanilla ES modules, no dependencies):
+                            main, router, api, i18n, ui, charts, logviewer,
+                            logconfig
+    js/pages/*.js           One module per page
     WEB-INF/web.xml         Servlets, filters, constraints, login-config
     META-INF/context.xml    Privileged context + hardened cookie processor
 ```
@@ -76,21 +119,30 @@ unreachable for them.
 - A main Tomcat build with `${tomcat.home}/output/build/lib` populated
   (run `ant` in the main tree first).
 - Ant, and a JDK matching the main build.
-- For `ant test`: the main tree's `output/testclasses` (from `ant test` or a
-  full build) and the JUnit/HAMCREST jars in `${user.home}/tomcat-build-libs`.
+- For `ant test`: the test classes of the main tree in its
+  `output/testclasses` (run `ant test-compile` there; the default target
+  does not compile them) and the JUnit and Hamcrest jars, which the main
+  build downloads into `${base.path}` (`${user.home}/tomcat-build-libs`
+  unless set otherwise).
 
 ## Building
 
 ```sh
 cd modules/manager2
 ant            # produces output/manager2.jar and output/manager2.war
-ant deploy     # additionally copies manager2.war into output/build/webapps
-ant test       # builds, deploys and runs the integration tests
+ant deploy     # also puts manager2.war and the unpacked manager2/ into the
+               # webapps directory of the main build, replacing what is
+               # there
+ant test       # builds, deploys and runs the tests
+ant validate -Dexecute.validate=true
+               # style check with the rules of the main tree
 ```
 
-`build.properties` (local, not committed) can override the properties from
-`build.properties.default`, in particular `tomcat.home`/`tomcat.build` if the
-main build lives elsewhere.
+A `build.properties` in this directory (local, not committed) overrides the
+properties of `build.properties.default`, in particular
+`tomcat.home`/`tomcat.build` if the main build lives elsewhere. The
+`build.properties` of the main tree counts as well, so a `base.path` set
+there is also used here. The version is the one of the main tree.
 
 The WAR is self-contained: the servlets ship in `WEB-INF/lib/manager2.jar`.
 The context is configured via `META-INF/context.xml` to run privileged
@@ -101,11 +153,32 @@ The context is configured via `META-INF/context.xml` to run privileged
 ## Using
 
 Deploy `manager2.war` (or the unpacked directory) and create users with the
-usual `manager-gui` role in `conf/tomcat-users.xml`; `manager-status` grants
-read-only access to the status endpoints. Log in at `/manager2/` (HTTP FORM
-authentication). State-changing API calls require the per-session
+usual `manager-gui` role in `conf/tomcat-users.xml`. Log in at `/manager2/`
+(HTTP FORM authentication). State-changing API calls require the per-session
 `X-CSRF-Token` header, which is returned in the `X-CSRF-Token` response
-header of every API response.
+header of every API response. As shipped, `META-INF/context.xml` lets in
+requests from the local machine only.
+
+What a role gives:
+
+- `manager-status` gives read-only access to the status endpoints, which is
+  what the Dashboard, Monitoring and Cluster pages show.
+- `manager-gui` gives everything, and that is **more than the same role
+  gives on the classic manager**. Besides applications and sessions it
+  covers the virtual hosts (for which the host manager asks `admin-gui`)
+  and what no classic application offers: changing the configuration of the
+  running server and writing `conf/server.xml`, managing the users of a
+  writable user database (their passwords and roles included), reading the
+  log files of the server and changing its logging configuration. Give it
+  only to people who may administer the server as a whole.
+
+Every change made through the API is written to the log of the server, one
+line per request: who, from which address, what, and how it ended (logger
+`org.apache.tomcat.manager2.AuditFilter`).
+
+The Users page saves changes only to a writable `UserDatabase`: the file
+based database is read-only unless `readonly="false"` is set on its
+`<Resource>` in `conf/server.xml`.
 
 The Dashboard charts are driven by `GET /api/status/history`. The web
 application collects a sample in the background (on the server utility
@@ -132,17 +205,33 @@ or one method, is run with
 `ant test -Dtest.entry=org.apache.tomcat.manager2.TestManager2WebappApps`
 (and `-Dtest.entry.methods=...`).
 
-The tests cover:
+The tests of the deployed web application:
 
-- FORM login flow (including a bad-password case)
-- CSRF token issuance and rejection of mutations without a token
-- Role separation (`manager-status` is read-only)
-- Application list, stop/start/undeploy lifecycle and a deploy from a
-  server-side WAR
-- Session list/detail/invalidate against a JSP-created session
-- Status, status history, workers and per-application detail endpoints
-- Cluster endpoint: unclustered shape and role access (in the webapp suite),
-  snapshot building against programmatic clusters (`TestClusterSnapshot`)
-  and against a live two-node static-membership cluster
-  (`TestManager2Cluster`, loopback only, CI safe)
-- Hosts endpoint
+- `TestManager2WebappAuth` — the FORM login (redirects, a wrong password,
+  the lifetime of the session) and the CSRF token
+- `TestManager2WebappRbac` — what the read-only `manager-status` role may
+  and may not reach
+- `TestManager2WebappShell` — the SPA shell, the static files, the
+  localized pages, the security headers, and that the web application runs
+  its own classes
+- `TestManager2WebappApps` — applications (list, start, stop, reload,
+  undeploy, deploy from a server-side WAR and by upload), sessions, hosts
+  and resources
+- `TestManager2WebappStatus` — the status endpoints, the status history,
+  the workers and the cluster view of a server without a cluster
+- `TestManager2WebappLogs`, `TestManager2WebappLogConfig` — the log viewers
+  and the logging configuration
+- `TestManager2WebappUsers` — users, groups and roles, and the audit log
+- `TestManager2ConfigAccess`, `...Tree`, `...Attributes`, `...Children`,
+  `...Lifecycle`, `...Ssl`, `...Cluster`, `...Store` — the configuration
+  editor: access, reading the tree, changing attributes, adding and
+  removing components, start and stop, TLS, the cluster, and saving
+
+The other tests:
+
+- `TestLogParser`, `TestStatusSnapshot`, `TestClusterSnapshot` — the log
+  line parser and the status and cluster snapshots, without a server
+- `TestManager2Cluster` — the cluster view against a live two-node
+  static-membership cluster (loopback only, CI safe)
+- `TestManager2Descriptions` — the attribute descriptions of the
+  configuration editor against the descriptors of the server
