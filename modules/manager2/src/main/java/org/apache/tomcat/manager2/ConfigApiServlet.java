@@ -1240,6 +1240,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         if (ref.aliasValue == null) {
             out.put("className", component.getClass().getName());
         }
+        out.put("ref", markOf(ref));
         if (component instanceof Lifecycle lifecycle) {
             out.put("state", lifecycle.getState().toString());
         }
@@ -2800,6 +2801,35 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
 
 
     /**
+     * A mark of the component that a node stands for at this moment. Valves, listeners, connectors, certificates and
+     * other parts that have no name are addressed by their position, and a position is another component after one
+     * before it was removed or added: by a second administrator, in another tab, or by the server itself. A page
+     * that still shows the old tree would stop, change or remove something else than what it shows. The detail of a
+     * node therefore carries this mark, and a change that sends it back ({@code ref}, or {@code parentRef} for the
+     * parent of a new child) is only made when the id still leads to the component the mark was taken from. The mark
+     * says nothing about the component: it tells two objects apart.
+     */
+    private static String markOf(NodeRef ref) {
+        // An alias is a name of its host and has no object of its own.
+        Object marked = ref.aliasValue != null ? ref.parent : ref.component;
+        String mark = Integer.toHexString(System.identityHashCode(marked));
+        return ref.aliasValue != null ? mark + '-' + Integer.toHexString(ref.aliasValue.hashCode()) : mark;
+    }
+
+
+    /**
+     * Refuse a change when the node is not the component any more that the request was made for (see
+     * {@link #markOf}). A request without a mark is made as it is.
+     */
+    private static void requireSame(NodeRef ref, Object mark) throws ConfigException {
+        if (mark instanceof String expected && !expected.isEmpty() && !expected.equals(markOf(ref))) {
+            throw new ConfigException(HttpServletResponse.SC_CONFLICT, "STALE_ID",
+                    Strings.sm().getString("manager2.configStale", ref.id));
+        }
+    }
+
+
+    /**
      * Whether the component stands in for an application that could not be deployed. When the context file of an
      * application cannot be read, the deployer of the host keeps a placeholder for it, so that the application is
      * listed and can be removed or deployed again. The placeholder has a name, a path, a version, the place of its
@@ -2848,6 +2878,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         }
 
         NodeRef ref = resolve(id);
+        requireSame(ref, body.get("ref"));
         if (!"server".equals(ref.type) && ref.component == selfContext &&
                 ("name".equals(name) || "path".equals(name))) {
             throw new ConfigException(HttpServletResponse.SC_FORBIDDEN, "SELF_COMPONENT",
@@ -3567,6 +3598,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
                     Strings.sm().getString("manager2.configInvalidId"));
         }
         NodeRef parent = resolve(parentId);
+        requireSame(parent, body.get("parentRef"));
         if (isPlaceholder(parent.component)) {
             throw notDeployed(parent.component);
         }
@@ -5395,6 +5427,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
                     Strings.sm().getString("manager2.configInvalidId"));
         }
         NodeRef ref = resolve(id);
+        requireSame(ref, body.get("ref"));
 
         // Guards against removing the components that host this web
         // application (the session would be destroyed mid-request). An
@@ -5872,6 +5905,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         }
 
         NodeRef ref = resolve(id);
+        requireSame(ref, body.get("ref"));
         if ("server".equals(ref.type)) {
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "SERVER_COMPONENT",
                     Strings.sm().getString("manager2.configServerComponent"));

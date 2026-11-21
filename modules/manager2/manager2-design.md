@@ -276,6 +276,22 @@ as `/`), which is also the text a removal asks to confirm. Clients
 percent-encode each segment when building a URL so the container's single
 path decode yields the (id) segments the server expects.
 
+Parts that have no name (valves, listeners, connectors, certificates,
+pre-shared keys, upgrade protocols, sub realms, interceptors and the
+valves, listeners and members of a cluster) are addressed by their
+position, and a position is another part after one before it was removed
+or added, by a second administrator, in another tab or by the server
+itself. A page that still shows the old tree would stop, change or remove
+something else than the row it shows. The detail of a node therefore
+carries a mark of the component it stands for (`ref`, which says nothing
+about the component: it tells two objects apart), and a change that sends
+the mark back (`ref` for the node of an attribute change, a lifecycle
+operation and a removal, `parentRef` for the parent of a new child) is
+only made when the id still leads to that component: 409 `STALE_ID`
+otherwise, and nothing is changed. The page sends the mark with every
+change and loads the tree again when it is told that it is out of date. A
+request without a mark is made as before.
+
 An `alias` node (`.../host/{h}/alias/{alias}`) is one more name of its
 host, not a component of its own, and its id is not a second id of the
 host. Its detail is the name alone: no `className` (in the tree
@@ -1703,7 +1719,12 @@ modelled on the existing `TestManagerWebapp` but exercising the new flows:
      with the servlets `Faces Servlet` and `a+b`, next to an application
      at `/my/app`, have ids of their own that lead to their own nodes, in
      the address of a request and in the body of one; a change and a
-     removal of the one leave the other. TLS on a dedicated service (so it never is the connector
+     removal of the one leave the other. Three valves on the engine,
+     of which the first is removed: a removal, an attribute change, a
+     stop and a new child that are sent for the second valve with the
+     mark of what it was are refused (409 `STALE_ID`) and change
+     nothing; with the mark of what the node is now, and without a
+     mark, the change is made. TLS on a dedicated service (so it never is the connector
      of this webapp): guards (wrong parent → 400 `BAD_PARENT`, no
      certificate → 400 `INVALID_VALUE`, unloadable keystore → 400
      `ADD_FAILED` + rollback, unknown certificate type → 400

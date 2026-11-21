@@ -209,6 +209,21 @@ export async function configuration(container) {
 
   // ============================ Tree ==================================
 
+  // A change that was not made. Valves, listeners and other parts without a name are addressed by their position,
+  // and the server refuses a change for a position that is another part than this page was shown (somebody else
+  // removed or added one before it). The tree of this page is out of date then: it is loaded again, and nothing
+  // stays selected, since what was selected may have moved.
+  async function failed(err) {
+    toast(err.message, 'error');
+    if (err.code === 'STALE_ID') {
+      selectedId = null;
+      selectedDetail = null;
+      clear(detailCard);
+      renderEmpty();
+      await loadTree();
+    }
+  }
+
   async function loadTree() {
     const savedScroll = treeWrap.scrollTop;
     clear(treeWrap);
@@ -443,7 +458,7 @@ export async function configuration(container) {
     }
     // A change that can break routing or a lookup is confirmed by typing the name of the component, as the tree
     // shows it and as a removal asks for it. The server checks the same text, so it travels with the request.
-    const change = { id: node.id, name: p.name, value };
+    const change = { id: node.id, name: p.name, value, ref: node.ref };
     if (RISKY_ATTRIBUTES.has(p.name)) {
       const ok = await confirm({
         title: t('manager2.ui.config.changeTitle', p.name),
@@ -460,7 +475,7 @@ export async function configuration(container) {
       toast(res.message, 'ok');
       selectNode(selectedId);
     } catch (err) {
-      toast(err.message, 'error');
+      await failed(err);
     }
   }
 
@@ -496,11 +511,11 @@ export async function configuration(container) {
       return;
     }
     try {
-      const res = await api('POST', '/api/config/attribute', { id: node.id, name, value });
+      const res = await api('POST', '/api/config/attribute', { id: node.id, name, value, ref: node.ref });
       toast(res.message, 'ok');
       await selectNode(node.id);
     } catch (err) {
-      toast(err.message, 'error');
+      await failed(err);
     }
   }
 
@@ -512,11 +527,11 @@ export async function configuration(container) {
       return;
     }
     try {
-      const res = await api('POST', '/api/config/attribute', { id: node.id, name: p.name, value: '' });
+      const res = await api('POST', '/api/config/attribute', { id: node.id, name: p.name, value: '', ref: node.ref });
       toast(res.message, 'ok');
       await selectNode(node.id);
     } catch (err) {
-      toast(err.message, 'error');
+      await failed(err);
     }
   }
 
@@ -634,7 +649,7 @@ export async function configuration(container) {
           class: 'btn-primary',
           onClick: async (close) => {
             const type = select.value;
-            const bodyObj = { parent: parent.id, type };
+            const bodyObj = { parent: parent.id, type, parentRef: parent.ref };
             for (const [key, id] of childFieldIds(type, currentCtx(type))) {
               const node = document.getElementById(id);
               if (!node) continue;
@@ -655,7 +670,8 @@ export async function configuration(container) {
               await loadTree();
               selectNode(parent.id);
             } catch (err) {
-              toast(err.message, 'error');
+              if (err.code === 'STALE_ID') close();
+              await failed(err);
             }
           },
         },
@@ -961,7 +977,7 @@ export async function configuration(container) {
     });
     if (!ok) return;
     try {
-      const res = await api('DELETE', '/api/config/child', { id: d.id, confirm: label });
+      const res = await api('DELETE', '/api/config/child', { id: d.id, confirm: label, ref: d.ref });
       toast(res.message, 'ok');
       selectedId = null;
       selectedDetail = null;
@@ -969,7 +985,7 @@ export async function configuration(container) {
       renderEmpty();
       await loadTree();
     } catch (err) {
-      toast(err.message, 'error');
+      await failed(err);
     }
   }
 
@@ -1051,7 +1067,7 @@ export async function configuration(container) {
     if (!ok) return;
     let res;
     try {
-      res = await api('POST', '/api/config/lifecycle', { id: d.id, op });
+      res = await api('POST', '/api/config/lifecycle', { id: d.id, op, ref: d.ref });
     } catch (err) {
       // A network-level failure (fetch rejects with a TypeError) means
       // the connection was interrupted mid-operation: what is expected
@@ -1061,7 +1077,7 @@ export async function configuration(container) {
       if (err && err.name === 'TypeError') {
         await reconnectAfterLifecycle();
       } else {
-        toast(err.message, 'error');
+        await failed(err);
       }
       return;
     }
