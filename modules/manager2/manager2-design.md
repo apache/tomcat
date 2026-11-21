@@ -339,6 +339,17 @@ Rate values (requests/s, bytes/s) are computed client-side from counter
 deltas between polls; the server exposes monotonic counters and the
 server-side timestamp, so restarts and clock skew are handled.
 
+The thread figures of a connector (`threads.max`, `current`, `busy`) are
+`null` where the connector cannot give them: an endpoint answers -1 for
+what it cannot tell (its maximum, when its pool is an `<Executor>` of the
+service, in which case the maximum of that pool is reported; the counts,
+when its executor is no pool, as with virtual threads) and -2 when it has
+no executor (a stopped connector), and those are not numbers of threads.
+`threads.pool` names the pool the threads are of: connectors that share a
+pool report the same threads, and the history counts them once
+(`threadsBusy`, `threadsMax`; `null` when no connector can count). The
+pages print a dash for a figure that is not there.
+
 ## 5. User interface
 
 ### 5.1 Shell
