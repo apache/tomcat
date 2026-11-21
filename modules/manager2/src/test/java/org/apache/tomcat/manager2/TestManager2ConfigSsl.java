@@ -343,6 +343,23 @@ public class TestManager2ConfigSsl extends Manager2ConfigTestBase {
                     findChild(findChild(findChildById(tree, connectorId), "sslHostConfig", "_default_"),
                             "preSharedKey", "client-a"));
 
+            // The configuration for the clients that name no host, or a host without a configuration of its own,
+            // is not taken out of a running connector while it has another one: those clients would be left
+            // without TLS.
+            request(client, "POST", MANAGER2 + "/api/config/child", token,
+                    "{\"parent\":\"" + connectorId + "\",\"type\":\"sslHostConfig\",\"hostName\":\"other.tls.test\"," +
+                            "\"certificate\":{\"type\":\"RSA\",\"certificateKeystoreFile\":\"" + keystore.getPath() +
+                            "\",\"certificateKeystorePassword\":\"changeit\"," +
+                            "\"certificateKeyAlias\":\"tomcat\",\"certificateKeystoreType\":\"PKCS12\"}}",
+                    200);
+            request(client, "DELETE", MANAGER2 + "/api/config/child", token,
+                    "{\"id\":\"" + sslHostConfigId + "\",\"confirm\":\"_default_\"}", 400);
+            Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"error\":\"SSL_DEFAULT\""));
+            status = httpsGet(port, "/");
+            Assert.assertTrue("Expected an HTTP response over TLS, got " + status, status >= 200 && status < 600);
+            request(client, "DELETE", MANAGER2 + "/api/config/child", token,
+                    "{\"id\":\"" + connectorId + "/sslHostConfig/other.tls.test\",\"confirm\":\"other.tls.test\"}", 200);
+
             // Remove ---------------------------------------------------
 
             // Remove the SSL host configuration: the connector is

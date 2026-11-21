@@ -815,6 +815,9 @@ public class TestManager2WebappApps extends Manager2WebappTestBase {
         int applications = host.findChildren().length;
         List<String> files = List.of(host.getAppBaseFile().list());
 
+        // Without the token of the session, an upload is refused like any other change
+        upload(client, null, "?path=%2Fnotoken", "notoken.war", war, 403);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"error\":\"CSRF\""));
         upload(client, token, "?path=%2Fnofile", "other", "nofile.war", war, 400);
         Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"error\":\"UPLOAD_NO_FILE\""));
         upload(client, token, "?path=%2Fnotes", "notes.txt", war, 400);
@@ -854,6 +857,108 @@ public class TestManager2WebappApps extends Manager2WebappTestBase {
         Assert.assertTrue(new File(host.getAppBaseFile(), "outside.war").isFile());
         Assert.assertFalse(new File(host.getAppBaseFile().getParentFile().getParentFile(), "outside.war").exists());
         request(client, "DELETE", MANAGER2 + "/api/apps/outside?path=%2Foutside", token, null, 200);
+
+        client.disconnect();
+    }
+
+
+    /*
+     * What the Diagnostics page reads, with the code of the classic manager behind it: the TLS settings of the
+     * connectors, the applications that did not let go of their classes, and the two texts about the JVM. And what
+     * its button answers when there is no TLS configuration to read again.
+     */
+    @Test
+    public void testTlsLeaksAndDiagnostics() throws Exception {
+        setup(false);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        // The connector of the test has no TLS: it is listed, and said to have none
+        for (String what : new String[] { "ciphers", "certs", "trusted" }) {
+            request(client, "GET", MANAGER2 + "/api/ssl/" + what, token, null, 200);
+            Assert.assertTrue(what + ": " + client.getResponseBody(), client.getResponseBody().contains("http-nio"));
+            Assert.assertTrue(what + ": " + client.getResponseBody(),
+                    client.getResponseBody().contains("SSL is not enabled for this connector"));
+        }
+        request(client, "POST", MANAGER2 + "/api/ssl/reload", token, "{}", 400);
+        Assert.assertTrue(client.getResponseBody(),
+                client.getResponseBody().contains("\"error\":\"OPERATION_FAILED\""));
+
+        request(client, "GET", MANAGER2 + "/api/leaks", token, null, 200);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"leaks\":["));
+
+        request(client, "GET", MANAGER2 + "/api/diagnostics/vminfo", token, null, 200);
+        Assert.assertTrue(client.getResponseBody().contains("\"info\":\""));
+        Assert.assertTrue(client.getResponseBody().contains("java.home"));
+
+        request(client, "GET", MANAGER2 + "/api/diagnostics/threaddump", token, null, 200);
+        Assert.assertTrue(client.getResponseBody().contains("\"dump\":\""));
+        Assert.assertTrue(client.getResponseBody().contains("http-nio"));
+
+        client.disconnect();
+    }
+
+
+    /*
+     * The Hosts page, with the code of the host manager behind it: a host is added, stopped, started and removed,
+     * and each of these has the status of a failure when it cannot be done (the host manager answers 200 with a line
+     * of text that begins with FAIL). The host that this web application runs in is neither stopped nor removed.
+     */
+    @Test
+    public void testHostLifecycle() throws Exception {
+        setup(false);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+        Engine engine = getTomcatInstance().getEngine();
+        String hosts = MANAGER2 + "/api/hosts";
+        String failed = "\"error\":\"OPERATION_FAILED\"";
+
+        request(client, "POST", hosts, token, "{\"name\":\"life.hosts.test\"}", 200);
+        Host added = (Host) engine.findChild("life.hosts.test");
+        Assert.assertNotNull(added);
+        Assert.assertTrue(added.getState().isAvailable());
+
+        request(client, "POST", hosts + "/life.hosts.test/stop", token, "{}", 200);
+        Assert.assertFalse(added.getState().isAvailable());
+        request(client, "GET", hosts, token, null, 200);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"started\":false"));
+        request(client, "POST", hosts + "/life.hosts.test/stop", token, "{}", 400);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains(failed));
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("already stopped"));
+
+        request(client, "POST", hosts + "/life.hosts.test/start", token, "{}", 200);
+        Assert.assertTrue(added.getState().isAvailable());
+        request(client, "POST", hosts + "/life.hosts.test/start", token, "{}", 400);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains(failed));
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("already started"));
+
+        // A host that is not there
+        for (String operation : new String[] { "start", "stop" }) {
+            request(client, "POST", hosts + "/no.such.host/" + operation, token, "{}", 400);
+            Assert.assertTrue(operation + ": " + client.getResponseBody(), client.getResponseBody().contains(failed));
+        }
+        request(client, "DELETE", hosts + "/no.such.host", token, null, 400);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains(failed));
+
+        // The host of this web application
+        request(client, "POST", hosts + "/localhost/stop", token, "{}", 400);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("Cannot stop your own host"));
+        request(client, "DELETE", hosts + "/localhost", token, null, 400);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("Cannot remove your own host"));
+        Assert.assertTrue(getTomcatInstance().getHost().getState().isAvailable());
+
+        // Writing the hosts to server.xml takes the storing component of a server, which this one does not have
+        request(client, "POST", hosts + "/persist", token, "{}", 400);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains(failed));
+
+        request(client, "DELETE", hosts + "/life.hosts.test", token, null, 200);
+        Assert.assertNull(engine.findChild("life.hosts.test"));
 
         client.disconnect();
     }

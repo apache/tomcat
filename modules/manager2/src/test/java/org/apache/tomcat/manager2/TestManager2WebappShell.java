@@ -284,4 +284,76 @@ public class TestManager2WebappShell extends Manager2WebappTestBase {
         // At least the login, the status (created with the web application), the applications and the hosts
         Assert.assertTrue(String.valueOf(created), created >= 4);
     }
+
+
+    /*
+     * What every answer tells the browser about the page: where its scripts and styles may come from, that it is not
+     * to be shown inside another page, that the type of a file is not to be guessed, and that the address of a page
+     * is not passed on. An answer of the API is not to be kept, and the cookie of the session is neither readable by
+     * a script nor sent with a request from another site.
+     */
+    @Test
+    public void testHeadersOfThePagesAndTheApi() throws Exception {
+        setup(false);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+
+        // The login page, with which the session starts
+        requestRaw(client, "GET", MANAGER2 + "/", 200);
+        assertPolicyHeaders(client);
+        String cookie = header(client, "set-cookie");
+        Assert.assertNotNull(cookie);
+        Assert.assertTrue(cookie, cookie.contains("jsessionid="));
+        Assert.assertTrue(cookie, cookie.contains("httponly"));
+        Assert.assertTrue(cookie, cookie.contains("samesite=strict"));
+        Assert.assertTrue(cookie, cookie.contains("path=" + MANAGER2));
+
+        // A file of the page, the page itself, and the API
+        requestRaw(client, "GET", MANAGER2 + "/js/main.js", 200);
+        assertPolicyHeaders(client);
+        String token = loginAndGetToken(client, "manager1");
+        requestRaw(client, "GET", MANAGER2 + "/", 200);
+        Assert.assertTrue(client.getResponseBody().contains("shell-main"));
+        assertPolicyHeaders(client);
+        request(client, "GET", MANAGER2 + "/api/apps", token, null, 200);
+        assertPolicyHeaders(client);
+        Assert.assertEquals("no-store", header(client, "cache-control"));
+        // An error of the API as well
+        request(client, "POST", MANAGER2 + "/api/apps/nosuchapp/start?path=%2Fnosuchapp", token, "{}", 400);
+        assertPolicyHeaders(client);
+        Assert.assertEquals("no-store", header(client, "cache-control"));
+
+        client.disconnect();
+    }
+
+
+    private static void assertPolicyHeaders(SimpleHttpClient client) {
+        String policy = header(client, "content-security-policy");
+        Assert.assertNotNull("No Content-Security-Policy", policy);
+        for (String directive : new String[] { "default-src 'self'", "script-src 'self'", "style-src 'self'",
+                "frame-ancestors 'none'" }) {
+            Assert.assertTrue(policy, policy.contains(directive));
+        }
+        Assert.assertFalse(policy, policy.contains("unsafe-inline"));
+        Assert.assertFalse(policy, policy.contains("unsafe-eval"));
+        Assert.assertEquals("deny", header(client, "x-frame-options"));
+        Assert.assertEquals("nosniff", header(client, "x-content-type-options"));
+        Assert.assertEquals("no-referrer", header(client, "referrer-policy"));
+    }
+
+
+    /*
+     * The value of a header of the last answer, in lower case, or null when the answer does not have the header.
+     */
+    private static String header(SimpleHttpClient client, String name) {
+        for (String header : client.getResponseHeaders()) {
+            String lower = header.toLowerCase(java.util.Locale.ENGLISH);
+            if (lower.startsWith(name + ":")) {
+                return lower.substring(name.length() + 1).strip();
+            }
+        }
+        return null;
+    }
 }

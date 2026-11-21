@@ -104,6 +104,13 @@ public class TestManager2WebappUsers extends Manager2WebappTestBase {
         request(client, "POST", MANAGER2 + "/api/users", token, "{\"username\":\"bob\",\"password\":\"secret\"}", 400);
         Assert.assertTrue(client.getResponseBody().contains("USER_DATABASE_READONLY"));
 
+        // A database that is not there, for reading and for a change.
+        request(client, "GET", MANAGER2 + "/api/users?name=NoSuchDatabase", null, null, 400);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("USER_DATABASE_NOT_FOUND"));
+        request(client, "POST", MANAGER2 + "/api/users?name=NoSuchDatabase", token,
+                "{\"username\":\"bob\",\"password\":\"secret\"}", 400);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("USER_DATABASE_NOT_FOUND"));
+
         client.disconnect();
     }
 

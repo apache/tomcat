@@ -23,6 +23,7 @@ import org.junit.Test;
 
 import static org.apache.catalina.startup.SimpleHttpClient.CRLF;
 import org.apache.catalina.Context;
+import org.apache.catalina.Host;
 import org.apache.catalina.Session;
 import org.apache.catalina.startup.SimpleHttpClient;
 
@@ -377,5 +378,106 @@ public class TestManager2WebappAuth extends Manager2WebappTestBase {
         request(client, "POST", MANAGER2 + "/api/apps/testapp/stop?path=%2Ftestapp", null, "{}", 403);
 
         client.disconnect();
+    }
+
+
+    /*
+     * A logout ends the session: who was signed in is asked to sign in again, by the pages and by the API, and a
+     * request with the token of the ended session changes nothing.
+     */
+    @Test
+    public void testLogoutEndsTheSession() throws Exception {
+        setup(false);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+        request(client, "GET", MANAGER2 + "/api/apps", token, null, 200);
+        Assert.assertTrue(client.getResponseBody().contains("\"apps\""));
+        Host host = getTomcatInstance().getHost();
+        Context manager2 = (Context) host.findChild(MANAGER2);
+        String session = client.getSessionId();
+        Assert.assertNotNull(manager2.getManager().findSession(session));
+
+        // The logout sends the browser to the first page ...
+        requestRaw(client, "POST", MANAGER2 + "/logout", 303);
+        Assert.assertNull(manager2.getManager().findSession(session));
+
+        // ... which is the login page now, as it is for the API.
+        client.setRequest(new String[] { "GET " + MANAGER2 + "/api/apps HTTP/1.1" + CRLF,
+                "Host: localhost:" + getPort() + CRLF, "Cookie: JSESSIONID=" + session + CRLF,
+                "X-CSRF-Token: " + token + CRLF, "Connection: Close" + CRLF, CRLF });
+        client.connect();
+        client.processRequest(true);
+        Assert.assertEquals(200, client.getStatusCode());
+        Assert.assertTrue(client.getResponseBody().contains("j_security_check"));
+        Assert.assertFalse(client.getResponseBody().contains("\"apps\""));
+
+        // And a change with what is left of the session is not made.
+        client.setRequest(new String[] { "POST " + MANAGER2 + "/api/apps/testapp/stop?path=%2Ftestapp HTTP/1.1" + CRLF,
+                "Host: localhost:" + getPort() + CRLF, "Cookie: JSESSIONID=" + session + CRLF,
+                "X-CSRF-Token: " + token + CRLF, "Content-Type: application/json" + CRLF, "Content-Length: 2" + CRLF,
+                "Connection: Close" + CRLF, CRLF, "{}" });
+        client.connect();
+        client.processRequest(true);
+        Assert.assertFalse(client.getResponseBody(), client.getResponseBody().contains("\"ok\":true"));
+        Assert.assertTrue(host.findChild(TESTAPP).getState().isAvailable());
+
+        client.disconnect();
+    }
+
+
+    /*
+     * Every request that changes something needs the token of its own session. One without a token, with a token
+     * that is made up, with the token of another session or with the token of the session before a new login is
+     * refused, whatever its method, and changes nothing.
+     */
+    @Test
+    public void testEveryChangeNeedsTheTokenOfItsSession() throws Exception {
+        setup(false);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+        Host host = getTomcatInstance().getHost();
+        String stop = MANAGER2 + "/api/apps/testapp/stop?path=%2Ftestapp";
+
+        // The token can also be asked for
+        request(client, "GET", MANAGER2 + "/api/csrf", null, null, 200);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"token\":\"" + token + "\""));
+        Assert.assertEquals(token, getCsrfToken(client));
+
+        request(client, "POST", stop, "0123456789abcdef0123456789abcdef", "{}", 403);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"error\":\"CSRF\""));
+
+        SimpleHttpClient other = new TestClient();
+        other.setPort(getPort());
+        other.connect();
+        String tokenOfTheOther = loginAndGetToken(other, "manager1");
+        Assert.assertNotEquals(token, tokenOfTheOther);
+        request(client, "POST", stop, tokenOfTheOther, "{}", 403);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"error\":\"CSRF\""));
+
+        request(client, "DELETE", MANAGER2 + "/api/apps/testapp?path=%2Ftestapp", null, null, 403);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"error\":\"CSRF\""));
+        request(client, "PUT", MANAGER2 + "/api/apps/deploy?path=%2Fput", null, "{}", 403);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"error\":\"CSRF\""));
+        Assert.assertTrue(host.findChild(TESTAPP).getState().isAvailable());
+        Assert.assertNull(host.findChild("/put"));
+
+        // After a logout and a new login in the same browser, the token of before is not the token any more
+        requestRaw(client, "POST", MANAGER2 + "/logout", 303);
+        String tokenOfTheNewLogin = loginAndGetToken(client, "manager1");
+        Assert.assertNotEquals(token, tokenOfTheNewLogin);
+        request(client, "POST", stop, token, "{}", 403);
+        Assert.assertTrue(host.findChild(TESTAPP).getState().isAvailable());
+        request(client, "POST", stop, tokenOfTheNewLogin, "{}", 200);
+        Assert.assertFalse(host.findChild(TESTAPP).getState().isAvailable());
+        request(client, "POST", MANAGER2 + "/api/apps/testapp/start?path=%2Ftestapp", tokenOfTheNewLogin, "{}", 200);
+
+        client.disconnect();
+        other.disconnect();
     }
 }
