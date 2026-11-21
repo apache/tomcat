@@ -1272,7 +1272,12 @@ pages print a dash for a figure that is not there.
       authenticator starts a session that lives two minutes and puts the
       regular lifetime back from the saved request once the login is
       followed; a replacement without it would leave the new session at
-      two minutes for good. The root URL
+      two minutes for good. It also carries the languages of the browser
+      and its name, from the request for the login page: the request that
+      the authenticator makes of it after the login has the headers that
+      were saved and no others, so the first page after a login was
+      written in the language of the server and had no user agent in the
+      access log. The root URL
       (not `/index.html`) keeps the SPA router on its dashboard route;
       `HomeServlet` serves the shell there.
   - it creates the session (and records its ID, mirroring what the

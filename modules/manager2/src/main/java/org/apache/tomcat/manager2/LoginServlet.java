@@ -18,6 +18,9 @@ package org.apache.tomcat.manager2;
 
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.util.Enumeration;
+import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 import jakarta.servlet.ServletException;
@@ -64,6 +67,12 @@ public class LoginServlet extends HttpServlet {
      */
     private static final int LOGIN_SESSION_SECONDS = 120;
     private static final String APP_ROOT = "/";
+
+    /**
+     * The headers of the request for the login page that the request after the login is given (see
+     * {@link #savedRequest}).
+     */
+    private static final List<String> KEPT_HEADERS = List.of("accept-language", "user-agent");
 
     private static final Log log = LogFactory.getLog(LoginServlet.class);
 
@@ -189,8 +198,8 @@ public class LoginServlet extends HttpServlet {
             // forms. The authenticator sends the browser to the encoded one after the login, and knows the request
             // that then arrives by the decoded one; kept as the encoded one in both places, an address with an
             // encoded character in it was never recognised, and stayed with the session.
-            session.setNote(Constants.FORM_REQUEST_NOTE,
-                    savedRequest(requestUri, request.getDecodedRequestURI(), request.getQueryString(), lifetime));
+            session.setNote(Constants.FORM_REQUEST_NOTE, savedRequest(request, requestUri,
+                    request.getDecodedRequestURI(), request.getQueryString(), lifetime));
             return;
         }
 
@@ -205,17 +214,44 @@ public class LoginServlet extends HttpServlet {
         }
 
         session.setNote(Constants.FORM_REQUEST_NOTE,
-                savedRequest(contextPath + APP_ROOT, contextPath + APP_ROOT, null, lifetime));
+                savedRequest(request, contextPath + APP_ROOT, contextPath + APP_ROOT, null, lifetime));
     }
 
 
-    private static SavedRequest savedRequest(String uri, String decodedUri, String queryString,
+    /**
+     * The request that the authenticator is to make of the one that follows a login: a GET of a page of this
+     * application.
+     * <p>
+     * That request then has the headers and the languages that are put here, and no others. So it is given the
+     * languages of the browser and its name, from the request for the login page: without them the first page after
+     * a login was written in the language of the server and not of the browser, and had no user agent in the access
+     * log.
+     *
+     * @param request                     the request for the login page
+     * @param uri                         the address of the page, as it is sent
+     * @param decodedUri                  the same address, decoded
+     * @param queryString                 what follows the question mark, or {@code null}
+     * @param originalMaxInactiveInterval the lifetime the session gets back after the login, or {@code null}
+     *
+     * @return the saved request
+     */
+    static SavedRequest savedRequest(Request request, String uri, String decodedUri, String queryString,
             Integer originalMaxInactiveInterval) {
         SavedRequest saved = new SavedRequest();
         saved.setMethod("GET");
         saved.setRequestURI(uri);
         saved.setDecodedRequestURI(decodedUri);
         saved.setQueryString(queryString);
+        for (String name : KEPT_HEADERS) {
+            Enumeration<String> values = request.getHeaders(name);
+            while (values.hasMoreElements()) {
+                saved.addHeader(name, values.nextElement());
+            }
+        }
+        Enumeration<Locale> locales = request.getLocales();
+        while (locales.hasMoreElements()) {
+            saved.addLocale(locales.nextElement());
+        }
         if (originalMaxInactiveInterval != null) {
             saved.setOriginalMaxInactiveInterval(originalMaxInactiveInterval.intValue());
         }
