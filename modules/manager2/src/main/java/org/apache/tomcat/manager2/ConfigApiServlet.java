@@ -2794,6 +2794,36 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
     }
 
 
+    /**
+     * A new object of a class of the server that a request names, when the class is of the kind that is asked for.
+     * The class is found without being made ready, and it is looked at before anything of it runs: made ready and
+     * constructed first and looked at afterwards, any class of the server with a constructor without parameters ran
+     * what it does at loading and at construction for a request that then was refused.
+     * <p>
+     * These are classes of the server: the class loader of this web application is never used for them.
+     *
+     * @param <T>       the kind of object
+     * @param className the name of the class
+     * @param kind      what the class has to be
+     *
+     * @return the new object
+     *
+     * @throws ReflectiveOperationException when there is no such class, it is of another kind, or it cannot be made
+     *                                          ready or constructed
+     */
+    private <T> T create(String className, Class<T> kind) throws ReflectiveOperationException {
+        try {
+            Class<?> found = Class.forName(className, false, server.getClass().getClassLoader());
+            if (!kind.isAssignableFrom(found)) {
+                throw new ClassNotFoundException(className);
+            }
+            return kind.cast(found.getConstructor().newInstance());
+        } catch (LinkageError e) {
+            throw new ReflectiveOperationException(e);
+        }
+    }
+
+
     private static ConfigException notFound() {
         return new ConfigException(HttpServletResponse.SC_NOT_FOUND, "NOT_FOUND",
                 Strings.sm().getString("manager2.configNotFound"));
@@ -3973,8 +4003,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         try {
             // Valves are server level classes: never use the webapp class
             // loader.
-            valve = (Valve) Class.forName(className, true, server.getClass().getClassLoader()).getConstructor()
-                    .newInstance();
+            valve = create(className, Valve.class);
         } catch (Exception e) {
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_CLASS",
                     Strings.sm().getString("manager2.configInvalidClass", className));
@@ -4018,8 +4047,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         try {
             // Listeners are server level classes: never use the webapp
             // class loader.
-            listener = (LifecycleListener) Class.forName(className, true, server.getClass().getClassLoader())
-                    .getConstructor().newInstance();
+            listener = create(className, LifecycleListener.class);
         } catch (Exception e) {
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_CLASS",
                     Strings.sm().getString("manager2.configInvalidClass", className));
@@ -4049,8 +4077,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
     private <T> T newClusterComponent(String className, String defaultClassName, Class<T> type) throws ConfigException {
         String name = (className == null || className.isEmpty()) ? defaultClassName : className;
         try {
-            return type
-                    .cast(Class.forName(name, true, server.getClass().getClassLoader()).getConstructor().newInstance());
+            return create(name, type);
         } catch (Exception e) {
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_CLASS",
                     Strings.sm().getString("manager2.configInvalidClass", name));
@@ -4098,8 +4125,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         }
         Valve valve;
         try {
-            valve = (Valve) Class.forName(className, true, server.getClass().getClassLoader()).getConstructor()
-                    .newInstance();
+            valve = create(className, Valve.class);
         } catch (Exception e) {
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_CLASS",
                     Strings.sm().getString("manager2.configInvalidClass", className));
@@ -4364,8 +4390,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         try {
             // Realms are server level classes: never use the webapp class
             // loader.
-            realm = (Realm) Class.forName(className, true, server.getClass().getClassLoader()).getConstructor()
-                    .newInstance();
+            realm = create(className, Realm.class);
         } catch (Exception e) {
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_CLASS",
                     Strings.sm().getString("manager2.configInvalidClass", className));
@@ -4512,13 +4537,11 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         try {
             // These are server level classes: never use the webapp class
             // loader.
-            Object instance = Class.forName(className, true, server.getClass().getClassLoader()).getConstructor()
-                    .newInstance();
             switch (type) {
-                case "manager" -> component = (Manager) instance;
-                case "resources" -> component = (WebResourceRoot) instance;
-                case "loader" -> component = (Loader) instance;
-                default -> component = (CookieProcessor) instance;
+                case "manager" -> component = create(className, Manager.class);
+                case "resources" -> component = create(className, WebResourceRoot.class);
+                case "loader" -> component = create(className, Loader.class);
+                default -> component = create(className, CookieProcessor.class);
             }
         } catch (Exception e) {
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_CLASS",
@@ -4571,8 +4594,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         try {
             // Session id generators are server level classes: never use
             // the webapp class loader.
-            generator = (SessionIdGenerator) Class.forName(className, true, server.getClass().getClassLoader())
-                    .getConstructor().newInstance();
+            generator = create(className, SessionIdGenerator.class);
         } catch (Exception e) {
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_CLASS",
                     Strings.sm().getString("manager2.configInvalidClass", className));
@@ -5107,8 +5129,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         try {
             // Upgrade protocols are server level classes: never use the webapp
             // class loader.
-            upgradeProtocol = (UpgradeProtocol) Class.forName(className, true, server.getClass().getClassLoader())
-                    .getConstructor().newInstance();
+            upgradeProtocol = create(className, UpgradeProtocol.class);
         } catch (Exception e) {
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_CLASS",
                     Strings.sm().getString("manager2.configInvalidClass", className));
