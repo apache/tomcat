@@ -216,6 +216,12 @@ were the HTML error pages of the server, the last one with a stack
 trace. One answer is still not JSON: a request without a session gets
 the login page with the status 200, because that is how FORM
 authentication asks for a login; a client can tell by the content type.
+The exception to that is a request without a session whose body the
+server cannot keep until after the login (more than 4 KiB by default):
+the server refuses it with 403, as it does for a missing role, and the
+API answers 401 `UNAUTHENTICATED` in its place, which sends the page to
+the login. It used to tell the administrator that the account lacks the
+role.
 
 In the addresses below `/api/apps/`, `{path}` names the application by
 the name that its files have in the application directory (its base

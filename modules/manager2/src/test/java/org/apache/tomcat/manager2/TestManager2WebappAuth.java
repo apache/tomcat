@@ -523,6 +523,33 @@ public class TestManager2WebappAuth extends Manager2WebappTestBase {
     }
 
 
+    /*
+     * A request whose session has ended, with a body too large for the server to keep until after the login (4 KiB,
+     * which a save of the logging configuration easily has), is refused by the server with the status of a missing
+     * role, and the page told the administrator that the account lacks the role. Nobody is signed in: the answer
+     * says that, with the status that sends the page to the login.
+     */
+    @Test
+    public void testEndedSessionWithALargeBodyIsNotAMissingRole() throws Exception {
+        setup(false);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        StringBuilder large = new StringBuilder("{\"name\":\"large.test\",\"aliases\":\"");
+        while (large.length() < 6000) {
+            large.append("a.large.test,");
+        }
+        large.append("b.large.test\"}");
+
+        request(client, "POST", MANAGER2 + "/api/hosts", "0123456789abcdef0123456789abcdef", large.toString(), 401);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"error\":\"UNAUTHENTICATED\""));
+        Assert.assertNull(getTomcatInstance().getEngine().findChild("large.test"));
+
+        client.disconnect();
+    }
+
+
     private void send(SimpleHttpClient client, String token, String path, String contentType, String body,
             int expectedStatus) throws Exception {
         StringBuilder request = new StringBuilder();
