@@ -453,6 +453,9 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
             throws IOException {
 
         Map<String, Object> body = Api.readJson(request);
+        if (!hasList(body, "roles", response)) {
+            return;
+        }
         List<String> roles = asStringList(body.get("roles"));
         Audit.detail("roles", roles);
 
@@ -548,6 +551,9 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
             throws IOException {
 
         Map<String, Object> body = Api.readJson(request);
+        if (!hasList(body, "members", response)) {
+            return;
+        }
         List<String> members = asStringList(body.get("members"));
         Audit.detail("members", members);
 
@@ -599,6 +605,9 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
             throws IOException {
 
         Map<String, Object> body = Api.readJson(request);
+        if (!hasList(body, "roles", response)) {
+            return;
+        }
         List<String> roles = asStringList(body.get("roles"));
         Audit.detail("roles", roles);
 
@@ -1107,6 +1116,23 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
 
     private static String asString(Object value) {
         return value instanceof String s && !s.isEmpty() ? s : null;
+    }
+
+
+    /**
+     * Whether a request that replaces a list says what the new list is. An empty list removes all; a request without
+     * the list (a misspelled name for it, no body) is not a request to do that, though it was taken as one.
+     *
+     * @return {@code false} when the list is missing and the request has been answered
+     */
+    private static boolean hasList(Map<String, Object> body, String name, HttpServletResponse response)
+            throws IOException {
+        if (body.get(name) instanceof List) {
+            return true;
+        }
+        Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "MISSING_FIELD",
+                Strings.sm().getString("manager2.listRequired", name));
+        return false;
     }
 
 
