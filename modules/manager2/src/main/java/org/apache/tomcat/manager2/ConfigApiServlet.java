@@ -32,6 +32,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -447,7 +448,9 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         } catch (ConfigException e) {
             Api.error(response, e.status, e.code, e.getMessage());
         } catch (IllegalArgumentException e) {
-            Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_JSON", e.getMessage());
+            // A body that is not JSON, or an argument that a component refused: the code says which
+            Api.error(response, HttpServletResponse.SC_BAD_REQUEST,
+                    e instanceof Api.InvalidJson ? "INVALID_JSON" : "INVALID_VALUE", e.getMessage());
         } catch (Exception e) {
             log(Strings.sm().getString("manager2.error.config"), e);
             throw new ServletException(e);
@@ -474,7 +477,9 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         } catch (ConfigException e) {
             Api.error(response, e.status, e.code, e.getMessage());
         } catch (IllegalArgumentException e) {
-            Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_JSON", e.getMessage());
+            // A body that is not JSON, or an argument that a component refused: the code says which
+            Api.error(response, HttpServletResponse.SC_BAD_REQUEST,
+                    e instanceof Api.InvalidJson ? "INVALID_JSON" : "INVALID_VALUE", e.getMessage());
         } catch (Exception e) {
             log(Strings.sm().getString("manager2.error.config"), e);
             throw new ServletException(e);
@@ -2986,12 +2991,62 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             throw new ConfigException(HttpServletResponse.SC_FORBIDDEN, "SELF_LOCKOUT",
                     Strings.sm().getString("manager2.configSelfLockout", name, request.getRemoteAddr()));
         }
+        PreviousValue now = previous == null ? null : previousValue(ref.component, attribute);
+        if (now != null) {
+            requireTaken(name, previous.value(), now.value(), value);
+        }
 
         auditAttribute(ref, name, attribute.getType(), value);
         String message = Strings.sm().getString("manager2.configAttributeUpdated", name,
                 displayName(ref.component, ref.type));
         String note = bindNote(ref.component, name);
         Api.ok(response, note == null ? message : message + " " + note);
+    }
+
+
+    /**
+     * Check that a component took a new value. A setter that does not take a value does not always say so: the length
+     * of a session id below two is answered with a line in the log, a queue length of zero for a connector with
+     * nothing, and the thread limit of a connector that uses a shared thread pool is kept and never used. The answer
+     * said "updated" all the same. So the value is read again after the change: when it is what it was before, and
+     * that is not what was asked for, the component did not take it.
+     * <p>
+     * What is compared is the text of the values, without regard to case and to the order of a list: a getter does not
+     * always return what its setter takes (an enum for its name, a set for a list).
+     *
+     * @param name   the name of the attribute
+     * @param before the value before the change
+     * @param after  the value after it
+     * @param asked  the value that was asked for
+     *
+     * @throws ConfigException when the component kept its value
+     */
+    private static void requireTaken(String name, Object before, Object after, Object asked) throws ConfigException {
+        if (comparable(after).equals(comparable(before)) && !comparable(after).equals(comparable(asked))) {
+            throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "VALUE_NOT_TAKEN",
+                    Strings.sm().getString("manager2.configSetFailed", name,
+                            Strings.sm().getString("manager2.configValueKept")));
+        }
+    }
+
+
+    private static List<String> comparable(Object value) {
+        String text;
+        if (value == null) {
+            text = "";
+        } else if (value instanceof Object[] array) {
+            text = Arrays.toString(array);
+        } else {
+            text = String.valueOf(value);
+        }
+        List<String> parts = new ArrayList<>();
+        for (String part : text.toLowerCase(Locale.ENGLISH).split("[\\s,+\\[\\]]+")) {
+            if (!part.isEmpty()) {
+                parts.add(part);
+            }
+        }
+        Collections.sort(parts);
+        return parts;
     }
 
 
@@ -3240,6 +3295,10 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
                 restoreExplicitValue(component, attribute, oldValue);
             }
             throw e;
+        }
+        // Only where the value before is known: one that is not set and one that cannot be read look the same
+        if (!param && oldValue != null) {
+            requireTaken(name, oldValue, readExplicitValue(component, attribute), value);
         }
 
         // A JNDI entry update is only visible to the live JNDI
