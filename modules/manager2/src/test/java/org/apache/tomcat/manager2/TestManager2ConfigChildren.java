@@ -998,11 +998,13 @@ public class TestManager2ConfigChildren extends Manager2ConfigTestBase {
 
 
     /*
-     * The engine of a service is not taken out while it has hosts: they and their applications would go with it,
-     * without having been named.
+     * The engine of a service is not taken out. A service does not work without its engine: its connectors fail at
+     * every request, it is saved without an Engine element, and nothing gives it an engine again. An engine without
+     * hosts could be removed (one with hosts could not: they and their applications would have gone with it,
+     * without having been named).
      */
     @Test
-    public void testEngineWithHostsIsNotRemoved() throws Exception {
+    public void testEngineOfAServiceIsNotRemoved() throws Exception {
         setup();
 
         SimpleHttpClient client = new TestClient();
@@ -1012,20 +1014,29 @@ public class TestManager2ConfigChildren extends Manager2ConfigTestBase {
         String serviceId = "server/service/CatalinaFull";
         String engineId = serviceId + "/engine/CatalinaFull";
 
-        try {
-            request(client, "POST", MANAGER2 + "/api/config/child", token,
-                    "{\"parent\":\"server\",\"type\":\"service\",\"name\":\"CatalinaFull\"}", 200);
-            request(client, "POST", MANAGER2 + "/api/config/child", token,
-                    "{\"parent\":\"" + engineId + "\",\"type\":\"host\",\"name\":\"full.test\"}", 200);
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"server\",\"type\":\"service\",\"name\":\"CatalinaFull\"}", 200);
+        // Without hosts
+        request(client, "DELETE", MANAGER2 + "/api/config/child", token,
+                "{\"id\":\"" + engineId + "\",\"confirm\":\"CatalinaFull\"}", 400);
+        Assert.assertEquals(client.getResponseBody(), "REQUIRED_COMPONENT",
+                parseObject(client.getResponseBody()).get("error"));
+        Assert.assertNotNull(getTomcatInstance().getServer().findService("CatalinaFull").getContainer());
 
-            request(client, "DELETE", MANAGER2 + "/api/config/child", token,
-                    "{\"id\":\"" + engineId + "\",\"confirm\":\"CatalinaFull\"}", 400);
-            Assert.assertEquals(client.getResponseBody(), "NOT_EMPTY", parseObject(client.getResponseBody()).get("error"));
-            Assert.assertNotNull(
-                    getTomcatInstance().getServer().findService("CatalinaFull").getContainer().findChild("full.test"));
-        } finally {
-            cleanup(client, token, serviceId, engineId + "/host/full.test", null, null, null, null, null, null);
-        }
+        // And with one
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + engineId + "\",\"type\":\"host\",\"name\":\"full.test\"}", 200);
+        request(client, "DELETE", MANAGER2 + "/api/config/child", token,
+                "{\"id\":\"" + engineId + "\",\"confirm\":\"CatalinaFull\"}", 400);
+        Assert.assertEquals(client.getResponseBody(), "REQUIRED_COMPONENT",
+                parseObject(client.getResponseBody()).get("error"));
+        Assert.assertNotNull(
+                getTomcatInstance().getServer().findService("CatalinaFull").getContainer().findChild("full.test"));
+
+        // The service, with its engine and the host, is what can be removed
+        request(client, "DELETE", MANAGER2 + "/api/config/child", token,
+                "{\"id\":\"" + serviceId + "\",\"confirm\":\"CatalinaFull\"}", 200);
+        Assert.assertNull(getTomcatInstance().getServer().findService("CatalinaFull"));
 
         client.disconnect();
     }
