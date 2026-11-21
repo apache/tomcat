@@ -215,9 +215,12 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
                 files.add(entry);
             }
         }
+        // The most recent first, and by name where the time is the same. (Two files of the same time were each
+        // "before" the other, which the sorting does not put up with: with enough such files, as a log rotation
+        // that touches them all leaves behind, it gives up with an exception.)
         files.sort((a, b) -> {
-            int byModified = ((Number) b.get("modified")).longValue() > ((Number) a.get("modified")).longValue() ? 1
-                    : -1;
+            int byModified =
+                    Long.compare(((Number) b.get("modified")).longValue(), ((Number) a.get("modified")).longValue());
             if (byModified != 0) {
                 return byModified;
             }
