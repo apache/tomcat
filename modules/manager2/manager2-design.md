@@ -203,6 +203,20 @@ also catches the `Error` that the parser throws for part of what it
 rejects (an unknown escape, a raw tab, a body that ends inside a
 string).
 
+Every answer of the API is JSON, also for what no servlet of the API
+answers: an account without the role that an address asks for (403
+`FORBIDDEN`), an address below `/api/` that is nothing (404
+`NOT_FOUND`), a method that an address does not take (405
+`METHOD_NOT_ALLOWED`), any other error that a servlet hands to the
+server (`REQUEST_REFUSED`) and an exception that nothing caught (500
+`INTERNAL_ERROR`, with the exception in the log of the server and not in
+the answer). `ApiErrorFilter` does this for what happens behind it, and
+`ErrorServlet` for what the server refuses before a filter runs. They
+were the HTML error pages of the server, the last one with a stack
+trace. One answer is still not JSON: a request without a session gets
+the login page with the status 200, because that is how FORM
+authentication asks for a login; a client can tell by the content type.
+
 In the addresses below `/api/apps/`, `{path}` names the application by
 the name that its files have in the application directory (its base
 name): `ROOT` for the application at the root of the host, `docs` for
@@ -1526,6 +1540,7 @@ modules/manager2/
     UsersApiServlet.java      /api/users + /api/groups + /api/roles
                               (UserDatabase JNDI discovery,
                               user/group/role management, save)
+    ApiErrorFilter.java       the errors that no servlet answers, as JSON
     AuditFilter.java          the audit log: one line per change (7.6)
     Audit.java                what a request adds to its audit line
     CsrfFilter.java           CSRF token issue/verify
@@ -1656,7 +1671,13 @@ The flows that the tests exercise:
    the TLS settings, the leaks, the resources, the diagnostics, the roles
    and groups, the logs, the logging configuration, the users, the
    configuration, and on every change. A user without a role of this web
-   application gets the "access denied" page (403).
+   application gets the "access denied" page (403). The errors of the
+   API that no servlet answers are JSON in the form of the API, with a
+   code and without anything of the inside of the server: an account
+   without the role (reading and changing), an address that is nothing,
+   a method that is not taken, an error that a servlet hands to the
+   server, and an exception that nothing catches (a servlet that the test
+   adds); a page that is not there is still an HTML page.
 4. **Functional parity** (same test WARs as `TestManagerWebapp`): list,
    deploy (server-side + upload), start/stop/reload/undeploy, session
    list/sort/detail/invalidate/attribute-removal, expire idle, global JNDI

@@ -71,6 +71,7 @@ modules/manager2/
     AccessLogSupport.java   The fields of an access log pattern
     LogConfigApiServlet.java  /api/logs/config, with /file, /apply and
                             /level
+    ApiErrorFilter.java     Errors that no servlet answers, as JSON
     AuditFilter.java        Audit log: who changed what, from where, and
                             how it ended; one line per changing request
     Audit.java              What a request adds to its audit line

@@ -842,4 +842,29 @@ public class TestManager2ConfigTree extends Manager2ConfigTestBase {
         request(client, "GET", path.toString(), null, null, 200);
         return parseObject(client.getResponseBody());
     }
+
+
+    /*
+     * An id with a part that cannot be read as one (a percent sign that is not the beginning of an encoded
+     * character) is the id of nothing: 404, for reading and for a change. It was an exception that nothing caught,
+     * answered with the error page of the server.
+     */
+    @Test
+    public void testIdThatCannotBeReadIsNotFound() throws Exception {
+        setup();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+        String engineId = (String) firstChildOfType(firstChildOfType(fetchTree(client), "service"), "engine").get("id");
+
+        request(client, "GET", MANAGER2 + "/api/config/node/" + engineId + "/host/%25zz", null, null, 404);
+        Assert.assertEquals("NOT_FOUND", parseObject(client.getResponseBody()).get("error"));
+        request(client, "POST", MANAGER2 + "/api/config/lifecycle", token,
+                "{\"id\":\"" + engineId + "/host/%zz\",\"op\":\"stop\"}", 404);
+        Assert.assertEquals("NOT_FOUND", parseObject(client.getResponseBody()).get("error"));
+
+        client.disconnect();
+    }
 }
