@@ -109,6 +109,11 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
     private static final Pattern SAFE_NAME = Pattern.compile("[A-Za-z0-9._-]+");
 
     /**
+     * What the status filter of the access log takes: a status ({@code 404}) or the hundred it is in ({@code 4xx}).
+     */
+    private static final Pattern STATUS_FILTER = Pattern.compile("[1-5][0-9][0-9]|[1-5][xX][xX]");
+
+    /**
      * The canonical order of the log levels in the level counts.
      */
     private static final String[] LEVEL_ORDER = { "SEVERE", "WARNING", "INFO", "CONFIG", "FINE", "FINER", "FINEST" };
@@ -236,6 +241,15 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
             return;
         }
 
+        // A status filter that is none is said to be none. It matched no record, and the answer was an empty list:
+        // "4XX" or "40" looked like a log without such requests.
+        String status = param(request, "status");
+        if (access && status != null && !STATUS_FILTER.matcher(status).matches()) {
+            Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_FILTER",
+                    Strings.sm().getString("manager2.logsStatusFilter", status));
+            return;
+        }
+
         int lines;
         try {
             lines = Integer.parseInt(request.getParameter("lines"));
@@ -251,9 +265,8 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
 
         Map<String, Object> payload;
         if (access) {
-            payload = readAccessLog(file, rawLines, lines, truncated, param(request, "method"),
-                    param(request, "status"), param(request, "user"), param(request, "session"),
-                    param(request, "search"));
+            payload = readAccessLog(file, rawLines, lines, truncated, param(request, "method"), status,
+                    param(request, "user"), param(request, "session"), param(request, "search"));
         } else {
             payload = readServerLog(file, rawLines, lines, truncated, param(request, "level"),
                     param(request, "search"));
@@ -615,13 +628,13 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
             return false;
         }
         int status = n.intValue();
-        if (wanted.length() == 3 && wanted.charAt(2) == 'x' && Character.isDigit(wanted.charAt(0))) {
+        if (!STATUS_FILTER.matcher(wanted).matches()) {
+            return false;
+        }
+        if (Character.toLowerCase(wanted.charAt(2)) == 'x') {
             return status / 100 == wanted.charAt(0) - '0';
         }
-        if (wanted.length() == 3 && wanted.chars().allMatch(Character::isDigit)) {
-            return status == Integer.parseInt(wanted);
-        }
-        return false;
+        return status == Integer.parseInt(wanted);
     }
 
 
