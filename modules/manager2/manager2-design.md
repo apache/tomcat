@@ -1384,7 +1384,9 @@ modelled on the existing `TestManagerWebapp` but exercising the new flows:
    400 `NOT_STARTED` when its `web.xml` cannot be read or the file is no
    archive. An upload and a deployment for the path of the manager
    itself are refused (403 `SELF_COMPONENT`), with and without
-   `replace`, and write nothing into the application directory.
+   `replace`, and write nothing into the application directory. A `PUT`
+   to the applications API, which the classic manager takes as a
+   deployment, answers 405 and deploys nothing.
 5. **Hosts**: add (all parameters), list (asserts the running default host
    is reported `started: true`, not matched on the raw state name), stop,
    start, remove, persist. A new host whose name is an alias of a host, or

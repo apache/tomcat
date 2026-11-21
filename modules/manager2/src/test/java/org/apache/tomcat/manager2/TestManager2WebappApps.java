@@ -373,6 +373,31 @@ public class TestManager2WebappApps extends Manager2WebappTestBase {
 
 
     /*
+     * The classic manager takes an application as the body of a PUT request, for its Ant tasks. The servlet of this
+     * API is built on the classic one and had kept that door: a body of any size was stored as an application and
+     * deployed, and the answer was plain text with the status 200 whatever had happened.
+     */
+    @Test
+    public void testDeploymentByPutIsNotInherited() throws Exception {
+        setup(false);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+        Host host = getTomcatInstance().getHost();
+
+        request(client, "PUT", MANAGER2 + "/api/apps/deploy?path=%2Fputted", token, "not an archive", 405);
+        Assert.assertTrue(client.getResponseBody(),
+                client.getResponseBody().contains("\"error\":\"METHOD_NOT_ALLOWED\""));
+        Assert.assertNull(host.findChild("/putted"));
+        Assert.assertFalse(new File(host.getAppBaseFile(), "putted.war").exists());
+
+        client.disconnect();
+    }
+
+
+    /*
      * Send a file to the upload of the applications API, the way the form of the page does.
      */
     private void upload(SimpleHttpClient client, String token, String query, String filename, byte[] war,
