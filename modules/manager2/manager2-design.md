@@ -484,7 +484,10 @@ server-side timestamp, so restarts and clock skew are handled.
   immediately to the running server; writing back the current value is
   suppressed client-side ("No changes to apply."). The attributes
   `name`, `path` and `defaultHost` are treated as risky and require a
-  type-to-confirm.
+  type-to-confirm. What is typed is the name of the component as the
+  tree shows it (the name of the engine for its `defaultHost`), which is
+  also what a removal asks for; the page sends it as `confirm`, and the
+  server checks it.
 - *Lifecycle*: components that implement `Lifecycle` (the node detail
   reports this as `lifecycle`) show **Start** / **Stop** / **Restart**
   buttons in the detail card header, since not every change takes
