@@ -951,7 +951,13 @@ server-side timestamp, so restarts and clock skew are handled.
   refresh and download buttons (the download saves the full, unfiltered raw
   file of the current selection).
 - Filters: severity (the levels actually present in the file) and free-text
-  search.
+  search. The filter controls are built once for a file and left alone
+  while what they depend on stays the same (the fields, levels, methods
+  and status counts of the file), so that a box that is being typed into
+  keeps the focus; when they have to be built anew the focus goes to the
+  control that had it. A file or a filter that is chosen while an answer
+  is on its way is asked for at once, and the answer to the older request
+  is not shown (this goes for the access log page as well).
 - Table: time, level (coloured badge), thread, source, message. Row click
   opens a drawer with the full record, including the stack trace.
 - Both the plain one-line format and the JSON log format
