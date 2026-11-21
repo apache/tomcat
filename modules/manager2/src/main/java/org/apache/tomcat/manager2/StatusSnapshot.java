@@ -31,6 +31,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 
+import javax.management.InstanceNotFoundException;
 import javax.management.MBeanServer;
 import javax.management.ObjectName;
 
@@ -110,7 +111,7 @@ public final class StatusSnapshot {
     public static List<Map<String, Object>> workers(MBeanServer mBeanServer, List<ObjectName> requestProcessors)
             throws Exception {
         List<Map<String, Object>> result = new ArrayList<>();
-        for (ObjectName oname : requestProcessors) {
+        for (ObjectName oname : copyOf(requestProcessors)) {
             Map<String, Object> worker = new LinkedHashMap<>();
             Integer stageValue;
             try {
@@ -150,25 +151,55 @@ public final class StatusSnapshot {
                     fullStatus = false;
             }
             worker.put("stage", stageStr);
-            if (fullStatus) {
-                worker.put("time", number(mBeanServer.getAttribute(oname, "requestProcessingTime")));
-                worker.put("bytesSent",
-                        showRequest ? number(mBeanServer.getAttribute(oname, "requestBytesSent")) : null);
-                worker.put("bytesReceived",
-                        showRequest ? number(mBeanServer.getAttribute(oname, "requestBytesReceived")) : null);
-                worker.put("remoteAddrForwarded", string(mBeanServer.getAttribute(oname, "remoteAddrForwarded")));
-                worker.put("remoteAddr", string(mBeanServer.getAttribute(oname, "remoteAddr")));
-                worker.put("virtualHost", string(mBeanServer.getAttribute(oname, "virtualHost")));
-                if (showRequest) {
-                    worker.put("method", string(mBeanServer.getAttribute(oname, "method")));
-                    worker.put("uri", string(mBeanServer.getAttribute(oname, "currentUri")));
-                    worker.put("queryString", string(mBeanServer.getAttribute(oname, "currentQueryString")));
-                    worker.put("protocol", string(mBeanServer.getAttribute(oname, "protocol")));
-                }
+            if (fullStatus && !details(mBeanServer, oname, showRequest, worker)) {
+                // The processor went away while it was read: no row for it.
+                continue;
             }
             result.add(worker);
         }
         return result;
+    }
+
+
+    /**
+     * Read the details of one processor into its row.
+     *
+     * @return {@code false} if the processor went away on the way
+     */
+    private static boolean details(MBeanServer mBeanServer, ObjectName oname, boolean showRequest,
+            Map<String, Object> worker) throws Exception {
+        try {
+            worker.put("time", number(mBeanServer.getAttribute(oname, "requestProcessingTime")));
+            worker.put("bytesSent", showRequest ? number(mBeanServer.getAttribute(oname, "requestBytesSent")) : null);
+            worker.put("bytesReceived",
+                    showRequest ? number(mBeanServer.getAttribute(oname, "requestBytesReceived")) : null);
+            worker.put("remoteAddrForwarded", string(mBeanServer.getAttribute(oname, "remoteAddrForwarded")));
+            worker.put("remoteAddr", string(mBeanServer.getAttribute(oname, "remoteAddr")));
+            worker.put("virtualHost", string(mBeanServer.getAttribute(oname, "virtualHost")));
+            if (showRequest) {
+                worker.put("method", string(mBeanServer.getAttribute(oname, "method")));
+                worker.put("uri", string(mBeanServer.getAttribute(oname, "currentUri")));
+                worker.put("queryString", string(mBeanServer.getAttribute(oname, "currentQueryString")));
+                worker.put("protocol", string(mBeanServer.getAttribute(oname, "protocol")));
+            }
+            return true;
+        } catch (InstanceNotFoundException e) {
+            return false;
+        }
+    }
+
+
+    /**
+     * The names of a list as they are now. The lists of MBean names of the status servlet are changed by other
+     * threads while a request reads them: JMX tells about a new and about a removed MBean on the thread that
+     * registers it, and a busy connector registers and removes processors all the time. They are synchronized lists,
+     * which have to be locked for a walk: without the lock the walk ends in an error as soon as the list changes
+     * under it, and the workers table of the page stops being updated just when the server is busy.
+     */
+    private static List<ObjectName> copyOf(List<ObjectName> names) {
+        synchronized (names) {
+            return new ArrayList<>(names);
+        }
     }
 
 
@@ -426,36 +457,45 @@ public final class StatusSnapshot {
     private static List<Map<String, Object>> connectors(MBeanServer mBeanServer, List<ObjectName> threadPools)
             throws Exception {
         List<Map<String, Object>> result = new ArrayList<>();
-        for (ObjectName pool : threadPools) {
-            String name = pool.getKeyProperty("name");
-
-            Map<String, Object> connector = new LinkedHashMap<>();
-            connector.put("name", name);
-
-            Map<String, Object> threads = new LinkedHashMap<>();
-            threads.put("max", number(mBeanServer.getAttribute(pool, "maxThreads")));
-            threads.put("current", number(mBeanServer.getAttribute(pool, "currentThreadCount")));
-            // A connector may report a negative number of busy threads on startup in particular,
-            // this is not a bug
-            long busy = number(mBeanServer.getAttribute(pool, "currentThreadsBusy")).longValue();
-            threads.put("busy", Long.valueOf(Math.max(0L, busy)));
-            threads.put("keepAlive", number(mBeanServer.getAttribute(pool, "keepAliveCount")));
-            connector.put("threads", threads);
-
-            ObjectName group = findRequestGroup(mBeanServer, name);
-            if (group != null) {
-                Map<String, Object> requests = new LinkedHashMap<>();
-                requests.put("maxTime", number(mBeanServer.getAttribute(group, "maxTime")));
-                requests.put("processingTime", number(mBeanServer.getAttribute(group, "processingTime")));
-                requests.put("count", number(mBeanServer.getAttribute(group, "requestCount")));
-                requests.put("errors", number(mBeanServer.getAttribute(group, "errorCount")));
-                requests.put("bytesReceived", number(mBeanServer.getAttribute(group, "bytesReceived")));
-                requests.put("bytesSent", number(mBeanServer.getAttribute(group, "bytesSent")));
-                connector.put("requests", requests);
+        for (ObjectName pool : copyOf(threadPools)) {
+            try {
+                result.add(connector(mBeanServer, pool));
+            } catch (InstanceNotFoundException e) {
+                // The connector was removed while it was read: it is not listed.
             }
-            result.add(connector);
         }
         return result;
+    }
+
+
+    private static Map<String, Object> connector(MBeanServer mBeanServer, ObjectName pool) throws Exception {
+        String name = pool.getKeyProperty("name");
+
+        Map<String, Object> connector = new LinkedHashMap<>();
+        connector.put("name", name);
+
+        Map<String, Object> threads = new LinkedHashMap<>();
+        threads.put("max", number(mBeanServer.getAttribute(pool, "maxThreads")));
+        threads.put("current", number(mBeanServer.getAttribute(pool, "currentThreadCount")));
+        // A connector may report a negative number of busy threads on startup in particular,
+        // this is not a bug
+        long busy = number(mBeanServer.getAttribute(pool, "currentThreadsBusy")).longValue();
+        threads.put("busy", Long.valueOf(Math.max(0L, busy)));
+        threads.put("keepAlive", number(mBeanServer.getAttribute(pool, "keepAliveCount")));
+        connector.put("threads", threads);
+
+        ObjectName group = findRequestGroup(mBeanServer, name);
+        if (group != null) {
+            Map<String, Object> requests = new LinkedHashMap<>();
+            requests.put("maxTime", number(mBeanServer.getAttribute(group, "maxTime")));
+            requests.put("processingTime", number(mBeanServer.getAttribute(group, "processingTime")));
+            requests.put("count", number(mBeanServer.getAttribute(group, "requestCount")));
+            requests.put("errors", number(mBeanServer.getAttribute(group, "errorCount")));
+            requests.put("bytesReceived", number(mBeanServer.getAttribute(group, "bytesReceived")));
+            requests.put("bytesSent", number(mBeanServer.getAttribute(group, "bytesSent")));
+            connector.put("requests", requests);
+        }
+        return connector;
     }
 
 
