@@ -601,4 +601,46 @@ public class TestManager2ConfigAttributes extends Manager2ConfigTestBase {
         }
         return null;
     }
+
+
+    /*
+     * What a value of a request becomes. Nothing (null) for a text was the text "null": a request to take a value
+     * away put those four letters in its place. Anything that was not "true" was false for a switch, a slip of the
+     * pen included, with the answer of a success.
+     */
+    @Test
+    public void testNothingIsNotTheWordNullAndASwitchIsTrueOrFalse() throws Exception {
+        setup();
+        Tomcat tomcat = getTomcatInstance();
+        Context app = tomcat.addContext("/values", null);
+        Tomcat.addServlet(app, "plain", new DefaultServlet());
+        app.setDisplayName("A name");
+        app.setReloadable(true);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+        String appId = hostIdOf(selfContextId(fetchTree(client))) + "/context/+values";
+        String start = "{\"id\":\"" + appId + "\",\"name\":\"";
+
+        request(client, "POST", MANAGER2 + "/api/config/attribute", token, start + "displayName\",\"value\":null}",
+                200);
+        Assert.assertNull(app.getDisplayName());
+
+        for (String value : new String[] { "\"yes\"", "\"flase\"", "1", "null", "\"\"" }) {
+            request(client, "POST", MANAGER2 + "/api/config/attribute", token,
+                    start + "reloadable\",\"value\":" + value + "}", 400);
+            Assert.assertEquals(value, "INVALID_VALUE", parseObject(client.getResponseBody()).get("error"));
+            Assert.assertTrue(value, app.getReloadable());
+        }
+        request(client, "POST", MANAGER2 + "/api/config/attribute", token,
+                start + "reloadable\",\"value\":\"FALSE\"}", 200);
+        Assert.assertFalse(app.getReloadable());
+        request(client, "POST", MANAGER2 + "/api/config/attribute", token, start + "reloadable\",\"value\":true}",
+                200);
+        Assert.assertTrue(app.getReloadable());
+
+        client.disconnect();
+    }
 }
