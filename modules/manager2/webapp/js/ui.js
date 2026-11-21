@@ -202,6 +202,17 @@ export function toast(message, type = 'info', timeout = 5000) {
 // ============================ Modal / confirm ==========================
 
 /**
+ * What closes a dialog, a drawer or a menu when the browser leaves the page it is open on with Back or Forward: it
+ * belongs to that page, and stayed open over the page that Back led to. The pages also send this event themselves,
+ * to be drawn again, which is no reason to close anything: those are told apart by not coming from the browser.
+ */
+function leaving(close) {
+  return (event) => {
+    if (event.isTrusted) close();
+  };
+}
+
+/**
  * Show a modal. Returns a close function.
  *
  * @param {object} opts { title, content (node or fn), actions (array of
@@ -212,11 +223,13 @@ export function modal({ title, content, actions = [], wide = false, onClose = nu
   const close = () => {
     backdrop.remove();
     document.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('popstate', onLeave);
     if (onClose) onClose();
   };
   const onKey = (e) => {
     if (e.key === 'Escape') close();
   };
+  const onLeave = leaving(close);
 
   const actionRow = el('div', { class: 'modal-actions' },
       actions.map((a) => el('button', {
@@ -239,6 +252,7 @@ export function modal({ title, content, actions = [], wide = false, onClose = nu
   } }, box);
   root.append(backdrop);
   document.addEventListener('keydown', onKey, true);
+  window.addEventListener('popstate', onLeave);
   const firstButton = box.querySelector('button, input, select, textarea');
   if (firstButton) firstButton.focus();
   return close;
@@ -321,11 +335,13 @@ export function drawer({ title, content, onClose = null }) {
     backdrop.remove();
     panel.remove();
     document.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('popstate', onLeave);
     if (onClose) onClose();
   };
   const onKey = (e) => {
     if (e.key === 'Escape') close();
   };
+  const onLeave = leaving(close);
 
   const panel = el('aside', { class: 'drawer', role: 'dialog', 'aria-modal': 'true' },
       el('div', { class: 'drawer-head' },
@@ -337,6 +353,7 @@ export function drawer({ title, content, onClose = null }) {
   const backdrop = el('div', { class: 'drawer-backdrop', onclick: close });
   document.body.append(backdrop, panel);
   document.addEventListener('keydown', onKey, true);
+  window.addEventListener('popstate', onLeave);
   const firstButton = panel.querySelector('button, input, select, textarea');
   if (firstButton) firstButton.focus();
   return close;
@@ -386,12 +403,15 @@ export function menu({ trigger, items }) {
     backdrop.remove();
     node.remove();
     document.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('popstate', onLeave);
     trigger.focus({ preventScroll: true });
   }
   const onKey = (e) => {
     if (e.key === 'Escape') close();
   };
+  const onLeave = leaving(close);
   document.addEventListener('keydown', onKey, true);
+  window.addEventListener('popstate', onLeave);
   backdrop.addEventListener('click', close);
   const first = node.querySelector('.menu-item:not(:disabled)');
   if (first) first.focus();
