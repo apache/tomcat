@@ -108,7 +108,7 @@ public class CsrfFilter implements Filter {
     }
 
 
-    private static boolean isSafeMethod(String method) {
+    static boolean isSafeMethod(String method) {
         for (String safe : SAFE_METHODS) {
             if (safe.equals(method)) {
                 return true;

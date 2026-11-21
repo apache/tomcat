@@ -316,6 +316,7 @@ public class AppsApiServlet extends HTMLManagerServlet {
             Map<String, Object> body = Api.readJson(request);
             int idle = -1;
             Object idleValue = body.get("idle");
+            Audit.detail("idle", idleValue);
             if (idleValue != null) {
                 // Whole minutes. A number that is cut down to fit ends more than was asked for: half a minute, and
                 // a number too large to hold, would become zero, and zero minutes ends every session.
@@ -358,6 +359,7 @@ public class AppsApiServlet extends HTMLManagerServlet {
                 return;
             }
 
+            Audit.detail("application", cn.getDisplayName());
             if (isSelf(cn, response)) {
                 return;
             }
@@ -426,6 +428,7 @@ public class AppsApiServlet extends HTMLManagerServlet {
             }
 
             String name = cn.getName();
+            Audit.detail("application", cn.getDisplayName());
             if (isSelf(cn, response)) {
                 return;
             }
@@ -601,6 +604,8 @@ public class AppsApiServlet extends HTMLManagerServlet {
                     ids.add(String.valueOf(item));
                 }
             }
+            // How many, not which: the id of a session is what gives access to it.
+            Audit.detail("sessions", Integer.valueOf(ids.size()));
             int count = invalidateSessions(cn, ids.toArray(new String[0]), legacySm(request));
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("ok", Boolean.TRUE);
@@ -635,6 +640,7 @@ public class AppsApiServlet extends HTMLManagerServlet {
                         Strings.sm().getString("manager2.attributeMissing"));
                 return;
             }
+            Audit.detail("attribute", attributeName);
 
             boolean removed;
             try {

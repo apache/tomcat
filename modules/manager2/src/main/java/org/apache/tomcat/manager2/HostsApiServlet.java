@@ -102,6 +102,8 @@ public class HostsApiServlet extends HostManagerServlet {
 
         String name = string(body.get("name"));
         String aliases = aliasesOf(body.get("aliases"));
+        Audit.detail("host", name);
+        Audit.detail("aliases", aliases);
         String appBase = string(body.get("appBase"));
         boolean manager = booleanValue(body.get("manager"), false);
         boolean autoDeploy = booleanValue(body.get("autoDeploy"), true);
