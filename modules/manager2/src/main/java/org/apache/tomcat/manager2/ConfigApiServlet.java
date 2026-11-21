@@ -245,18 +245,20 @@ import org.apache.tomcat.util.net.SSLHostConfigPreSharedKey;
  * resources of a running context is refused (the context must be stopped first). The manager's session id generator is
  * replaced the same way.
  * <p>
- * <b>TLS.</b> Adding an {@code sslHostConfig} to a connector enables TLS on that connector. The TLS state of a running
- * connector only takes effect when the connector is restarted, so the operations that change it (add or remove an
- * {@code sslHostConfig}, add or remove a {@code certificate} or {@code preSharedKey}) restart the affected connector
- * and roll back the change
- * if the restart fails (for example because the keystore does not exist or the password is wrong). The connector that
- * the request arrived on is never touched: the answer has to travel back on it.
+ * <b>TLS.</b> Adding an {@code sslHostConfig} to a connector enables TLS on that connector. On a connector that holds
+ * its port, the operations that change the TLS state (add or remove an {@code sslHostConfig}, add or remove a
+ * {@code certificate} or {@code preSharedKey}, change one of their attributes) are applied at once and without a
+ * restart of the connector: the TLS configuration of its endpoint is initialised, or the configuration of the host is
+ * loaded again, which is also what validates it, and the change is rolled back when that fails (for example because
+ * the keystore does not exist or the password is wrong). The connector that the request arrived on is never touched:
+ * the answer has to travel back on it.
  * <p>
  * <b>Upgrade protocols.</b> A connector whose protocol handler is the HTTP/1.1 variant can carry upgrade protocols (the
  * {@code UpgradeProtocol} interface; the only implementation shipped with Tomcat is the HTTP/2 one,
- * {@code org.apache.coyote.http2.Http2Protocol}). An upgrade protocol is only referenced when the connector is
- * initialised, so adding one does not change a running connector: it becomes active the next time the connector is
- * (re)started (see the lifecycle operations). No live activation is attempted.
+ * {@code org.apache.coyote.http2.Http2Protocol}). A connector reads its upgrade protocols once, when it is initialised,
+ * which is when Tomcat starts: adding one does not change a running connector, and stopping and starting the
+ * connector does not initialise it again. The new protocol is used from the next start of Tomcat, and the answer says
+ * so. No live activation is attempted.
  * <p>
  * <b>JNDI naming resources.</b> The server and every context have a {@code namingResources} node (a
  * {@code NamingResourcesImpl}) that holds the JNDI entries: {@code resource}, {@code resourceLink},
@@ -2071,6 +2073,27 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             return new ExplicitSpec(type, namingEntryAttributes(component, type));
         }
         return new ExplicitSpec(type, List.of());
+    }
+
+
+    /**
+     * The names in the attribute list that this servlet keeps by hand for a component, each with whether the
+     * attribute can be changed. For the test that compares these lists with the classes of Tomcat they stand for
+     * ({@code TestManager2AttributeLists}): a list goes out of step with its class without anybody noticing.
+     *
+     * @param component the component
+     * @param type      the type of its node
+     *
+     * @return the names, in the order of the list; empty for a component whose attributes are not listed here
+     */
+    static Map<String, Boolean> explicitAttributeNames(Object component, String type) {
+        Map<String, Boolean> names = new LinkedHashMap<>();
+        for (ExplicitAttribute attribute : explicitAttributes(component, type).attributes()) {
+            if (!attribute.isParam()) {
+                names.put(attribute.getName(), Boolean.valueOf(attribute.isWritable()));
+            }
+        }
+        return names;
     }
 
 
