@@ -238,6 +238,8 @@ The other tests:
   `TestClusterSnapshot` — the JSON writer, the log line parser, how a log
   file is gone through, and the status and cluster snapshots, without a
   server
+- `TestUserRoles` — the role that the users API gives out when two
+  requests create it at the same time
 - `TestManager2Cluster` — the cluster view against a live two-node
   static-membership cluster (loopback only, CI safe)
 - `TestManager2Descriptions` — the attribute descriptions of the
