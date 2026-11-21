@@ -217,7 +217,13 @@ the API does not decode them again: a second decoding made a space of a
 plus sign, so that a deployment to `/a+b` created `/a b`. `root` in the
 address is the application `/root`; for the root of the host it is only
 understood together with an empty `path` parameter, which the pages of
-earlier versions send.
+earlier versions send. A request for an application that the host does
+not have is answered 404 `APP_NOT_FOUND`, whatever it asks for; one that
+names no application, or two, 400 `INVALID_PATH`; one whose body is not
+JSON, 400 `INVALID_JSON`. (The errors used to be told apart by where in
+the code they turned up, so that a body that was not JSON could be
+called an invalid path, and an application that was not there was a 400
+like every failure of the classic manager.)
 
 | Method | Path | Role(s) | Purpose |
 |---|---|---|---|
@@ -236,7 +242,7 @@ earlier versions send.
 | DELETE | `/api/apps/{path}` | manager-gui | undeploy context; the only `DELETE` below `/api/apps/` and only for this exact path (any other path is a 404, never an undeploy) |
 | POST | `/api/apps/{path}/expire` | manager-gui | expire idle sessions: `{"idle": 30}`, in minutes; 400 `INVALID_VALUE` for anything but a whole number an `int` can hold (a fraction or a number that is too large would be cut down to zero, which ends every session) |
 | POST | `/api/apps/deploy` | manager-gui | deploy from server: `{path, version, config, war, replace}` |
-| POST | `/api/apps/upload` | manager-gui | multipart WAR upload: `war`, `path`, `version`, `replace`; 200 only when the application runs: 400 `NOT_STARTED` when it was deployed and did not start (it stays listed, stopped, to be looked at and undeployed), 400 `DEPLOY_FAILED` when it was not deployed; 413 `UPLOAD_TOO_LARGE` for a file over the limit of the servlet (50 MiB as shipped; the message names the limit); 403 `SELF_COMPONENT` for the path of the manager itself, as for `/api/apps/deploy`: the manager does not stop, reload or undeploy itself, and is not replaced through itself either (the archive would be written over the application that handles the request, and with one that does not start the manager is gone) |
+| POST | `/api/apps/upload` | manager-gui | multipart WAR upload: `war`, `path`, `version`, `replace`; 200 only when the application runs: 400 `NOT_STARTED` when it was deployed and did not start (it stays listed, stopped, to be looked at and undeployed), 400 `DEPLOY_FAILED` when it was not deployed; 415 `UNSUPPORTED_MEDIA_TYPE` for a request that is not a multipart form; 413 `UPLOAD_TOO_LARGE` for a file over the limit of the servlet (50 MiB as shipped; the message names the limit); 403 `SELF_COMPONENT` for the path of the manager itself, as for `/api/apps/deploy`: the manager does not stop, reload or undeploy itself, and is not replaced through itself either (the archive would be written over the application that handles the request, and with one that does not start the manager is gone) |
 | GET | `/api/apps/{path}/sessions?sort=&order=` | manager-gui | session list, sorted on the server; the whole list is returned (there is no paging yet); a session that ended after the list was taken (it is still listed by its session manager and no longer answers when it was created or used) is left out, as the classic manager does |
 | GET | `/api/apps/{path}/sessions/{id}` | manager-gui | session detail incl. attributes (name, class, and the text the value gives of itself, cut at 500 characters); a value that fails to give its text is listed with `unreadable: true` and a note in the place of the value, so that the other attributes are shown and this one can be removed; 404 `SESSION_NOT_FOUND` also for a session that ended since it was looked up |
 | POST | `/api/apps/{path}/sessions/invalidate` | manager-gui | `{"ids": [...]}` |
@@ -1676,8 +1682,9 @@ The flows that the tests exercise:
    to the applications API, which the classic manager takes as a
    deployment, answers 405 and deploys nothing. The operations that fail
    have the status of a failure and leave what was there: start, stop,
-   reload, expire and undeploy of an application that is not there (400
-   `OPERATION_FAILED`, with the path in the message as plain text), a
+   reload, expire, undeploy and the session operations of an application
+   that is not there (404 `APP_NOT_FOUND`), a body that is not JSON for
+   each operation that reads one (`INVALID_JSON`), a
    deployment to the path of an application that is there, of a file that
    is not there, without a path, with a path that is not one
    (`INVALID_PATH`) and with a body that is not JSON (`INVALID_JSON`).
