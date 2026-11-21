@@ -64,6 +64,70 @@ public class TestLogParser {
 
 
     /*
+     * A JSON access log keeps the headers, the cookies and the attributes of a request in objects of their own. Left
+     * as objects they were a cell of the table that said "[object Object]", they had no filter, and the search did
+     * not look into them. They get the names that the same values have in a text log.
+     */
+    @Test
+    public void testJsonLineHasTheFieldsOfATextLine() {
+        Map<String, Object> record = LogParser.parseJsonAccessLine("{\"host\":\"127.0.0.1\",\"statusCode\":\"200\"," +
+                "\"requestHeaders\":{\"User-Agent\":\"needle-agent\",\"Referer\":\"-\"}," +
+                "\"cookies\":{\"theme\":\"dark\"},\"responseHeaders\":{\"Content-Type\":\"text/html\"}," +
+                "\"sessionAttributes\":{\"cart\":\"3\"},\"requestAttributes\":{\"trace\":\"abc\"}}");
+        Assert.assertNotNull(record);
+        Assert.assertEquals("needle-agent", record.get("header-User-Agent"));
+        Assert.assertTrue(record.containsKey("header-Referer"));
+        Assert.assertNull(record.get("header-Referer"));
+        Assert.assertEquals("dark", record.get("cookie-theme"));
+        Assert.assertEquals("text/html", record.get("responseHeader-Content-Type"));
+        Assert.assertEquals("3", record.get("sessionAttribute-cart"));
+        Assert.assertEquals("abc", record.get("requestAttribute-trace"));
+        Assert.assertEquals(Integer.valueOf(200), record.get("statusCode"));
+        Assert.assertFalse(record.containsKey("requestHeaders"));
+        // In the order of the line
+        Assert.assertEquals("[host, statusCode, header-User-Agent, header-Referer, cookie-theme, " +
+                "responseHeader-Content-Type, sessionAttribute-cart, requestAttribute-trace]", record.keySet().toString());
+    }
+
+
+    /*
+     * A value of a JSON log is decoded once, by the reading of the JSON. It was decoded again, as if it came from a
+     * text log: a header that had a backslash followed by "u00e9" in it was shown as an accented letter.
+     */
+    @Test
+    public void testJsonValueIsDecodedOnce() {
+        Map<String, Object> record =
+                LogParser.parseJsonAccessLine("{\"requestHeaders\":{\"X-Path\":\"C:\\\\u00e9 \\\\\\\\ \\\"x\\\"\"}}");
+        Assert.assertNotNull(record);
+        Assert.assertEquals("C:\\u00e9 \\\\ \"x\"", record.get("header-X-Path"));
+    }
+
+
+    /*
+     * The query is written with its question mark and right after the path ("%U%q"). The path took the query as
+     * well, and where the query was found it kept its question mark, which the query of a request line does not
+     * have.
+     */
+    @Test
+    public void testPathAndQueryNextToEachOther() {
+        Map<String, Object> record = LogParser.compile("%h %U%q %s").parse("127.0.0.1 /a/b?x=1&y=2 200");
+        Assert.assertNotNull(record);
+        Assert.assertEquals("/a/b", record.get("path"));
+        Assert.assertEquals("x=1&y=2", record.get("query"));
+
+        record = LogParser.compile("%h %U%q %s").parse("127.0.0.1 /a/b 200");
+        Assert.assertNotNull(record);
+        Assert.assertEquals("/a/b", record.get("path"));
+        Assert.assertNull(record.get("query"));
+
+        record = LogParser.compile("%h \"%r\" %s").parse("127.0.0.1 \"GET /a/b?x=1&y=2 HTTP/1.1\" 200");
+        Assert.assertNotNull(record);
+        Assert.assertEquals("/a/b", record.get("path"));
+        Assert.assertEquals("x=1&y=2", record.get("query"));
+    }
+
+
+    /*
      * The valve writes a quote in a value as a backslash and a quote, a backslash as two, and what is not a printable
      * ASCII character as a backslash, "u" and four hexadecimal digits. Read as "anything but a quote", a value with a
      * quote in it ended early and its line matched nothing: a request with a quote in its User-Agent was in no count

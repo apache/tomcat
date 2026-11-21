@@ -19,6 +19,7 @@ package org.apache.tomcat.manager2;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -72,7 +73,9 @@ final class AccessLogSupport {
         // A user name is written without quotes and can have spaces in it (the subject of a client certificate,
         // "CN=John Smith, OU=People"): words with single spaces between them, as few as the rest of the line allows.
         map.put('u', new String[] { "(\\S+(?: \\S+)*?)", "user" });
-        map.put('U', new String[] { "(\\S+)", "path" });
+        // A path ends where a query begins: with the query written right after it (%U%q) the path took the query
+        // as well.
+        map.put('U', new String[] { "([^\\s?]+)", "path" });
         map.put('v', new String[] { "(\\S+)", "localServerName" });
         map.put('X', new String[] { "(\\S+)", "connectionStatus" });
         DIRECTIVES = Collections.unmodifiableMap(map);
@@ -152,19 +155,72 @@ final class AccessLogSupport {
      * time and convert the numeric fields to numbers.
      */
     static void normalize(Map<String, Object> record) {
+        normalize(record, true);
+    }
+
+
+    /**
+     * The same for a record whose values may be decoded already: those of a JSON log are, by the reading of the
+     * JSON, and decoded a second time a value that has a backslash of its own came out as another value.
+     *
+     * @param record  the record
+     * @param escaped whether the values are as the valve wrote them into a text log
+     */
+    static void normalize(Map<String, Object> record, boolean escaped) {
         Object time = record.get("time");
         if (time instanceof String t && t.startsWith("[") && t.endsWith("]")) {
             record.put("time", t.substring(1, t.length() - 1));
+        }
+        // The query is written with its question mark (%q) and is taken from the request line without it: without
+        // it in both cases. One that is empty is none.
+        if (record.get("query") instanceof String query) {
+            String text = query.startsWith("?") ? query.substring(1) : query;
+            record.put("query", text.isEmpty() ? "-" : text);
         }
         for (Map.Entry<String, Object> entry : record.entrySet()) {
             if (entry.getValue() instanceof String s) {
                 if ("-".equals(s)) {
                     entry.setValue(null);
                 } else {
-                    entry.setValue(numberOf(entry.getKey(), unescape(s)));
+                    entry.setValue(numberOf(entry.getKey(), escaped ? unescape(s) : s));
                 }
             }
         }
+    }
+
+
+    /**
+     * The objects in which a JSON access log keeps the values that have a name of their own, each with the letter of
+     * its directive ({@code %{name}i} and so on), as {@code org.apache.catalina.valves.JsonAccessLogValve} names
+     * them.
+     */
+    private static final Map<String, Character> JSON_OBJECTS = Map.of("cookies", Character.valueOf('c'),
+            "requestHeaders", Character.valueOf('i'), "responseHeaders", Character.valueOf('o'), "requestAttributes",
+            Character.valueOf('r'), "sessionAttributes", Character.valueOf('s'));
+
+
+    /**
+     * Give the values that a JSON access log keeps in objects of their own (the request headers, for example) the
+     * names they have in a text log: {@code header-User-Agent}. Left as objects, they were a cell that said
+     * "[object Object]", they had no filter, and the search did not look into them.
+     *
+     * @param record the record as it was read from the JSON
+     *
+     * @return the record with a field for each such value, in the place of the object
+     */
+    static Map<String, Object> flatten(Map<String, Object> record) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> entry : record.entrySet()) {
+            Character directive = JSON_OBJECTS.get(entry.getKey());
+            if (directive != null && entry.getValue() instanceof Map<?, ?> values) {
+                for (Map.Entry<?, ?> value : values.entrySet()) {
+                    result.put(keyedField(directive.charValue(), String.valueOf(value.getKey())), value.getValue());
+                }
+            } else {
+                result.put(entry.getKey(), entry.getValue());
+            }
+        }
+        return result;
     }
 
 

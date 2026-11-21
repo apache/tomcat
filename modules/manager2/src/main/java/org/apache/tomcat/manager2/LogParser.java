@@ -341,11 +341,12 @@ public final class LogParser {
             if (!(parsed instanceof Map<?, ?> obj)) {
                 return null;
             }
-            Map<String, Object> record = new LinkedHashMap<>();
+            Map<String, Object> read = new LinkedHashMap<>();
             for (Map.Entry<?, ?> entry : obj.entrySet()) {
-                record.put(String.valueOf(entry.getKey()), entry.getValue());
+                read.put(String.valueOf(entry.getKey()), entry.getValue());
             }
-            AccessLogSupport.normalize(record);
+            Map<String, Object> record = AccessLogSupport.flatten(read);
+            AccessLogSupport.normalize(record, false);
             AccessLogSupport.deriveFromRequest(record);
             return record;
         } catch (Exception | TokenMgrError e) {
