@@ -21,29 +21,23 @@ import java.util.Enumeration;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.ResourceBundle;
+import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import jakarta.servlet.http.HttpServletRequest;
 
-import org.apache.tomcat.util.res.StringManager;
-
 
 /**
- * Helper for the creation of the {@link StringManager} of this web application.
+ * The messages of this web application, for the language of a request.
  * <p>
- * The {@link StringManager} cache is JVM wide and the first creation for a package wins. The class loaders of the first
- * thread that initializes one of the classes of this web application matter: the {@code LocalStrings} bundle is looked
- * up with the class loader of {@code StringManager} (the common class loader, which does not see the web application)
- * and, on failure, with the context class loader of that thread. A class may be initialized by a thread that is not a
- * request thread (for example the initialization of the filters of this web application during context start), in which
- * case the context class loader does not see the web application either and the {@link StringManager} would be created
- * without a bundle. To make the first creation deterministic, the context class loader is temporarily set to the class
- * loader of this web application.
+ * They are read from the jar of the web application and kept here, which is to say by the copy of the web
+ * application that is deployed: see {@link Messages} for why they are not taken from the server.
  * <p>
- * Messages written to a response are localized with the locales sent by the client in its {@code Accept-Language}
- * header. {@link LocaleFilter} binds the {@link StringManager} matching those locales to the request thread;
- * {@link #sm()} returns it, falling back to the default {@link StringManager} outside of request processing (context
+ * Messages written to a response are in the language of the client, when there is a translation for one of the
+ * languages of its {@code Accept-Language} header. {@link LocaleFilter} binds those languages to the request thread;
+ * {@link #sm()} returns the messages for them, and the messages in English outside of request processing (context
  * initialization, background collection).
  */
 final class Strings {
@@ -56,29 +50,36 @@ final class Strings {
 
 
     /**
-     * The keys of the base bundle, read lazily (see {@link #keys(String)}).
+     * The messages in English, which every translation is laid over.
      */
-    private static volatile Set<String> baseKeys;
+    private static final Messages BASE = Messages.base();
 
 
     /**
-     * The {@link StringManager} for the package of this web application, created in a way that always finds the
-     * {@code LocalStrings} bundle of this web application.
-     *
-     * @return the {@link StringManager} for this web application
+     * The translations that were looked for, by the name of the language (with a country, when it was looked for
+     * with one): the translation, or nothing when the web application has none. Languages come from requests, so the
+     * number that is remembered has a limit.
      */
-    static StringManager manager() {
-        return withWebappClassLoader(() -> StringManager.getManager(Constants.Package));
+    private static final Map<String,Optional<Messages>> TRANSLATIONS = new ConcurrentHashMap<>();
+
+    private static final int TRANSLATIONS_REMEMBERED = 64;
+
+
+    /**
+     * @return the messages of this web application in English
+     */
+    static Messages manager() {
+        return BASE;
     }
 
 
     /**
-     * The {@link StringManager} to use for messages of the current request: the manager matching the locales the
-     * client sent, or the default one when there is no request bound to the thread or no bundle matches those locales.
+     * The messages for the current request: those of the first language of the client that there is a translation
+     * for, or the ones in English when there is none or no request is bound to the thread.
      *
-     * @return the {@link StringManager} for the current request or the default one
+     * @return the messages for the current request
      */
-    static StringManager sm() {
+    static Messages sm() {
         RequestLocales requestLocales = REQUEST_LOCALES.get();
         if (requestLocales == null) {
             return manager();
@@ -91,13 +92,13 @@ final class Strings {
 
 
     /**
-     * The {@link StringManager} matching the locales sent by the client of the given request.
+     * The messages for the languages sent by the client of the given request.
      *
      * @param request the current request
      *
-     * @return the {@link StringManager} for the locales of the request
+     * @return the messages for the languages of the request
      */
-    static StringManager manager(HttpServletRequest request) {
+    static Messages manager(HttpServletRequest request) {
         List<Locale> locales = new ArrayList<>();
         Enumeration<Locale> requested = request.getLocales();
         while (requested.hasMoreElements()) {
@@ -126,49 +127,49 @@ final class Strings {
 
 
     /**
-     * Resolve the best {@link StringManager} for the requested locales: the first manager whose bundle exactly
-     * matches a requested locale, then the first match on the language alone (so that a request for a regional
-     * variant uses a bundle that only carries the language), and finally the default manager.
+     * The messages for the requested languages: the first translation that is for exactly a requested language and
+     * country, then the first that is for a requested language alone (so that a request for a regional variant
+     * uses a translation that only has the language), and the messages in English when there is neither.
      */
-    private static StringManager resolve(List<Locale> requested) {
-        List<Locale> locales = new ArrayList<>();
-        for (Locale locale : requested) {
-            if (locale != null && !locale.getLanguage().isEmpty()) {
-                locales.add(locale);
+    private static Messages resolve(List<Locale> requested) {
+        for (boolean withCountry : new boolean[] { true, false }) {
+            for (Locale locale : requested) {
+                if (locale == null || locale.getLanguage().isEmpty()) {
+                    continue;
+                }
+                Messages translation = translation(locale, withCountry || locale.getCountry().isEmpty());
+                if (translation != null) {
+                    return translation;
+                }
             }
         }
-        for (Locale locale : locales) {
-            StringManager manager = manager(locale);
-            if (manager.getLocale().equals(locale)) {
-                return manager;
+        return BASE;
+    }
+
+
+    private static Messages translation(Locale locale, boolean exact) {
+        boolean withCountry = exact && !locale.getCountry().isEmpty();
+        String name = withCountry ? locale.getLanguage() + '_' + locale.getCountry() : locale.getLanguage();
+        Optional<Messages> known = TRANSLATIONS.get(name);
+        if (known == null) {
+            known = Optional.ofNullable(Messages.translation(locale, withCountry, BASE));
+            if (TRANSLATIONS.size() < TRANSLATIONS_REMEMBERED) {
+                TRANSLATIONS.put(name, known);
             }
         }
-        for (Locale locale : locales) {
-            Locale language = new Locale.Builder().setLanguage(locale.getLanguage()).build();
-            StringManager manager = manager(language);
-            if (manager.getLocale().getLanguage().equals(locale.getLanguage())) {
-                return manager;
-            }
-        }
-        return manager();
+        return known.orElse(null);
     }
 
 
     /**
-     * The keys of the base {@code LocalStrings} bundle of this web application that start with the given prefix.
+     * The names of the messages in English that start with the given prefix.
      *
-     * @param prefix the key prefix, or {@code null} for all keys
+     * @param prefix the prefix, or {@code null} for all names
      *
-     * @return the matching keys
+     * @return the matching names
      */
     static Set<String> keys(String prefix) {
-        Set<String> all = baseKeys;
-        if (all == null) {
-            ResourceBundle bundle = ResourceBundle.getBundle(Constants.Package + ".LocalStrings", Locale.ROOT,
-                    Strings.class.getClassLoader());
-            all = Set.copyOf(bundle.keySet());
-            baseKeys = all;
-        }
+        Set<String> all = BASE.names();
         if (prefix == null) {
             return all;
         }
@@ -182,34 +183,13 @@ final class Strings {
     }
 
 
-    private static StringManager manager(Locale locale) {
-        return withWebappClassLoader(() -> StringManager.getManager(Constants.Package, locale));
-    }
-
-
-    private static StringManager withWebappClassLoader(java.util.function.Supplier<StringManager> creation) {
-        Thread thread = Thread.currentThread();
-        ClassLoader own = Strings.class.getClassLoader();
-        ClassLoader previous = thread.getContextClassLoader();
-        if (previous == own) {
-            return creation.get();
-        }
-        thread.setContextClassLoader(own);
-        try {
-            return creation.get();
-        } finally {
-            thread.setContextClassLoader(previous);
-        }
-    }
-
-
     /**
      * The locales of a request and the lazily resolved manager for them.
      */
     private static final class RequestLocales {
 
         private final List<Locale> locales;
-        private StringManager resolved;
+        private Messages resolved;
 
 
         private RequestLocales(Enumeration<Locale> requested) {

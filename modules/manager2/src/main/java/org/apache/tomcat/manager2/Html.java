@@ -26,7 +26,6 @@ import jakarta.servlet.ServletContext;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
-import org.apache.tomcat.util.res.StringManager;
 
 
 /**
@@ -36,8 +35,8 @@ import org.apache.tomcat.util.res.StringManager;
  * the URL of the request that triggered the forward to the page), which would break the relative links to the CSS.
  * <p>
  * Rendering also localizes the templates: {@code #{key}} tokens are replaced with the messages of the
- * {@link StringManager} matching the locales sent by the client, and the {@code {{lang}}} token with the language tag
- * of that {@link StringManager}'s locale.
+ * {@link Messages} matching the locales sent by the client, and the {@code {{lang}}} token with the language tag
+ * of that {@link Messages}'s locale.
  */
 final class Html {
 
@@ -113,7 +112,7 @@ final class Html {
      * @throws IOException if writing the response fails
      */
     static void render(HttpServletRequest request, HttpServletResponse response, String template,
-            StringManager sm) throws IOException {
+            Messages sm) throws IOException {
 
         String html = localize(template, sm);
         html = html.replace(BASE_PLACEHOLDER, "<base href=\"" + request.getContextPath() + "/\">");
@@ -131,7 +130,7 @@ final class Html {
      *
      * @return the localized template
      */
-    static String localize(String template, StringManager sm) {
+    static String localize(String template, Messages sm) {
         Matcher matcher = MESSAGE_TOKEN.matcher(template);
         StringBuilder result = new StringBuilder(template.length());
         while (matcher.find()) {

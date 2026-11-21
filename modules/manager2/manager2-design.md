@@ -171,6 +171,15 @@ Key decisions:
     `{{lang}}` for the `lang` attribute — are localized per request. The
     browser loads the `manager2.ui.*` keys (and only those) from the public
     `GET /i18n` endpoint and renders its strings through `js/i18n.js`.
+    The web application reads its messages from its own jar and keeps
+    them itself (`Messages`, `Strings`). It does not take them from the
+    `StringManager` of the server, which keeps the messages of a package
+    for the whole JVM, first come first kept: a copy that was deployed
+    again while the server ran was handed the messages of the copy before
+    it, so that changed texts were the old ones, new texts were missing
+    (in the API, `"message": null`; on the pages, the names of the texts)
+    until the server was restarted. A language of a request that has no
+    translation costs a look for its file and nothing else.
     Only text inherited from `HTMLManagerServlet` / `HostManagerServlet`
     operations still comes from the existing `org.apache.catalina.manager`
     bundles (already translated to 10 locales; the result text of a
@@ -1559,9 +1568,10 @@ modules/manager2/
     Audit.java                what a request adds to its audit line
     CsrfFilter.java           CSRF token issue/verify
     HeadersFilter.java        CSP / Referrer-Policy
-    Strings.java              StringManager creation that finds the web app's
-                              LocalStrings bundle regardless of the
-                              initializing thread's context class loader;
+    Messages.java             the messages in one language, read from the
+                              jar of the web application and kept by the
+                              copy that is deployed (not by the server)
+    Strings.java              the messages for the language of a request;
                               binds the request locale (LocaleFilter) to the
                               current thread
     LocaleFilter.java         maps Accept-Language to the StringManager
@@ -1580,7 +1590,7 @@ modules/manager2/
   src/test/java/org/apache/tomcat/manager2/
     TestManager2Webapp*.java  the deployed web application over HTTP:
                               Auth, Rbac, Shell, Apps, Status, Logs,
-                              LogConfig, Users
+                              LogConfig, Users, Messages
     TestManager2Config*.java  the configuration editor over HTTP: Access,
                               Tree, Attributes, Children, Lifecycle, Ssl,
                               Cluster, Store
