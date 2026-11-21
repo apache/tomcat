@@ -54,6 +54,7 @@ import org.apache.catalina.ContainerServlet;
 import org.apache.catalina.Context;
 import org.apache.catalina.Engine;
 import org.apache.catalina.Executor;
+import org.apache.catalina.Globals;
 import org.apache.catalina.Host;
 import org.apache.catalina.Lifecycle;
 import org.apache.catalina.LifecycleException;
@@ -2863,7 +2864,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         // Components without a modeler descriptor take their attributes
         // from the explicit list.
         if (!explicitAttributes(ref.component, ref.type).attributes().isEmpty()) {
-            updateExplicitAttribute(response, ref, name, body);
+            updateExplicitAttribute(request, response, ref, name, body);
             return;
         }
 
@@ -3074,8 +3075,8 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
      * and {@code preSharedKey} node types, and the {@code loader}, {@code cookieProcessor} and {@code sessionIdGenerator}
      * node types of the standard implementations).
      */
-    private void updateExplicitAttribute(HttpServletResponse response, NodeRef ref, String name,
-            Map<String, Object> body) throws Exception {
+    private void updateExplicitAttribute(HttpServletRequest request, HttpServletResponse response, NodeRef ref,
+            String name, Map<String, Object> body) throws Exception {
 
         Object component = ref.component;
         boolean namingEntry = isNamingEntry(ref.type);
@@ -3128,6 +3129,16 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             value = paramValue;
         } else {
             value = convert(attribute.getType(), body.get("value"));
+        }
+        // A connector that asks every client for a certificate turns away who has none. On the connector the
+        // request arrived on, for a request that comes without one, that shuts out who makes the change: no later
+        // request gets through, also not the one that would take the setting back.
+        if (component instanceof SSLHostConfig && "certificateVerification".equals(name) &&
+                ref.parent instanceof Connector tls && isSelfConnector(tls, request) &&
+                demandsCertificate(String.valueOf(value)) &&
+                request.getAttribute(Globals.CERTIFICATES_ATTR) == null) {
+            throw new ConfigException(HttpServletResponse.SC_FORBIDDEN, "SELF_LOCKOUT",
+                    Strings.sm().getString("manager2.configSelfLockoutTls"));
         }
         if (component instanceof ContextEnvironment environment && value instanceof String text) {
             // The value and the type of an environment entry have to fit each other (see validateEnvironmentValue).
@@ -3207,6 +3218,20 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
 
         auditAttribute(ref, name, attribute.getType(), value);
         Api.ok(response, Strings.sm().getString("manager2.configAttributeUpdated", name, displayName(ref.component, ref.type)));
+    }
+
+
+    /**
+     * Whether the value makes a client certificate a requirement. A value that is none is left to the setter, which
+     * refuses it.
+     */
+    private static boolean demandsCertificate(String value) {
+        try {
+            return SSLHostConfig.CertificateVerification.fromString(value) ==
+                    SSLHostConfig.CertificateVerification.REQUIRED;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
 
