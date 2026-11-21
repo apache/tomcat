@@ -1489,9 +1489,35 @@ mutation controls are disabled, and a banner explains what to configure.
 
 ## 9. Testing
 
-New `modules/manager2/src/test/java/org/apache/tomcat/manager2/
-TestManager2Webapp.java` (`TomcatBaseTest`, run by the module's `ant test`),
-modelled on the existing `TestManagerWebapp` but exercising the new flows:
+The tests are in `modules/manager2/src/test/java/org/apache/tomcat/manager2/`
+and are run by the module's `ant test`. There are two groups, which the
+build runs with different class paths:
+
+- The tests of the deployed web application (`TestManager2Webapp*` and
+  `TestManager2Config*`; `TomcatBaseTest`s modelled on the existing
+  `TestManagerWebapp`) deploy what `ant deploy` has built into a throw-away
+  server and talk to it over HTTP. They run **without** the classes of the
+  module on their class path, so that the web application runs the copy in
+  its own `WEB-INF/lib`, as it does on a server. With `manager2.jar` on the
+  class path the server would take the classes from there (a web
+  application asks its parent class loader first for `org.apache.tomcat`
+  classes, and `DefaultInstanceManager` keeps the container's copy of a
+  container servlet): a stale jar in the deployed copy would go unnoticed,
+  and the way the web application finds its messages in its own jar
+  (`Strings`) would not be tested. `TestManager2WebappShell` has a test
+  that fails where the web application does not run its own classes, which
+  is the case when these tests are run with the classes of the module on
+  the class path (from an IDE, for example).
+- The other tests use classes of the module directly (`TestLogParser`,
+  `TestStatusSnapshot`, `TestClusterSnapshot`, `TestManager2Cluster`,
+  `TestManager2Descriptions`) and run with `manager2.jar` on the class
+  path.
+
+The build tells the two apart by the name: a new test class of the first
+group has a name that starts with `TestManager2Webapp` or
+`TestManager2Config`.
+
+The flows that the tests exercise:
 
 1. **FORM auth flow** with `SimpleHttpClient`: unauthenticated `GET
    /manager2/api/apps` → redirect to `login.html`; `POST

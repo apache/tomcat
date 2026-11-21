@@ -101,15 +101,31 @@
     <pathelement location="${tomcat.build}/bin/tomcat-juli.jar"/>
   </path>
 
-  <!-- Test classpath: module jar + main test classes + main jars -->
-  <path id="test.classpath">
+  <!-- The tests of the deployed web application. They run without the
+       classes of the module on their class path, so that the web application
+       runs the copy in its own WEB-INF/lib, as it does on a server. With the
+       module jar on the class path the server would take the classes from
+       there: a web application asks its parent first for org.apache.tomcat
+       classes, and the server keeps its own copy of a container servlet. -->
+  <property name="tests.webapp"
+            value="**/TestManager2Webapp*.java,**/TestManager2Config*.java"/>
+
+  <!-- Class path of the tests of the deployed web application: the tests,
+       the test classes of the main tree and the main jars -->
+  <path id="test.webapp.classpath">
     <pathelement location="${tomcat.testclasses}"/>
-    <pathelement location="${manager2.jar}"/>
     <pathelement location="${tomcat.home}/output/testclasses"/>
     <pathelement location="${tomcat.home}/output/classes"/>
     <fileset dir="${tomcat.build}/lib" includes="*.jar"/>
     <pathelement location="${junit.jar}"/>
     <pathelement location="${hamcrest.jar}"/>
+  </path>
+
+  <!-- Class path to compile the tests, and to run the other tests, which
+       use the classes of the module directly: the same plus the module jar -->
+  <path id="test.classpath">
+    <pathelement location="${manager2.jar}"/>
+    <path refid="test.webapp.classpath"/>
   </path>
 
   <!-- Text files checked by the validate target. The subset of the main
@@ -291,39 +307,79 @@
     </javac>
   </target>
 
+  <!-- Runs the tests that the patterns select with the given class path.
+       A test that was asked for by name (test.entry) runs when the property
+       named by "entry" is set. -->
+  <macrodef name="manager2-junit">
+    <attribute name="classpathref"/>
+    <attribute name="entry"/>
+    <attribute name="includes"/>
+    <attribute name="excludes" default=""/>
+    <sequential>
+      <junit printsummary="${junit.printsummary}" fork="yes" showoutput="${junit.showoutput}"
+             errorproperty="test.result.error"
+             failureproperty="test.result.failure"
+             haltonfailure="${test.haltonfailure}"
+             threads="${test.threads}">
+        <jvmarg value="-Dfile.encoding=UTF-8"/>
+        <jvmarg value="-Djava.net.preferIPv4Stack=true"/>
+        <jvmarg value="--add-opens=java.base/java.lang=ALL-UNNAMED"/>
+        <jvmarg value="--add-opens=java.base/java.io=ALL-UNNAMED"/>
+        <jvmarg value="--add-opens=java.rmi/sun.rmi.transport=ALL-UNNAMED"/>
+        <jvmarg value="--add-opens=java.base/java.util=ALL-UNNAMED"/>
+        <jvmarg value="--add-opens=java.base/java.util.concurrent=ALL-UNNAMED"/>
+        <classpath refid="@{classpathref}"/>
+        <sysproperty key="tomcat.test.temp" value="${tomcat.home}/output/test-tmp"/>
+        <sysproperty key="tomcat.test.basedir" value="${tomcat.build}"/>
+        <sysproperty key="tomcat.test.tomcatbuild" value="${tomcat.build}"/>
+        <sysproperty key="tomcat.test.reports" value="${test.reports}"/>
+        <formatter type="${junit.formatter.type}"
+                   usefile="${junit.formatter.usefile}"
+                   extension="${junit.formatter.extension}" />
+
+        <!-- If test.entry is defined, run a single test, otherwise run all valid tests -->
+        <test todir="${test.reports}" name="${test.entry}" if="@{entry}" unless="test.entry.methods" />
+        <test todir="${test.reports}" name="${test.entry}" methods="${test.entry.methods}" if="@{entry}.methods" />
+        <batchtest todir="${test.reports}" skipNonTests="true" unless="test.entry">
+          <fileset dir="${basedir}/src/test/java" includes="@{includes}" excludes="@{excludes}"/>
+        </batchtest>
+      </junit>
+    </sequential>
+  </macrodef>
+
   <target name="test-run" depends="deploy,compile-test"
           description="Run the integration tests against the main build (use the test target, which also reports and fails on failures)">
     <mkdir dir="${test.reports}"/>
-    <junit printsummary="${junit.printsummary}" fork="yes" showoutput="${junit.showoutput}"
-           errorproperty="test.result.error"
-           failureproperty="test.result.failure"
-           haltonfailure="${test.haltonfailure}"
-           threads="${test.threads}">
-      <jvmarg value="-Dfile.encoding=UTF-8"/>
-      <jvmarg value="-Djava.net.preferIPv4Stack=true"/>
-      <jvmarg value="--add-opens=java.base/java.lang=ALL-UNNAMED"/>
-      <jvmarg value="--add-opens=java.base/java.io=ALL-UNNAMED"/>
-      <jvmarg value="--add-opens=java.rmi/sun.rmi.transport=ALL-UNNAMED"/>
-      <jvmarg value="--add-opens=java.base/java.util=ALL-UNNAMED"/>
-      <jvmarg value="--add-opens=java.base/java.util.concurrent=ALL-UNNAMED"/>
-      <classpath refid="test.classpath"/>
-      <sysproperty key="tomcat.test.temp" value="${tomcat.home}/output/test-tmp"/>
-      <sysproperty key="tomcat.test.basedir" value="${tomcat.build}"/>
-      <sysproperty key="tomcat.test.tomcatbuild" value="${tomcat.build}"/>
-      <sysproperty key="tomcat.test.reports" value="${test.reports}"/>
-      <formatter type="${junit.formatter.type}"
-                 usefile="${junit.formatter.usefile}"
-                 extension="${junit.formatter.extension}" />
+    <!-- To which of the two runs a test that is asked for by name belongs -->
+    <condition property="test.entry.webapp">
+      <and>
+        <isset property="test.entry"/>
+        <matches string="${test.entry}" pattern="(^|\.)TestManager2(Webapp|Config)[^.]*$"/>
+      </and>
+    </condition>
+    <condition property="test.entry.other">
+      <and>
+        <isset property="test.entry"/>
+        <not><isset property="test.entry.webapp"/></not>
+      </and>
+    </condition>
+    <condition property="test.entry.webapp.methods">
+      <and>
+        <isset property="test.entry.webapp"/>
+        <isset property="test.entry.methods"/>
+      </and>
+    </condition>
+    <condition property="test.entry.other.methods">
+      <and>
+        <isset property="test.entry.other"/>
+        <isset property="test.entry.methods"/>
+      </and>
+    </condition>
 
-      <!-- If test.entry is defined, run a single test, otherwise run all valid tests -->
-      <test todir="${test.reports}" name="${test.entry}" if="test.entry" unless="test.entry.methods" />
-      <test todir="${test.reports}" name="${test.entry}" methods="${test.entry.methods}" if="test.entry.methods" />
-      <batchtest todir="${test.reports}" skipNonTests="true" unless="test.entry">
-        <fileset dir="${basedir}/src/test/java">
-          <include name="**/Test*.java"/>
-        </fileset>
-      </batchtest>
-    </junit>
+    <manager2-junit classpathref="test.webapp.classpath" entry="test.entry.webapp"
+                    includes="${tests.webapp}"/>
+    <manager2-junit classpathref="test.classpath" entry="test.entry.other"
+                    includes="**/Test*.java" excludes="${tests.webapp}"/>
     <!-- The build is not failed here: test-status first lists the suites
          with failures, and then fails it. -->
   </target>
