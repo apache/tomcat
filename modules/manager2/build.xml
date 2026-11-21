@@ -30,18 +30,26 @@
 
   <!-- ===================== Initialize Property Values =================== -->
 
-  <!-- Build output. tomcat.output must be defined before the property files
-       are loaded: build.properties.default references it (test.reports) and
-       Ant resolves references in property-file values at load time, so a
-       reference to a property that is not yet defined is left as a literal. -->
+  <!-- Build output of this module. -->
   <property name="tomcat.output"     value="${basedir}/output"/>
   <property name="tomcat.classes"    value="${tomcat.output}/classes"/>
   <property name="tomcat.testclasses" value="${tomcat.output}/testclasses"/>
   <property name="tomcat.webapp"     value="${tomcat.output}/webapp"/>
 
+  <!-- The first definition of a property is the one that counts, so the
+       files are read from the most specific to the most general: what a
+       developer has set for all builds, for this module, and for the main
+       tree, then the defaults of this module and of the main tree. -->
   <property file="${user.home}/build.properties"/>
-  <property file="${basedir}/build.properties.default"/>
+  <property file="${basedir}/build.properties"/>
+  <!-- The main source tree: two levels up, unless a file above says
+       otherwise. It is set here and not left to the defaults file of this
+       module, because the build.properties of the main tree is read before
+       that file: a base.path set there for the main build then also counts
+       for this module, which takes its test libraries from the same place. -->
+  <property name="tomcat.home"       value="${basedir}/../.."/>
   <property file="${tomcat.home}/build.properties"/>
+  <property file="${basedir}/build.properties.default"/>
   <property file="${tomcat.home}/build.properties.default"/>
   <property name="version"         value="${version.major}.${version.minor}.${version.build}.${version.patch}${version.suffix}"/>
   <property name="version.major.minor" value="${version.major}.${version.minor}"/>
@@ -280,7 +288,7 @@
   </target>
 
   <target name="test-run" depends="deploy,compile-test"
-          description="Run the integration tests against the main build">
+          description="Run the integration tests against the main build (use the test target, which also reports and fails on failures)">
     <mkdir dir="${test.reports}"/>
     <junit printsummary="${junit.printsummary}" fork="yes" showoutput="${junit.showoutput}"
            errorproperty="test.result.error"
@@ -312,8 +320,8 @@
         </fileset>
       </batchtest>
     </junit>
-    <fail if="test.result.error" message="Some tests completed with an Error."/>
-    <fail if="test.result.failure" message="Some tests completed with a Failure."/>
+    <!-- The build is not failed here: test-status first lists the suites
+         with failures, and then fails it. -->
   </target>
 
   <target name="test-status"
@@ -347,8 +355,8 @@
       </filterchain>
     </concat>
 
-    <fail if="test.result.error" message='Some tests completed with an Error. See ${tomcat.build}/logs for details, search for "ERROR".' />
-    <fail if="test.result.failure" message='Some tests completed with a Failure. See ${tomcat.build}/logs for details, search for "FAILED".' />
+    <fail if="test.result.error" message='Some tests completed with an Error. See ${test.reports} for details, search for "ERROR".' />
+    <fail if="test.result.failure" message='Some tests completed with a Failure. See ${test.reports} for details, search for "FAILED".' />
   </target>
 
   <target name="test" description="Runs the JUnit test cases" depends="test-run,test-status" />
