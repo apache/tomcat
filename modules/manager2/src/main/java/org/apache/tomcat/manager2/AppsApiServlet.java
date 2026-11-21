@@ -437,16 +437,19 @@ public class AppsApiServlet extends HTMLManagerServlet {
                 return;
             }
 
+            // An upload is done when the application runs. When it does not, the answer is an error that says so:
+            // answered as a success, the page would show the failure as good news, and a script that looks at the
+            // status would take the deployment for done.
             Context deployed = (Context) host.findChild(name);
-            String message;
             if (deployed != null && deployed.getConfigured() && deployed.getState().isAvailable()) {
-                message = Strings.sm().getString("manager2.deployed", cn.getDisplayName());
-            } else if (deployed != null && !deployed.getState().isAvailable()) {
-                message = Strings.sm().getString("manager2.deployedNotStarted", cn.getDisplayName());
+                Api.ok(response, Strings.sm().getString("manager2.deployed", cn.getDisplayName()));
+            } else if (deployed != null) {
+                Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "NOT_STARTED",
+                        Strings.sm().getString("manager2.deployedNotStarted", cn.getDisplayName()));
             } else {
-                message = Strings.sm().getString("manager2.deployFailed", cn.getDisplayName());
+                Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "DEPLOY_FAILED",
+                        Strings.sm().getString("manager2.deployFailed", cn.getDisplayName()));
             }
-            Api.ok(response, message);
         } catch (IllegalArgumentException e) {
             Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_JSON", e.getMessage());
         } catch (Exception e) {
