@@ -197,7 +197,8 @@ export async function diagnostics(container) {
           el('table', { class: 'data' },
               el('thead', {}, el('tr', {}, el('th', {}, t('manager2.ui.col.name')), el('th', {}, t('manager2.ui.diagnostics.colClass')))),
               el('tbody', {}, lines.map((line) => {
-                const idx = line.indexOf(':');
+                // A line is "name:class". The name can have colons of its own, the name of a class cannot.
+                const idx = line.lastIndexOf(':');
                 const name = idx >= 0 ? line.substring(0, idx).trim() : line;
                 const cls = idx >= 0 ? line.substring(idx + 1).trim() : '';
                 return el('tr', {},
