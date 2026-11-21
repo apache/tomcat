@@ -16,10 +16,15 @@
  */
 package org.apache.tomcat.manager2;
 
+import jakarta.servlet.Servlet;
+
 import org.junit.Assert;
 import org.junit.Test;
 
 import static org.apache.catalina.startup.SimpleHttpClient.CRLF;
+import org.apache.catalina.Container;
+import org.apache.catalina.Context;
+import org.apache.catalina.Wrapper;
 import org.apache.catalina.startup.SimpleHttpClient;
 
 /**
@@ -233,5 +238,50 @@ public class TestManager2WebappShell extends Manager2WebappTestBase {
         Assert.assertTrue(noSniff);
 
         client.disconnect();
+    }
+
+
+    /*
+     * The web application is tested as it is deployed: with the classes of its own WEB-INF/lib. With the classes of
+     * the module on the class path of the test they would be taken from there: a web application asks the server
+     * first for anything in org.apache.tomcat, and the server keeps its own copy of a servlet that is a container
+     * servlet. A stale or incomplete jar in the deployed copy would then go unnoticed, and what the web application
+     * does to find its messages in its own jar would not be used. The build runs the tests of the deployed web
+     * application without the classes of the module on their class path, and this test fails where that is not so
+     * (when the tests are run in another way, for example).
+     */
+    @Test
+    public void testWebApplicationRunsItsOwnClasses() throws Exception {
+        setup(false);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+        // The servlets behind these two are container servlets, and the server creates them when they are asked for
+        request(client, "GET", MANAGER2 + "/api/apps", token, null, 200);
+        request(client, "GET", MANAGER2 + "/api/hosts", token, null, 200);
+        client.disconnect();
+
+        Context manager2 = (Context) getTomcatInstance().getHost().findChild(MANAGER2);
+        ClassLoader own = manager2.getLoader().getClassLoader();
+        String hint = "The classes of the module are on the class path of this test, so the web application did " +
+                "not run its own copy of ";
+
+        // What the web application gets when it asks for one of its classes
+        Class<?> asked = own.loadClass("org.apache.tomcat.manager2.Api");
+        Assert.assertSame(hint + asked.getName(), own, asked.getClassLoader());
+
+        // What the server has created for it
+        int created = 0;
+        for (Container child : manager2.findChildren()) {
+            Servlet servlet = ((Wrapper) child).getServlet();
+            if (servlet != null && servlet.getClass().getName().startsWith("org.apache.tomcat.manager2.")) {
+                Assert.assertSame(hint + servlet.getClass().getName(), own, servlet.getClass().getClassLoader());
+                created++;
+            }
+        }
+        // At least the login, the status (created with the web application), the applications and the hosts
+        Assert.assertTrue(String.valueOf(created), created >= 4);
     }
 }

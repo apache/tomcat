@@ -119,8 +119,20 @@ least `500` and `windowMs` at least one tick).
 
 ## Testing
 
-`ant test` runs `TestManager2Webapp`, a `TomcatBaseTest` that deploys the
-built WAR into a throw-away Tomcat instance and drives it over HTTP:
+`ant test` runs two groups of tests. The tests of the deployed web
+application (`TestManager2Webapp*`, `TestManager2Config*`) are
+`TomcatBaseTest`s that deploy the built web application into a throw-away
+Tomcat instance and drive it over HTTP. They run without the classes of the
+module on their class path, so the web application runs the copy in its own
+`WEB-INF/lib` as it does on a server (with `manager2.jar` on the class path
+the server would take the classes from there). The other tests use classes
+of the module directly and run with `manager2.jar` on the class path. The
+build tells the groups apart by the name of the test class. One test class,
+or one method, is run with
+`ant test -Dtest.entry=org.apache.tomcat.manager2.TestManager2WebappApps`
+(and `-Dtest.entry.methods=...`).
+
+The tests cover:
 
 - FORM login flow (including a bad-password case)
 - CSRF token issuance and rejection of mutations without a token
