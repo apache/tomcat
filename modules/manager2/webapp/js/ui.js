@@ -32,8 +32,11 @@ export function el(tag, attrs = {}, ...children) {
     if (value === null || value === undefined || value === false) {
       continue;
     }
-    if (key.startsWith('on') && typeof value === 'function') {
-      node.addEventListener(key.substring(2).toLowerCase(), value);
+    if (key.startsWith('on')) {
+      // A handler is a function. Text is never made one: as an attribute it would be script written into the page.
+      if (typeof value === 'function') {
+        node.addEventListener(key.substring(2).toLowerCase(), value);
+      }
     } else if (key === 'class') {
       node.className = value;
     } else if (key === 'style') {
@@ -45,8 +48,6 @@ export function el(tag, attrs = {}, ...children) {
       Object.assign(node.dataset, value);
     } else if (key === 'text') {
       node.textContent = value;
-    } else if (key === 'html') {
-      node.innerHTML = value; // only ever used for trusted static markup
     } else if (value === true) {
       node.setAttribute(key, '');
     } else {
@@ -358,7 +359,7 @@ export function drawer({ title, content, onClose = null }) {
       el('div', { class: 'drawer-head' },
           el('h3', {}, title),
           el('button', { type: 'button', class: 'icon-btn', 'aria-label': t('manager2.ui.common.close'), onclick: close },
-              el('span', { html: '&times;', style: 'font-size:20px;line-height:1;' }))),
+              el('span', { text: '\u00D7', style: 'font-size:20px;line-height:1;' }))),
       el('div', { class: 'drawer-body' }, content));
 
   const backdrop = el('div', { class: 'drawer-backdrop', onclick: close });

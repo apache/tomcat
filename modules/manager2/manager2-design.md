@@ -1451,7 +1451,7 @@ CSP:
 
 ```
 Content-Security-Policy: default-src 'self'; script-src 'self';
-  style-src 'self'; img-src 'self' data:; connect-src 'self';
+  style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none';
   frame-ancestors 'none'; base-uri 'self'; form-action 'self'
 X-Frame-Options: DENY
 X-Content-Type-Options: nosniff

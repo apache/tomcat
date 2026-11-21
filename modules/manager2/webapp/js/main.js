@@ -62,7 +62,7 @@ function updateThemeIcon() {
   const theme = currentTheme();
   const dark = theme === 'dark'
       || (theme === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-  btn.innerHTML = '';
+  btn.replaceChildren();
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');
   svg.setAttribute('width', '18');
@@ -99,7 +99,7 @@ function buildNav() {
   for (const item of NAV_ITEMS) {
     const label = t(item.labelKey);
     const btn = nav.querySelector('[data-nav="' + item.route + '"]');
-    btn.innerHTML = '';
+    btn.replaceChildren();
     // The per-tab class selects the accent hue of the active state (CSS);
     // the aria-label keeps the accessible name when the visible label is
     // hidden on narrow screens (bottom nav).

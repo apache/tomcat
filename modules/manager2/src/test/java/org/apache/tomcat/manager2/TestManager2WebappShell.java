@@ -415,9 +415,11 @@ public class TestManager2WebappShell extends Manager2WebappTestBase {
         String policy = header(client, "content-security-policy");
         Assert.assertNotNull("No Content-Security-Policy", policy);
         for (String directive : new String[] { "default-src 'self'", "script-src 'self'", "style-src 'self'",
-                "frame-ancestors 'none'" }) {
+                "img-src 'self';", "object-src 'none'", "frame-ancestors 'none'" }) {
             Assert.assertTrue(policy, policy.contains(directive));
         }
+        // Nothing of the pages is an image written into a page or a style sheet, so no such image is allowed
+        Assert.assertFalse(policy, policy.contains("data:"));
         Assert.assertFalse(policy, policy.contains("unsafe-inline"));
         Assert.assertFalse(policy, policy.contains("unsafe-eval"));
         Assert.assertEquals("deny", header(client, "x-frame-options"));
