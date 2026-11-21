@@ -27,6 +27,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.StringTokenizer;
 
+import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
@@ -61,7 +62,8 @@ public class HostsApiServlet extends HostManagerServlet {
 
 
     @Override
-    public void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException {
+    public void doPost(HttpServletRequest request, HttpServletResponse response)
+            throws IOException, ServletException {
 
         String path = path(request);
 
@@ -72,7 +74,12 @@ public class HostsApiServlet extends HostManagerServlet {
                 Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_JSON", e.getMessage());
             }
         } else if (path.equals("/api/hosts/persist")) {
-            sendResult(response, invoke(pw -> super.persist(pw, resultSm())));
+            // The save of the Configuration page, and not the one of the host manager: that one hands the work to a
+            // component which a server only has when its server.xml configures it, and the default one does not, so
+            // that this answered "please enable StoreConfig". It was also a second way to write server.xml, without
+            // what the first one takes care of (one save at a time, a file that is whole or not there, the
+            // applications that were changed and no others).
+            request.getRequestDispatcher("/api/config/store").forward(request, response);
         } else if (path.matches("/api/hosts/[^/]+/start")) {
             sendResult(response, invoke(pw -> super.start(pw, nameOf(path), resultSm())));
         } else if (path.matches("/api/hosts/[^/]+/stop")) {

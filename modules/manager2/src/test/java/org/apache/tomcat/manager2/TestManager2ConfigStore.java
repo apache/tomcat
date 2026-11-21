@@ -919,4 +919,47 @@ public class TestManager2ConfigStore extends Manager2ConfigTestBase {
     private static File contextFileOf(Context context) throws Exception {
         return new File(context.getConfigFile().toURI());
     }
+
+
+    /*
+     * The "Save" of the Hosts page writes the configuration as the Configuration page does. It asked the host
+     * manager, which hands the work to a component that a server has only when its server.xml configures it. The
+     * default one does not, and there the button answered "please enable StoreConfig". It was also a second way to
+     * write server.xml, without what the first one takes care of.
+     */
+    @Test
+    public void testSaveOfTheHostsPageIsTheSaveOfTheConfiguration() throws Exception {
+        setup();
+
+        File storeBase = new File(getTemporaryDirectory(), "store-hosts-base");
+        File conf = new File(storeBase, "conf");
+        Assert.assertTrue(conf.mkdirs());
+        addDeleteOnTearDown(storeBase);
+        setStoreBase(storeBase);
+        try (PrintWriter pw = new PrintWriter(new File(conf, "server.xml"), StandardCharsets.UTF_8)) {
+            pw.println("<Server port=\"8005\" shutdown=\"SHUTDOWN\"></Server>");
+        }
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        request(client, "POST", MANAGER2 + "/api/hosts", token, "{\"name\":\"saved.hosts.test\"}", 200);
+        try {
+            request(client, "POST", MANAGER2 + "/api/hosts/persist", token, null, 200);
+            Map<String, Object> res = parseObject(client.getResponseBody());
+            Assert.assertEquals(Boolean.TRUE, res.get("ok"));
+            Assert.assertEquals("conf/server.xml", res.get("file"));
+            String backup = (String) res.get("backup");
+            Assert.assertNotNull("Expected a backup file name", backup);
+            Assert.assertTrue(new File(conf, backup).isFile());
+            String written = readFile(new File(conf, "server.xml"));
+            Assert.assertTrue(written, written.contains("saved.hosts.test"));
+        } finally {
+            request(client, "DELETE", MANAGER2 + "/api/hosts/saved.hosts.test", token, null, 200);
+        }
+
+        client.disconnect();
+    }
 }

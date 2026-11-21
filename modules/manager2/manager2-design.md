@@ -248,7 +248,7 @@ like every failure of the classic manager.)
 | POST | `/api/hosts/{name}/start` | manager-gui | start host |
 | POST | `/api/hosts/{name}/stop` | manager-gui | stop host |
 | DELETE | `/api/hosts/{name}` | manager-gui | remove host |
-| POST | `/api/hosts/persist` | manager-gui | persist configuration to server.xml |
+| POST | `/api/hosts/persist` | manager-gui | write the configuration to `server.xml`: the save of `/api/config/store`, with its answer. (It was the operation of the host manager, which needs the `StoreConfigLifecycleListener` in `server.xml`; the default one has none, and there it answered "please enable StoreConfig") |
 | GET | `/api/apps` | manager-gui | list the contexts of the host that this web application is deployed in: path, version, displayName, state, sessions, docBase, self |
 | POST | `/api/apps/{path}/start` | manager-gui | start context (`?version=`) |
 | POST | `/api/apps/{path}/stop` | manager-gui | stop context |
@@ -1717,11 +1717,14 @@ The flows that the tests exercise:
    unless the empty `path` parameter says so.
 5. **Hosts**: add, list (asserts the running default host
    is reported `started: true`, not matched on the raw state name), stop,
-   start, remove and persist, each also where it cannot be done (400
+   start and remove, each also where it cannot be done (400
    `OPERATION_FAILED`, where the host manager answers 200 and a line that
    begins with FAIL): a host that is stopped or started already, a host
-   that is not there, the host of this web application, and a server
-   without the component that writes `server.xml`. A new host whose name is an alias of a host, or
+   that is not there, and the host of this web application. A host that
+   is called `start` or `stop` is added, stopped, started and removed
+   like any other. The save of the Hosts page writes `server.xml` and its
+   backup as the save of the Configuration page does, with the host that
+   was added in it. A new host whose name is an alias of a host, or
    with an alias that is the name or an alias of a host (in a list or in
    text separated by commas, in any spelling), is refused with 409
    `DUPLICATE` and not created; a host that is there is refused as
