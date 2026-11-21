@@ -1,7 +1,10 @@
 # manager2 — Design of a modern Tomcat manager web application
 
-Status: proposal
-Date: 2026-09-11
+Status: implemented as the experimental module `modules/manager2`. This
+document began as the proposal and is kept in step with the code: it
+describes the module as it is, and says so where something is planned and
+not implemented.
+Date: 2026-09-11 (proposal), last revised 2026-11-21
 
 ## 1. Overview
 
@@ -50,7 +53,7 @@ in manager2, mapped as follows:
 | Start / stop / reload / undeploy a context | row actions, confirm modal |
 | Deploy from WAR/config on the server (path, version, config, war, replace) | Deploy wizard, "From file on server" tab |
 | Deploy by WAR upload (multipart, 50 MiB cap) | Deploy wizard, "Upload" tab with progress bar |
-| Session list (11 sort columns), session detail, attributes | Applications detail, Sessions tab |
+| Session list (sorted on the server by any of the ten keys of the classic manager, of which the page offers five), session detail, attributes | Applications detail, Sessions tab |
 | Invalidate selected sessions / expire idle sessions | Sessions tab |
 | Remove a single session attribute | session detail drawer |
 | SSL connector ciphers / certs / trusted certs | Diagnostics page |
@@ -79,7 +82,7 @@ in manager2, mapped as follows:
 | Per-connector aggregates (request count, error count, bytes in/out, avg & max processing time) | Dashboard (live) |
 | Per-socket (RequestProcessor) live table (stage, time, bytes, remote addr, vhost, method + URI + query + protocol) | Monitoring page (live) |
  | Per-application detail (state, start time, startup time, TLD scan time, session manager stats, JSP monitor stats, per-servlet wrapper stats) | Applications detail, Metrics tab / `GET /api/status/apps/{path}` |
- | `?XML=true` / `?JSON=true` machine output | replaced by the versioned JSON API |
+ | `?XML=true` / `?JSON=true` machine output | replaced by the JSON API (it has no version yet and is not stable while the module is experimental) |
 
 **New (no legacy equivalent)**
 
@@ -108,7 +111,7 @@ in manager2, mapped as follows:
         |                                                                      |
         |  HomeServlet       /  + SPA deep links: login gate + shell          |
         |  LoginServlet      /login  +  /logout (LogoutServlet) + /error      |
-        |  AppsApiServlet    extends ManagerServlet                          |
+        |  AppsApiServlet    extends HTMLManagerServlet                      |
         |    /api/apps/*        reuses deploy/start/stop/reload/undeploy/     |
         |                         expire/sessions/ssl/leaks logic             |
         |  HostsApiServlet   extends HostManagerServlet                      |
@@ -210,7 +213,7 @@ string).
 | POST | `/api/hosts/{name}/stop` | manager-gui | stop host |
 | DELETE | `/api/hosts/{name}` | manager-gui | remove host |
 | POST | `/api/hosts/persist` | manager-gui | persist configuration to server.xml |
-| GET | `/api/apps?host={name}` | manager-gui | list contexts: path, version, displayName, state, sessions, docBase, self |
+| GET | `/api/apps` | manager-gui | list the contexts of the host that this web application is deployed in: path, version, displayName, state, sessions, docBase, self |
 | POST | `/api/apps/{path}/start` | manager-gui | start context (`?version=`) |
 | POST | `/api/apps/{path}/stop` | manager-gui | stop context |
 | POST | `/api/apps/{path}/reload` | manager-gui | reload context; 400 `NOT_RUNNING` for an application that is not running (the inherited operation would answer with the exception it ran into) |
@@ -218,7 +221,7 @@ string).
 | POST | `/api/apps/{path}/expire` | manager-gui | expire idle sessions: `{"idle": 30}`, in minutes; 400 `INVALID_VALUE` for anything but a whole number an `int` can hold (a fraction or a number that is too large would be cut down to zero, which ends every session) |
 | POST | `/api/apps/deploy` | manager-gui | deploy from server: `{path, version, config, war, replace}` |
 | POST | `/api/apps/upload` | manager-gui | multipart WAR upload: `war`, `path`, `version`, `replace`; 200 only when the application runs: 400 `NOT_STARTED` when it was deployed and did not start (it stays listed, stopped, to be looked at and undeployed), 400 `DEPLOY_FAILED` when it was not deployed; 403 `SELF_COMPONENT` for the path of the manager itself, as for `/api/apps/deploy`: the manager does not stop, reload or undeploy itself, and is not replaced through itself either (the archive would be written over the application that handles the request, and with one that does not start the manager is gone) |
-| GET | `/api/apps/{path}/sessions?sort=&order=&cursor=` | manager-gui | session list, server-side sorted, cursor-paginated; a session that ended after the list was taken (it is still listed by its session manager and no longer answers when it was created or used) is left out, as the classic manager does |
+| GET | `/api/apps/{path}/sessions?sort=&order=` | manager-gui | session list, sorted on the server; the whole list is returned (there is no paging yet); a session that ended after the list was taken (it is still listed by its session manager and no longer answers when it was created or used) is left out, as the classic manager does |
 | GET | `/api/apps/{path}/sessions/{id}` | manager-gui | session detail incl. attributes (name, class, and the text the value gives of itself, cut at 500 characters); a value that fails to give its text is listed with `unreadable: true` and a note in the place of the value, so that the other attributes are shown and this one can be removed; 404 `SESSION_NOT_FOUND` also for a session that ended since it was looked up |
 | POST | `/api/apps/{path}/sessions/invalidate` | manager-gui | `{"ids": [...]}` |
 | POST | `/api/apps/{path}/sessions/attributes/remove` | manager-gui | remove one session attribute: `{"id": "...", "name": "..."}`; the session id and the attribute name are free text (an attribute can be named `..` or `a/b`) and are sent in the body, never in the path (400 `MISSING_FIELD` when either is absent, 404 `ATTRIBUTE_NOT_FOUND`) |
@@ -227,6 +230,7 @@ string).
 | GET | `/api/status/system` | manager-gui, manager-status | instant CPU and memory snapshot (cores, CPU loads, load average, thread counts; physical memory — total and free from the MXBean, plus the kernel's `MemAvailable` figure where exposed — swap, heap, non-heap, memory pools) |
 | GET | `/api/status/cluster` | manager-gui, manager-status | cluster view: `{"clustered", "clusters": [...]}` — per cluster the members, the membership summary and (when a clustered context exists) the replication aggregate |
 | GET | `/api/status/apps/{path}?path=&version=` | manager-gui, manager-status | detailed per-app: state, times, sessions, JSPs, servlets. The application is looked up among those of the host by its name (`path`, the empty path for the root application, and `version` for one of several versions of an application) and everything is read from the application itself: its own MBean, the one of its session manager, its servlets. Nothing of the request goes into a search for MBeans by pattern; 404 for a path that names no application |
+| GET | `/api/status/history` | manager-gui, manager-status | the status history that drives the Dashboard charts: `{"tickMs", "windowMs", "samples": [...]}` with the samples of the last window that the server has collected in the background (every 2 s for 10 minutes unless the `tickMs` and `windowMs` init parameters of the `StatusApi` servlet say otherwise). A sample has `ts`, `heapUsed`, `heapCommitted`, `heapMax`, `threadsBusy`, `threadsMax`, `sessions` and the rates per second `rps`, `eps`, `bpsSent`, `bpsRecv`, which the server derives from the counters of two consecutive samples |
 | GET | `/api/ssl/ciphers` | manager-gui | SSL ciphers per connector |
 | GET | `/api/ssl/certs` | manager-gui | SSL certs per connector |
 | GET | `/api/ssl/trusted` | manager-gui | SSL trusted certs per connector |
@@ -238,6 +242,10 @@ string).
 | GET | `/api/logs` | manager-gui | server log files (JULI): name, size, modified, detected format (text/JSON) |
 | GET | `/api/logs/file?name=&lines=&level=&search=` | manager-gui | parsed + filtered tail of one server log file: the most recent `lines` (default 500) matching records, ordered most recent first (time, level, thread, source, message, throwable), level counts. A line that is no record belongs to the record before it (a stack trace, console output); such lines are collected and joined once, and one record keeps at most 32 KiB of them at its beginning and 32 KiB at its end (8 KiB of one line), with the number of lines left out between the two, because a long run of them is common (console output) and can be written by a client that is not signed in (a login name with line breaks) |
 | GET | `/api/logs/download?name=` | manager-gui | the full, unfiltered raw server log file (`Content-Disposition: attachment`) |
+| GET | `/api/logs/config` | manager-gui | the logging configuration: `file` (`conf/logging.properties`: whether it exists, when it was modified, its text), `liveApply` (whether the log manager of this server can read it again without a restart, with a `note` when it cannot) and `contexts` (the loggers and their levels as the server has them now) |
+| POST | `/api/logs/config/file` | manager-gui | `{"text"}`: checks the text and writes it to `conf/logging.properties`, keeping the previous file as a backup; nothing is applied. 400 `INVALID_PROPERTIES` with every problem of the text when it would break logging (see §5.2, Logs) |
+| POST | `/api/logs/config/apply` | manager-gui | makes the log manager read the saved file again |
+| POST | `/api/logs/config/level` | manager-gui | `{"context", "name", "level"}`: sets the level of one logger of the running server; the file is not changed, so the level lasts until the configuration is applied or the server restarts. Answers the `level` and the `effectiveLevel` |
 | GET | `/api/access-log` | manager-gui | access log files: name, size, modified, format, configured pattern, available fields |
  | GET | `/api/access-log/file?name=&lines=&method=&status=&user=&session=&search=` | manager-gui | parsed + filtered tail of one access log file: records, status-class counts, method counts. The pattern of the valve becomes one regular expression per file; a line that would take the matcher too long (two values without quotes next to each other can be split in many ways, and a line that does not match in the end makes the matcher try them all, for seconds to minutes) is given up after a number of reads in proportion to its length and treated like a line that does not match |
  | GET | `/api/access-log/download?name=` | manager-gui | the full, unfiltered raw access log file (`Content-Disposition: attachment`) |
@@ -351,9 +359,12 @@ or to remove the entry. It can be removed, and a save leaves it out
 }
 ```
 
-Rate values (requests/s, bytes/s) are computed client-side from counter
-deltas between polls; the server exposes monotonic counters and the
-server-side timestamp, so restarts and clock skew are handled.
+`/api/status` exposes monotonic counters and the server-side timestamp. The
+rates that the Dashboard charts show (requests/s, errors/s, bytes/s) are not
+computed by the page: the server derives them from the counters of two
+consecutive samples of its status history (`/api/status/history`), and a
+counter that went backwards (a connector that was restarted) gives a rate
+of 0, not a negative one.
 
 The thread figures of a connector (`threads.max`, `current`, `busy`) are
 `null` where the connector cannot give them: an endpoint answers -1 for
@@ -372,8 +383,8 @@ pages print a dash for a figure that is not there.
 
 - Top bar: Tomcat logo (the `tomcat.svg` mascot from the root webapp, also
   used as `favicon.ico` and on the login page) + product name, server
-  identity (version, host, uptime), global search, user menu (logout),
-  theme toggle.
+  identity (version, host, uptime), a logout button and the theme toggle.
+  There is no search.
 - Left navigation (collapses to bottom tab bar under 900 px — slightly
   above the old 768 px breakpoint so iPad portrait and small tablets get
   the phone layout): Dashboard,
@@ -417,7 +428,8 @@ pages print a dash for a figure that is not there.
 **Dashboard** (default view)
 - KPI cards: heap used (gauge vs max), busy threads (gauge vs max) per
   connector, total active sessions, request rate, error rate.
-- Live line charts (2 s cadence, ~5 min rolling window): heap used /
+- Live line charts (2 s cadence, the last 10 minutes; both are the
+  defaults of the status history, see §6): heap used /
   committed, busy threads per connector, request rate, error rate,
   bytes in/out per connector. The rate / bytes series are derived from
   counter deltas, so the first sample (no baseline yet) is not plotted -
@@ -427,12 +439,13 @@ pages print a dash for a figure that is not there.
   / grey), click-through to Applications.
 
 **Applications**
-- Table: host, context path (link), version, display name, state, active
-  sessions, docBase. Filter box, sortable columns.
+- Table: context path (link), display name, version, state, active
+  sessions, docBase, in the order the server gives (by path, then by
+  version). There is no filter box, and the columns cannot be sorted.
 - Row actions: start / stop / reload / undeploy (confirm modal, undeploy
   asks for typing the context path), sessions.
-- Deploy wizard (modal, two tabs): *Upload* (drag-and-drop or file picker,
-  progress bar, optional version + replace) and *From server* (path,
+- Deploy wizard (modal, two tabs): *Upload* (file picker, progress
+  bar, optional version + replace; no drag-and-drop) and *From server* (path,
   version, WAR file/dir, context config file, replace).
 - The list is asked for again every ten seconds while the tab is visible,
   and drawn again only when it has changed, so that an application that
@@ -454,8 +467,10 @@ pages print a dash for a figure that is not there.
   name stands in the addresses of the API requests of the page, which
   carry the context path as the `path` parameter. The tabs:
   - *Overview*: state, paths, version, links.
-  - *Sessions*: sortable table (creation time, id, last accessed, max
-    inactive interval, new, locale, user, used time, inactive time, TTL),
+  - *Sessions*: table that can be sorted by id, user, creation time, last
+    accessed and max inactive interval (the server also sorts by new,
+    locale, used time, inactive time and TTL, which the page does not
+    offer),
     row click opens a drawer with attributes (remove attribute, invalidate
     session), bulk invalidate, "expire idle ≥ N minutes".
   - *Metrics*: per-servlet table (request count, processing time, max time,
@@ -934,8 +949,8 @@ pages print a dash for a figure that is not there.
   bullet colour; R (ready), K (keep-alive) and unknown stages are idle
   one way or another and are left out so the table stays short; the
   header badge reports "N active · X idle".
-- Connector detail cards with the same data as the Dashboard, plus
-  max-processing-time history chart.
+- Connectors table with the figures of every connector. There is no
+  history chart on this page.
 
 **Cluster**
 - Read-only cluster overview (10 s cadence, `GET /api/status/cluster`).
@@ -970,7 +985,7 @@ pages print a dash for a figure that is not there.
   host configs" (all, or single `tlsHostName`).
 - Memory leaks: "check now" button, list of suspect contexts.
 - JNDI resources: type filter, tree.
-- VM: VM info, thread dump (monospace viewer, download as .txt).
+- VM: VM info, thread dump (monospace viewer; it cannot be downloaded).
 
 **Logs**
 - File selector over the JULI server log files (`catalina`, `localhost`,
@@ -1110,31 +1125,35 @@ pages print a dash for a figure that is not there.
 - The side navigation is an icons-only 60 px rail at all widths where it
   is shown; in landscape viewports it pops out at full width and label on
   hover/focus as a fixed flyout that never resizes the view (see §5.1).
-- Accessibility (WCAG 2.1 AA): semantic landmarks, visible focus states,
-  keyboard-operable modals/drawers (focus trap, `Esc` closes),
+- Accessibility (the aim is WCAG 2.1 AA, which is not reached everywhere
+  yet): semantic landmarks, visible focus states,
+  keyboard-operable modals/drawers (`Esc` closes; the focus is not kept
+  inside an open dialog yet),
   `aria-live="polite"` toasts, live chart updates announced at reduced
   frequency, contrast ≥ 4.5:1.
 
 ## 6. Live updating
 
-- **Default transport: HTTP polling.** Dashboard 2 s, Monitoring 5 s,
-  Applications list 10 s, Cluster 10 s; all polling pauses when
-  `document.hidden` and
-  resumes on focus. Intervals are servlet init-params
-  (`pollIntervalStatus`, …) and client-configurable.
+- **Default transport: HTTP polling.** Dashboard 2 s (it follows the
+  period of the status history), Monitoring 5 s, Applications list 10 s,
+  Cluster 10 s; all polling pauses when `document.hidden` and resumes when
+  the page is visible again. The intervals are constants of the page
+  modules. What can be configured is the status history, with the `tickMs`
+  and `windowMs` init parameters of the `StatusApi` servlet (2000 ms and
+  600000 ms unless set).
 - **Why not WebSockets/SSE first:** polling is proxy/LoadBalancer-safe,
   stateless, and the payload is tiny; the MBean attribute reads done per
   poll are the same ones the legacy status page did per full page load.
-  A `GET /api/stream` (Server-Sent Events) endpoint is specified as an
-  optional future extension behind an init-param.
-- **Charting:** hand-written canvas module (`js/charts.js`): rolling
-  ring-buffer per series, auto-scaling y-axis, 1 s/5 s/15 min window
-  switcher, hover readout, optional log scale for byte counters. Line
-  charts, area charts and gauges only — no external chart library.
-- **Data integrity:** every snapshot carries `ts`; the client discards
-  out-of-order duplicates and renders a gap marker if a poll is missed.
-  Counter deltas that go backwards (JVM/connector restart) reset the rate
-  calculation instead of producing negative rates.
+  A `GET /api/stream` (Server-Sent Events) endpoint is a possible
+  extension; it is not implemented.
+- **Charting:** hand-written canvas module (`js/charts.js`): rolling line
+  charts with several series and an auto-scaling y-axis, and gauges. The
+  charts cannot be operated: there is no window switcher, no readout under
+  the pointer and no log scale. No external chart library.
+- **Data integrity:** every sample carries `ts`. The server collects the
+  samples and serves the whole window, so a poll that the page misses
+  leaves no gap in a chart. A counter that goes backwards (a connector
+  that was restarted) gives a rate of 0 instead of a negative rate.
 
 ## 7. Security
 
@@ -1196,12 +1215,13 @@ pages print a dash for a figure that is not there.
 - The session cookie (`JSESSIONID`) is `HttpOnly`; deployments are
   expected to serve manager2 over TLS so the cookie is `Secure`. The
   context uses the RFC 6265 cookie processor with `sameSiteCookies="strict"`
-  (see §8).
+  (in `META-INF/context.xml`).
 
 ### 7.2 Authorization — per-endpoint roles
 
-Same role names as the legacy webapps (no new roles to document; a
-`manager2-*` naming scheme is an open question, §12):
+Same role names as the legacy webapps (no new roles; whether the module
+should have roles of its own, and more than two of them, is an open
+question):
 
 ```xml
 <security-constraint>
@@ -1230,10 +1250,16 @@ Same role names as the legacy webapps (no new roles to document; a
 ```
 
 `manager-status` users get read-only monitoring; `manager-gui` users get
-everything.
+everything. That is more than `manager-gui` gives on the classic manager:
+besides applications and sessions it covers the virtual hosts (for which
+the host manager asks `admin-gui`) and what no classic application offers,
+namely the configuration of the running server including `conf/server.xml`,
+the users of a writable user database, the log files of the server and its
+logging configuration. The role is for people who may administer the server
+as a whole.
 
 The SPA shell and its static assets (`/`, `/index.html`, `/css/*`, `/js/*`,
-`/img/*`, the login and error pages) are **not** protected with a security
+`/images/*`, the login and error pages) are **not** protected with a security
 constraint. A constraint with the URL pattern `/` matches *every* request in
 the context (not just the context root), so protecting the shell with `/`
 would also catch the login page's own CSS and JS: they would be sent through
@@ -1302,16 +1328,17 @@ Synchronizer-token pattern, implemented in a small `CsrfFilter`
    reads the header from the last response and attaches it automatically;
    missing or mismatched token → `403` with `error: "CSRF"` and an audit
    log entry.
-4. Defence in depth: all mutation endpoints require
-   `Content-Type: application/json` (except the multipart upload) and the
-   webapp sets no `Access-Control-Allow-Origin` headers, so a cross-origin
-   page cannot make a simple cross-site request succeed — the browser
-   preflight is rejected. The token covers the cases browsers do not
-   (e.g. same-site subdomain hosting, non-browser clients that should be
-   rejected).
-5. The filter additionally requires an authenticated session for unsafe
-   methods (redundant with the security constraints, but it gives a clean
-   403/401 split and a single audit point).
+4. What else stands in the way of a cross-site request: the session cookie
+   is `SameSite=Strict` (§7.1), so a request that another site makes the
+   browser send comes without the session and ends at the login; and the
+   webapp sets no `Access-Control-Allow-Origin` header, so a page of
+   another origin can neither read an answer nor send the `X-CSRF-Token`
+   header (a request with a header of its own needs a preflight, which
+   gets no permission). The API does **not** check the `Content-Type` of a
+   request: a body is read as JSON whatever the header says.
+5. The filter does not check the login. The security constraints of the
+   web application do, before the filter runs, so a request that reaches
+   the filter is authenticated.
 
 This is functionally equivalent to the `CsrfPreventionFilter` the legacy
 webapp already applies to `/html/*`, but adapted to a header-based JSON
@@ -1357,7 +1384,7 @@ must keep doing so or the style is silently ignored.
   `ManagerServlet.validateContextName`.
 - The servlet refuses to undeploy/reload the context it runs in; the host
   it runs in cannot be stopped or removed. manager2 must therefore be
-  deployed in its own context (default: `/manager2`) — documented.
+  deployed in its own context (default: `/manager2`).
 - All output is JSON produced by the API layer; there is no HTML
   rendering of user/server data, so no escaping surface. The thread-dump
   and VM-info endpoints return plain text in a JSON string, rendered in a
@@ -1407,13 +1434,14 @@ This is
 strictly more auditable than the legacy `debug`-level logging and is the
 single place to hook external audit sinks later.
 
-### 7.7 Known limitation
+### 7.7 Session fixation and the session cookie
 
-Tomcat does not change the session id at successful FORM login by default,
-so session-fixation protection relies on the login happening in a fresh
-anonymous session. The howto will recommend serving manager2 over TLS with
-`SameSite=Lax` session cookies; a session-id-change valve is listed as a
-possible follow-up rather than a requirement.
+The authenticator changes the session id at a successful login
+(`changeSessionIdOnAuthentication`, which is on unless it is switched off),
+so a session id that was planted before the login is of no use after it.
+The session cookie is `HttpOnly` and `SameSite=Strict` (§7.1), and `Secure`
+when the web application is reached over TLS, which is how it is meant to
+be served.
 
 ## 8. Packaging and build
 
@@ -1428,44 +1456,79 @@ Module layout:
 
 ```
 modules/manager2/
-  build.xml                 standalone Ant build (jar, war, deploy, test)
-  build.properties.default  version + main-build location
+  build.xml                 standalone Ant build (jar, war, deploy, test,
+                            validate)
+  build.properties.default  where the main source tree and its build are
+  LICENSE, NOTICE           shipped in the jar and in the WAR
   resources/MANIFEST.MF     jar manifest
   src/main/java/org/apache/tomcat/manager2/
-    AppsApiServlet.java       extends HTMLManagerServlet
+    AppsApiServlet.java       extends HTMLManagerServlet: applications,
+                              sessions, TLS, leaks, resources, diagnostics
     HostsApiServlet.java      extends HostManagerServlet
     StatusApiServlet.java     status endpoints
-    StatusSnapshot.java       MBean collection → JSON model
+    StatusSnapshot.java       MBean collection -> JSON model
+    StatusHistory.java        the samples behind the Dashboard charts,
+                              collected in the background
+                              (/api/status/history)
     ClusterSnapshot.java      cluster discovery, membership + replication
-                              counters → JSON model (/api/status/cluster)
-    LogsApiServlet.java       /api/logs + /api/access-log (list, tail, filters, raw download)
-    LogParser.java            JULI text/JSON log lines, access log pattern→regex
+                              counters -> JSON model (/api/status/cluster)
+    ConfigApiServlet.java     /api/config/*: the configuration editor (the
+                              component tree, attributes, adding and
+                              removing components, start and stop, TLS,
+                              saving)
+    LogsApiServlet.java       /api/logs + /api/access-log (list, tail,
+                              filters, raw download)
+    LogParser.java            JULI text/JSON log lines, access log
+                              pattern -> regex
     AccessLogSupport.java     access log field names, normalization
+    LogConfigApiServlet.java  /api/logs/config*: logger levels and
+                              conf/logging.properties
     UsersApiServlet.java      /api/users + /api/groups + /api/roles
-                               (UserDatabase JNDI discovery,
-                               user/group/role management, save)
+                              (UserDatabase JNDI discovery,
+                              user/group/role management, save)
     AuditFilter.java          the audit log: one line per change (7.6)
     Audit.java                what a request adds to its audit line
     CsrfFilter.java           CSRF token issue/verify
     HeadersFilter.java        CSP / Referrer-Policy
     Strings.java              StringManager creation that finds the web app's
-                              LocalStrings bundle regardless of the initializing
-                              thread's context class loader; binds the request
-                              locale (LocaleFilter) to the current thread
-    LocaleFilter.java         Maps Accept-Language to the StringManager locale
-                              for the duration of the request
-    I18nServlet.java          GET /i18n — serves the manager2.ui.* bundle keys
-                              as JSON for the client
+                              LocalStrings bundle regardless of the
+                              initializing thread's context class loader;
+                              binds the request locale (LocaleFilter) to the
+                              current thread
+    LocaleFilter.java         maps Accept-Language to the StringManager
+                              locale for the duration of the request
+    I18nServlet.java          GET /i18n: serves the manager2.ui.* bundle
+                              keys as JSON for the client
+    HomeServlet.java          / and the SPA deep links: the login gate and
+                              the SPA shell
+    LoginServlet.java         /login: the login page, and where a login
+                              leads
+    LogoutServlet.java        /logout
+    ErrorServlet.java         /error: the 403 and 404 pages
+    Html.java                 rendering of the page templates
     Api.java, Json.java, Constants.java
     LocalStrings.properties
-   src/test/java/org/apache/tomcat/manager2/
-     TestManager2Webapp.java
-     TestManager2Config.java
-     TestClusterSnapshot.java  ClusterSnapshot unit tests
-     TestStatusSnapshot.java   the workers table while processors come and go
-     TestManager2Cluster.java  live two-node static-membership cluster
-  webapp/                   SPA shell, login, css, js, WEB-INF/web.xml,
-                            META-INF/context.xml (privileged context)
+  src/test/java/org/apache/tomcat/manager2/
+    TestManager2Webapp*.java  the deployed web application over HTTP:
+                              Auth, Rbac, Shell, Apps, Status, Logs,
+                              LogConfig, Users
+    TestManager2Config*.java  the configuration editor over HTTP: Access,
+                              Tree, Attributes, Children, Lifecycle, Ssl,
+                              Cluster, Store
+    Manager2WebappTestBase.java, Manager2ConfigTestBase.java
+                              what those two groups share
+    TestLogParser.java        the log line parser
+    TestStatusSnapshot.java   the status snapshot while processors and
+                              pools come and go
+    TestClusterSnapshot.java  ClusterSnapshot unit tests
+    TestManager2Cluster.java  live two-node static-membership cluster
+    TestManager2Descriptions.java
+                              the attribute descriptions against the
+                              descriptors of the server
+  webapp/                   SPA shell, login and error pages, css, images,
+                            js (one module per page in js/pages),
+                            WEB-INF/web.xml, META-INF/context.xml
+                            (privileged context)
 ```
 
 Notes:
@@ -1474,8 +1537,7 @@ Notes:
    `org.apache.catalina.manager2`: `DefaultInstanceManager` always loads
    `org.apache.catalina*` classes with the container class loader, which
    would make the web app's own jar unreachable.
-2. The WAR is self-contained (`WEB-INF/lib/manager2.jar`), following the
-   convention of the other `modules/` web apps.
+2. The WAR is self-contained (`WEB-INF/lib/manager2.jar`).
 3. No main-tree build changes at all; no new Ant dependencies, no new jars,
    no license/NOTICE changes (zero third-party code).
 
@@ -1629,13 +1691,14 @@ The flows that the tests exercise:
     the web application logs through the new handlers of the server
     afterwards, and a line it logs is in the file that the applied
     configuration names.
-10. **Deploy wizard (browser E2E)**: the modal opens with only the
+10. **Deploy wizard** (checked by hand in a browser; the module has no
+    browser test): the modal opens with only the
     *Upload* pane visible; *From server* shows only its pane; switching
     back to *Upload* shows the complete upload form again (regression for
     the "truncated form" report, which had two causes: the server pane
     lacked an initial `display:none`, and the CSP blocked `style`
     attributes set via `setAttribute` — see §7.4).
-11. **Configuration** (`TestManager2Config`): tree shape (the service,
+11. **Configuration** (the `TestManager2Config*` classes): tree shape (the service,
     engine and host are resolved from the returned tree by type — their
     names depend on how the test instance was created); node details
     (id/type/className/properties, the `self` flag on the self context,
@@ -1885,9 +1948,9 @@ The flows that the tests exercise:
        `server.xml` as it was and no unfinished file, and works once
        the obstacle is gone.
 
-     The browser E2E for this page (login, tree, property edit, add/remove
-     with confirm, save preview, no console errors) is driven over CDP and
-     is not part of `ant test`.
+     This page was also checked in a browser (login, tree, property edit,
+     add/remove with confirm, save preview, no console errors). Those
+     checks are not part of the module, which has no browser test.
 12. **Cluster**: `GET /api/status/cluster` in the webapp suite —
     unauthenticated redirect to the login page, the unclustered shape
     (`{"clustered": false, "clusters": []}`) for `manager-gui` and the
@@ -1934,7 +1997,7 @@ Test-environment notes (discovered while implementing):
   (`Tomcat$SimpleRealm`) on the engine that `storeconfig` cannot
   serialise (`StoreAppender` instantiates the realm class via its public
   no-arg constructor), and names the default service *and* engine
-  `Tomcat` rather than `Catalina`. `TestManager2Config` therefore swaps
+  `Tomcat` rather than `Catalina`. `Manager2ConfigTestBase` therefore swaps
   in a `MemoryRealm` — the same type the production `server.xml` uses —
   loaded from a minimal `conf/tomcat-users.xml` written into the test's
   temporary `catalina.base` (a bare `MemoryRealm`, such as the one

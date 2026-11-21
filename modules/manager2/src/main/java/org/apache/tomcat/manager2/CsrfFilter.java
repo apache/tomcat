@@ -41,9 +41,10 @@ import org.apache.juli.logging.LogFactory;
  * of every API response. State-changing requests (anything but GET, HEAD, OPTIONS and TRACE) must echo the token in the
  * {@code X-CSRF-Token} request header. Requests without a valid token are rejected with a 403.
  * <p>
- * As defence in depth, all mutation endpoints also require {@code Content-Type: application/json} (or a multipart
- * upload for the WAR upload endpoint) and the web application sets no CORS headers, so cross-origin requests are
- * additionally blocked by the browser same-origin policy.
+ * The token is not the only thing in the way of a request from another site: the web application sets no CORS headers,
+ * so a page of another origin cannot send the header, and the session cookie is {@code SameSite=Strict}. The content
+ * type of a request is not checked. Nor is the login: the security constraints of the web application have done that
+ * before this filter runs.
  */
 public class CsrfFilter implements Filter {
 

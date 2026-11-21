@@ -120,9 +120,10 @@
   </servlet>
 
   <!-- Serves the client-side messages of the LocalStrings bundle, localized
-       with the locales sent by the browser. Not under /api/* on purpose: the
-       login page (unauthenticated) needs it, and it only exposes message
-       templates, never server data. -->
+       with the locales sent by the browser. It is not under /api/* and is
+       served without a login: it only exposes message templates, never
+       server data. (The pages that are shown before the login are rendered
+       on the server and do not ask for it.) -->
   <servlet>
     <servlet-name>I18n</servlet-name>
     <servlet-class>org.apache.tomcat.manager2.I18nServlet</servlet-class>
