@@ -80,7 +80,10 @@
     <format property="year" pattern="yyyy" locale="en" timezone="UTC"/>
     <format property="TODAY" pattern="MMM d yyyy" locale="en" timezone="UTC"/>
     <format property="TSTAMP" pattern="HH:mm:ss" locale="en" timezone="UTC"/>
-    <format property="tstamp.file" pattern="yyyy-MM-dd HH:mm:ss"/>
+    <!-- The time stamp of the entries of the archives, in UTC as in the
+         main build: the same sources then give the same archives wherever
+         they are built (with ant.tstamp.now.iso set, whenever as well). -->
+    <format property="tstamp.file" pattern="yyyy-MM-dd HH:mm:ss" timezone="UTC"/>
   </tstamp>
 
   <!-- Main Tomcat build jars used for compilation -->
@@ -194,10 +197,17 @@
     <!-- Always rebuild the WAR: with a fixed modificationtime the war task's
          up-to-date check cannot detect changed web application files. -->
     <delete file="${manager2.war}"/>
+    <!-- The web application directory already holds WEB-INF/lib/manager2.jar,
+         so there is no lib element: it would put the jar into the WAR a
+         second time. The WAR is an artifact of its own and carries the
+         license and the notice of what is in it. -->
     <war warfile="${manager2.war}"
          basedir="${tomcat.webapp}"
          modificationtime="${tstamp.file}">
-      <lib dir="${tomcat.webapp}/WEB-INF/lib"/>
+      <metainf dir="${basedir}">
+        <include name="LICENSE"/>
+        <include name="NOTICE"/>
+      </metainf>
     </war>
   </target>
 
