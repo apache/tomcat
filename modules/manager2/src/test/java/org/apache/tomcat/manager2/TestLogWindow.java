@@ -109,4 +109,26 @@ public class TestLogWindow {
         Assert.assertEquals(2, few.newestFirst().size());
         Assert.assertEquals(Integer.valueOf(2), few.newestFirst().get(0).get("number"));
     }
+
+
+    /*
+     * A download sends as many bytes as it has said it would, also of a file that has grown since: the log of
+     * today is written to while it is downloaded.
+     */
+    @Test
+    public void testDownloadSendsTheLengthItAnnounced() throws Exception {
+        byte[] grown = new byte[20000];
+        java.util.Arrays.fill(grown, (byte) 'x');
+        java.io.ByteArrayOutputStream sent = new java.io.ByteArrayOutputStream();
+        Assert.assertEquals(12345, LogsApiServlet.copy(new java.io.ByteArrayInputStream(grown), sent, 12345));
+        Assert.assertEquals(12345, sent.size());
+
+        // A file that has become shorter gives what it has
+        sent.reset();
+        Assert.assertEquals(20000, LogsApiServlet.copy(new java.io.ByteArrayInputStream(grown), sent, 30000));
+        Assert.assertEquals(20000, sent.size());
+        sent.reset();
+        Assert.assertEquals(0, LogsApiServlet.copy(new java.io.ByteArrayInputStream(grown), sent, 0));
+        Assert.assertEquals(0, sent.size());
+    }
 }
