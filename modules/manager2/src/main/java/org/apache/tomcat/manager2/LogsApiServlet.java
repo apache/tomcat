@@ -446,12 +446,16 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
             statusClasses.put(bucket, 0);
         }
         Map<String, Integer> methodCounts = new LinkedHashMap<>();
+        long unparsed = 0;
         for (String line : rawLines) {
             Map<String, Object> record = "json".equals(format) ? LogParser.parseJsonAccessLine(line)
                     : (parser != null ? parser.parse(line) : null);
             if (record == null) {
+                // A line that the pattern does not read is kept with its text. It is in no count and behind no
+                // filter but the search, so the answer says how many there are.
                 record = new LinkedHashMap<>();
                 record.put("raw", line);
+                unparsed++;
             }
             Object statusCode = record.get("statusCode");
             if (statusCode instanceof Number n) {
@@ -486,6 +490,7 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
         payload.put("statusClasses", statusClasses);
         payload.put("methods", methods);
         payload.put("total", Long.valueOf(records.size()));
+        payload.put("unparsed", Long.valueOf(unparsed));
         payload.put("matched", Long.valueOf(matched.size()));
         payload.put("readBytes", Long.valueOf(estimatedBytes(rawLines)));
         payload.put("totalBytes", Long.valueOf(file.length()));

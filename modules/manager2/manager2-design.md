@@ -961,6 +961,18 @@ server-side timestamp, so restarts and clock skew are handled.
   ID and free-text search. A filter is only offered when its field is part
   of the configured format (e.g. no session-ID filter when the pattern has
   no `%S`).
+- The lines are read with one regular expression made from the pattern of
+  the valve, and the values are read the way the valve writes them: a
+  quote in a value is written as `\"`, a backslash as `\\` and what is not
+  a printable ASCII character as `\uXXXX`, so a value ends at the first
+  quote that is not escaped, and the escapes are taken back before the
+  value is shown, searched or filtered (a request with a quote in its
+  `User-Agent` would otherwise be in no count and behind no filter). A user
+  name (`%u`) can have spaces, as the subject of a client certificate
+  does, and `%F` can be the dash of an answer that was never begun. A line
+  that the pattern does not read is kept with its text (`raw`); it is in no
+  count and behind no filter but the search, and the answer says how many
+  such lines there are (`unparsed`).
 - The pattern based format is parsed with the pattern of the configured
   `AccessLogValve` (falling back to the common and combined patterns when no
   valve is configured), and the JSON format

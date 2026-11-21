@@ -32,6 +32,18 @@ final class AccessLogSupport {
 
 
     /**
+     * A value that the valve writes escaped: a quote as {@code \"}, a backslash as {@code \\}, and what is not a
+     * printable ASCII character as {@code \}{@code uXXXX}. Such a value ends at the first quote that is not escaped.
+     * Read as "anything but a quote", a value with a quote in it (a {@code User-Agent} is enough) ended early, and
+     * its line matched nothing: the request was in no count and behind no filter.
+     * <p>
+     * The expression takes the runs of plain characters in one piece and loops once per escape, so that the matcher
+     * does not go one level deeper for every character of a line.
+     */
+    static final String ESCAPED = "([^\"\\\\]*(?:\\\\.[^\"\\\\]*)*)";
+
+
+    /**
      * The directive to regular expression and field name mapping. The regular expressions are capturing groups; the
      * character values that the valve writes for "not available" ({@code -}) are accepted by the numeric ones.
      */
@@ -43,7 +55,8 @@ final class AccessLogSupport {
         map.put('b', new String[] { "(-?\\d+|-)", "size" });
         map.put('B', new String[] { "(-?\\d+|-)", "byteSentNC" });
         map.put('D', new String[] { "(\\d+)", "elapsedTime" });
-        map.put('F', new String[] { "(\\d+)", "firstByteTime" });
+        // A dash for an answer that was never begun, which is how a request that was refused early ends.
+        map.put('F', new String[] { "(\\d+|-)", "firstByteTime" });
         map.put('h', new String[] { "(\\S+)", "host" });
         map.put('H', new String[] { "(\\S+)", "protocol" });
         map.put('I', new String[] { "(\\S+)", "threadName" });
@@ -51,12 +64,14 @@ final class AccessLogSupport {
         map.put('m', new String[] { "(\\S+)", "method" });
         map.put('p', new String[] { "(\\d+)", "port" });
         map.put('q', new String[] { "(\\S*)", "query" });
-        map.put('r', new String[] { "([^\\\"]*)", "request" });
+        map.put('r', new String[] { ESCAPED, "request" });
         map.put('s', new String[] { "(\\d{3}|-)", "statusCode" });
         map.put('S', new String[] { "(\\S+)", "sessionId" });
         map.put('t', new String[] { "(\\[[^\\]]*\\])", "time" });
         map.put('T', new String[] { "(\\d+(?:\\.\\d+)?)", "elapsedTimeS" });
-        map.put('u', new String[] { "(\\S+)", "user" });
+        // A user name is written without quotes and can have spaces in it (the subject of a client certificate,
+        // "CN=John Smith, OU=People"): words with single spaces between them, as few as the rest of the line allows.
+        map.put('u', new String[] { "(\\S+(?: \\S+)*?)", "user" });
         map.put('U', new String[] { "(\\S+)", "path" });
         map.put('v', new String[] { "(\\S+)", "localServerName" });
         map.put('X', new String[] { "(\\S+)", "connectionStatus" });
@@ -144,10 +159,49 @@ final class AccessLogSupport {
                 if ("-".equals(s)) {
                     entry.setValue(null);
                 } else {
-                    entry.setValue(numberOf(entry.getKey(), s));
+                    entry.setValue(numberOf(entry.getKey(), unescape(s)));
                 }
             }
         }
+    }
+
+
+    /**
+     * Take back what the valve escaped (see {@link #ESCAPED}), so that a value is shown, and searched, as it was
+     * sent. A backslash that starts none of the three escapes is left as it is: a file written by a server that
+     * does not escape has them.
+     */
+    static String unescape(String value) {
+        int backslash = value.indexOf('\\');
+        if (backslash < 0) {
+            return value;
+        }
+        StringBuilder result = new StringBuilder(value.length());
+        int from = 0;
+        while (backslash >= 0 && backslash + 1 < value.length()) {
+            char next = value.charAt(backslash + 1);
+            int length = 0;
+            char decoded = 0;
+            if (next == '\\' || next == '"') {
+                length = 2;
+                decoded = next;
+            } else if (next == 'u' && backslash + 6 <= value.length()) {
+                try {
+                    decoded = (char) Integer.parseInt(value.substring(backslash + 2, backslash + 6), 16);
+                    length = 6;
+                } catch (NumberFormatException e) {
+                    // Not an escape.
+                }
+            }
+            if (length > 0) {
+                result.append(value, from, backslash).append(decoded);
+                from = backslash + length;
+                backslash = value.indexOf('\\', from);
+            } else {
+                backslash = value.indexOf('\\', backslash + 1);
+            }
+        }
+        return result.append(value, from, value.length()).toString();
     }
 
 
