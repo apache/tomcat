@@ -659,7 +659,9 @@ pages print a dash for a figure that is not there.
   is given the combined realm's container and a distinct realm path
   (for JMX naming) and started while the combined realm is running.
   Nesting is capped at 3 realm levels, the same bound the XML parser
-  applies. Structural components are started immediately; when the
+  applies (and the system property that changes it there changes it
+  here). The levels are counted from the realm of the container down to
+  the realm that gets the new one. Structural components are started immediately; when the
   start fails the addition is rolled back server-side and a controlled
   error is returned. A servlet (`wrapper`) is added with its URL
   patterns or not at all: a pattern leads to one servlet (Tomcat would

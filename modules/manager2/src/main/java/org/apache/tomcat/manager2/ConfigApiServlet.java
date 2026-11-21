@@ -339,10 +339,12 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             "transport", "interceptor", "deployer", "clusterValve");
 
     /**
-     * The maximum number of nested Realm levels, the same bound the XML parser applies to Realm elements
-     * (org.apache.catalina.startup.RealmRuleSet).
+     * How many Realm elements inside each other server.xml is read with. It is the bound of
+     * org.apache.catalina.startup.RealmRuleSet, which keeps it to itself, so it is read from the system property
+     * that sets it there.
      */
-    private static final int MAX_NESTED_REALM_LEVELS = 3;
+    private static final int MAX_NESTED_REALM_LEVELS =
+            Integer.getInteger("org.apache.catalina.startup.RealmRuleSet.MAX_NESTED_REALM_LEVELS", 3).intValue();
 
 
     private transient Wrapper wrapper = null;
@@ -4495,10 +4497,12 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
     private void addSubRealm(HttpServletResponse response, CombinedRealm combined, Realm realm, String className)
             throws Exception {
 
-        // The XML parser accepts at most this many nested Realm elements;
-        // keep runtime additions within the same bound so that the state
-        // still round trips through server.xml.
-        if (nestedRealmDepth(combined) >= MAX_NESTED_REALM_LEVELS) {
+        // server.xml is read with at most this many Realm elements inside each other: a realm that is added deeper
+        // is written by a save and left out at the next start. What counts is where the realm is that gets the new
+        // one, counted from the realm of the container, because the new one is one level below it. (The levels
+        // below it were counted, along its first sub realm: a realm at the last level was given a realm, and a
+        // realm at the first level was refused one when its first sub realm had a realm of its own.)
+        if (realmLevel(combined) >= MAX_NESTED_REALM_LEVELS) {
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_VALUE",
                     Strings.sm().getString("manager2.configMaxNestedRealms"));
         }
@@ -4540,24 +4544,28 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
 
 
     /**
-     * The number of realm levels in the chain starting at the given realm (the realm itself counts as one), following
-     * the first sub realm of each combined realm.
+     * The level of a realm among the realms of its container: 1 for the realm of the container, 2 for the realms in
+     * it, and so on. A realm that is not found there counts as the first.
      */
-    private static int nestedRealmDepth(Realm realm) {
-        int depth = 0;
-        for (Realm current = realm; current != null; current = firstSubRealm(current)) {
-            depth++;
-        }
-        return depth;
+    private static int realmLevel(Realm realm) {
+        Container owner = realm.getContainer();
+        return Math.max(1, realmLevel(owner == null ? null : ownRealm(owner), realm));
     }
 
 
-    private static Realm firstSubRealm(Realm realm) {
-        if (!(realm instanceof CombinedRealm combined)) {
-            return null;
+    private static int realmLevel(Realm from, Realm wanted) {
+        if (from == wanted) {
+            return 1;
         }
-        Realm[] nested = combined.getNestedRealms();
-        return nested.length > 0 ? nested[0] : null;
+        if (from instanceof CombinedRealm combined) {
+            for (Realm nested : combined.getNestedRealms()) {
+                int level = realmLevel(nested, wanted);
+                if (level > 0) {
+                    return level + 1;
+                }
+            }
+        }
+        return 0;
     }
 
 
