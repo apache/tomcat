@@ -224,8 +224,12 @@ public final class ClusterSnapshot {
         long crossContextSends = 0;
         long totalSendTimeMs = 0;
         long lastSendTime = 0;
+        // Whether a replication valve counts at all. It does not unless it is told to (statistics="true"), and the
+        // valve that a cluster creates by itself is not: its counters then stay at zero whatever is replicated.
+        boolean valveStatistics = false;
         for (Valve valve : ownerContainer.getPipeline().getValves()) {
             if (valve instanceof ReplicationValve replicationValve) {
+                valveStatistics = valveStatistics || replicationValve.doStatistics();
                 requests += replicationValve.getNrOfRequests();
                 sendRequests += replicationValve.getNrOfSendRequests();
                 filteredRequests += replicationValve.getNrOfFilterRequests();
@@ -236,6 +240,9 @@ public final class ClusterSnapshot {
         }
 
         int contexts = 0;
+        // The message counters are those of the session managers that send changes as messages (DeltaManager). The
+        // other cluster manager (BackupManager) keeps its sessions in a replicated map and has no such counters.
+        int deltaManagers = 0;
         long messagesSent = 0;
         long messagesReceived = 0;
         int receivedQueueSize = 0;
@@ -243,8 +250,11 @@ public final class ClusterSnapshot {
         long duplicates = 0;
         for (Context context : contextsUnder(ownerContainer)) {
             Manager manager = context.getManager();
-            if (manager instanceof DeltaManager deltaManager && usesCluster(deltaManager, cluster, context)) {
+            if (manager instanceof ClusterManagerBase clusterManager && usesCluster(clusterManager, cluster, context)) {
                 contexts++;
+            }
+            if (manager instanceof DeltaManager deltaManager && usesCluster(deltaManager, cluster, context)) {
+                deltaManagers++;
                 messagesSent += deltaManager.getCounterSend_EVT_GET_ALL_SESSIONS();
                 messagesSent += deltaManager.getCounterSend_EVT_SESSION_ACCESSED();
                 messagesSent += deltaManager.getCounterSend_EVT_SESSION_CREATED();
@@ -275,6 +285,8 @@ public final class ClusterSnapshot {
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("contexts", Integer.valueOf(contexts));
+        result.put("deltaManagers", Integer.valueOf(deltaManagers));
+        result.put("valveStatistics", Boolean.valueOf(valveStatistics));
         result.put("requests", Long.valueOf(requests));
         result.put("sendRequests", Long.valueOf(sendRequests));
         result.put("filteredRequests", Long.valueOf(filteredRequests));

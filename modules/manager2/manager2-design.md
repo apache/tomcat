@@ -907,7 +907,15 @@ server-side timestamp, so restarts and clock skew are handled.
   (session messages sent/received, received queue size, rejected sessions,
   replaced duplicate sessions); rejected sessions and duplicates are
   highlighted when non-zero. Byte-level channel traffic is not instrumented
-  anywhere in Tribes, so these counters are the replication metric.
+  anywhere in Tribes, so these counters are the replication metric. Each
+  of the two sources can be silent, and the answer says so, so that a zero
+  can be told from "not counted": the replication valve only counts when
+  it is told to (`statistics="true"`; the valve a cluster creates by
+  itself is not), which is `valveStatistics`, and only the applications
+  with a `DeltaManager` have message counters, which is `deltaManagers`
+  next to `contexts` (the applications with any cluster manager, so that a
+  cluster of applications with a `BackupManager` has its replication block
+  as well).
 
 **Diagnostics**
 - SSL: ciphers / certs / trusted certs tables per connector; "reload SSL
