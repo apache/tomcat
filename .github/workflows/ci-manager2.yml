@@ -58,8 +58,9 @@ jobs:
       run: |
         ant -noinput deploy test-compile
     - name: Build manager2 Webapp
+      # With the style check of the module, which no other workflow runs
       run: |
-        ant -noinput deploy
+        ant -noinput -Dexecute.validate=true deploy
       working-directory: modules/manager2
     - name: manager2 Webapp Tests
       run: |
