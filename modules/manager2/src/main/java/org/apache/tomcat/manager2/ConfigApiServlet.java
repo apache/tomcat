@@ -288,6 +288,12 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
     private static final Pattern SAFE_NAME = Pattern.compile("[A-Za-z0-9._-]+");
 
     /**
+     * The name of the host of a TLS configuration: a host name, or one that stands for the hosts of a domain
+     * ({@code *.example.com}), which is how Tomcat finds the configuration for a host that has none of its own.
+     */
+    private static final Pattern TLS_HOST_NAME = Pattern.compile("(\\*\\.)?[A-Za-z0-9._-]+");
+
+    /**
      * The attribute types that can be edited through the API.
      */
     private static final Set<String> EDITABLE_TYPES = Set.of("boolean", "int", "long", "short", "byte", "float",
@@ -4740,8 +4746,9 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         }
         String name = string(body.get("name"));
         if (name == null || name.isEmpty()) {
-            throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_ID",
-                    Strings.sm().getString("manager2.configInvalidId"));
+            // The name is what is missing, not the id of a component
+            throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_NAME",
+                    Strings.sm().getString("manager2.configInvalidName", ""));
         }
         if (findNamingEntry(namingResources, type, name) != null) {
             throw duplicate(name);
@@ -4908,7 +4915,10 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         // party factories with a closed set of options the values are
         // validated against that set; for the others (and for open set
         // factories) they are stored as-is.
-        applyNamingParams(entry, factory, body.get("params"));
+        // The factory that will be used, which for a data source is the one of Tomcat when the request names none:
+        // its options were then stored unchecked, to fail when the resource is first asked for.
+        applyNamingParams(entry, entry instanceof ContextResource resource ? effectiveFactory(resource) : factory,
+                body.get("params"));
 
         try {
             addNamingEntryTo(namingResources, type, entry);
@@ -5104,7 +5114,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             // exposed by a public constant.
             hostName = "_default_";
         }
-        if (!SAFE_NAME.matcher(hostName).matches()) {
+        if (!TLS_HOST_NAME.matcher(hostName).matches()) {
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_NAME",
                     Strings.sm().getString("manager2.configInvalidName", hostName));
         }
@@ -5236,7 +5246,16 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         if (!(parent.component instanceof SSLHostConfig sslHostConfig)) {
             throw badParent("certificate");
         }
-        SSLHostConfigCertificate certificate = buildCertificate(sslHostConfig, body);
+        // Here the "type" of the request is the type of the certificate (RSA, EC, ...). A request that says
+        // "certificate" there, as one says "preSharedKey" for the other kind of child, names no such type: it asks
+        // for a certificate of the default type. It was read as a type of certificate, which it is not, and the
+        // page sends exactly this when the type is left as it is.
+        Map<String, Object> fields = body;
+        if ("certificate".equals(string(body.get("type")))) {
+            fields = new LinkedHashMap<>(body);
+            fields.remove("type");
+        }
+        SSLHostConfigCertificate certificate = buildCertificate(sslHostConfig, fields);
         try {
             sslHostConfig.addCertificate(certificate);
         } catch (IllegalArgumentException e) {

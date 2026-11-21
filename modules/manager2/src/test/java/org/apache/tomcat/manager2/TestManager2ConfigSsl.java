@@ -395,6 +395,60 @@ public class TestManager2ConfigSsl extends Manager2ConfigTestBase {
 
 
     /*
+     * A TLS configuration can be for the hosts of a domain: Tomcat looks for "*.example.com" when a host has no
+     * configuration of its own. Such a name was refused as not being a name. And a certificate that is added
+     * without a type says "certificate" where the type of a certificate goes, which is what the page sends when the
+     * type is left as it is: that was refused as an invalid name too, where it asks for the default type.
+     */
+    @Test
+    public void testWildcardHostAndCertificateWithoutAType() throws Exception {
+        setup();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        File keystore = createKeystore(new File(getTemporaryDirectory(), "tls-wild"));
+        String store = "\"certificateKeystoreFile\":\"" + keystore.getPath() +
+                "\",\"certificateKeystorePassword\":\"changeit\",\"certificateKeyAlias\":\"tomcat\"," +
+                "\"certificateKeystoreType\":\"PKCS12\"}";
+        String serviceId = "server/service/CatalinaWild";
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"server\",\"type\":\"service\",\"name\":\"CatalinaWild\"}", 200);
+        request(client, "POST", MANAGER2 + "/api/config/child", token, "{\"parent\":\"" + serviceId +
+                "\",\"type\":\"connector\",\"protocol\":\"HTTP/1.1\",\"port\":" + freePort() + "}", 200);
+        String connectorId = serviceId + "/connector/0";
+        String rsa = "\",\"certificate\":{\"type\":\"RSA\"," + store + "}";
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + connectorId + "\",\"type\":\"sslHostConfig" + rsa, 200);
+
+        request(client, "POST", MANAGER2 + "/api/config/child", token, "{\"parent\":\"" + connectorId +
+                "\",\"type\":\"sslHostConfig\",\"hostName\":\"*.Wild.tls.test" + rsa, 200);
+        String wildId = connectorId + "/sslHostConfig/*.wild.tls.test";
+        Assert.assertEquals("*.wild.tls.test", fetchNode(client, wildId).get("name"));
+        for (String name : new String[] { "*", "*.", "*wild.tls.test", "www.*.tls.test", "wild.tls.*" }) {
+            request(client, "POST", MANAGER2 + "/api/config/child", token, "{\"parent\":\"" + connectorId +
+                    "\",\"type\":\"sslHostConfig\",\"hostName\":\"" + name + rsa, 400);
+            Assert.assertEquals(name, "INVALID_NAME", parseObject(client.getResponseBody()).get("error"));
+        }
+
+        // Without a type: Tomcat has the say, and it wants a type for each certificate once there are two.
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + wildId + "\",\"type\":\"certificate\"," + store, 400);
+        Assert.assertEquals(client.getResponseBody(), "ADD_FAILED",
+                parseObject(client.getResponseBody()).get("error"));
+        // With one, as before
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + wildId + "\",\"type\":\"RSA\"," + store, 200);
+
+        remove(client, token, wildId, 200);
+
+        client.disconnect();
+    }
+
+
+    /*
      * A connector loads its keystores when it opens its port, and it keeps the port while it is stopped: starting it
      * again loads nothing. What was changed about TLS while the connector was stopped was therefore never used, and
      * a connector that was given its first TLS configuration while it was stopped started as a TLS connector that
