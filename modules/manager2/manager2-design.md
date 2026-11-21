@@ -407,7 +407,15 @@ server-side timestamp, so restarts and clock skew are handled.
 - Deploy wizard (modal, two tabs): *Upload* (drag-and-drop or file picker,
   progress bar, optional version + replace) and *From server* (path,
   version, WAR file/dir, context config file, replace).
-- Detail view (route `/apps/{host}/{path}`) with tabs:
+- Detail view (route `/apps/{host}/{path}`) with tabs. The `{path}` part of
+  the address is the name the application has as a WAR file or folder in
+  the application directory of its host: `ROOT` for the root application,
+  `docs` for `/docs`, `shop#admin` for `/shop/admin` (written `shop%23admin`
+  in the address). The context path itself cannot be used: with a slash in
+  it, it would have to be written with `%2F`, and Tomcat refuses an
+  address with an encoded slash before any page or API is asked. The same
+  name stands in the addresses of the API requests of the page, which
+  carry the context path as the `path` parameter. The tabs:
   - *Overview*: state, paths, version, links.
   - *Sessions*: sortable table (creation time, id, last accessed, max
     inactive interval, new, locale, user, used time, inactive time, TTL),

@@ -89,6 +89,24 @@ export function formatRate(n) {
   return numberFormatter({ minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(n) + '/s';
 }
 
+/**
+ * The name an application has in an address of this web application: the name of its WAR file or folder in the
+ * application directory of its host. A slash of a context path cannot go into the path of an address as %2F, since
+ * the server refuses such an address before any page or API is asked, and this name has none: "" (the root
+ * application) is "ROOT", "/docs" is "docs" and "/shop/admin" is "shop#admin".
+ */
+export function appSegment(contextPath) {
+  return encodeURIComponent(contextPath === '' ? 'ROOT' : contextPath.replace(/^\//, '').replace(/\//g, '#'));
+}
+
+/**
+ * The context path that such a name stands for. The name is taken as the router hands it over, with the
+ * percent-encoding of the address already taken back.
+ */
+export function appPath(segment) {
+  return segment === 'ROOT' ? '' : '/' + segment.replace(/#/g, '/');
+}
+
 export function formatMs(n) {
   if (n === null || n === undefined || isNaN(n)) return '-';
   if (n < 1000) return fInt().format(n) + ' ms';
