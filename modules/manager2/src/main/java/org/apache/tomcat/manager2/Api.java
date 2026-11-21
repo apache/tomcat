@@ -240,6 +240,25 @@ public final class Api {
 
 
     /**
+     * The text of a result as the classic manager servlet wrote it, without what it did to it for an HTML page: in
+     * the messages about an application that is not there it escapes the path that the request named, and a solidus
+     * is one of the characters it escapes. This API hands out plain text, which a client shows as it is.
+     *
+     * @param escaped the text, or {@code null}
+     *
+     * @return the plain text
+     */
+    static String plainText(String escaped) {
+        if (escaped == null || escaped.indexOf('&') < 0) {
+            return escaped;
+        }
+        // The ampersand last: an escaped "&lt;" is "&amp;lt;" and is to end as "&lt;".
+        return escaped.replace("&lt;", "<").replace("&gt;", ">").replace("&#39;", "'").replace("&quot;", "\"")
+                .replace("&#47;", "/").replace("&amp;", "&");
+    }
+
+
+    /**
      * Write a 404 error envelope.
      *
      * @param response the servlet response

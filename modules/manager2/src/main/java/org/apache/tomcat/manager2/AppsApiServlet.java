@@ -375,7 +375,7 @@ public class AppsApiServlet extends HTMLManagerServlet {
             }
 
             Audit.detail("application", cn.getDisplayName());
-            if (isSelf(cn, response)) {
+            if (isNoPath(cn, response) || isSelf(cn, response)) {
                 return;
             }
             String message = invoke(pw -> super.deploy(pw, config, cn, war, replace, resultSm()));
@@ -383,6 +383,23 @@ public class AppsApiServlet extends HTMLManagerServlet {
         } catch (IllegalArgumentException e) {
             Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_JSON", e.getMessage());
         }
+    }
+
+
+    /**
+     * Refuse a deployment to something that is not the path of an application (a path with {@code ..} in it, for
+     * example), in the words of this API. The classic manager, which does the deployment, refuses it as well, in
+     * text that is made for an HTML page.
+     *
+     * @return {@code true} when the request was refused and answered
+     */
+    private boolean isNoPath(ContextName cn, HttpServletResponse response) throws IOException {
+        if (cn.isPathValid()) {
+            return false;
+        }
+        Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_PATH",
+                Strings.sm().getString("manager2.pathInvalid", cn.getPath()));
+        return true;
     }
 
 
@@ -405,8 +422,6 @@ public class AppsApiServlet extends HTMLManagerServlet {
 
 
     private void handleUpload(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        StringManager smClient = legacySm(request);
-
         try {
             Part warPart;
             try {
@@ -447,18 +462,9 @@ public class AppsApiServlet extends HTMLManagerServlet {
                 cn = new ContextName(filename, true);
             }
 
-            StringWriter validation = new StringWriter();
-            try (PrintWriter pw = new PrintWriter(validation)) {
-                if (!validateContextName(cn, pw, smClient)) {
-                    Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_PATH",
-                            validation.toString().strip());
-                    return;
-                }
-            }
-
             String name = cn.getName();
             Audit.detail("application", cn.getDisplayName());
-            if (isSelf(cn, response)) {
+            if (isNoPath(cn, response) || isSelf(cn, response)) {
                 return;
             }
             boolean replace = "true".equals(request.getParameter("replace"));
@@ -863,7 +869,7 @@ public class AppsApiServlet extends HTMLManagerServlet {
         try (PrintWriter writer = new PrintWriter(stringWriter)) {
             operation.run(writer);
         }
-        return stringWriter.toString().strip();
+        return Api.plainText(stringWriter.toString().strip());
     }
 
 
