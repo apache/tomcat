@@ -3570,6 +3570,23 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
 
 
     /**
+     * Take away the folder that was made for a host or an application that then was not added. Left behind, it is a
+     * folder that nobody asked for, and in the application folder of a host it is an application: the host deploys
+     * it the next time it looks there. Only a folder that this request made, and that is still empty, goes.
+     */
+    private static void removeFolderOfWhatWasNotAdded(boolean madeHere, File folder) {
+        if (!madeHere || folder == null || !folder.isDirectory()) {
+            return;
+        }
+        String[] content = folder.list();
+        if (content != null && content.length == 0) {
+            // A folder that cannot be taken away stays: the next request for the same name finds it and uses it.
+            folder.delete();
+        }
+    }
+
+
+    /**
      * Register a new component (the {@code add} operation) and verify that it actually started. The register operations
      * of the core components report a failed start inconsistently: some throw, some log and leave a failed component
      * behind, the valve pipeline even cleans up silently. All cases are handled here: on a failed start the
@@ -3820,6 +3837,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_PATH",
                     Strings.sm().getString("manager2.configInvalidPath", appBase));
         }
+        boolean madeHere = !appBaseFile.isDirectory();
         if (!appBaseFile.mkdirs() && !appBaseFile.isDirectory()) {
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_PATH",
                     Strings.sm().getString("manager2.configInvalidPath", appBase));
@@ -3835,7 +3853,12 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         host.setDeployXML(bool(body.get("deployXML"), true));
         host.setUnpackWARs(bool(body.get("unpackWARs"), true));
         host.setCopyXML(bool(body.get("copyXML"), false));
-        addChecked(name, host, () -> engine.addChild(host), () -> removeAdded(engine, host));
+        try {
+            addChecked(name, host, () -> engine.addChild(host), () -> removeAdded(engine, host));
+        } catch (ConfigException e) {
+            removeFolderOfWhatWasNotAdded(madeHere, appBaseFile);
+            throw e;
+        }
         log(Strings.sm().getString("manager2.configAuditAdd", "host", name));
         Api.ok(response, Strings.sm().getString("manager2.configAdded", name));
     }
@@ -3882,6 +3905,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         }
         context.setParent(host);
         File docBaseFile = contextDocBaseFile(context);
+        boolean madeHere = docBaseFile != null && !docBaseFile.exists();
         if (docBaseFile != null && !docBaseFile.getName().endsWith(".war") && !docBaseFile.isDirectory() &&
                 !docBaseFile.mkdirs()) {
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_PATH",
@@ -3892,7 +3916,12 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             context.setDisplayName(displayName);
         }
         context.addLifecycleListener(new ContextConfig());
-        addChecked(path, context, () -> host.addChild(context), () -> removeAdded(host, context));
+        try {
+            addChecked(path, context, () -> host.addChild(context), () -> removeAdded(host, context));
+        } catch (ConfigException e) {
+            removeFolderOfWhatWasNotAdded(madeHere, docBaseFile);
+            throw e;
+        }
         // A web application that was added here exists nowhere else until it is saved.
         markModified(context);
         log(Strings.sm().getString("manager2.configAuditAdd", "context", path));
