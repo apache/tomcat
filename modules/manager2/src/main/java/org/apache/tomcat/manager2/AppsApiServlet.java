@@ -22,8 +22,6 @@ import java.io.PrintWriter;
 import java.io.Serial;
 import java.io.StringWriter;
 import java.math.BigDecimal;
-import java.net.URLDecoder;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -363,7 +361,7 @@ public class AppsApiServlet extends HTMLManagerServlet {
             ContextName cn;
             String pathValue = string(body.get("path"));
             if (pathValue != null && !pathValue.isEmpty()) {
-                cn = new ContextName(decode(pathValue), string(body.get("version")));
+                cn = new ContextName(pathValue, string(body.get("version")));
             } else if (config != null && !config.isEmpty()) {
                 cn = ContextName.extractFromPath(config);
             } else if (war != null && !war.isEmpty()) {
@@ -457,7 +455,7 @@ public class AppsApiServlet extends HTMLManagerServlet {
             String pathParam = request.getParameter("path");
             ContextName cn;
             if (pathParam != null && !pathParam.isEmpty()) {
-                cn = new ContextName(decode(pathParam), request.getParameter("version"));
+                cn = new ContextName(pathParam, request.getParameter("version"));
             } else {
                 cn = new ContextName(filename, true);
             }
@@ -814,42 +812,68 @@ public class AppsApiServlet extends HTMLManagerServlet {
 
 
     /**
-     * Decode the context from the request. The context path is taken from the {@code path} query parameter when present
-     * (which also supports context paths containing slashes), otherwise from the first path segment after
-     * {@code /api/apps}. Returns {@code null} when no path is present.
+     * The application that a request is for. It is named in the address, by the name that its files have (the base
+     * name: {@code ROOT}, {@code shop#admin}, {@code shop##2}), and it can be named by the {@code path} and
+     * {@code version} parameters as well, which is how the pages name it. Named twice, it has to be the same
+     * application: the parameters used to win without a word, so that a request whose address named one
+     * application acted on another.
+     * <p>
+     * Nothing is decoded here. The server has decoded the address and the parameters, and decoding them a second
+     * time made a space of a plus sign in a context path.
+     *
+     * @return the application, or {@code null} when the request names none
+     *
+     * @throws IllegalArgumentException when the address and the parameters name different applications
      */
     private ContextName contextName(HttpServletRequest request) {
         String version = request.getParameter("version");
-        // The client always sends the (possibly empty) context path as the
-        // "path" query parameter. Note that getParameter() returns "" when
-        // the parameter is present with an empty value (ROOT context) and
-        // null when it is absent.
-        String pathParam = request.getParameter("path");
-        if (pathParam != null) {
-            return new ContextName(decode(pathParam), version);
-        }
         String path = path(request);
         String prefix = "/api/apps/";
-        if (!path.startsWith(prefix)) {
-            return null;
+        String named = null;
+        if (path.startsWith(prefix)) {
+            String rest = path.substring(prefix.length());
+            int slash = rest.indexOf('/');
+            named = slash >= 0 ? rest.substring(0, slash) : rest;
+            if (named.isEmpty()) {
+                named = null;
+            }
         }
-        String rest = path.substring(prefix.length());
-        int slash = rest.indexOf('/');
-        String encoded = slash >= 0 ? rest.substring(0, slash) : rest;
-        if (encoded.isEmpty()) {
-            return null;
+        // getParameter() returns "" when the parameter is there without a value, which is the application at the
+        // root of the host, and null when it is absent.
+        String pathParam = request.getParameter("path");
+        if (pathParam == null) {
+            if (named == null) {
+                return null;
+            }
+            ContextName byName = new ContextName(named, false);
+            return version == null || version.isEmpty() ? byName : new ContextName(byName.getPath(), version);
         }
-        String decoded = decode(encoded);
-        if (decoded.equals("root")) {
-            // URL segment convention for the ROOT context
-            decoded = "";
+        ContextName byParameter = new ContextName(pathParam, version);
+        if (named != null && !names(path, named, byParameter)) {
+            throw new IllegalArgumentException(
+                    Strings.sm().getString("manager2.pathMismatch", named, byParameter.getDisplayName()));
         }
-        return new ContextName(decoded, version);
+        return byParameter;
     }
 
 
-    private static String decode(String value) {
-        return URLDecoder.decode(value, StandardCharsets.UTF_8);
+    /**
+     * Whether the address of a request names the application that its parameters name.
+     */
+    private static boolean names(String address, String named, ContextName application) {
+        ContextName byName = new ContextName(named, false);
+        if (byName.getPath().equals(application.getPath()) &&
+                (byName.getVersion().isEmpty() || byName.getVersion().equals(application.getVersion()))) {
+            return true;
+        }
+        // Where the server hands an encoded solidus on as a solidus, the address has the context path as it is.
+        String rest = address.substring("/api/apps".length());
+        if (!application.getPath().isEmpty() &&
+                (rest.equals(application.getPath()) || rest.startsWith(application.getPath() + "/"))) {
+            return true;
+        }
+        // What the pages of earlier versions send for the application at the root of the host.
+        return application.getPath().isEmpty() && named.equals("root");
     }
 
 

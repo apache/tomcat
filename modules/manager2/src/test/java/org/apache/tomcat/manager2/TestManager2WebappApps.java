@@ -962,4 +962,70 @@ public class TestManager2WebappApps extends Manager2WebappTestBase {
 
         client.disconnect();
     }
+
+
+    /*
+     * Which application a request is for. Three things went wrong here. What the server had already decoded was
+     * decoded again, so a plus sign in a context path became a space: a deployment to /a+b made /a b. The
+     * application named in the address was not looked at when the request also had a path parameter, so a request
+     * whose address said one application acted on another. And "root" in the address stood for the application at
+     * the root of the host, also when the request meant an application at /root.
+     */
+    @Test
+    public void testApplicationOfARequestIsTheOneItNames() throws Exception {
+        setup(false);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+        Host host = getTomcatInstance().getHost();
+        String war = "\"war\":\"file://" + createTestWar().getAbsolutePath() + "\"";
+        String apps = MANAGER2 + "/api/apps/";
+
+        // A path with a plus sign in it, by deployment, by upload and in the requests that follow
+        request(client, "POST", apps + "deploy", token, "{\"path\":\"/a+b\"," + war + "}", 200);
+        Assert.assertNotNull(host.findChild("/a+b"));
+        Assert.assertNull(host.findChild("/a b"));
+        request(client, "POST", apps + "a%2Bb/stop?path=%2Fa%2Bb", token, "{}", 200);
+        Assert.assertFalse(host.findChild("/a+b").getState().isAvailable());
+        request(client, "DELETE", apps + "a%2Bb?path=%2Fa%2Bb", token, null, 200);
+        Assert.assertNull(host.findChild("/a+b"));
+        upload(client, token, "?path=%2Fc%2Bd", "plus.war", Files.readAllBytes(createTestWar().toPath()), 200);
+        Assert.assertNotNull(host.findChild("/c+d"));
+        // Named by the address alone, as the name its files have
+        request(client, "DELETE", apps + "c%2Bd", token, null, 200);
+        Assert.assertNull(host.findChild("/c+d"));
+
+        // An address that names one application and a parameter that names another
+        request(client, "POST", apps + "deploy", token, "{\"path\":\"/other\"," + war + "}", 200);
+        request(client, "POST", apps + "testapp/stop?path=%2Fother", token, "{}", 400);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"error\":\"INVALID_PATH\""));
+        request(client, "DELETE", apps + "testapp?path=%2Fother", token, null, 400);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"error\":\"INVALID_PATH\""));
+        Assert.assertTrue(host.findChild("/other").getState().isAvailable());
+        Assert.assertTrue(host.findChild(TESTAPP).getState().isAvailable());
+        // The same application named twice, the version in the parameter only
+        request(client, "POST", apps + "other/stop?path=%2Fother&version=", token, "{}", 200);
+        Assert.assertFalse(host.findChild("/other").getState().isAvailable());
+        request(client, "DELETE", apps + "other?path=%2Fother", token, null, 200);
+
+        // The application at the root of the host is ROOT, as its files are; "root" is an application at /root
+        request(client, "POST", apps + "deploy", token, "{\"path\":\"/\"," + war + "}", 200);
+        Context root = (Context) host.findChild("");
+        Assert.assertNotNull(root);
+        request(client, "POST", apps + "root/stop", token, "{}", 400);
+        Assert.assertTrue(client.getResponseBody(), root.getState().isAvailable());
+        request(client, "POST", apps + "ROOT/stop", token, "{}", 200);
+        Assert.assertFalse(root.getState().isAvailable());
+        request(client, "POST", apps + "ROOT/start?path=", token, "{}", 200);
+        Assert.assertTrue(root.getState().isAvailable());
+        // What a page of an earlier version sends for it is still understood: the parameter says which it is
+        request(client, "POST", apps + "root/stop?path=", token, "{}", 200);
+        Assert.assertFalse(root.getState().isAvailable());
+        request(client, "DELETE", apps + "ROOT?path=", token, null, 200);
+        Assert.assertNull(host.findChild(""));
+
+        client.disconnect();
+    }
 }

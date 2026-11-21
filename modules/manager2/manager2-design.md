@@ -203,6 +203,22 @@ also catches the `Error` that the parser throws for part of what it
 rejects (an unknown escape, a raw tab, a body that ends inside a
 string).
 
+In the addresses below `/api/apps/`, `{path}` names the application by
+the name that its files have in the application directory (its base
+name): `ROOT` for the application at the root of the host, `docs` for
+`/docs`, `shop#admin` for `/shop/admin` (written `shop%23admin`) and
+`shop##2` for version 2 of `/shop`. A request can name the application by
+the `path` and `version` parameters as well, as the pages do; named
+twice, it has to be the same application, or the request is refused with
+400 `INVALID_PATH` and does nothing (the parameters used to win without
+a word, so that `DELETE /api/apps/docs?path=/examples` removed
+`/examples`). The server decodes an address and its parameters once and
+the API does not decode them again: a second decoding made a space of a
+plus sign, so that a deployment to `/a+b` created `/a b`. `root` in the
+address is the application `/root`; for the root of the host it is only
+understood together with an empty `path` parameter, which the pages of
+earlier versions send.
+
 | Method | Path | Role(s) | Purpose |
 |---|---|---|---|
 | GET | `/api/info` | any authenticated | server version, JVM, OS, host name/IP, uptime |
@@ -1665,6 +1681,12 @@ The flows that the tests exercise:
    deployment to the path of an application that is there, of a file that
    is not there, without a path, with a path that is not one
    (`INVALID_PATH`) and with a body that is not JSON (`INVALID_JSON`).
+   The application of a request is the one it names: a path with a plus
+   sign in it is deployed, uploaded, stopped and removed as that path; a
+   request whose address names one application and whose `path`
+   parameter names another is refused and does nothing; `ROOT` in the
+   address is the application at the root of the host and `root` is not,
+   unless the empty `path` parameter says so.
 5. **Hosts**: add, list (asserts the running default host
    is reported `started: true`, not matched on the raw state name), stop,
    start, remove and persist, each also where it cannot be done (400
