@@ -304,6 +304,74 @@ public class TestManager2WebappLogs extends Manager2WebappTestBase {
     }
 
 
+    /*
+     * The page reads a file with the pattern of the access log valve of its host. A pattern with a time in a unit
+     * (%{ms}T) could not be used at all, and a file that was written with another pattern (by another valve, or
+     * before the pattern was changed) was not read: in both cases the answer had no fields and no counts, and
+     * nothing said why.
+     */
+    @Test
+    public void testAccessLogPatternThatDoesNotFit() throws Exception {
+        setup(false);
+
+        File logsDir = new File(getTemporaryDirectory(), "logs");
+        Assert.assertTrue(logsDir.isDirectory() || logsDir.mkdirs());
+        String start = "127.0.0.1 - - [06/Jan/2026:10:00:00 +0000] \"GET /ok HTTP/1.1\" 200 100";
+        writeLogFile(new File(logsDir, "localhost_access_log.2026-01-06.txt"), start + " 12\n" + start + " 3400\n");
+        writeLogFile(new File(logsDir, "localhost_access_log.2026-01-07.txt"), start + "\n" + start + "\n");
+        writeLogFile(new File(logsDir, "localhost_access_log.2026-01-08.txt"), "date time cs-method\nsome line\n");
+        // A file that was begun with one pattern and goes on with another: the pattern was changed on the way.
+        writeLogFile(new File(logsDir, "localhost_access_log.2026-01-09.txt"),
+                start + "\n" + start + "\n" + start + " 12\n" + start + " 3400\n");
+        AccessLogValve valve = new AccessLogValve();
+        valve.setDirectory(new File(getTemporaryDirectory(), "valve-logs").getAbsolutePath());
+        valve.setPrefix("valve");
+        valve.setPattern("%h %l %u %t \"%r\" %s %b %{ms}T");
+        getTomcatInstance().getHost().getPipeline().addValve(valve);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        login(client, "manager1");
+        String file = MANAGER2 + "/api/access-log/file?name=localhost_access_log.2026-01-0";
+
+        // The pattern of the valve, with the time in milliseconds.
+        request(client, "GET", file + "6.txt", null, null, 200);
+        String body = client.getResponseBody();
+        Assert.assertTrue(body, body.contains("\"unparsed\":0"));
+        Assert.assertTrue(body, body.contains("\"patternProblem\":null"));
+        Assert.assertTrue(body, body.contains("\"elapsedTime-ms\":\"3400\""));
+        Assert.assertTrue(body, body.contains("\"2xx\":2"));
+
+        // A file that was written with one of the standard patterns is read with that one.
+        request(client, "GET", file + "7.txt", null, null, 200);
+        body = client.getResponseBody();
+        Assert.assertTrue(body, body.contains("\"unparsed\":0"));
+        Assert.assertTrue(body, body.contains("\"patternProblem\":null"));
+        Assert.assertTrue(body, body.contains("\"2xx\":2"));
+        Assert.assertFalse(body, body.contains("%{ms}T"));
+
+        // In a file that changes its pattern on the way every line is read, each with the pattern that fits it,
+        // and the columns are those of the newest lines.
+        request(client, "GET", file + "9.txt", null, null, 200);
+        body = client.getResponseBody();
+        Assert.assertTrue(body, body.contains("\"unparsed\":0"));
+        Assert.assertTrue(body, body.contains("\"2xx\":4"));
+        Assert.assertTrue(body, body.contains("%{ms}T"));
+        Assert.assertTrue(body, body.contains("\"elapsedTime-ms\":\"3400\""));
+        Assert.assertTrue(body, body.contains("\"patternProblem\":null"));
+
+        // A file that no pattern reads: the answer says so, and names the pattern that was tried.
+        request(client, "GET", file + "8.txt", null, null, 200);
+        body = client.getResponseBody();
+        Assert.assertTrue(body, body.contains("\"unparsed\":2"));
+        Assert.assertTrue(body, body.contains("\"patternProblem\":\"None of the lines"));
+        Assert.assertTrue(body, body.contains("\"raw\":\"some line\""));
+
+        client.disconnect();
+    }
+
+
     @Test
     public void testAccessLogJsonAndSessionFilter() throws Exception {
         setup(false);

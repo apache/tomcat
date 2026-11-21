@@ -94,6 +94,8 @@ final class AccessLogSupport {
         map.put('r', "requestAttribute");
         map.put('s', "sessionAttribute");
         map.put('t', "time");
+        // The time taken in a unit of choice: %{ms}T, %{us}T, %{ns}T, %{s}T, %{fracsec}T.
+        map.put('T', "elapsedTime");
         KEYED_PREFIXES = Collections.unmodifiableMap(map);
     }
 
