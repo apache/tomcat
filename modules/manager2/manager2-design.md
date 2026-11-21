@@ -1806,7 +1806,13 @@ The flows that the tests exercise:
      the users that hold it), remove group/user — each verified against the
      persisted XML file; duplicate names → 409, unknown members → 400
      `UNKNOWN_GROUP_MEMBER`, unknown user/group/role → 404, self removal →
-     400 `SELF_REMOVAL`; the audit log has one line for a change that
+     400 `SELF_REMOVAL`; a request that replaces a list without saying
+     what the list is changes nothing (400 `MISSING_FIELD`; an empty list
+     is how to remove all); a name of dots only or of more than 255
+     characters is refused (`INVALID_NAME`); a file based database that
+     the server could not read again, and that is empty in memory while
+     its file is not, takes no change (409 `USER_DATABASE_NOT_LOADED`)
+     and its file stays as it is; the audit log has one line for a change that
      is made, for one that is refused (with the error code), for one
      that the CSRF filter turns away, for a removal and for a change
      of another page, each with the administrator, the address and

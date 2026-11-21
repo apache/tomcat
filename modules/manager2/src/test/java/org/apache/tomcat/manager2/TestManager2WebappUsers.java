@@ -1068,4 +1068,46 @@ public class TestManager2WebappUsers extends Manager2WebappTestBase {
 
         client.disconnect();
     }
+
+    /*
+     * A file based database that the server could not read again (a hand edit that left the file broken) is empty
+     * in memory, and its file is all that is left of its users. A change through the API was written over that
+     * file: the one user that was added replaced all the others. Such a database takes no change until its file can
+     * be read again.
+     */
+    @Test
+    public void testDatabaseThatCouldNotBeReadTakesNoChange() throws Exception {
+        setup(false, true);
+
+        File xmlFile = new File(getTemporaryDirectory(), "tomcat-users-lost.xml");
+        writeUserDatabaseXml(xmlFile, "  <role rolename=\"manager-gui\"/>\n  <role rolename=\"ops\"/>\n" +
+                "  <group groupname=\"staff\" roles=\"ops\"/>\n" +
+                "  <user username=\"manager1\" password=\"secret\" roles=\"manager-gui\"/>\n" +
+                "  <user username=\"alice\" password=\"secret\" groups=\"staff\" roles=\"ops\"/>\n");
+        MemoryUserDatabase db = addUserDatabase("Users", xmlFile, false);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        // What a hand edit can leave behind: the file is not XML any more
+        String broken = readFile(xmlFile).replace("</tomcat-users>", "<role rolename=\"added-by-hand\">");
+        Assert.assertTrue(broken.contains("<user username=\"alice\""));
+        writeLogFile(xmlFile, broken);
+        // The server reads a file again that has another time than the one it read, and is not being written
+        Assert.assertTrue(xmlFile.setLastModified(System.currentTimeMillis() - 60000));
+        db.backgroundProcess();
+        Assert.assertNull("The server has read the broken file after all", db.findUser("alice"));
+
+        request(client, "POST", MANAGER2 + "/api/users", token, "{\"username\":\"bob\",\"password\":\"secret\"}",
+                409);
+        Assert.assertTrue(client.getResponseBody(),
+                client.getResponseBody().contains("\"error\":\"USER_DATABASE_NOT_LOADED\""));
+        request(client, "POST", MANAGER2 + "/api/roles", token, "{\"rolename\":\"fresh\"}", 409);
+        // The file is as the hand edit left it, to be put right
+        Assert.assertEquals(broken, readFile(xmlFile));
+
+        client.disconnect();
+    }
 }

@@ -19,6 +19,8 @@ package org.apache.tomcat.manager2;
 import java.io.File;
 import java.io.IOException;
 import java.io.Serial;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.AbstractMap;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -828,6 +830,11 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
                     Strings.sm().getString("manager2.userDatabaseUnavailable", db.getId()));
             return false;
         }
+        if (lostItsFile(db)) {
+            Api.error(response, HttpServletResponse.SC_CONFLICT, "USER_DATABASE_NOT_LOADED",
+                    Strings.sm().getString("manager2.userDatabaseNotLoaded", db.getId()));
+            return false;
+        }
         if (!writable(db)) {
             Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "USER_DATABASE_NOT_WRITABLE",
                     Strings.sm().getString("manager2.userDatabaseNotWritable", db.getId()));
@@ -921,6 +928,29 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
             return memory.getReadonly();
         }
         return db instanceof DataSourceUserDatabase dataSource && dataSource.getReadonly();
+    }
+
+
+    /**
+     * Whether a file based database is empty in memory although its file is not. That is what is left when the
+     * server could not read the file again (a hand edit that broke it): it clears what it had. A change made now
+     * would be saved, which writes what is in memory over the file, and the file is all there is of the users.
+     */
+    private static boolean lostItsFile(UserDatabase db) {
+        if (!(db instanceof MemoryUserDatabase memory) || db.getUsers().hasNext() || db.getGroups().hasNext() ||
+                db.getRoles().hasNext()) {
+            return false;
+        }
+        File file = fileOf(memory.getPathname());
+        if (!file.isFile()) {
+            return false;
+        }
+        try {
+            String text = new String(Files.readAllBytes(file.toPath()), StandardCharsets.ISO_8859_1);
+            return text.contains("<user ") || text.contains("<group ") || text.contains("<role ");
+        } catch (IOException e) {
+            return false;
+        }
     }
 
 
