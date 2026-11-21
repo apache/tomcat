@@ -99,7 +99,7 @@ in manager2, mapped as follows:
                                         | session cookie + X-CSRF-Token
                      +------------------+-------------------------+
                      |  ServletContainer (filters)                |
-                     |  CsrfFilter  ->  HttpHeaderSecurityFilter  |
+                     |  Audit -> CSRF -> security header filters  |
                      |  security-constraints on /api/* (FORM auth) |
                      +------------------+-------------------------+
                                         |
@@ -1255,7 +1255,37 @@ must keep doing so or the style is silently ignored.
 
 Every mutation is logged at INFO by the API layer, including: timestamp,
 authenticated principal, remote address, action, target (host/context),
-parameters that are not secrets, and outcome (ok/error code). For the
+parameters that are not secrets, and outcome (ok/error code).
+
+This is done in one place, the `AuditFilter`
+(`org.apache.tomcat.manager2.AuditFilter`), mapped to `/api/*` in front
+of the CSRF filter. For every request that is not a GET, HEAD, OPTIONS
+or TRACE it writes one line to the logger of its class, after the
+request was answered:
+
+```
+Audit: user [admin] from [192.0.2.7]: POST /api/users (user [bob], roles [manager-status]) -> 200
+Audit: user [admin] from [192.0.2.7]: POST /api/users (user [bob], roles []) -> 409 USER_EXISTS
+Audit: user [admin] from [192.0.2.7]: POST /api/users/bob/password -> 403 CSRF
+Audit: user [admin] from [192.0.2.7]: DELETE /api/users/bob -> 200
+```
+
+The action and the target are the method and the address of the request
+with its query, as they were sent (encoded). What a request is about
+when that is in its body (the user, the roles and members, the database,
+the node, the attribute and the operation of the configuration API, the
+host and its aliases, the application, the logger and its level) is
+added by the servlet as a named detail (`Audit.detail`), and the outcome
+is the status, followed by the error code when the answer is an error
+envelope. A request that is refused is written like one that is made,
+also one that the CSRF filter turns away. No detail is a value that can
+be a secret: no password, no value of an attribute, no session id (the
+number of sessions instead). Names are cleaned of control characters, so
+that a name cannot start a line of its own, and the text is in the
+language of the server, not of the client. The lines of the
+configuration and logging servlets that say what was changed
+(`Config: ...`, `Log config: ...`) are written as before, by the same
+thread just before the audit line. For the
 attribute changes of the configuration API "not a secret" is decided by
 the type of the attribute, not by its name: the new value is logged
 when it is a number or a boolean, and left out when it is text, because
@@ -1302,6 +1332,8 @@ modules/manager2/
     UsersApiServlet.java      /api/users + /api/groups + /api/roles
                                (UserDatabase JNDI discovery,
                                user/group/role management, save)
+    AuditFilter.java          the audit log: one line per change (7.6)
+    Audit.java                what a request adds to its audit line
     CsrfFilter.java           CSRF token issue/verify
     HeadersFilter.java        CSP / Referrer-Policy
     Strings.java              StringManager creation that finds the web app's
@@ -1410,7 +1442,12 @@ modelled on the existing `TestManagerWebapp` but exercising the new flows:
      the users that hold it), remove group/user — each verified against the
      persisted XML file; duplicate names → 409, unknown members → 400
      `UNKNOWN_GROUP_MEMBER`, unknown user/group/role → 404, self removal →
-     400 `SELF_REMOVAL`; a save that fails (the new file cannot be
+     400 `SELF_REMOVAL`; the audit log has one line for a change that
+     is made, for one that is refused (with the error code), for one
+     that the CSRF filter turns away, for a removal and for a change
+     of another page, each with the administrator, the address and
+     what it was about, none for a read, and no password in any line
+     that was logged; a save that fails (the new file cannot be
      written, or cannot be put in place) answers 500 and leaves the
      running database and the list as the file has them, for each kind
      of change, without the unfinished file, and the next change is

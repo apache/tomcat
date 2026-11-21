@@ -512,6 +512,8 @@ public class LogConfigApiServlet extends HttpServlet implements ContainerServlet
                     Strings.sm().getString("manager2.logConfigBadContext"));
         }
         String name = stringValue(body.get("name"));
+        Audit.detail("logger", name);
+        Audit.detail("level", body.get("level"));
         if (name == null || name.isEmpty() || name.length() > 200 || name.chars().anyMatch(c -> c < 0x20)) {
             throw new LogConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_NAME",
                     Strings.sm().getString("manager2.logConfigBadName"));

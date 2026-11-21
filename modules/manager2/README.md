@@ -40,6 +40,9 @@ modules/manager2/
     StatusSnapshot.java     MBean collection for the status endpoints
     ClusterSnapshot.java    Cluster membership + replication snapshot served
                             by /api/status/cluster
+    AuditFilter.java        Audit log: who changed what, from where, and
+                            how it ended; one line per changing request
+    Audit.java              What a request adds to its audit line
     CsrfFilter.java         Per-session CSRF token (X-CSRF-Token header)
     HeadersFilter.java      Content-Security-Policy / Referrer-Policy
     HomeServlet.java        / + SPA deep links: login gate / SPA shell

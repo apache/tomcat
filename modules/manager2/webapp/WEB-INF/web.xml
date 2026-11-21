@@ -319,6 +319,19 @@
     <url-pattern>/*</url-pattern>
   </filter-mapping>
 
+  <!-- The audit log: one line for every request to the API that changes
+       something, with who made it, from where, what it was about and
+       how it ended. Before the CSRF filter, so that a request it turns
+       away is written as well. -->
+  <filter>
+    <filter-name>Audit</filter-name>
+    <filter-class>org.apache.tomcat.manager2.AuditFilter</filter-class>
+  </filter>
+  <filter-mapping>
+    <filter-name>Audit</filter-name>
+    <url-pattern>/api/*</url-pattern>
+  </filter-mapping>
+
   <!-- CSRF protection for the JSON API (synchronizer token pattern).
        The token is delivered in the X-CSRF-Token response header of
        every API response and must be echoed in the X-CSRF-Token request

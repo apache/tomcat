@@ -2840,6 +2840,8 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
 
         String id = string(body.get("id"));
         String name = string(body.get("name"));
+        Audit.detail("id", id);
+        Audit.detail("attribute", name);
         if (id == null || name == null || name.isEmpty()) {
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_ID",
                     Strings.sm().getString("manager2.configInvalidId"));
@@ -3558,6 +3560,8 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
 
         String parentId = string(body.get("parent"));
         String type = string(body.get("type"));
+        Audit.detail("parent", parentId);
+        Audit.detail("type", type);
         if (parentId == null || type == null) {
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_ID",
                     Strings.sm().getString("manager2.configInvalidId"));
@@ -5385,6 +5389,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             throws Exception {
 
         String id = string(body.get("id"));
+        Audit.detail("id", id);
         if (id == null) {
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_ID",
                     Strings.sm().getString("manager2.configInvalidId"));
@@ -5852,6 +5857,8 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
 
         String id = string(body.get("id"));
         String op = string(body.get("op"));
+        Audit.detail("id", id);
+        Audit.detail("op", op);
         if (id == null || op == null || op.isEmpty()) {
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_ID",
                     Strings.sm().getString("manager2.configInvalidId"));

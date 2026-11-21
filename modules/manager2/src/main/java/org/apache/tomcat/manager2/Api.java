@@ -226,6 +226,7 @@ public final class Api {
      * @throws IOException if a write error occurs
      */
     public static void error(HttpServletResponse response, int status, String code, String message) throws IOException {
+        Audit.error(code);
         response.setStatus(status);
         headers(response);
         Map<String, Object> payload = new LinkedHashMap<>();

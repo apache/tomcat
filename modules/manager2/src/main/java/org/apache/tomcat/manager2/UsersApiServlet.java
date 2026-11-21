@@ -330,6 +330,7 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
 
         Map<String, Object> body = Api.readJson(request);
         String username = asString(body.get("username"));
+        Audit.detail("user", username);
         if (!validName(username)) {
             Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_NAME",
                     Strings.sm().getString("manager2.usernameMissing", username));
@@ -359,6 +360,7 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
             return;
         }
         List<String> roles = asStringList(body.get("roles"));
+        Audit.detail("roles", roles);
 
         UserDatabase db = selected(request, body, response);
         if (db == null) {
@@ -452,6 +454,7 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
 
         Map<String, Object> body = Api.readJson(request);
         List<String> roles = asStringList(body.get("roles"));
+        Audit.detail("roles", roles);
 
         UserDatabase db = selected(request, body, response);
         if (db == null) {
@@ -481,6 +484,7 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
 
         Map<String, Object> body = Api.readJson(request);
         String groupname = asString(body.get("groupname"));
+        Audit.detail("group", groupname);
         if (!validName(groupname)) {
             Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_NAME",
                     Strings.sm().getString("manager2.groupnameMissing", groupname));
@@ -493,6 +497,7 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
             return;
         }
         List<String> roles = asStringList(body.get("roles"));
+        Audit.detail("roles", roles);
 
         UserDatabase db = selected(request, body, response);
         if (db == null) {
@@ -544,6 +549,7 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
 
         Map<String, Object> body = Api.readJson(request);
         List<String> members = asStringList(body.get("members"));
+        Audit.detail("members", members);
 
         UserDatabase db = selected(request, body, response);
         if (db == null) {
@@ -594,6 +600,7 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
 
         Map<String, Object> body = Api.readJson(request);
         List<String> roles = asStringList(body.get("roles"));
+        Audit.detail("roles", roles);
 
         UserDatabase db = selected(request, body, response);
         if (db == null) {
@@ -623,6 +630,7 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
 
         Map<String, Object> body = Api.readJson(request);
         String rolename = asString(body.get("rolename"));
+        Audit.detail("role", rolename);
         if (!validName(rolename)) {
             Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_NAME",
                     Strings.sm().getString("manager2.rolenameMissing", rolename));
@@ -773,6 +781,7 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
         String name = null;
         if (body != null && body.get("name") instanceof String s && !s.isEmpty()) {
             name = s;
+            Audit.detail("database", name);
         } else {
             String param = request.getParameter("name");
             name = (param == null || param.isEmpty()) ? null : param;

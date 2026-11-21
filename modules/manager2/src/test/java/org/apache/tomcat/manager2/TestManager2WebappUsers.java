@@ -558,6 +558,90 @@ public class TestManager2WebappUsers extends Manager2WebappTestBase {
 
 
     /*
+     * Who changed what, from where, and how it ended: the design promises a line in the log for every change. There
+     * was none for users, roles and passwords, and the lines of the other pages named neither the administrator nor
+     * the address, and nothing was written for a change that was refused.
+     */
+    @Test
+    public void testChangesAreWrittenToTheAuditLog() throws Exception {
+        setup(false, true);
+
+        File xmlFile = new File(getTemporaryDirectory(), "tomcat-users-audit.xml");
+        writeUserDatabaseXml(xmlFile, "  <role rolename=\"manager-gui\"/>\n" +
+                "  <user username=\"manager1\" password=\"secret\" roles=\"manager-gui\"/>\n");
+        addUserDatabase("Users", xmlFile, false);
+
+        List<String> logged = new CopyOnWriteArrayList<>();
+        Handler handler = new Handler() {
+
+            @Override
+            public void publish(LogRecord record) {
+                logged.add(record.getMessage() + " " + record.getThrown());
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        Context own = (Context) getTomcatInstance().getHost().findChild(MANAGER2);
+        Thread thread = Thread.currentThread();
+        ClassLoader original = thread.getContextClassLoader();
+        thread.setContextClassLoader(own.getLoader().getClassLoader());
+        Logger ownRoot;
+        try {
+            ownRoot = Logger.getLogger("");
+        } finally {
+            thread.setContextClassLoader(original);
+        }
+        ownRoot.addHandler(handler);
+        try {
+            SimpleHttpClient client = new TestClient();
+            client.setPort(getPort());
+            client.connect();
+            String token = loginAndGetToken(client, "manager1");
+
+            // A change that is made, one that is refused, and one that the check of the token turns away.
+            request(client, "POST", MANAGER2 + "/api/users", token,
+                    "{\"username\":\"bob\",\"password\":\"pa55-w0rd\",\"roles\":[\"manager-status\",\"extra\"]}", 200);
+            request(client, "POST", MANAGER2 + "/api/users", token,
+                    "{\"username\":\"bob\",\"password\":\"pa55-w0rd\"}", 409);
+            request(client, "POST", MANAGER2 + "/api/users/bob/password", "not-the-token",
+                    "{\"password\":\"an0ther-pa55\"}", 403);
+            // What a change is about can be in its address alone, and it can be about something else than users.
+            request(client, "DELETE", MANAGER2 + "/api/users/bob", token, null, 200);
+            request(client, "POST", MANAGER2 + "/api/apps/testapp/expire?path=%2Ftestapp", token, "{\"idle\":30}",
+                    200);
+            // Reading changes nothing and is not written.
+            request(client, "GET", MANAGER2 + "/api/users", null, null, 200);
+
+            client.disconnect();
+        } finally {
+            ownRoot.removeHandler(handler);
+        }
+
+        List<String> audit = new ArrayList<>();
+        for (String line : logged) {
+            // Never a password, in any line that was logged.
+            Assert.assertFalse(line, line.contains("pa55-w0rd") || line.contains("an0ther-pa55"));
+            if (line.startsWith("Audit: ")) {
+                audit.add(line.substring(0, line.lastIndexOf(' ')));
+            }
+        }
+        String who = "Audit: user [manager1] from [127.0.0.1]: ";
+        Assert.assertEquals(List.of(
+                who + "POST /api/users (user [bob], roles [manager-status, extra]) -> 200",
+                who + "POST /api/users (user [bob], roles []) -> 409 USER_EXISTS",
+                who + "POST /api/users/bob/password -> 403 CSRF",
+                who + "DELETE /api/users/bob -> 200",
+                who + "POST /api/apps/testapp/expire?path=%2Ftestapp (idle [30]) -> 200"), audit);
+    }
+
+
+    /*
      * A request body that is not valid JSON is the fault of the request: 400, with a message. The parser quotes the
      * text it has read in its own message, and a body of this API holds passwords, so that message goes neither into
      * the answer nor into the log. Part of what the parser finds it reports with an Error (an escape it does not
