@@ -36,7 +36,7 @@ public class HeadersFilter implements Filter {
 
 
     private static final String CSP = "default-src 'self'; script-src 'self'; style-src 'self'; " +
-            "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; " +
+            "img-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; " +
             "base-uri 'self'; form-action 'self'";
 
     private static final String REFERRER_POLICY = "no-referrer";
