@@ -34,6 +34,8 @@ import org.apache.catalina.authenticator.FormAuthenticator;
 import org.apache.catalina.authenticator.SavedRequest;
 import org.apache.catalina.connector.Request;
 import org.apache.catalina.connector.RequestFacade;
+import org.apache.juli.logging.Log;
+import org.apache.juli.logging.LogFactory;
 
 
 /**
@@ -63,6 +65,8 @@ public class LoginServlet extends HttpServlet {
     private static final int LOGIN_SESSION_SECONDS = 120;
     private static final String APP_ROOT = "/";
 
+    private static final Log log = LogFactory.getLog(LoginServlet.class);
+
     private volatile boolean landingConfigured = false;
 
     // The servlet request chain ends in a RequestFacade (which wraps the
@@ -76,7 +80,9 @@ public class LoginServlet extends HttpServlet {
             Field field = RequestFacade.class.getDeclaredField("request");
             field.setAccessible(true);
             return field;
-        } catch (NoSuchFieldException e) {
+        } catch (NoSuchFieldException | RuntimeException e) {
+            // The field is not there, or it may not be opened (a Tomcat this was not built for, or one on the module
+            // path). The login page then says so, see renderLogin.
             return null;
         }
     }
@@ -104,11 +110,18 @@ public class LoginServlet extends HttpServlet {
 
         Request containerRequest = unwrap(request);
 
-        if (containerRequest != null) {
-            pointSavedRequestAtAppRoot(containerRequest);
-            if (!landingConfigured) {
-                setLandingPage(containerRequest);
-            }
+        if (containerRequest == null) {
+            // Without the request of the container the session cannot be made ready for the login. The login form
+            // was shown all the same, and every login then ended in "the time allowed for the login process has
+            // been exceeded" (408), with nothing in the log that said why.
+            log.error(Strings.manager().getString("manager2.loginUnavailable"));
+            response.sendError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
+                    Strings.manager(request).getString("manager2.loginUnavailable"));
+            return;
+        }
+        pointSavedRequestAtAppRoot(containerRequest);
+        if (!landingConfigured) {
+            setLandingPage(containerRequest);
         }
 
         String template = Html.readTemplate(getServletContext(), TEMPLATE);
