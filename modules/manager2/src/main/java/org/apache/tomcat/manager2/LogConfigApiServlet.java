@@ -24,6 +24,7 @@ import java.io.Serial;
 import java.io.StringReader;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
@@ -298,9 +299,92 @@ public class LogConfigApiServlet extends HttpServlet implements ContainerServlet
 
 
     /**
-     * Save the configuration file, keeping a timestamped backup of the previous file. The saved text is validated as
-     * {@code java.util.Properties} syntax; the handler classes it names are only instantiated by a later apply (or at
-     * startup), which requires the {@code manager-gui} role as well.
+     * What in a logging configuration would break logging. Almost any text is a properties file, and the log manager
+     * finds out what it cannot use only when it reads the file: when the configuration is applied, after the handlers
+     * in use were closed, and at the next start of Tomcat.
+     * <ul>
+     * <li>A level that is none ({@code org.apache.catalina.level = DEBUG}) stops that start: the first logger that is
+     * asked for fails.</li>
+     * <li>A handler whose class cannot be loaded is dropped with a line on the console, and with it the file it
+     * wrote.</li>
+     * <li>A logger that names a handler which is not in the list of handlers gets none.</li>
+     * <li>Without a handler nothing is logged anywhere.</li>
+     * </ul>
+     * The names and the lists are read the way the log manager reads them.
+     */
+    private static List<String> problems(Properties properties) {
+        List<String> problems = new ArrayList<>();
+        List<String> defined = names(properties.getProperty("handlers"));
+        for (String name : defined) {
+            // The name of a handler may start with a prefix that tells several handlers of one class apart: a
+            // digit, and what follows up to the first dot.
+            String className = name;
+            if (Character.isDigit(className.charAt(0)) && className.indexOf('.') >= 0) {
+                className = className.substring(className.indexOf('.') + 1);
+            }
+            if (!isHandlerClass(className)) {
+                problems.add(Strings.sm().getString("manager2.logConfigProblemHandlerClass", name, className));
+            }
+        }
+        if (defined.isEmpty()) {
+            problems.add(Strings.sm().getString("manager2.logConfigProblemNoHandler"));
+        }
+        List<String> keys = new ArrayList<>(properties.stringPropertyNames());
+        keys.sort(null);
+        for (String key : keys) {
+            String value = properties.getProperty(key).trim();
+            if (key.endsWith(".level")) {
+                try {
+                    Level.parse(value);
+                } catch (IllegalArgumentException e) {
+                    problems.add(Strings.sm().getString("manager2.logConfigProblemLevel", key, value));
+                }
+            } else if (key.endsWith(".handlers")) {
+                for (String name : names(value)) {
+                    if (!defined.contains(name)) {
+                        problems.add(Strings.sm().getString("manager2.logConfigProblemHandlerName", key, name));
+                    }
+                }
+            }
+        }
+        return problems;
+    }
+
+
+    /**
+     * The names of a list of handlers: separated by commas, without the space around them.
+     */
+    private static List<String> names(String list) {
+        List<String> names = new ArrayList<>();
+        if (list != null) {
+            for (String name : list.split(",")) {
+                if (!name.isBlank()) {
+                    names.add(name.strip());
+                }
+            }
+        }
+        return names;
+    }
+
+
+    /**
+     * Whether the log manager can create a handler of this class. It loads the handlers of the configuration of the
+     * server with the class loader the server was started with.
+     */
+    private static boolean isHandlerClass(String className) {
+        try {
+            Class<?> clazz = Class.forName(className, false, ClassLoader.getSystemClassLoader());
+            return Handler.class.isAssignableFrom(clazz) && !Modifier.isAbstract(clazz.getModifiers());
+        } catch (ClassNotFoundException | LinkageError e) {
+            return false;
+        }
+    }
+
+
+    /**
+     * Save the configuration file, keeping a timestamped backup of the previous file. The text has to be a
+     * properties file that the log manager can use (see {@link #problems}); what it says is only put to work by a
+     * later apply, or at the next start.
      */
     private void saveFile(HttpServletResponse response, Map<String, Object> body) throws Exception {
 
@@ -313,12 +397,18 @@ public class LogConfigApiServlet extends HttpServlet implements ContainerServlet
             throw new LogConfigException(HttpServletResponse.SC_BAD_REQUEST, "TOO_LONG",
                     Strings.sm().getString("manager2.logConfigTooLong"));
         }
+        Properties properties = new Properties();
         try {
-            Properties properties = new Properties();
             properties.load(new StringReader(text));
-        } catch (IOException e) {
+        } catch (IOException | IllegalArgumentException e) {
+            // What stops the reader of a properties file is an escape that is none.
             throw new LogConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_PROPERTIES",
                     Strings.sm().getString("manager2.logConfigInvalidProperties", String.valueOf(e.getMessage())));
+        }
+        List<String> problems = problems(properties);
+        if (!problems.isEmpty()) {
+            throw new LogConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_PROPERTIES",
+                    Strings.sm().getString("manager2.logConfigInvalid", String.join(" ", problems)));
         }
 
         File file = configFile();

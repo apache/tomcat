@@ -106,6 +106,91 @@ public class TestManager2WebappLogConfig extends Manager2WebappTestBase {
     }
 
 
+    /*
+     * The file was saved whatever was in it. A level that is none, as in "org.apache.catalina.level = DEBUG", is found
+     * out at the worst moments: when the configuration is applied, after the handlers in use were closed, and at the
+     * next start of Tomcat, which then does not start. A handler whose class has a typo is dropped without a word,
+     * and with it the log file it wrote.
+     */
+    @Test
+    public void testSaveRefusesWhatWouldBreakLogging() throws Exception {
+        setup(false);
+
+        File base = new File(getTemporaryDirectory(), "manager2-logconfig-checked");
+        deleteRecursive(base);
+        File conf = new File(base, "conf");
+        Assert.assertTrue(conf.mkdirs());
+        addDeleteOnTearDown(base);
+        File file = new File(conf, "logging.properties");
+        String original = "# original\nhandlers = java.util.logging.ConsoleHandler\n";
+        writeLogFile(file, original);
+        System.setProperty("manager2.store.base", base.getAbsolutePath());
+        try {
+            SimpleHttpClient client = new TestClient();
+            client.setPort(getPort());
+            client.connect();
+            String token = loginAndGetToken(client, "manager1");
+
+            String console = "handlers = java.util.logging.ConsoleHandler\n";
+            // The text, and what the answer has to name.
+            String[][] refused = {
+                    { console + "org.apache.catalina.level = DEBUG\n", "org.apache.catalina.level", "DEBUG" },
+                    { console + ".level = verbose\n", ".level", "verbose" },
+                    { "handlers = 1c.java.util.logging.ConsoleHandler\n" +
+                            "1c.java.util.logging.ConsoleHandler.level = TRACE\n", "TRACE" },
+                    { "handlers = java.util.logging.ConsolHandler\n", "java.util.logging.ConsolHandler" },
+                    { "handlers = java.lang.String\n", "java.lang.String" },
+                    { console + "org.apache.catalina.handlers = 2file.org.apache.juli.FileHandler\n",
+                            "org.apache.catalina.handlers", "2file.org.apache.juli.FileHandler" },
+                    { "", "handlers" }, { "# only a comment\n", "handlers" },
+                    { "this is <not> a ::: properties === file\n", "handlers" } };
+            for (String[] text : refused) {
+                request(client, "POST", MANAGER2 + "/api/logs/config/file", token, "{\"text\":" + quoted(text[0]) + "}",
+                        400);
+                String body = client.getResponseBody();
+                Assert.assertTrue(body, body.contains("\"error\":\"INVALID_PROPERTIES\""));
+                for (int i = 1; i < text.length; i++) {
+                    Assert.assertTrue(body, body.contains(text[i]));
+                }
+                Assert.assertEquals(original, readFile(file));
+            }
+            // Every problem of a file is named in one answer.
+            request(client, "POST", MANAGER2 + "/api/logs/config/file", token,
+                    "{\"text\":" + quoted("handlers = no.such.Handler\n.level = LOUD\n") + "}", 400);
+            Assert.assertTrue(client.getResponseBody().contains("no.such.Handler"));
+            Assert.assertTrue(client.getResponseBody().contains("LOUD"));
+            Assert.assertEquals(1, conf.list().length);
+
+            // What the log manager takes is saved: handlers with a prefix, levels by name and by number.
+            String taken = "handlers = 1catalina.org.apache.juli.AsyncFileHandler, java.util.logging.ConsoleHandler\n" +
+                    ".handlers = 1catalina.org.apache.juli.AsyncFileHandler\n" +
+                    "1catalina.org.apache.juli.AsyncFileHandler.level = FINE\n" +
+                    "org.apache.catalina.level = 800\norg.apache.coyote.level = OFF\n";
+            request(client, "POST", MANAGER2 + "/api/logs/config/file", token, "{\"text\":" + quoted(taken) + "}",
+                    200);
+            Assert.assertEquals(taken, readFile(file));
+            // And so is the file that Tomcat ships with, which is the one this JVM logs with.
+            String shipped = readFile(new File(System.getProperty("java.util.logging.config.file")));
+            Assert.assertTrue(shipped.contains("AsyncFileHandler"));
+            request(client, "POST", MANAGER2 + "/api/logs/config/file", token, "{\"text\":" + quoted(shipped) + "}",
+                    200);
+
+            client.disconnect();
+        } finally {
+            System.clearProperty("manager2.store.base");
+        }
+    }
+
+
+    /*
+     * A text as a JSON string.
+     */
+    private static String quoted(String text) {
+        return '"' + text.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r")
+                .replace("\t", "\\t") + '"';
+    }
+
+
     @Test
     public void testLogConfigLevelRoundTrip() throws Exception {
         setup(false);

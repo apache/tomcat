@@ -925,7 +925,19 @@ server-side timestamp, so restarts and clock skew are handled.
   file from the first line.
 - The logging configuration panel of the page edits `conf/logging.properties`
   (`/api/logs/config/*`: read, save with a backup, apply, and a quick level
-  change for one logger). *Apply* makes the saved file take effect without
+  change for one logger). *Save* checks the text before it writes it,
+  because almost any text is a properties file and the log manager only
+  finds out what it cannot use when it reads the file: at an apply, after
+  the handlers in use were closed, and at the next start of Tomcat. Refused
+  (400 `INVALID_PROPERTIES`, naming every problem of the text) are a
+  `*.level` that `java.util.logging.Level` does not parse (it stops the
+  next start: the first logger that is asked for fails), a handler of
+  `handlers` whose class the server cannot load as a log handler (it would
+  be dropped with a line on the console), a `*.handlers` that names a
+  handler which is not in `handlers` (its logger would get none), and a
+  text that defines no handler at all. The lists and the handler prefixes
+  are read the way the log manager reads them, and the file that Tomcat
+  ships with passes. *Apply* makes the saved file take effect without
   a restart: the class loader that owns the configuration is reconfigured,
   which closes its handlers and creates new ones, and then every other
   class loader with loggers of its own, the one of the container classes
