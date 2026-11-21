@@ -216,7 +216,7 @@ public class LogConfigApiServlet extends HttpServlet implements ContainerServlet
 
         File file = configFile();
         Map<String, Object> fileEntry = new LinkedHashMap<>();
-        fileEntry.put("path", "conf/logging.properties");
+        fileEntry.put("path", shownPath(file));
         fileEntry.put("exists", Boolean.valueOf(file.isFile()));
         fileEntry.put("modified", Long.valueOf(file.lastModified()));
         // In the encoding the log manager reads it in (see fileBytes)
@@ -453,8 +453,8 @@ public class LogConfigApiServlet extends HttpServlet implements ContainerServlet
                     Map<String, Object> payload = new LinkedHashMap<>();
                     payload.put("ok", Boolean.TRUE);
                     payload.put("message",
-                            Strings.sm().getString("manager2.logConfigUnchanged", "conf/logging.properties"));
-                    payload.put("file", "conf/logging.properties");
+                            Strings.sm().getString("manager2.logConfigUnchanged", shownPath(file)));
+                    payload.put("file", shownPath(file));
                     payload.put("backup", null);
                     payload.put("modified", Long.valueOf(file.lastModified()));
                     Api.json(response, payload);
@@ -497,9 +497,9 @@ public class LogConfigApiServlet extends HttpServlet implements ContainerServlet
         log(Strings.sm().getString("manager2.logConfigAuditSave", backup == null ? "-" : backup));
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("ok", Boolean.TRUE);
-        payload.put("message", Strings.sm().getString("manager2.logConfigSaved", "conf/logging.properties",
+        payload.put("message", Strings.sm().getString("manager2.logConfigSaved", shownPath(file),
                 backup == null ? "-" : backup));
-        payload.put("file", "conf/logging.properties");
+        payload.put("file", shownPath(file));
         payload.put("backup", backup);
         payload.put("modified", Long.valueOf(file.lastModified()));
         Api.json(response, payload);
@@ -752,16 +752,74 @@ public class LogConfigApiServlet extends HttpServlet implements ContainerServlet
 
 
     /**
-     * {@code conf/logging.properties} of this server. The {@code manager2.store.base} system property overrides the
-     * base directory (the same override the configuration store uses; the integration tests use it to redirect the
-     * write to a throw-away directory).
+     * The file that the log manager was started with. The scripts of Tomcat name it with the system property
+     * {@code java.util.logging.config.file}, which they take from {@code CATALINA_LOGGING_CONFIG}: it is
+     * {@code conf/logging.properties} of this server unless somebody chose another file. Without the property it is
+     * that file. (It was always that file: with another one in use the editor showed and wrote a file that the log
+     * manager had not read, and applying it made that file the configuration.)
+     * <p>
+     * The {@code manager2.store.base} system property overrides the base directory (the same override the
+     * configuration store uses; the integration tests use it to redirect the write to a throw-away directory).
      */
     private static File configFile() {
         String base = System.getProperty("manager2.store.base");
         if (base == null || base.isEmpty()) {
+            String named = System.getProperty("java.util.logging.config.file");
+            if (named != null && !named.isEmpty()) {
+                return new File(withProperties(named));
+            }
             base = Bootstrap.getCatalinaBase();
         }
         return new File(new File(base, "conf"), "logging.properties");
+    }
+
+
+    /**
+     * A text with the system properties it names put in, as the log manager does for the name of its file:
+     * <code>${catalina.base}</code> is the value of that property. A name that is no property is left as it is.
+     */
+    private static String withProperties(String text) {
+        StringBuilder out = new StringBuilder();
+        int from = 0;
+        int start;
+        while ((start = text.indexOf("${", from)) >= 0) {
+            int end = text.indexOf('}', start);
+            if (end < 0) {
+                break;
+            }
+            String value = System.getProperty(text.substring(start + 2, end));
+            out.append(text, from, start).append(value == null ? text.substring(start, end + 1) : value);
+            from = end + 1;
+        }
+        return out.append(text.substring(from)).toString();
+    }
+
+
+    /**
+     * How the file is named to the user: {@code conf/logging.properties} when it is that file of this server, and
+     * its whole path when it is another one.
+     */
+    private static String shownPath(File file) {
+        String base = System.getProperty("manager2.store.base");
+        if (base == null || base.isEmpty()) {
+            base = Bootstrap.getCatalinaBase();
+        }
+        File usual = new File(new File(base, "conf"), "logging.properties");
+        return sameFile(usual, file) ? "conf/logging.properties" : file.getAbsolutePath();
+    }
+
+
+    /**
+     * Whether two paths lead to the same file. The folder of a server is often reached through a link, or named
+     * with a detour in it, and the scripts hand on the path as it was given: compared letter by letter, the usual
+     * file was taken for another one.
+     */
+    private static boolean sameFile(File one, File other) {
+        try {
+            return one.getCanonicalFile().equals(other.getCanonicalFile());
+        } catch (IOException e) {
+            return one.getAbsoluteFile().equals(other.getAbsoluteFile());
+        }
     }
 
 
