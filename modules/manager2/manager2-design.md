@@ -867,9 +867,14 @@ server-side timestamp, so restarts and clock skew are handled.
   `total - MemAvailable` as used where the kernel exposes `MemAvailable`
   in `/proc/meminfo` (Linux since 3.14), so reclaimable caches are not
   painted as used; elsewhere it falls back to `total - free`, and the
-  available and free figures are shown as facts under the card. In a
-  container without `/proc` virtualisation the physical figures are the
-  host's, as they are for the underlying MBean values. Values the
+  available and free figures are shown as facts under the card. The two
+  sources do not always speak of the same memory: under a memory limit (a
+  container, a systemd unit) the MBean reports the limit as the total and
+  the limit minus the usage as free, while `/proc/meminfo` still shows the
+  machine unless it is virtualised. `MemAvailable` is therefore only
+  reported when `MemTotal` of the same file agrees with the total of the
+  MBean; under a limit the bar uses `total - free`, which are both figures
+  of the limit. Values the
   platform does not expose (CPU loads
   before the first monitoring interval, the load average on Windows,
   physical/swap memory on a JVM without the HotSpot management MBean)

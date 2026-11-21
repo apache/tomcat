@@ -91,6 +91,33 @@ public class TestStatusSnapshot {
 
 
     /*
+     * The memory of the machine comes from two places: the JVM (total and free) and, for the memory that is really
+     * available, the file /proc/meminfo. Under a memory limit, as in a container, the JVM reports the limit and the
+     * file still reports the machine: 48 GiB available of a total of 2 GiB, which the page showed as a negative
+     * amount of memory in use.
+     */
+    @Test
+    public void testAvailableMemoryIsOfTheSameMemoryAsTheTotal() {
+        long gib = 1024L * 1024 * 1024;
+        List<String> machine = List.of("MemTotal:       67108864 kB", "MemFree:         1048576 kB",
+                "MemAvailable:   50331648 kB", "Buffers:           10240 kB");
+
+        // No limit: the JVM and the file speak of the same memory.
+        Assert.assertEquals(Long.valueOf(48 * gib), StatusSnapshot.memAvailable(machine, 64 * gib));
+        // A limit of 2 GiB: the figure of the machine is not the one of the container.
+        Assert.assertNull(StatusSnapshot.memAvailable(machine, 2 * gib));
+        // A file that is made to fit the container (lxcfs) is taken again.
+        Assert.assertEquals(Long.valueOf(gib), StatusSnapshot.memAvailable(
+                List.of("MemTotal:        2097152 kB", "MemAvailable:    1048576 kB"), 2 * gib));
+
+        // A file without the figure (an old kernel), or with something else in its place.
+        Assert.assertNull(StatusSnapshot.memAvailable(List.of("MemTotal:       67108864 kB"), 64 * gib));
+        Assert.assertNull(StatusSnapshot.memAvailable(List.of("MemTotal: 67108864 kB", "MemAvailable: lots"), 64 * gib));
+        Assert.assertNull(StatusSnapshot.memAvailable(List.of(), 64 * gib));
+    }
+
+
+    /*
      * A busy connector registers and removes request processors all the time, on the threads that serve the
      * requests, and JMX tells the status servlet about each of them on that thread. The servlet keeps their names in
      * a list that it walked without locking it, and read ten attributes of each processor after it had found it
