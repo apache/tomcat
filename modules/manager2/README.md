@@ -226,6 +226,10 @@ The tests of the deployed web application:
 - `TestManager2WebappLogs`, `TestManager2WebappLogConfig` — the log viewers
   and the logging configuration
 - `TestManager2WebappUsers` — users, groups and roles, and the audit log
+- `TestManager2WebappUsersRealm` — the same page when the sign-in comes
+  from the database that is edited: a new user signs in, the own account
+  is protected, and what is taken from a user who is signed in is gone at
+  his next request
 - `TestManager2WebappMessages` — a copy that is deployed again answers with
   its own messages, not with those of the copy before it
 - `TestManager2ConfigAccess`, `...Tree`, `...Attributes`, `...Children`,
