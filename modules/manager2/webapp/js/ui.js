@@ -128,6 +128,17 @@ export function formatMs(n) {
   return fBytes2().format(n / 1000) + ' s';
 }
 
+/**
+ * A time in microseconds, which is the unit of the time taken that the access log valve writes for %D.
+ */
+export function formatMicros(n) {
+  if (n === null || n === undefined || isNaN(n)) return '-';
+  if (n < 1000) return fInt().format(n) + ' \u00b5s';
+  const ms = n / 1000;
+  if (ms < 10) return numberFormatter({ maximumFractionDigits: 1 }).format(ms) + ' ms';
+  return formatMs(ms);
+}
+
 export function formatSeconds(n) {
   if (n === null || n === undefined || isNaN(n)) return '-';
   if (n < 60) return fInt().format(n) + ' s';
