@@ -173,11 +173,62 @@ public final class LogParser {
 
 
     /**
+     * How a record of the JULI one line log formatter begins: {@code dd-MMM-yyyy HH:mm:ss.SSS}, a space.
+     */
+    private static final String TIMESTAMP = "\\d{2}-[A-Za-z]{3}-\\d{4} \\d{2}:\\d{2}:\\d{2}\\.\\d{3}";
+
+    private static final Pattern RECORD_START = Pattern.compile("^" + TIMESTAMP + " ");
+
+    /**
      * The single line format of the JULI one line log formatter:
      * {@code dd-MMM-yyyy HH:mm:ss.SSS LEVEL [thread] source.message}
+     * <p>
+     * The level is everything up to the first bracket: the formatter writes the name of the level in the language of
+     * the JVM, and some of those names are two words ("AM FEINSTEN" for FINEST in German). The name of the thread
+     * ends at the first closing bracket that is followed by a space, a source and another space: thread names have
+     * brackets of their own ("Tomcat JDBC Pool Cleaner[1:2]", which is the thread that reports abandoned
+     * connections). Read as one word and as "anything but a bracket", such a line was no record: it was joined to
+     * the record before it, and vanished from the table, from the counts and from the filter by level.
      */
-    private static final Pattern TEXT_LOG_LINE = Pattern.compile(
-            "^(\\d{2}-[A-Za-z]{3}-\\d{4} \\d{2}:\\d{2}:\\d{2}\\.\\d{3}) (\\S+)" + " \\[([^\\]]*)\\] (\\S+) (.*)$");
+    private static final Pattern TEXT_LOG_LINE =
+            Pattern.compile("^(" + TIMESTAMP + ") ([^\\[]*[^\\[ ]) \\[(.*?)\\] (\\S+) (.*)$");
+
+
+    /**
+     * Parse one line of a log file whose first line is of the given format. A file can change its format on the way
+     * (the formatter was changed while the server ran, which the logging configuration of this application invites),
+     * so a line that is not of that format is tried as the other one.
+     *
+     * @param line the line to parse
+     * @param json whether the file starts as a JSON log
+     *
+     * @return the record, or {@code null} if the line is not a record of either format
+     */
+    public static Map<String, Object> parseLogLine(String line, boolean json) {
+        Map<String, Object> record = json ? parseJsonLogLine(line) : parseTextLogLine(line);
+        if (record == null) {
+            record = json ? parseTextLogLine(line) : parseJsonLogLine(line);
+            // Any JSON object on a line of its own is read as a record. In a text log it only is one when it has
+            // what the formatter writes: an application may print JSON of its own.
+            if (record != null && !json && (record.get("time") == null || record.get("level") == null)) {
+                record = null;
+            }
+        }
+        return record;
+    }
+
+
+    /**
+     * Whether the line begins the way a record of the one line formatter begins. A line that does and is not read as
+     * a record is no continuation of the record before it.
+     *
+     * @param line the line
+     *
+     * @return {@code true} if the line begins with a time stamp
+     */
+    public static boolean startsLikeARecord(String line) {
+        return RECORD_START.matcher(line).lookingAt();
+    }
 
 
     /**
