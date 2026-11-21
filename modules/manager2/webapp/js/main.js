@@ -124,7 +124,14 @@ function buildNav() {
 function updateNav(path) {
   document.querySelectorAll('.nav-item').forEach((btn) => {
     const route = btn.dataset.nav;
-    btn.classList.toggle('active', isActive(route, path));
+    const active = isActive(route, path);
+    btn.classList.toggle('active', active);
+    // Said to a screen reader as well: the colour alone says it to the eye only.
+    if (active) {
+      btn.setAttribute('aria-current', 'page');
+    } else {
+      btn.removeAttribute('aria-current');
+    }
   });
 }
 
