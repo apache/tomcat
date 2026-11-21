@@ -32,13 +32,16 @@ import java.util.Set;
 import java.util.TreeMap;
 
 import javax.management.InstanceNotFoundException;
+import javax.management.JMException;
 import javax.management.MBeanServer;
 import javax.management.ObjectName;
 
 import org.apache.catalina.Container;
 import org.apache.catalina.Context;
 import org.apache.catalina.Host;
+import org.apache.catalina.JmxEnabled;
 import org.apache.catalina.Manager;
+import org.apache.catalina.Wrapper;
 
 
 /**
@@ -380,34 +383,35 @@ public final class StatusSnapshot {
 
     /**
      * Build the detailed per-application state served by {@code GET /api/status/apps/{path}}.
+     * <p>
+     * Everything is read from the application itself and from what it holds: its own MBean, the MBean of its session
+     * manager, and its servlets. Looked up by a name that is put together from the path, the session manager of the
+     * root application was not found (its path is empty, its MBean says "/"), and an application that is one of
+     * several versions was not found at all (its MBeans carry the version).
      *
      * @param mBeanServer the MBean server
-     * @param hostName    the name of the host the context is installed in
-     * @param contextPath the context path (empty string for ROOT)
+     * @param context     the application
      *
-     * @return the detailed state, or {@code null} if the context is not (any longer) deployed
+     * @return the state, or {@code null} when the application is not registered with JMX
      */
-    public static Map<String, Object> application(MBeanServer mBeanServer, String hostName, String contextPath)
-            throws Exception {
-        // The WebModule MBean is keyed by "name" = "//" + host + context
-        // (see StandardContext.getObjectNameKeyProperties()).
-        String webModuleKey = "//" + hostName +
-                (contextPath.startsWith("/") ? contextPath : (contextPath.isEmpty() ? "/" : "/" + contextPath));
-        ObjectName contextOn = findWebModule(mBeanServer, webModuleKey);
+    public static Map<String, Object> application(MBeanServer mBeanServer, Context context) throws Exception {
+        ObjectName contextOn = context instanceof JmxEnabled registered ? registered.getObjectName() : null;
         if (contextOn == null) {
             return null;
         }
 
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("name", hostName + contextPath);
-        result.put("state", string(mBeanServer.getAttribute(contextOn, "stateName")));
-        Long startTime = (Long) mBeanServer.getAttribute(contextOn, "startTime");
-        result.put("startTime", startTime);
-        result.put("startupTime", number(mBeanServer.getAttribute(contextOn, "startupTime")));
-        result.put("tldScanTime", number(mBeanServer.getAttribute(contextOn, "tldScanTime")));
+        result.put("name", context.getParent().getName() + context.getName());
+        result.put("state", context.getStateName());
+        try {
+            result.put("startTime", mBeanServer.getAttribute(contextOn, "startTime"));
+            result.put("startupTime", number(mBeanServer.getAttribute(contextOn, "startupTime")));
+            result.put("tldScanTime", number(mBeanServer.getAttribute(contextOn, "tldScanTime")));
+        } catch (JMException e) {
+            // What stands in for an application that could not be deployed has a name and a state, and no times.
+        }
 
-        ObjectName managerOn = findUnique(mBeanServer,
-                contextOn.getDomain() + ":type=Manager,context=" + contextPath + ",host=" + hostName + ",*");
+        ObjectName managerOn = context.getManager() instanceof JmxEnabled registered ? registered.getObjectName() : null;
         if (managerOn != null) {
             Map<String, Object> manager = new LinkedHashMap<>();
             manager.put("activeSessions", number(mBeanServer.getAttribute(managerOn, "activeSessions")));
@@ -422,8 +426,10 @@ public final class StatusSnapshot {
             result.put("manager", manager);
         }
 
-        Set<ObjectName> jspMonitorOns = mBeanServer.queryNames(
-                new ObjectName(contextOn.getDomain() + ":type=JspMonitor,WebModule=" + webModuleKey + ",*"), null);
+        // The JSP monitors are registered under the name of the application as its own MBean has it, which is a
+        // name the server made and not one of the request.
+        Set<ObjectName> jspMonitorOns = mBeanServer.queryNames(new ObjectName(
+                contextOn.getDomain() + ":type=JspMonitor,WebModule=" + contextOn.getKeyProperty("name") + ",*"), null);
         long jspCount = 0;
         long jspReloadCount = 0;
         for (ObjectName jspMonitorOn : jspMonitorOns) {
@@ -437,26 +443,32 @@ public final class StatusSnapshot {
             result.put("jsp", jsp);
         }
 
-        String servletQuery = contextOn.getDomain() + ":j2eeType=Servlet,WebModule=" + webModuleKey + ",*";
-        Set<javax.management.ObjectInstance> servlets = mBeanServer.queryMBeans(new ObjectName(servletQuery), null);
         List<Map<String, Object>> wrappers = new ArrayList<>();
-        for (javax.management.ObjectInstance oi : servlets) {
-            ObjectName wrapperOn = oi.getObjectName();
+        for (Container child : context.findChildren()) {
+            ObjectName wrapperOn = child instanceof JmxEnabled registered ? registered.getObjectName() : null;
+            if (!(child instanceof Wrapper servlet) || wrapperOn == null) {
+                continue;
+            }
             Map<String, Object> wrapper = new LinkedHashMap<>();
-            wrapper.put("name", oi.getObjectName().getKeyProperty("name"));
-            String[] mappings = (String[]) mBeanServer.invoke(wrapperOn, "findMappings", null, null);
+            wrapper.put("name", servlet.getName());
+            String[] mappings = servlet.findMappings();
             if (mappings != null && mappings.length > 0) {
                 wrapper.put("mappings", List.of(mappings));
             }
-            wrapper.put("processingTime", number(mBeanServer.getAttribute(wrapperOn, "processingTime")));
-            wrapper.put("maxTime", number(mBeanServer.getAttribute(wrapperOn, "maxTime")));
-            wrapper.put("requestCount", number(mBeanServer.getAttribute(wrapperOn, "requestCount")));
-            wrapper.put("errorCount", number(mBeanServer.getAttribute(wrapperOn, "errorCount")));
-            wrapper.put("loadTime", number(mBeanServer.getAttribute(wrapperOn, "loadTime")));
-            wrapper.put("classLoadTime", number(mBeanServer.getAttribute(wrapperOn, "classLoadTime")));
+            try {
+                wrapper.put("processingTime", number(mBeanServer.getAttribute(wrapperOn, "processingTime")));
+                wrapper.put("maxTime", number(mBeanServer.getAttribute(wrapperOn, "maxTime")));
+                wrapper.put("requestCount", number(mBeanServer.getAttribute(wrapperOn, "requestCount")));
+                wrapper.put("errorCount", number(mBeanServer.getAttribute(wrapperOn, "errorCount")));
+                wrapper.put("loadTime", number(mBeanServer.getAttribute(wrapperOn, "loadTime")));
+                wrapper.put("classLoadTime", number(mBeanServer.getAttribute(wrapperOn, "classLoadTime")));
+            } catch (InstanceNotFoundException e) {
+                // The servlet was removed while it was read.
+                continue;
+            }
             wrappers.add(wrapper);
         }
-        wrappers.sort((a, b) -> String.valueOf(a.get("name")).compareTo(String.valueOf(b.get("name"))));
+        wrappers.sort((x, y) -> String.valueOf(x.get("name")).compareTo(String.valueOf(y.get("name"))));
         result.put("wrappers", wrappers);
 
         return result;
@@ -555,30 +567,13 @@ public final class StatusSnapshot {
             Context context = (Context) child;
             Map<String, Object> app = new LinkedHashMap<>();
             app.put("path", context.getPath());
+            // The versions of an application share its path.
+            app.put("version", context.getWebappVersion());
             app.put("host", host.getName());
             app.put("state", context.getState().toString());
             Manager manager = context.getManager();
             app.put("activeSessions", manager != null ? Long.valueOf(manager.getActiveSessions()) : 0L);
             result.add(app);
-        }
-        return result;
-    }
-
-
-    private static ObjectName findWebModule(MBeanServer mBeanServer, String webModuleKey) throws Exception {
-        Set<ObjectName> names = mBeanServer
-                .queryNames(new ObjectName("*:j2eeType=WebModule,name=" + webModuleKey + ",*"), null);
-        for (ObjectName name : names) {
-            return name;
-        }
-        return null;
-    }
-
-
-    private static ObjectName findUnique(MBeanServer mBeanServer, String query) throws Exception {
-        ObjectName result = null;
-        for (ObjectName name : mBeanServer.queryNames(new ObjectName(query), null)) {
-            result = name;
         }
         return result;
     }

@@ -226,7 +226,7 @@ string).
 | GET | `/api/status/workers` | manager-gui, manager-status | live per-socket (RequestProcessor) table. The servlet learns of processors and connectors that come and go from JMX, on the threads that register them, so each request works on a copy of the list of names taken under its lock, and a processor (or a connector, for `/api/status`) that goes away while it is read is left out instead of failing the request |
 | GET | `/api/status/system` | manager-gui, manager-status | instant CPU and memory snapshot (cores, CPU loads, load average, thread counts; physical memory — total and free from the MXBean, plus the kernel's `MemAvailable` figure where exposed — swap, heap, non-heap, memory pools) |
 | GET | `/api/status/cluster` | manager-gui, manager-status | cluster view: `{"clustered", "clusters": [...]}` — per cluster the members, the membership summary and (when a clustered context exists) the replication aggregate |
-| GET | `/api/status/apps/{path}` | manager-gui, manager-status | detailed per-app: state, times, sessions, JSPs, servlets |
+| GET | `/api/status/apps/{path}?path=&version=` | manager-gui, manager-status | detailed per-app: state, times, sessions, JSPs, servlets. The application is looked up among those of the host by its name (`path`, the empty path for the root application, and `version` for one of several versions of an application) and everything is read from the application itself: its own MBean, the one of its session manager, its servlets. Nothing of the request goes into a search for MBeans by pattern; 404 for a path that names no application |
 | GET | `/api/ssl/ciphers` | manager-gui | SSL ciphers per connector |
 | GET | `/api/ssl/certs` | manager-gui | SSL certs per connector |
 | GET | `/api/ssl/trusted` | manager-gui | SSL trusted certs per connector |
@@ -1480,7 +1480,10 @@ modelled on the existing `TestManagerWebapp` but exercising the new flows:
 6. **Status**: `GET /api/status`, `/api/status/workers`,
    `/api/status/apps/{path}` — assert the JSON contract (key presence,
    types, connector names) rather than exact values; counters
-   monotonically increase across two polls.
+   monotonically increase across two polls. The root application has
+   its session figures; a version of an application is found with its
+   version and only with it, and `/api/status` lists its version; a
+   path with a star, a comma or a quote in it finds nothing (404).
  7. **Headers**: `X-Frame-Options: DENY`, CSP, `X-CSRF-Token` presence on
     responses, `Cache-Control: no-store` on API responses.
  8. **Users**: with no `UserDatabase` JNDI resource configured, `GET
