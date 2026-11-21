@@ -43,6 +43,8 @@ import org.apache.catalina.Session;
 import org.apache.catalina.manager.HTMLManagerServlet;
 import org.apache.catalina.manager.JspHelper;
 import org.apache.catalina.util.ContextName;
+import org.apache.tomcat.util.http.InvalidParameterException;
+import org.apache.tomcat.util.http.fileupload.impl.SizeException;
 import org.apache.tomcat.util.res.StringManager;
 
 
@@ -406,7 +408,21 @@ public class AppsApiServlet extends HTMLManagerServlet {
         StringManager smClient = legacySm(request);
 
         try {
-            Part warPart = request.getPart("war");
+            Part warPart;
+            try {
+                warPart = request.getPart("war");
+            } catch (InvalidParameterException e) {
+                // The server did not take the request, and says with which status it would have answered it. For a
+                // file or a request over the limits of this servlet (multipart-config in web.xml) that is 413.
+                if (e.getErrorCode() != HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE) {
+                    throw e;
+                }
+                String message = e.getCause() instanceof SizeException size ?
+                        Strings.sm().getString("manager2.uploadTooLarge", sizeText(size.getPermittedSize())) :
+                        Strings.sm().getString("manager2.uploadNotTaken");
+                Api.error(response, HttpServletResponse.SC_REQUEST_ENTITY_TOO_LARGE, "UPLOAD_TOO_LARGE", message);
+                return;
+            }
             if (warPart == null) {
                 Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "UPLOAD_NO_FILE",
                         Strings.sm().getString("manager2.uploadNoFile"));
@@ -510,6 +526,15 @@ public class AppsApiServlet extends HTMLManagerServlet {
             Api.error(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "UPLOAD_FAILED",
                     Strings.sm().getString("manager2.uploadFailed", e.getMessage()));
         }
+    }
+
+
+    /**
+     * A size as a person writes it: in MiB when it is a whole number of them, as the limits of a server usually are.
+     */
+    private static String sizeText(long bytes) {
+        long mebibyte = 1024L * 1024L;
+        return bytes > 0 && bytes % mebibyte == 0 ? (bytes / mebibyte) + " MiB" : bytes + " bytes";
     }
 
 

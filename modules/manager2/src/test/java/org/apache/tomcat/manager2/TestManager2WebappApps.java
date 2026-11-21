@@ -25,6 +25,8 @@ import java.util.List;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
+import jakarta.servlet.MultipartConfigElement;
+
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -33,6 +35,7 @@ import org.apache.catalina.Context;
 import org.apache.catalina.Engine;
 import org.apache.catalina.Host;
 import org.apache.catalina.Session;
+import org.apache.catalina.Wrapper;
 import org.apache.catalina.startup.SimpleHttpClient;
 
 /**
@@ -408,17 +411,25 @@ public class TestManager2WebappApps extends Manager2WebappTestBase {
      */
     private void upload(SimpleHttpClient client, String token, String query, String filename, byte[] war,
             int expectedStatus) throws Exception {
+        upload(client, token, query, "war", filename, war, expectedStatus);
+    }
+
+
+    private void upload(SimpleHttpClient client, String token, String query, String field, String filename,
+            byte[] war, int expectedStatus) throws Exception {
         String boundary = "----manager2-test-boundary";
         // The test client writes its request as ISO-8859-1, which keeps every byte of the file as it is.
-        String body = "--" + boundary + CRLF + "Content-Disposition: form-data; name=\"war\"; filename=\"" + filename +
-                "\"" + CRLF + "Content-Type: application/octet-stream" + CRLF + CRLF +
+        String body = "--" + boundary + CRLF + "Content-Disposition: form-data; name=\"" + field +
+                "\"; filename=\"" + filename + "\"" + CRLF + "Content-Type: application/octet-stream" + CRLF + CRLF +
                 new String(war, StandardCharsets.ISO_8859_1) + CRLF + "--" + boundary + "--" + CRLF;
         StringBuilder request = new StringBuilder();
         request.append("POST ").append(MANAGER2).append("/api/apps/upload").append(query).append(" HTTP/1.1")
                 .append(CRLF);
         request.append("Host: localhost:").append(getPort()).append(CRLF);
         request.append("Cookie: JSESSIONID=").append(client.getSessionId()).append(CRLF);
-        request.append("X-CSRF-Token: ").append(token).append(CRLF);
+        if (token != null) {
+            request.append("X-CSRF-Token: ").append(token).append(CRLF);
+        }
         request.append("Content-Type: multipart/form-data; boundary=").append(boundary).append(CRLF);
         request.append("Content-Length: ").append(body.length()).append(CRLF);
         request.append("Connection: Close").append(CRLF);
@@ -674,6 +685,68 @@ public class TestManager2WebappApps extends Manager2WebappTestBase {
         request(client, "GET", detail, null, null, 200);
         Assert.assertTrue(client.getResponseBody().contains("\"name\":\"keptAttr\""));
         requestRaw(client, "GET", TESTAPP + "/", 200);
+
+        client.disconnect();
+    }
+
+
+    /*
+     * What an upload is refused for before anything is written: a request without the file, a file that is not a web
+     * application archive, a path that is not one, an application that is there already, and a file over the limit.
+     * The limit is the one of the classic manager. The name that the browser gives the file is used without its
+     * directories, so a name does not place the file outside the directory of the applications.
+     */
+    @Test
+    public void testUploadsThatAreRefused() throws Exception {
+        setup(false);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+        Host host = getTomcatInstance().getHost();
+        byte[] war = Files.readAllBytes(createTestWar().toPath());
+        int applications = host.findChildren().length;
+        List<String> files = List.of(host.getAppBaseFile().list());
+
+        upload(client, token, "?path=%2Fnofile", "other", "nofile.war", war, 400);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"error\":\"UPLOAD_NO_FILE\""));
+        upload(client, token, "?path=%2Fnotes", "notes.txt", war, 400);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"error\":\"UPLOAD_NOT_WAR\""));
+        upload(client, token, "?path=%2Fa%2F..%2Fb", "dots.war", war, 400);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"error\":\"INVALID_PATH\""));
+        upload(client, token, "?path=%2Ftestapp", "testapp.war", war, 400);
+        Assert.assertTrue(client.getResponseBody(),
+                client.getResponseBody().contains("\"error\":\"ALREADY_DEPLOYED\""));
+        Assert.assertEquals(applications, host.findChildren().length);
+        Assert.assertEquals(files, List.of(host.getAppBaseFile().list()));
+
+        // The limit, and a file over it. The test sets a small limit for the time of one request: a file of 50 MiB
+        // is not something to send in a test.
+        Wrapper appsApi = (Wrapper) host.findChild(MANAGER2).findChild("AppsApi");
+        MultipartConfigElement configured = appsApi.getMultipartConfigElement();
+        Assert.assertEquals(50L * 1024 * 1024, configured.getMaxFileSize());
+        Assert.assertEquals(50L * 1024 * 1024, configured.getMaxRequestSize());
+        appsApi.setMultipartConfigElement(new MultipartConfigElement("", 1024, 8192, 0));
+        try {
+            upload(client, token, "?path=%2Fbig", "big.war", new byte[4096], 413);
+            Assert.assertTrue(client.getResponseBody(),
+                    client.getResponseBody().contains("\"error\":\"UPLOAD_TOO_LARGE\""));
+            // What the limit is, and nothing about the inside of the server
+            Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("1024"));
+            Assert.assertFalse(client.getResponseBody(), client.getResponseBody().contains("Exception"));
+        } finally {
+            appsApi.setMultipartConfigElement(configured);
+        }
+        Assert.assertNull(host.findChild("/big"));
+        Assert.assertFalse(new File(host.getAppBaseFile(), "big.war").exists());
+
+        // A name with directories in it
+        upload(client, token, "", "../../outside.war", war, 200);
+        Assert.assertNotNull(host.findChild("/outside"));
+        Assert.assertTrue(new File(host.getAppBaseFile(), "outside.war").isFile());
+        Assert.assertFalse(new File(host.getAppBaseFile().getParentFile().getParentFile(), "outside.war").exists());
+        request(client, "DELETE", MANAGER2 + "/api/apps/outside?path=%2Foutside", token, null, 200);
 
         client.disconnect();
     }
