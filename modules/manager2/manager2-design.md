@@ -223,7 +223,7 @@ string).
 | POST | `/api/apps/{path}/sessions/invalidate` | manager-gui | `{"ids": [...]}` |
 | POST | `/api/apps/{path}/sessions/attributes/remove` | manager-gui | remove one session attribute: `{"id": "...", "name": "..."}`; the session id and the attribute name are free text (an attribute can be named `..` or `a/b`) and are sent in the body, never in the path (400 `MISSING_FIELD` when either is absent, 404 `ATTRIBUTE_NOT_FOUND`) |
 | GET | `/api/status` | manager-gui, manager-status | compact live snapshot (see below) |
-| GET | `/api/status/workers` | manager-gui, manager-status | live per-socket (RequestProcessor) table |
+| GET | `/api/status/workers` | manager-gui, manager-status | live per-socket (RequestProcessor) table. The servlet learns of processors and connectors that come and go from JMX, on the threads that register them, so each request works on a copy of the list of names taken under its lock, and a processor (or a connector, for `/api/status`) that goes away while it is read is left out instead of failing the request |
 | GET | `/api/status/system` | manager-gui, manager-status | instant CPU and memory snapshot (cores, CPU loads, load average, thread counts; physical memory — total and free from the MXBean, plus the kernel's `MemAvailable` figure where exposed — swap, heap, non-heap, memory pools) |
 | GET | `/api/status/cluster` | manager-gui, manager-status | cluster view: `{"clustered", "clusters": [...]}` — per cluster the members, the membership summary and (when a clustered context exists) the replication aggregate |
 | GET | `/api/status/apps/{path}` | manager-gui, manager-status | detailed per-app: state, times, sessions, JSPs, servlets |
@@ -1395,6 +1395,7 @@ modules/manager2/
      TestManager2Webapp.java
      TestManager2Config.java
      TestClusterSnapshot.java  ClusterSnapshot unit tests
+     TestStatusSnapshot.java   the workers table while processors come and go
      TestManager2Cluster.java  live two-node static-membership cluster
   webapp/                   SPA shell, login, css, js, WEB-INF/web.xml,
                             META-INF/context.xml (privileged context)

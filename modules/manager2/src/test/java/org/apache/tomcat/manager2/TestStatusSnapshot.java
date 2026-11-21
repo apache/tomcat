@@ -1,0 +1,148 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one or more
+ *  contributor license agreements.  See the NOTICE file distributed with
+ *  this work for additional information regarding copyright ownership.
+ *  The ASF licenses this file to You under the Apache License, Version 2.0
+ *  (the "License"); you may not use this file except in compliance with
+ *  the License.  You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+package org.apache.tomcat.manager2;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import javax.management.Attribute;
+import javax.management.AttributeList;
+import javax.management.AttributeNotFoundException;
+import javax.management.DynamicMBean;
+import javax.management.MBeanInfo;
+import javax.management.MBeanServer;
+import javax.management.MBeanServerFactory;
+import javax.management.ObjectName;
+
+import org.junit.Assert;
+import org.junit.Test;
+
+/**
+ * The status snapshot while the things it reports come and go.
+ */
+public class TestStatusSnapshot {
+
+    /*
+     * A request processor as the workers table reads it: by the attribute names that Tomcat registers it with.
+     */
+    private static final class BusyProcessor implements DynamicMBean {
+
+        private static final Map<String, Object> VALUES = Map.of("stage",
+                Integer.valueOf(org.apache.coyote.Constants.STAGE_SERVICE), "requestProcessingTime", Long.valueOf(12),
+                "requestBytesSent", Long.valueOf(0), "requestBytesReceived", Long.valueOf(0), "remoteAddrForwarded",
+                "203.0.113.9", "remoteAddr", "203.0.113.9", "virtualHost", "localhost", "method", "GET", "currentUri",
+                "/slow", "protocol", "HTTP/1.1");
+
+        @Override
+        public Object getAttribute(String attribute) throws AttributeNotFoundException {
+            if ("currentQueryString".equals(attribute)) {
+                return null;
+            }
+            Object value = VALUES.get(attribute);
+            if (value == null) {
+                throw new AttributeNotFoundException(attribute);
+            }
+            return value;
+        }
+
+        @Override
+        public void setAttribute(Attribute attribute) throws AttributeNotFoundException {
+            throw new AttributeNotFoundException(attribute.getName());
+        }
+
+        @Override
+        public AttributeList getAttributes(String[] attributes) {
+            return new AttributeList();
+        }
+
+        @Override
+        public AttributeList setAttributes(AttributeList attributes) {
+            return new AttributeList();
+        }
+
+        @Override
+        public Object invoke(String actionName, Object[] params, String[] signature) {
+            return null;
+        }
+
+        @Override
+        public MBeanInfo getMBeanInfo() {
+            return new MBeanInfo(BusyProcessor.class.getName(), "A request processor of the test", null, null, null,
+                    null);
+        }
+    }
+
+
+    /*
+     * A busy connector registers and removes request processors all the time, on the threads that serve the
+     * requests, and JMX tells the status servlet about each of them on that thread. The servlet keeps their names in
+     * a list that it walked without locking it, and read ten attributes of each processor after it had found it
+     * alive. A list that changed under the walk, or a processor that went away between two attributes, ended the
+     * request with a server error: the workers table of the page stopped being updated just when the server was
+     * busy.
+     */
+    @Test
+    public void testWorkersWhileProcessorsComeAndGo() throws Exception {
+        MBeanServer server = MBeanServerFactory.newMBeanServer();
+        List<ObjectName> processors = Collections.synchronizedList(new ArrayList<>());
+        ObjectName[] names = new ObjectName[300];
+        for (int i = 0; i < names.length; i++) {
+            names[i] = new ObjectName("Test:type=RequestProcessor,worker=\"test\",name=HttpRequest" + i);
+            server.registerMBean(new BusyProcessor(), names[i]);
+            processors.add(names[i]);
+        }
+
+        AtomicBoolean stop = new AtomicBoolean();
+        List<Throwable> churnFailure = Collections.synchronizedList(new ArrayList<>());
+        Thread churn = new Thread(() -> {
+            try {
+                for (int i = 0; !stop.get(); i++) {
+                    ObjectName name = names[i % names.length];
+                    processors.remove(name);
+                    server.unregisterMBean(name);
+                    server.registerMBean(new BusyProcessor(), name);
+                    processors.add(name);
+                }
+            } catch (Throwable t) {
+                churnFailure.add(t);
+            }
+        });
+        churn.start();
+        int rows = 0;
+        try {
+            long end = System.nanoTime() + 3_000_000_000L;
+            while (System.nanoTime() < end) {
+                List<Map<String, Object>> workers = StatusSnapshot.workers(server, processors);
+                Assert.assertTrue(workers.size() <= names.length);
+                for (Map<String, Object> worker : workers) {
+                    // A row is whole or it is not there.
+                    Assert.assertEquals("GET", worker.get("method"));
+                    Assert.assertEquals("/slow", worker.get("uri"));
+                }
+                rows += workers.size();
+            }
+        } finally {
+            stop.set(true);
+            churn.join(10000);
+        }
+        Assert.assertEquals(List.of(), churnFailure);
+        Assert.assertTrue(rows > 0);
+    }
+}
