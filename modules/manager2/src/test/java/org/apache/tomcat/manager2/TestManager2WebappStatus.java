@@ -255,14 +255,20 @@ public class TestManager2WebappStatus extends Manager2WebappTestBase {
         Assert.assertTrue(body.contains("\"tickMs\":2000"));
         Assert.assertTrue(body.contains("\"samples\""));
 
-        // Wait for at least two more ticks: every sample after the first has
-        // a baseline, so its rates must be non-null.
-        Thread.sleep(4500);
-        request(client, "GET", MANAGER2 + "/api/status/history", null, null, 200);
-        body = client.getResponseBody();
-        int sampleCount = body.split("\"ts\":", -1).length - 1;
+        // Every sample after the first has a baseline, so its rates are numbers. Looked for until it is there (two
+        // collections, two seconds apart), not after a wait of a fixed length, which is too short on a slow machine
+        // and too long on any other.
+        long deadline = System.currentTimeMillis() + 30000;
+        int sampleCount;
+        int nullRates;
+        do {
+            Thread.sleep(250);
+            request(client, "GET", MANAGER2 + "/api/status/history", null, null, 200);
+            body = client.getResponseBody();
+            sampleCount = body.split("\"ts\":", -1).length - 1;
+            nullRates = body.split("\"rps\":null", -1).length - 1;
+        } while ((sampleCount < 2 || nullRates >= sampleCount) && System.currentTimeMillis() < deadline);
         Assert.assertTrue("Expected at least 2 samples, found " + sampleCount, sampleCount >= 2);
-        int nullRates = body.split("\"rps\":null", -1).length - 1;
         Assert.assertTrue("Expected at least one sample with a non-null rate", nullRates < sampleCount);
 
         // A page that has samples asks for the ones after the last it has, and is not sent the window again
