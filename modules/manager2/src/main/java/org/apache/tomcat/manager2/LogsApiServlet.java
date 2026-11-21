@@ -18,6 +18,8 @@ package org.apache.tomcat.manager2;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.RandomAccessFile;
 import java.io.Serial;
 import java.nio.charset.StandardCharsets;
@@ -271,9 +273,15 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
             return;
         }
         response.setContentType("text/plain; charset=utf-8");
-        response.setContentLengthLong(file.length());
+        // The length that is announced is the length that is sent. A log that is being written to grows while it is
+        // copied, and what was copied was all of it: more than the answer had said it would be, which a client
+        // takes as a broken answer (over HTTP/2 the download fails).
+        long length = file.length();
+        response.setContentLengthLong(length);
         response.setHeader("Content-Disposition", "attachment; filename=\"" + file.getName() + "\"");
-        Files.copy(file.toPath(), response.getOutputStream());
+        try (InputStream in = Files.newInputStream(file.toPath())) {
+            copy(in, response.getOutputStream(), length);
+        }
         response.flushBuffer();
     }
 
@@ -346,6 +354,32 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
             }
             record.put(field, text.toString());
         }
+    }
+
+
+    /**
+     * Copy a number of bytes, and no more than that when there are more.
+     *
+     * @param in     where the bytes come from
+     * @param out    where they go
+     * @param length how many of them
+     *
+     * @return the number of bytes that were copied, which is less than asked for when there were fewer
+     *
+     * @throws IOException if reading or writing fails
+     */
+    static long copy(InputStream in, OutputStream out, long length) throws IOException {
+        byte[] buffer = new byte[8192];
+        long left = length;
+        while (left > 0) {
+            int read = in.read(buffer, 0, (int) Math.min(buffer.length, left));
+            if (read < 0) {
+                break;
+            }
+            out.write(buffer, 0, read);
+            left -= read;
+        }
+        return length - left;
     }
 
 
