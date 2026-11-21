@@ -177,13 +177,13 @@ public class HostsApiServlet extends HostManagerServlet {
     }
 
 
+    /**
+     * The host that an address names. The address is {@code /api/hosts/{name}} or
+     * {@code /api/hosts/{name}/{action}}, so the name is always in the same place. (Taken to be the part before a
+     * last part "start" or "stop", the name was wrong for a host that is called "start" or "stop".)
+     */
     private static String nameOf(String path) {
-        String[] parts = path.split("/");
-        // path is /api/hosts/{name} or /api/hosts/{name}/{action}
-        if (parts.length >= 3 && ("start".equals(parts[parts.length - 1]) || "stop".equals(parts[parts.length - 1]))) {
-            return parts[parts.length - 2];
-        }
-        return parts[parts.length - 1];
+        return path.split("/")[3];
     }
 
 

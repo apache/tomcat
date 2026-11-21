@@ -978,6 +978,19 @@ public class TestManager2WebappApps extends Manager2WebappTestBase {
         request(client, "DELETE", hosts + "/life.hosts.test", token, null, 200);
         Assert.assertNull(engine.findChild("life.hosts.test"));
 
+        // A host with the name of an operation is a host like any other
+        for (String name : new String[] { "stop", "start" }) {
+            request(client, "POST", hosts, token, "{\"name\":\"" + name + "\"}", 200);
+            Host named = (Host) engine.findChild(name);
+            Assert.assertNotNull(name, named);
+            request(client, "POST", hosts + "/" + name + "/stop", token, "{}", 200);
+            Assert.assertFalse(name, named.getState().isAvailable());
+            request(client, "POST", hosts + "/" + name + "/start", token, "{}", 200);
+            Assert.assertTrue(name, named.getState().isAvailable());
+            request(client, "DELETE", hosts + "/" + name, token, null, 200);
+            Assert.assertNull(name, engine.findChild(name));
+        }
+
         client.disconnect();
     }
 
