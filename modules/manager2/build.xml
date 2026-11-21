@@ -333,6 +333,9 @@
         <sysproperty key="tomcat.test.basedir" value="${tomcat.build}"/>
         <sysproperty key="tomcat.test.tomcatbuild" value="${tomcat.build}"/>
         <sysproperty key="tomcat.test.reports" value="${test.reports}"/>
+        <!-- The web application under test is the one in the output of this
+             module. -->
+        <sysproperty key="manager2.test.webapp" value="${tomcat.webapp}"/>
         <formatter type="${junit.formatter.type}"
                    usefile="${junit.formatter.usefile}"
                    extension="${junit.formatter.extension}" />
@@ -347,7 +350,10 @@
     </sequential>
   </macrodef>
 
-  <target name="test-run" depends="deploy,compile-test"
+  <!-- The tests do not depend on the deploy target: it puts the web
+       application into the webapps directory of the main build, over the
+       copy that a Tomcat running from that build is serving. -->
+  <target name="test-run" depends="build,compile-test"
           description="Run the integration tests against the main build (use the test target, which also reports and fails on failures)">
     <mkdir dir="${test.reports}"/>
     <!-- To which of the two runs a test that is asked for by name belongs -->

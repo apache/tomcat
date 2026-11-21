@@ -1665,8 +1665,11 @@ build runs with different class paths:
 
 - The tests of the deployed web application (`TestManager2Webapp*` and
   `TestManager2Config*`; `TomcatBaseTest`s modelled on the existing
-  `TestManagerWebapp`) deploy what `ant deploy` has built into a throw-away
-  server and talk to it over HTTP. They run **without** the classes of the
+  `TestManagerWebapp`) deploy what the build has made, in the output of
+  the module, into a throw-away server and talk to it over HTTP. (`ant
+  test` used to run `ant deploy` first, which puts the web application
+  into the `webapps` directory of the main build: over the copy that a
+  Tomcat running from that build is serving.) They run **without** the classes of the
   module on their class path, so that the web application runs the copy in
   its own `WEB-INF/lib`, as it does on a server. With `manager2.jar` on the
   class path the server would take the classes from there (a web

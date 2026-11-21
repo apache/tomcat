@@ -90,11 +90,7 @@ public abstract class Manager2WebappTestBase extends TomcatBaseTest {
             tomcat.addRole("status1", "manager-status");
         }
 
-        File webapps = new File(getBuildDirectory(), "webapps");
-        File appDir = new File(webapps, "manager2");
-        File appWar = new File(webapps, "manager2.war");
-        File source = appDir.exists() ? appDir : appWar;
-        Assert.assertTrue("manager2 webapp missing - run 'ant deploy' first", source.exists());
+        File source = webappUnderTest(getBuildDirectory());
         Context manager2 = tomcat.addWebapp(null, MANAGER2, source.getAbsolutePath());
         addDefaultServlet(manager2);
         // The programmatic test instance has no global web.xml, so the MIME
@@ -122,6 +118,34 @@ public abstract class Manager2WebappTestBase extends TomcatBaseTest {
         host.addLifecycleListener(new HostConfig());
 
         tomcat.start();
+    }
+
+
+    /**
+     * The web application that is tested: the one that the build of the module has made, in the output of the module
+     * (the build names it with the system property {@code manager2.test.webapp}). Without the property it is the copy
+     * in the {@code webapps} directory of the main build, which is where {@code ant deploy} puts it. The tests used
+     * to take it from there always, and {@code ant test} deployed it there first: over the copy that a Tomcat running
+     * from that build was serving.
+     *
+     * @param buildDirectory the main build
+     *
+     * @return the directory, or the WAR, of the web application
+     */
+    static File webappUnderTest(File buildDirectory) {
+        String own = System.getProperty("manager2.test.webapp");
+        if (own != null && !own.isEmpty()) {
+            File webapp = new File(own);
+            Assert.assertTrue("manager2 webapp missing at " + webapp + " - run 'ant build' in modules/manager2 first",
+                    webapp.exists());
+            return webapp;
+        }
+        File webapps = new File(buildDirectory, "webapps");
+        File appDir = new File(webapps, "manager2");
+        File appWar = new File(webapps, "manager2.war");
+        File source = appDir.exists() ? appDir : appWar;
+        Assert.assertTrue("manager2 webapp missing - run 'ant deploy' first", source.exists());
+        return source;
     }
 
 
