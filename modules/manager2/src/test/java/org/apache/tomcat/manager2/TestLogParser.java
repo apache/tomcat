@@ -64,23 +64,76 @@ public class TestLogParser {
 
 
     /*
+     * The valve writes a quote in a value as a backslash and a quote, a backslash as two, and what is not a printable
+     * ASCII character as a backslash, "u" and four hexadecimal digits. Read as "anything but a quote", a value with a
+     * quote in it ended early and its line matched nothing: a request with a quote in its User-Agent was in no count
+     * and behind no filter, whatever it had done. A user name with a space in it, and the dash that is written for
+     * an answer that was never begun, had the same effect.
+     */
+    @Test
+    public void testWhatTheValveEscapes() {
+        LogParser.AccessParser combined =
+                LogParser.compile("%h %l %u %t \"%r\" %s %b \"%{Referer}i\" \"%{User-Agent}i\"");
+        String start = "203.0.113.9 - - [01/Jan/2026:10:00:00 +0000] \"POST /login HTTP/1.1\" 500 87 ";
+
+        Map<String, Object> record = combined.parse(start + "\"-\" \"evil \\\"agent\\\"\"");
+        Assert.assertNotNull(record);
+        Assert.assertEquals(Integer.valueOf(500), record.get("statusCode"));
+        Assert.assertEquals("POST", record.get("method"));
+        Assert.assertEquals("evil \"agent\"", record.get("header-User-Agent"));
+        Assert.assertNull(record.get("header-Referer"));
+
+        // A backslash, a character that is not ASCII, and a backslash that starts no escape (a file written by a
+        // server that does not escape).
+        record = combined.parse(start + "\"C:\\\\dir\\\\page\" \"caf\\u00e9 \\x \\u12\"");
+        Assert.assertNotNull(record);
+        Assert.assertEquals("C:\\dir\\page", record.get("header-Referer"));
+        Assert.assertEquals("caf\u00e9 \\x \\u12", record.get("header-User-Agent"));
+
+        // A quote in the request line itself.
+        record = combined.parse("203.0.113.9 - - [01/Jan/2026:10:00:00 +0000] \"GET /a?q=\\\"x\\\" HTTP/1.1\" 404 5 \"-\" \"-\"");
+        Assert.assertNotNull(record);
+        Assert.assertEquals("/a", record.get("path"));
+        Assert.assertEquals("q=\"x\"", record.get("query"));
+
+        // A user name with spaces, as the subject of a client certificate is.
+        record = combined.parse("203.0.113.9 - CN=John Smith, OU=People [01/Jan/2026:10:00:00 +0000] " +
+                "\"GET / HTTP/1.1\" 200 5 \"-\" \"agent\"");
+        Assert.assertNotNull(record);
+        Assert.assertEquals("CN=John Smith, OU=People", record.get("user"));
+        Assert.assertEquals("203.0.113.9", record.get("host"));
+
+        // The dash for the time of the first byte of an answer that was never begun.
+        record = LogParser.compile("%h %l %u %t \"%r\" %s %b %D %F")
+                .parse("203.0.113.9 - - [01/Jan/2026:10:00:00 +0000] \"-\" 400 - 12 -");
+        Assert.assertNotNull(record);
+        Assert.assertEquals(Integer.valueOf(400), record.get("statusCode"));
+        Assert.assertNull(record.get("firstByteTime"));
+
+        // A value with thousands of escaped characters is read, or given up, and does not end in an error.
+        combined.parse(start + "\"-\" \"" + "\\\"".repeat(20000) + "\"");
+    }
+
+
+    /*
      * The pattern of the access log is turned into one regular expression. Where two values without quotes stand next
      * to each other, a line can be split between them in many ways, and for a line that does not match in the end the
-     * matcher tries them all: ten seconds for one line of three kilobytes, more than a minute for seven. Such a line
-     * is written by anyone who sends a request (a quote in a header is enough to make it not match), and every line of
-     * the file is parsed each time the page asks. The parser gives a line up in time instead.
+     * matcher tries them all: ten seconds for one line of three kilobytes, more than a minute for seven. Every line
+     * of the file is parsed each time the page asks, and a file can have lines that do not match: written with
+     * another pattern, cut short, or by a server that does not escape a quote. The parser gives a line up in time
+     * instead.
      */
     @Test
     public void testLineThatCanBeSplitInManyWaysIsGivenUpInTime() {
         LogParser.AccessParser threeHeaders = LogParser.compile(THREE_HEADERS);
-        // Many short words in the first header, and a quote in the last one.
-        assertGivenUp(threeHeaders, START + " " + "a ".repeat(1650) + "- b\\\"");
-        assertGivenUp(threeHeaders, START + " " + "a ".repeat(3400) + "- b\\\"");
+        // Many short words in the first header, and a bare quote in the last one.
+        assertGivenUp(threeHeaders, START + " " + "a ".repeat(1650) + "- b\"");
+        assertGivenUp(threeHeaders, START + " " + "a ".repeat(3400) + "- b\"");
 
         LogParser.AccessParser pathAndQuery = LogParser.compile(PATH_AND_QUERY);
-        // A long path, and a quote in the header.
+        // A long path, and a bare quote in the header.
         assertGivenUp(pathAndQuery, "127.0.0.1 - - [01/Jan/2026:10:00:00 +0000] \"GET /" + "p".repeat(7000) +
-                " HTTP/1.1\" 200 512 \"age\\\"nt\"");
+                " HTTP/1.1\" 200 512 \"age\"nt\"");
 
         // The parser reads the next line as before.
         Assert.assertNotNull(threeHeaders.parse(START + " abc-123 def-456 ghi-789"));

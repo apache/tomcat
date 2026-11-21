@@ -86,7 +86,9 @@ public final class LogParser {
                 if (!m.matches()) {
                     return null;
                 }
-            } catch (BoundedLine.GivenUp e) {
+            } catch (BoundedLine.GivenUp | StackOverflowError e) {
+                // Too many ways to read the line, or (for a value with thousands of escaped characters) too deep
+                // for the matcher: not a line that is read.
                 return null;
             }
             Map<String, Object> record = new LinkedHashMap<>();
@@ -335,7 +337,7 @@ public final class LogParser {
                     throw new IllegalArgumentException(
                             Strings.sm().getString("manager2.accessPatternUnsupported", "%{" + key + "}%" + directive));
                 }
-                regex.append("([^\\\"]*)");
+                regex.append(AccessLogSupport.ESCAPED);
                 groupFields.add(field);
                 i = close + 1;
                 continue;

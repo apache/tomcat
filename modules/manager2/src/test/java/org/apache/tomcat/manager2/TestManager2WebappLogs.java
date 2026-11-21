@@ -256,6 +256,54 @@ public class TestManager2WebappLogs extends Manager2WebappTestBase {
     }
 
 
+    /*
+     * A request with a quote in its User-Agent is written with the quote escaped. Its line was not read, so the
+     * request was in no count and behind no filter: a failed request of such a client could not be found by its
+     * status. A line that really is of another shape is kept with its text, and the answer says how many there are.
+     */
+    @Test
+    public void testAccessLogLineWithAQuoteIsCounted() throws Exception {
+        setup(false);
+
+        File logsDir = new File(getTemporaryDirectory(), "logs");
+        Assert.assertTrue(logsDir.isDirectory() || logsDir.mkdirs());
+        writeLogFile(new File(logsDir, "localhost_access_log.2026-01-05.txt"),
+                "127.0.0.1 - - [05/Jan/2026:10:00:00 +0000] \"GET /ok HTTP/1.1\" 200 100 \"-\" \"agent\"\n" +
+                        "203.0.113.9 - - [05/Jan/2026:10:00:01 +0000] \"POST /login HTTP/1.1\" 500 87 \"-\" " +
+                        "\"evil \\\"agent\\\"\"\n" +
+                        "203.0.113.9 - - [05/Jan/2026:10:00:02 +0000] \"DELETE /admin HTTP/1.1\" 403 12 \"-\" " +
+                        "\"evil \\\"agent\\\"\"\n" + "a line of another shape\n");
+        AccessLogValve valve = new AccessLogValve();
+        valve.setDirectory(new File(getTemporaryDirectory(), "valve-logs").getAbsolutePath());
+        valve.setPrefix("valve");
+        valve.setPattern("combined");
+        getTomcatInstance().getHost().getPipeline().addValve(valve);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        login(client, "manager1");
+
+        String file = MANAGER2 + "/api/access-log/file?name=localhost_access_log.2026-01-05.txt";
+        request(client, "GET", file, null, null, 200);
+        String body = client.getResponseBody();
+        Assert.assertTrue(body, body.contains("\"total\":4"));
+        Assert.assertTrue(body, body.contains("\"unparsed\":1"));
+        Assert.assertTrue(body, body.contains("\"2xx\":1") && body.contains("\"4xx\":1") && body.contains("\"5xx\":1"));
+        Assert.assertTrue(body, body.contains("\"name\":\"DELETE\""));
+        Assert.assertTrue(body, body.contains("\"header-User-Agent\":\"evil \\\"agent\\\"\""));
+        Assert.assertTrue(body, body.contains("\"raw\":\"a line of another shape\""));
+
+        request(client, "GET", file + "&status=5xx", null, null, 200);
+        Assert.assertTrue(client.getResponseBody().contains("\"matched\":1"));
+        Assert.assertTrue(client.getResponseBody().contains("/login"));
+        request(client, "GET", file + "&method=DELETE", null, null, 200);
+        Assert.assertTrue(client.getResponseBody().contains("\"matched\":1"));
+
+        client.disconnect();
+    }
+
+
     @Test
     public void testAccessLogJsonAndSessionFilter() throws Exception {
         setup(false);
