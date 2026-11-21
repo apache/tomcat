@@ -164,8 +164,8 @@ Key decisions:
    stays self-contained and the attack surface stays minimal.
  5. **i18n** — every user-visible string lives in the
     `org.apache.tomcat.manager2` `LocalStrings` bundle. A request-scoped
-    `LocaleFilter` resolves the browser's `Accept-Language` to a per-locale
-    `StringManager` (exact match, then language-only, then default), so API
+    `LocaleFilter` resolves the browser's `Accept-Language` to the messages
+    of one language (exact match, then language-only, then English), so API
     responses and the `#{key}` placeholders of the login / error / SPA
     templates — substituted server-side by `Html.render`, which also fills
     `{{lang}}` for the `lang` attribute — are localized per request. The
@@ -1412,6 +1412,16 @@ after a failed login, and sends an account without the role to the error
 page. Mapped for requests only, the filters left exactly those answers
 without any of the headers.
 
+`HeadersFilter` also sets `Cache-Control: no-cache` on everything that
+does not say otherwise itself: the files of the pages, the pages, and the
+texts of the pages (`/i18n`, which has an `ETag` and answers 304 when the
+browser has them). A browser may keep these and has to ask whether they
+have changed. Without a policy it kept the modules for a time of its own
+choosing, and the texts for an hour: after an upgrade a page was made of
+the modules of two versions (and stayed blank when a new module imported
+a name that an old one did not have), or showed the names of new texts.
+The answers of the API are not kept at all (`no-store`).
+
 `HttpHeaderSecurityFilter` mapped to `/*` (`X-Frame-Options: DENY`,
 `X-Content-Type-Options: nosniff`), with `hstsEnabled=false` as in the
 legacy apps: with HSTS enabled the filter sends
@@ -1769,7 +1779,9 @@ The flows that the tests exercise:
     the API and an error of the API: the CSP (own origin only, nothing
     inline, `frame-ancestors 'none'`), `X-Frame-Options: DENY`,
     `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`;
-    `Cache-Control: no-store` on what the API answers; the session cookie
+    `Cache-Control: no-store` on what the API answers and `no-cache` on
+    the files of the pages, the shell and `/i18n`, which answers 304 to a
+    request that names the `ETag` it was given; the session cookie
     is `HttpOnly`, `SameSite=Strict` and bound to the path of the web
     application; over a secure connection no `Strict-Transport-Security`
     header is sent (§7.4). The same headers are on what the server
