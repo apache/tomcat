@@ -608,15 +608,8 @@ public final class StatusSnapshot {
         }
         connector.put("threads", threads);
 
-        ObjectName group = findRequestGroup(requestGroups, name);
-        if (group != null) {
-            Map<String, Object> requests = new LinkedHashMap<>();
-            requests.put("maxTime", number(mBeanServer.getAttribute(group, "maxTime")));
-            requests.put("processingTime", number(mBeanServer.getAttribute(group, "processingTime")));
-            requests.put("count", number(mBeanServer.getAttribute(group, "requestCount")));
-            requests.put("errors", number(mBeanServer.getAttribute(group, "errorCount")));
-            requests.put("bytesReceived", number(mBeanServer.getAttribute(group, "bytesReceived")));
-            requests.put("bytesSent", number(mBeanServer.getAttribute(group, "bytesSent")));
+        Map<String, Object> requests = requestsOf(mBeanServer, requestGroups, name);
+        if (requests != null) {
             connector.put("requests", requests);
         }
         return connector;
@@ -645,13 +638,66 @@ public final class StatusSnapshot {
     }
 
 
-    private static ObjectName findRequestGroup(List<ObjectName> requestGroups, String connectorName) {
-        for (ObjectName name : requestGroups) {
-            if (connectorName.equals(name.getKeyProperty("name")) && name.getKeyProperty("Upgrade") == null) {
-                return name;
+    /**
+     * The request counters of a connector: those of its HTTP/1.1 or AJP requests and, added to them, those of every
+     * upgraded protocol that keeps such counters of its own, which is HTTP/2 (the group named {@code Upgrade=h2}).
+     * <p>
+     * The requests of HTTP/2 were left out, as they are on the status page of the classic manager. On a connector
+     * that browsers use with HTTP/2 that is nearly every request: the rates of the Dashboard stayed near zero while
+     * the server was busy.
+     *
+     * @param mBeanServer   the MBean server
+     * @param requestGroups the names of the request counters of all connectors
+     * @param connectorName the name of the connector, as its MBeans have it
+     *
+     * @return the counters, or {@code null} when the connector has none
+     *
+     * @throws Exception when a counter cannot be read
+     */
+    static Map<String, Object> requestsOf(MBeanServer mBeanServer, List<ObjectName> requestGroups, String connectorName)
+            throws Exception {
+        boolean found = false;
+        long maxTime = 0;
+        long processingTime = 0;
+        long count = 0;
+        long errors = 0;
+        long bytesReceived = 0;
+        long bytesSent = 0;
+        for (ObjectName group : requestGroups) {
+            if (!connectorName.equals(group.getKeyProperty("name"))) {
+                continue;
             }
+            long[] figures = new long[6];
+            try {
+                String[] names = { "maxTime", "processingTime", "requestCount", "errorCount", "bytesReceived",
+                        "bytesSent" };
+                for (int i = 0; i < names.length; i++) {
+                    figures[i] = number(mBeanServer.getAttribute(group, names[i])).longValue();
+                }
+            } catch (AttributeNotFoundException | InstanceNotFoundException e) {
+                // Not a group of such counters, or gone since it was listed: it adds nothing. A group is added
+                // whole or not at all.
+                continue;
+            }
+            found = true;
+            maxTime = Math.max(maxTime, figures[0]);
+            processingTime += figures[1];
+            count += figures[2];
+            errors += figures[3];
+            bytesReceived += figures[4];
+            bytesSent += figures[5];
         }
-        return null;
+        if (!found) {
+            return null;
+        }
+        Map<String, Object> requests = new LinkedHashMap<>();
+        requests.put("maxTime", Long.valueOf(maxTime));
+        requests.put("processingTime", Long.valueOf(processingTime));
+        requests.put("count", Long.valueOf(count));
+        requests.put("errors", Long.valueOf(errors));
+        requests.put("bytesReceived", Long.valueOf(bytesReceived));
+        requests.put("bytesSent", Long.valueOf(bytesSent));
+        return requests;
     }
 
 

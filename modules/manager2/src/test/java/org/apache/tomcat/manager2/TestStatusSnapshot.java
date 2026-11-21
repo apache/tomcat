@@ -35,6 +35,9 @@ import javax.management.ObjectName;
 import org.junit.Assert;
 import org.junit.Test;
 
+import org.apache.coyote.RequestGroupInfo;
+import org.apache.tomcat.util.modeler.Registry;
+
 /**
  * The status snapshot while the things it reports come and go.
  */
@@ -305,5 +308,53 @@ public class TestStatusSnapshot {
         snapshot.put("connectors", List.of());
         Assert.assertNull(history.collect(() -> snapshot));
         Assert.assertEquals(1, ((List<?>) history.payload().get("samples")).size());
+    }
+
+
+    /*
+     * The requests of HTTP/2 are counted with the connector they came in on. They have counters of their own next
+     * to those of the connector (the group "Upgrade=h2"), which were left out, as on the status page of the classic
+     * manager: where browsers use HTTP/2, which is nearly every request of such a connector, the rates of the
+     * Dashboard stayed near zero while the server was busy.
+     */
+    @Test
+    public void testRequestsOfHttp2AreCounted() throws Exception {
+        Registry registry = Registry.getRegistry(null);
+        ObjectName http1 = new ObjectName("Manager2Test:type=GlobalRequestProcessor,name=\"http-test-1\"");
+        ObjectName http2 = new ObjectName("Manager2Test:type=GlobalRequestProcessor,name=\"http-test-1\",Upgrade=h2");
+        ObjectName other = new ObjectName("Manager2Test:type=GlobalRequestProcessor,name=\"http-test-2\"");
+        List<ObjectName> names = List.of(http1, http2, other);
+        try {
+            registry.registerComponent(counters(10, 1, 1000, 2000, 300, 40), http1, null);
+            registry.registerComponent(counters(250, 5, 7000, 90000, 4000, 15), http2, null);
+            registry.registerComponent(counters(3, 0, 30, 30, 30, 30), other, null);
+
+            Map<String, Object> requests =
+                    StatusSnapshot.requestsOf(registry.getMBeanServer(), names, "\"http-test-1\"");
+            Assert.assertEquals("{maxTime=40, processingTime=4300, count=260, errors=6, bytesReceived=8000, " +
+                    "bytesSent=92000}", String.valueOf(requests));
+
+            // A connector without counters has none, and a group that has gone since it was listed adds nothing
+            Assert.assertNull(StatusSnapshot.requestsOf(registry.getMBeanServer(), names, "\"http-test-3\""));
+            registry.unregisterComponent(http2);
+            requests = StatusSnapshot.requestsOf(registry.getMBeanServer(), names, "\"http-test-1\"");
+            Assert.assertEquals(Long.valueOf(10), requests.get("count"));
+        } finally {
+            for (ObjectName name : names) {
+                registry.unregisterComponent(name);
+            }
+        }
+    }
+
+
+    private static RequestGroupInfo counters(int count, int errors, long received, long sent, long time, long max) {
+        RequestGroupInfo group = new RequestGroupInfo();
+        group.setRequestCount(count);
+        group.setErrorCount(errors);
+        group.setBytesReceived(received);
+        group.setBytesSent(sent);
+        group.setProcessingTime(time);
+        group.setMaxTime(max);
+        return group;
     }
 }
