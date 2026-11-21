@@ -1334,8 +1334,15 @@ Synchronizer-token pattern, implemented in a small `CsrfFilter`
    webapp sets no `Access-Control-Allow-Origin` header, so a page of
    another origin can neither read an answer nor send the `X-CSRF-Token`
    header (a request with a header of its own needs a preflight, which
-   gets no permission). The API does **not** check the `Content-Type` of a
-   request: a body is read as JSON whatever the header says.
+   gets no permission). And a request that changes something is refused
+   with 415 `UNSUPPORTED_MEDIA_TYPE` when it sends anything else than what
+   the API reads: no body, JSON (`Content-Type: application/json`), or the
+   parts of an upload. A form body and plain text, which are all that a
+   page of another site can make a browser send without a preflight, are
+   not taken for JSON. The check is as much for the clients of the API: a
+   tool that sends a form unless it is told otherwise had its body read
+   by the server as the parameters of the request, and the servlet, which
+   found no JSON, did nothing or the wrong thing without a word.
 5. The filter does not check the login. The security constraints of the
    web application do, before the filter runs, so a request that reaches
    the filter is authenticated.
@@ -1612,7 +1619,10 @@ The flows that the tests exercise:
    read-only account gets the shell. After a login that started with
    an API request the session has its regular lifetime, not the two
    minutes of the login.
-2. **CSRF flow**: a change without a token, with a token that is made up,
+2. **CSRF flow**: a change with a body that is sent as plain text, as a
+   form or without naming its kind is refused (415) and changes nothing;
+   JSON, also with its character set named, and a change without a body
+   are taken. A change without a token, with a token that is made up,
    with the token of another session and with the token of the session
    before a logout and a new login is refused with 403 `CSRF` and changes
    nothing, for `POST`, `DELETE`, `PUT` and the multipart upload; with the
