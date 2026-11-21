@@ -59,6 +59,15 @@ public class ErrorServlet extends HttpServlet {
         if (request.getAttribute(RequestDispatcher.ERROR_REQUEST_URI) instanceof String address &&
                 (address.equals(request.getContextPath() + "/api") ||
                         address.startsWith(request.getContextPath() + "/api/"))) {
+            if (status == HttpServletResponse.SC_FORBIDDEN && request.getUserPrincipal() == null) {
+                // Nobody is signed in, so this is not an account without the role. It is a request that the server
+                // could not keep until after the login, because its body is larger than what it keeps: the
+                // session ended, and the page sent what the administrator had typed. The status says what it is,
+                // and sends the page to the login.
+                Api.error(response, HttpServletResponse.SC_UNAUTHORIZED, "UNAUTHENTICATED",
+                        Strings.sm().getString("manager2.unauthenticated"));
+                return;
+            }
             Api.errorOfStatus(response, status, request.getMethod());
             return;
         }
