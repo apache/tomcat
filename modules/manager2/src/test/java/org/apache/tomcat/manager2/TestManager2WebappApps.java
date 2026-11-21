@@ -16,12 +16,19 @@
  */
 package org.apache.tomcat.manager2;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.List;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 import org.junit.Assert;
 import org.junit.Test;
 
+import static org.apache.catalina.startup.SimpleHttpClient.CRLF;
 import org.apache.catalina.Context;
 import org.apache.catalina.Engine;
 import org.apache.catalina.Host;
@@ -288,6 +295,90 @@ public class TestManager2WebappApps extends Manager2WebappTestBase {
         Assert.assertTrue(client.getResponseBody().contains("\"ok\":true"));
 
         client.disconnect();
+    }
+
+
+    /*
+     * An uploaded application that does not start was answered as a success: the page showed "the application was
+     * not deployed" as good news and closed the dialog, and a script that looks at the status believed that the
+     * deployment had worked.
+     */
+    @Test
+    public void testUploadSaysWhenTheApplicationDoesNotStart() throws Exception {
+        setup(false);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+        Host host = getTomcatInstance().getHost();
+
+        // An application that starts.
+        upload(client, token, "?path=%2Fuploaded", "uploaded.war", Files.readAllBytes(createTestWar().toPath()), 200);
+        Assert.assertTrue(client.getResponseBody().contains("\"ok\":true"));
+        requestRaw(client, "GET", "/uploaded/", 200);
+
+        // One whose web.xml cannot be read, and one that is no archive at all: the answer is an error that says
+        // what happened. The application is there, stopped, to be looked at and undeployed.
+        upload(client, token, "?path=%2Fbroken", "broken.war", war("<web-app><servlet></web-app>"), 400);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"error\":\"NOT_STARTED\""));
+        Assert.assertTrue(client.getResponseBody().contains("[/broken]"));
+        Assert.assertNotNull(host.findChild("/broken"));
+        Assert.assertFalse(host.findChild("/broken").getState().isAvailable());
+        upload(client, token, "?path=%2Fcorrupt", "corrupt.war", "not an archive".getBytes(StandardCharsets.UTF_8),
+                400);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"ok\":false"));
+
+        for (String path : new String[] { "uploaded", "broken", "corrupt" }) {
+            request(client, "DELETE", MANAGER2 + "/api/apps/" + path + "?path=%2F" + path, token, null, 200);
+        }
+
+        client.disconnect();
+    }
+
+
+    /*
+     * Send a file to the upload of the applications API, the way the form of the page does.
+     */
+    private void upload(SimpleHttpClient client, String token, String query, String filename, byte[] war,
+            int expectedStatus) throws Exception {
+        String boundary = "----manager2-test-boundary";
+        // The test client writes its request as ISO-8859-1, which keeps every byte of the file as it is.
+        String body = "--" + boundary + CRLF + "Content-Disposition: form-data; name=\"war\"; filename=\"" + filename +
+                "\"" + CRLF + "Content-Type: application/octet-stream" + CRLF + CRLF +
+                new String(war, StandardCharsets.ISO_8859_1) + CRLF + "--" + boundary + "--" + CRLF;
+        StringBuilder request = new StringBuilder();
+        request.append("POST ").append(MANAGER2).append("/api/apps/upload").append(query).append(" HTTP/1.1")
+                .append(CRLF);
+        request.append("Host: localhost:").append(getPort()).append(CRLF);
+        request.append("Cookie: JSESSIONID=").append(client.getSessionId()).append(CRLF);
+        request.append("X-CSRF-Token: ").append(token).append(CRLF);
+        request.append("Content-Type: multipart/form-data; boundary=").append(boundary).append(CRLF);
+        request.append("Content-Length: ").append(body.length()).append(CRLF);
+        request.append("Connection: Close").append(CRLF);
+        request.append(CRLF);
+        request.append(body);
+        client.setRequest(new String[] { request.toString() });
+        client.connect();
+        client.processRequest(true);
+        Assert.assertEquals(client.getResponseBody(), expectedStatus, client.getStatusCode());
+    }
+
+
+    /*
+     * An archive with one page and the given WEB-INF/web.xml.
+     */
+    private static byte[] war(String webXml) throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
+            zip.putNextEntry(new ZipEntry("index.html"));
+            zip.write("<html><body>upload test</body></html>".getBytes(StandardCharsets.UTF_8));
+            zip.closeEntry();
+            zip.putNextEntry(new ZipEntry("WEB-INF/web.xml"));
+            zip.write(webXml.getBytes(StandardCharsets.UTF_8));
+            zip.closeEntry();
+        }
+        return bytes.toByteArray();
     }
 
 
