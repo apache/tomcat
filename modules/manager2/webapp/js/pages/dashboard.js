@@ -17,7 +17,8 @@
 
 import { BASE, get } from '../api.js';
 import { t } from '../i18n.js';
-import { el, clear, formatBytes, formatRate, formatDuration, stateBadge, appSegment, appLabel } from '../ui.js';
+import { el, clear, formatBytes, formatRate, formatDuration, stateBadge, appSegment, appLabel,
+    orDash } from '../ui.js';
 import { LineChart, palette } from '../charts.js';
 
 // Fallback poll period if the server does not (yet) report one.
@@ -144,7 +145,7 @@ export async function dashboard(container) {
     if (sample) {
       kpiRefs.heap.value.textContent = formatBytes(sample.heapUsed);
       kpiRefs.heap.sub.textContent = t('manager2.ui.dashboard.of', formatBytes(sample.heapMax));
-      kpiRefs.threads.value.textContent = sample.threadsBusy + ' / ' + sample.threadsMax;
+      kpiRefs.threads.value.textContent = orDash(sample.threadsBusy) + ' / ' + orDash(sample.threadsMax);
       kpiRefs.sessions.value.textContent = String(sample.sessions);
       // The rates are computed by the server; the first sample has no
       // baseline yet, so the rates are null there (rendered as '-').

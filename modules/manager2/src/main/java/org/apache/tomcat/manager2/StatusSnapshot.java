@@ -25,12 +25,15 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.Executor;
 
+import javax.management.AttributeNotFoundException;
 import javax.management.InstanceNotFoundException;
 import javax.management.JMException;
 import javax.management.MBeanServer;
@@ -38,10 +41,14 @@ import javax.management.ObjectName;
 
 import org.apache.catalina.Container;
 import org.apache.catalina.Context;
+import org.apache.catalina.Engine;
 import org.apache.catalina.Host;
 import org.apache.catalina.JmxEnabled;
 import org.apache.catalina.Manager;
+import org.apache.catalina.Service;
 import org.apache.catalina.Wrapper;
+import org.apache.catalina.connector.Connector;
+import org.apache.tomcat.util.threads.ResizableExecutor;
 
 
 /**
@@ -97,7 +104,7 @@ public final class StatusSnapshot {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("ts", Long.valueOf(System.currentTimeMillis()));
         result.put("jvm", jvm());
-        result.put("connectors", connectors(mBeanServer, threadPools));
+        result.put("connectors", connectors(mBeanServer, threadPools, executors(host)));
         result.put("apps", apps(host));
         return result;
     }
@@ -512,12 +519,18 @@ public final class StatusSnapshot {
     }
 
 
-    private static List<Map<String, Object>> connectors(MBeanServer mBeanServer, List<ObjectName> threadPools)
-            throws Exception {
+    private static List<Map<String, Object>> connectors(MBeanServer mBeanServer, List<ObjectName> threadPools,
+            Map<Integer, Executor> executors) throws Exception {
         List<Map<String, Object>> result = new ArrayList<>();
         for (ObjectName pool : copyOf(threadPools)) {
             try {
-                result.add(connector(mBeanServer, pool));
+                Executor executor = null;
+                try {
+                    executor = executors.get(Integer.valueOf(number(mBeanServer.getAttribute(pool, "localPort")).intValue()));
+                } catch (AttributeNotFoundException e) {
+                    // Not an endpoint that says where it listens: its threads are taken as its own.
+                }
+                result.add(connector(mBeanServer, pool, executor));
             } catch (InstanceNotFoundException e) {
                 // The connector was removed while it was read: it is not listed.
             }
@@ -526,20 +539,67 @@ public final class StatusSnapshot {
     }
 
 
-    private static Map<String, Object> connector(MBeanServer mBeanServer, ObjectName pool) throws Exception {
+    /**
+     * The executor of each connector of the server that listens, by the port it listens on. The port is what a
+     * connector and its thread pool MBean both know for certain: the name of the MBean is fixed when the connector
+     * is initialised, and the name the connector gives itself changes once it knows its port.
+     */
+    private static Map<Integer, Executor> executors(Host host) {
+        Map<Integer, Executor> result = new HashMap<>();
+        if (host == null || !(host.getParent() instanceof Engine engine) || engine.getService() == null ||
+                engine.getService().getServer() == null) {
+            return result;
+        }
+        for (Service service : engine.getService().getServer().findServices()) {
+            for (Connector connector : service.findConnectors()) {
+                Executor executor = connector.getProtocolHandler().getExecutor();
+                if (executor != null && connector.getLocalPort() > 0) {
+                    result.put(Integer.valueOf(connector.getLocalPort()), executor);
+                }
+            }
+        }
+        return result;
+    }
+
+
+    /**
+     * A figure of a thread pool, or {@code null} when the connector cannot give it. An endpoint answers -1 for what it
+     * cannot tell (the maximum, when the pool is not its own; the counts, when its executor is no pool, as with
+     * virtual threads) and -2 when it has no executor at all (a stopped connector). Those are not numbers of threads.
+     */
+    private static Long threadFigure(Object value) {
+        long figure = number(value).longValue();
+        return figure < 0 ? null : Long.valueOf(figure);
+    }
+
+
+    private static Map<String, Object> connector(MBeanServer mBeanServer, ObjectName pool, Executor executor)
+            throws Exception {
         String name = pool.getKeyProperty("name");
 
         Map<String, Object> connector = new LinkedHashMap<>();
         connector.put("name", name);
 
         Map<String, Object> threads = new LinkedHashMap<>();
-        threads.put("max", number(mBeanServer.getAttribute(pool, "maxThreads")));
-        threads.put("current", number(mBeanServer.getAttribute(pool, "currentThreadCount")));
-        // A connector may report a negative number of busy threads on startup in particular,
-        // this is not a bug
-        long busy = number(mBeanServer.getAttribute(pool, "currentThreadsBusy")).longValue();
-        threads.put("busy", Long.valueOf(Math.max(0L, busy)));
+        Long max = threadFigure(mBeanServer.getAttribute(pool, "maxThreads"));
+        Long current = threadFigure(mBeanServer.getAttribute(pool, "currentThreadCount"));
+        if (max == null && executor instanceof ResizableExecutor shared) {
+            // The pool is one that the connector was given (an <Executor> of the service): its maximum is its own.
+            max = Long.valueOf(shared.getMaxThreads());
+        }
+        if (current == null) {
+            // No pool to count: the maximum of the connector's own setting says nothing then.
+            max = null;
+        }
+        threads.put("max", max);
+        threads.put("current", current);
+        threads.put("busy", threadFigure(mBeanServer.getAttribute(pool, "currentThreadsBusy")));
         threads.put("keepAlive", number(mBeanServer.getAttribute(pool, "keepAliveCount")));
+        if (executor != null) {
+            // Which pool the threads are of. Connectors that share a pool report the same threads, and name the
+            // same pool here, so that the threads can be counted once.
+            threads.put("pool", Integer.toHexString(System.identityHashCode(executor)));
+        }
         connector.put("threads", threads);
 
         ObjectName group = findRequestGroup(mBeanServer, name);

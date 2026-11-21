@@ -24,7 +24,9 @@ import org.junit.Test;
 
 import static org.apache.catalina.startup.SimpleHttpClient.CRLF;
 import org.apache.catalina.Context;
+import org.apache.catalina.connector.Connector;
 import org.apache.catalina.core.StandardContext;
+import org.apache.catalina.core.StandardThreadExecutor;
 import org.apache.catalina.startup.SimpleHttpClient;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.util.ContextName;
@@ -107,6 +109,53 @@ public class TestManager2WebappStatus extends Manager2WebappTestBase {
         request(client, "GET", apps + "testapp?path=%2Ftestapp", null, null, 200);
         Assert.assertTrue(client.getResponseBody().contains("\"name\":\"localhost/testapp\""));
         Assert.assertTrue(client.getResponseBody().contains("\"wrappers\":[{\"name\":"));
+
+        client.disconnect();
+    }
+
+
+    /*
+     * A connector says -1 for a thread figure it cannot give and -2 when it has no executor. These went out as
+     * numbers of threads: two connectors with a pool of their service in common each reported "-1" as its maximum
+     * (and the threads of the pool, twice), and a stopped connector "-2" threads.
+     */
+    @Test
+    public void testThreadFiguresOfASharedPoolAndOfAStoppedConnector() throws Exception {
+        setup(false);
+        Tomcat tomcat = getTomcatInstance();
+        StandardThreadExecutor shared = new StandardThreadExecutor();
+        shared.setName("shared");
+        shared.setMaxThreads(37);
+        tomcat.getService().addExecutor(shared);
+        Connector[] sharing = new Connector[2];
+        for (int i = 0; i < sharing.length; i++) {
+            sharing[i] = new Connector("HTTP/1.1");
+            sharing[i].setPort(0);
+            sharing[i].getProtocolHandler().setExecutor(shared);
+            tomcat.getService().addConnector(sharing[i]);
+        }
+        Connector stopped = new Connector("HTTP/1.1");
+        stopped.setPort(0);
+        tomcat.getService().addConnector(stopped);
+        stopped.stop();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        login(client, "manager1");
+        request(client, "GET", MANAGER2 + "/api/status", null, null, 200);
+        String all = client.getResponseBody();
+        String body = all.substring(all.indexOf("\"connectors\""), all.indexOf("\"apps\""));
+        Assert.assertFalse(body, body.contains(":-1") || body.contains(":-2"));
+
+        // The two connectors that share the pool have its maximum, and name the same pool.
+        Matcher pools = Pattern.compile("\\{\"max\":37,[^}]*\"pool\":\"([0-9a-f]+)\"").matcher(body);
+        Assert.assertTrue(body, pools.find());
+        String pool = pools.group(1);
+        Assert.assertTrue(body, pools.find());
+        Assert.assertEquals(pool, pools.group(1));
+        // The stopped connector has no figures.
+        Assert.assertTrue(body, body.contains("\"threads\":{\"max\":null,\"current\":null,\"busy\":null"));
 
         client.disconnect();
     }

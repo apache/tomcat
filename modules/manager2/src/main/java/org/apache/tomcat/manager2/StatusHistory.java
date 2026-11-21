@@ -19,9 +19,11 @@ package org.apache.tomcat.manager2;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 
 /**
@@ -104,8 +106,12 @@ public final class StatusHistory {
             heapMax = asLong(memory.get("max"));
         }
 
+        // The threads of the connectors, as far as they can be counted: a pool that several connectors share is
+        // counted once, and a connector that cannot give a figure (virtual threads, a stopped connector) adds none.
         long threadsBusy = 0;
         long threadsMax = 0;
+        boolean threadsCounted = false;
+        Set<Object> pools = new HashSet<>();
         long count = 0;
         long errors = 0;
         long bytesSent = 0;
@@ -116,9 +122,11 @@ public final class StatusHistory {
                 if (connector == null) {
                     continue;
                 }
-                if (connector.get("threads") instanceof Map<?, ?> threads) {
+                if (connector.get("threads") instanceof Map<?, ?> threads &&
+                        (threads.get("pool") == null || pools.add(threads.get("pool")))) {
                     threadsMax += asLong(threads.get("max"));
                     threadsBusy += asLong(threads.get("busy"));
+                    threadsCounted = threadsCounted || threads.get("busy") != null;
                 }
                 if (connector.get("requests") instanceof Map<?, ?> requests) {
                     count += asLong(requests.get("count"));
@@ -160,8 +168,8 @@ public final class StatusHistory {
         json.put("heapUsed", Long.valueOf(heapUsed));
         json.put("heapCommitted", Long.valueOf(heapCommitted));
         json.put("heapMax", Long.valueOf(heapMax));
-        json.put("threadsBusy", Long.valueOf(threadsBusy));
-        json.put("threadsMax", Long.valueOf(threadsMax));
+        json.put("threadsBusy", threadsCounted ? Long.valueOf(threadsBusy) : null);
+        json.put("threadsMax", threadsCounted ? Long.valueOf(threadsMax) : null);
         json.put("sessions", Long.valueOf(sessions));
         json.put("rps", rps);
         json.put("eps", eps);

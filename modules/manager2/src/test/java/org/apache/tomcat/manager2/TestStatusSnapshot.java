@@ -18,6 +18,7 @@ package org.apache.tomcat.manager2;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -114,6 +115,54 @@ public class TestStatusSnapshot {
         Assert.assertNull(StatusSnapshot.memAvailable(List.of("MemTotal:       67108864 kB"), 64 * gib));
         Assert.assertNull(StatusSnapshot.memAvailable(List.of("MemTotal: 67108864 kB", "MemAvailable: lots"), 64 * gib));
         Assert.assertNull(StatusSnapshot.memAvailable(List.of(), 64 * gib));
+    }
+
+
+    /*
+     * The Dashboard shows the busy threads of the server of its maximum, summed over the connectors. Two connectors
+     * that are given the same pool each reported the threads of that pool, so they were counted twice, with a
+     * maximum of minus two; a connector on virtual threads, which has no pool to count, was counted as zero of 200.
+     */
+    @Test
+    public void testThreadsOfASharedPoolAreCountedOnce() {
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("ts", Long.valueOf(1000));
+        snapshot.put("connectors", List.of(connector("a", "pool-1", 37, 5), connector("b", "pool-1", 37, 5),
+                connector("c", "pool-2", 200, 1), connector("virtual", "pool-3", null, null),
+                connector("stopped", null, null, null)));
+        StatusHistory history = new StatusHistory(1000, 60000);
+        history.record(snapshot);
+        Map<String, Object> sample = lastSample(history);
+        Assert.assertEquals(Long.valueOf(6), sample.get("threadsBusy"));
+        Assert.assertEquals(Long.valueOf(237), sample.get("threadsMax"));
+
+        // When no connector can count its threads, there is no figure, which is not the same as none busy.
+        snapshot.put("ts", Long.valueOf(2000));
+        snapshot.put("connectors", List.of(connector("virtual", "pool-3", null, null)));
+        history.record(snapshot);
+        sample = lastSample(history);
+        Assert.assertNull(sample.get("threadsBusy"));
+        Assert.assertNull(sample.get("threadsMax"));
+    }
+
+
+    private static Map<String, Object> connector(String name, String pool, Integer max, Integer busy) {
+        Map<String, Object> threads = new LinkedHashMap<>();
+        threads.put("max", max);
+        threads.put("current", busy);
+        threads.put("busy", busy);
+        threads.put("pool", pool);
+        Map<String, Object> connector = new LinkedHashMap<>();
+        connector.put("name", name);
+        connector.put("threads", threads);
+        return connector;
+    }
+
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> lastSample(StatusHistory history) {
+        List<Map<String, Object>> samples = (List<Map<String, Object>>) history.payload().get("samples");
+        return samples.get(samples.size() - 1);
     }
 
 

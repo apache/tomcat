@@ -129,6 +129,13 @@ export function formatMs(n) {
 }
 
 /**
+ * A figure, or a dash when there is none: what the server could not count is not a zero.
+ */
+export function orDash(value) {
+  return value === null || value === undefined ? '-' : String(value);
+}
+
+/**
  * A time in microseconds, which is the unit of the time taken that the access log valve writes for %D.
  */
 export function formatMicros(n) {
