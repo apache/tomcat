@@ -1151,7 +1151,14 @@ pages print a dash for a figure that is not there.
   (`org.apache.catalina.valves.JsonAccessLogValve`) as one JSON object per
   line. Both formats expose the same field names, and the method / path /
   query / protocol are derived from the request line when only `%r` is
-  logged.
+  logged. The JSON format keeps the request headers, the cookies, the
+  response headers and the request and session attributes in objects of
+  their own; they are given the names the same values have in a text log
+  (`header-User-Agent`, `cookie-...`), where they were one cell that the
+  page could not show and the search did not look into. A value of a
+  JSON log is decoded once, by reading the JSON (it was decoded a second
+  time, as if it came from a text log). A path ends where a query begins
+  (`%U%q`), and a query has no question mark, wherever it was read from.
 - Table: host, user, time, the method / path / query / protocol columns
   (derived from `%r` when the format logs only the request line), status
   (coloured badge), size, session ID (when logged). The raw request line
