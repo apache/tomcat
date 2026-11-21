@@ -597,4 +597,64 @@ public class TestManager2WebappLogs extends Manager2WebappTestBase {
 
         client.disconnect();
     }
+
+    /*
+     * Whether a file is read as JSON was decided by its first character. An access log pattern can begin with
+     * something that the client sends (a forwarded address, as it is usual behind a proxy), and one request with
+     * a brace there, the first of the day, made the whole file of that day unreadable: taken for JSON, no line of
+     * it was read. A line is JSON when it can be read as JSON; any other line is read with the pattern.
+     */
+    @Test
+    public void testOneLineDoesNotDecideHowAFileIsRead() throws Exception {
+        setup(false);
+
+        File logsDir = new File(getTemporaryDirectory(), "logs");
+        Assert.assertTrue(logsDir.isDirectory() || logsDir.mkdirs());
+        writeLogFile(new File(logsDir, "localhost_access_log.2026-01-03.txt"),
+                "{x - - [03/Jan/2026:00:00:01 +0000] \"GET /first HTTP/1.1\" 200 1\n" +
+                        "127.0.0.1 - - [03/Jan/2026:10:00:00 +0000] \"GET /ok HTTP/1.1\" 200 12\n" +
+                        "127.0.0.1 - - [03/Jan/2026:10:00:01 +0000] \"POST /submit HTTP/1.1\" 404 0\n");
+        // A file of JSON lines with a line in it that is not JSON
+        writeLogFile(new File(logsDir, "localhost_access_log.2026-01-04.txt"),
+                "{\"host\":\"127.0.0.1\",\"method\":\"GET\",\"path\":\"/json\",\"statusCode\":\"200\"}\n" +
+                        "127.0.0.1 - - [04/Jan/2026:10:00:00 +0000] \"GET /text HTTP/1.1\" 500 12\n");
+        // A log of the server with a line that begins like JSON and is none, which is what an application prints
+        writeLogFile(new File(logsDir, "catalina.2026-01-05.log"),
+                "05-Jan-2026 10:00:00.001 INFO [main] org.apache.test.A.start Server starting\n" +
+                        "{this is - not JSON at all\n" +
+                        "05-Jan-2026 10:00:01.001 INFO [main] org.apache.test.A.done Server done\n");
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        login(client, "manager1");
+
+        request(client, "GET", MANAGER2 + "/api/access-log/file?name=localhost_access_log.2026-01-03.txt", null, null,
+                200);
+        String body = client.getResponseBody();
+        Assert.assertTrue(body, body.contains("\"format\":\"text\""));
+        Assert.assertTrue(body, body.contains("\"total\":3"));
+        Assert.assertTrue(body, body.contains("\"unparsed\":0"));
+        Assert.assertTrue(body, body.contains("\"path\":\"/submit\""));
+        Assert.assertTrue(body, body.contains("\"host\":\"{x\""));
+        request(client, "GET", MANAGER2 + "/api/access-log", null, null, 200);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains(
+                "\"name\":\"localhost_access_log.2026-01-03.txt\""));
+
+        request(client, "GET", MANAGER2 + "/api/access-log/file?name=localhost_access_log.2026-01-04.txt", null, null,
+                200);
+        body = client.getResponseBody();
+        Assert.assertTrue(body, body.contains("\"format\":\"json\""));
+        Assert.assertTrue(body, body.contains("\"total\":2"));
+        Assert.assertTrue(body, body.contains("\"unparsed\":0"));
+        Assert.assertTrue(body, body.contains("\"path\":\"/text\""));
+        Assert.assertTrue(body, body.contains("\"path\":\"/json\""));
+
+        request(client, "GET", MANAGER2 + "/api/logs/file?name=catalina.2026-01-05.log", null, null, 200);
+        body = client.getResponseBody();
+        Assert.assertTrue(body, body.contains("Server done"));
+        Assert.assertTrue(body, body.contains("{this is - not JSON at all"));
+
+        client.disconnect();
+    }
 }
