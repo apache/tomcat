@@ -28,6 +28,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Handler;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
@@ -1158,6 +1159,126 @@ public class TestManager2WebappUsers extends Manager2WebappTestBase {
         Assert.assertNull("A resource that is no user database was made ready", System.getProperty(MarkingFactory.MADE));
 
         client.disconnect();
+    }
+
+
+    /*
+     * The list is made from one reading of the users and one of the groups. Every group was asked for its users,
+     * which makes a database go through all of its users once more for each group, and every user and every group
+     * of the list was looked up again, one at a time. Behind a data source each of those is a round of statements.
+     */
+    @Test
+    public void testListReadsTheDatabaseOnce() throws Exception {
+        setup(false, true);
+
+        File xmlFile = new File(getTemporaryDirectory(), "tomcat-users-counted.xml");
+        writeUserDatabaseXml(xmlFile, "  <role rolename=\"reader\"/>\n" + "  <role rolename=\"writer\"/>\n" +
+                "  <group groupname=\"readers\" roles=\"reader\"/>\n" +
+                "  <group groupname=\"writers\" roles=\"writer\"/>\n" + "  <group groupname=\"nobody\"/>\n" +
+                "  <user username=\"anna\" password=\"secret\" groups=\"readers,writers\"/>\n" +
+                "  <user username=\"ben\" password=\"secret\" groups=\"readers\"/>\n" +
+                "  <user username=\"cleo\" password=\"secret\" roles=\"writer\"/>\n");
+        ContextResource resource = new ContextResource();
+        resource.setName("Counted");
+        resource.setType("org.apache.catalina.UserDatabase");
+        resource.setProperty("factory", CountingDatabaseFactory.class.getName());
+        resource.setProperty("pathname", xmlFile.getAbsolutePath());
+        getTomcatInstance().getServer().getGlobalNamingResources().addResource(resource);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        login(client, "manager1");
+
+        // Once before, so that the database is there, and then counted
+        request(client, "GET", MANAGER2 + "/api/users?name=Counted", null, null, 200);
+        CountingDatabase.reset();
+        request(client, "GET", MANAGER2 + "/api/users?name=Counted", null, null, 200);
+        Assert.assertEquals("Readings of all users", 1, CountingDatabase.allUsers.get());
+        Assert.assertEquals("Readings of all groups", 1, CountingDatabase.allGroups.get());
+        Assert.assertEquals("Users and groups looked up one at a time", 0, CountingDatabase.single.get());
+
+        // And it says what it said
+        Map<String, Object> payload = new JSONParser(client.getResponseBody()).parseObject();
+        Map<String, List<Object>> members = new java.util.HashMap<>();
+        for (Object group : (List<?>) payload.get("groups")) {
+            Map<?,?> entry = (Map<?,?>) group;
+            @SuppressWarnings("unchecked")
+            List<Object> names = (List<Object>) entry.get("members");
+            members.put(String.valueOf(entry.get("groupname")), names);
+        }
+        Assert.assertEquals(List.of("anna", "ben"), members.get("readers"));
+        Assert.assertEquals(List.of("anna"), members.get("writers"));
+        Assert.assertEquals(List.of(), members.get("nobody"));
+        for (Object user : (List<?>) payload.get("users")) {
+            Map<?,?> entry = (Map<?,?>) user;
+            List<?> effective = (List<?>) entry.get("effectiveRoles");
+            switch (String.valueOf(entry.get("username"))) {
+                case "anna" -> Assert.assertEquals(List.of("reader", "writer"), effective);
+                case "ben" -> Assert.assertEquals(List.of("reader"), effective);
+                default -> Assert.assertEquals(List.of("writer"), effective);
+            }
+        }
+
+        client.disconnect();
+    }
+
+
+    /**
+     * A user database in a file that counts how it is read.
+     */
+    public static class CountingDatabase extends MemoryUserDatabase {
+
+        static final AtomicInteger allUsers = new AtomicInteger();
+        static final AtomicInteger allGroups = new AtomicInteger();
+        static final AtomicInteger single = new AtomicInteger();
+
+        public CountingDatabase(String id) {
+            super(id);
+        }
+
+        static void reset() {
+            allUsers.set(0);
+            allGroups.set(0);
+            single.set(0);
+        }
+
+        @Override
+        public Iterator<User> getUsers() {
+            allUsers.incrementAndGet();
+            return super.getUsers();
+        }
+
+        @Override
+        public Iterator<org.apache.catalina.Group> getGroups() {
+            allGroups.incrementAndGet();
+            return super.getGroups();
+        }
+
+        @Override
+        public User findUser(String username) {
+            single.incrementAndGet();
+            return super.findUser(username);
+        }
+
+        @Override
+        public org.apache.catalina.Group findGroup(String groupname) {
+            single.incrementAndGet();
+            return super.findGroup(groupname);
+        }
+    }
+
+
+    public static class CountingDatabaseFactory implements ObjectFactory {
+
+        @Override
+        public Object getObjectInstance(Object obj, Name name, javax.naming.Context nameCtx,
+                Hashtable<?,?> environment) throws Exception {
+            CountingDatabase database = new CountingDatabase(name.toString());
+            database.setPathname(String.valueOf(((Reference) obj).get("pathname").getContent()));
+            database.open();
+            return database;
+        }
     }
 
 
