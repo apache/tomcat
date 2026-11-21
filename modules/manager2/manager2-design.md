@@ -1666,7 +1666,10 @@ The flows that the tests exercise:
    carries the `<base>` element before its first relative address;
    requests for a style sheet and two images below that page are
    answered with the login page without becoming the page to return
-   to; and the login returns to the page of the application. An
+   to; and the login returns to the page of the application. An address
+   with an encoded character and a query (`/apps/localhost/my%20app?tab=sessions`)
+   is returned to as it was asked for, and the request that was kept for
+   the login is not left with the session. An
    account without a role of this web application gets the "access
    denied" page (403) at the start page and at every page route; the
    read-only account gets the shell. After a login that started with
