@@ -43,6 +43,10 @@ import org.apache.tomcat.util.json.JSONParser;
  * and setting logger levels. These tests mutate JVM-global state (the {@code manager2.store.base} system property, the
  * JULI loggers), so they live in their own class: the JUnit task runs them sequentially within a single thread while
  * the other test classes of the suite run in parallel.
+ * <p>
+ * A test that saves the file has to say where it is ({@code manager2.store.base}, or a file of its own named by
+ * {@code java.util.logging.config.file}). The editor writes the file that the log manager was started with, and the
+ * JVM of a test is started with {@code conf/logging.properties} of the Tomcat build it runs from.
  */
 public class TestManager2WebappLogConfig extends Manager2WebappTestBase {
 
@@ -186,6 +190,71 @@ public class TestManager2WebappLogConfig extends Manager2WebappTestBase {
             client.disconnect();
         } finally {
             System.clearProperty("manager2.store.base");
+        }
+    }
+
+
+    /*
+     * The file that is edited is the one the log manager was started with. The scripts of Tomcat name it with a
+     * system property, and it is conf/logging.properties unless another file was chosen (CATALINA_LOGGING_CONFIG).
+     * With another file in use the editor showed and wrote conf/logging.properties all the same: a file that the
+     * log manager had not read, and that "Apply" then made the configuration.
+     */
+    @Test
+    public void testFileOfTheLogManagerIsTheOneThatIsEdited() throws Exception {
+        setup(false);
+
+        File directory = new File(getTemporaryDirectory(), "manager2-logconfig-elsewhere");
+        deleteRecursive(directory);
+        Assert.assertTrue(directory.mkdirs());
+        addDeleteOnTearDown(directory);
+        File elsewhere = new File(directory, "chosen-logging.properties");
+        String handlers = "handlers = java.util.logging.ConsoleHandler\n";
+        writeLogFile(elsewhere, "# chosen\n" + handlers);
+        String before = System.getProperty("java.util.logging.config.file");
+        System.setProperty("java.util.logging.config.file", elsewhere.getAbsolutePath());
+        try {
+            SimpleHttpClient client = new TestClient();
+            client.setPort(getPort());
+            client.connect();
+            String token = loginAndGetToken(client, "manager1");
+
+            request(client, "GET", MANAGER2 + "/api/logs/config", null, null, 200);
+            Map<?,?> loaded = (Map<?,?>) new JSONParser(client.getResponseBody()).parseObject().get("file");
+            Assert.assertEquals("# chosen\n" + handlers, loaded.get("text"));
+            Assert.assertEquals(elsewhere.getAbsolutePath(), loaded.get("path"));
+
+            request(client, "POST", MANAGER2 + "/api/logs/config/file", token,
+                    "{\"text\":\"# chosen and edited\\n" + handlers.replace("\n", "\\n") + "\"}", 200);
+            Assert.assertEquals("# chosen and edited\n" + handlers, readFile(elsewhere));
+
+            // The usual file of the server, named with a detour as a start script may name it, is the usual file
+            File conf = new File(System.getProperty("catalina.base"), "conf");
+            File usual = new File(conf, "logging.properties");
+            boolean made = !usual.exists();
+            if (made) {
+                Assert.assertTrue(conf.isDirectory() || conf.mkdirs());
+                writeLogFile(usual, "# usual\n" + handlers);
+            }
+            try {
+                System.setProperty("java.util.logging.config.file",
+                        new File(conf, "../conf/logging.properties").getAbsolutePath());
+                request(client, "GET", MANAGER2 + "/api/logs/config", null, null, 200);
+                loaded = (Map<?,?>) new JSONParser(client.getResponseBody()).parseObject().get("file");
+                Assert.assertEquals("conf/logging.properties", loaded.get("path"));
+            } finally {
+                if (made) {
+                    Assert.assertTrue(usual.delete());
+                }
+            }
+
+            client.disconnect();
+        } finally {
+            if (before == null) {
+                System.clearProperty("java.util.logging.config.file");
+            } else {
+                System.setProperty("java.util.logging.config.file", before);
+            }
         }
     }
 

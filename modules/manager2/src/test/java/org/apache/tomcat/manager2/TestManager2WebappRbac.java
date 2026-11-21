@@ -106,7 +106,8 @@ public class TestManager2WebappRbac extends Manager2WebappTestBase {
         // system class loader context.
         request(client, "GET", MANAGER2 + "/api/logs/config", null, null, 200);
         String body = client.getResponseBody();
-        Assert.assertTrue(body.contains("\"path\":\"conf/logging.properties\""));
+        // Where the file is depends on how the JVM of the test was started: the editor follows the log manager
+        Assert.assertTrue(body, body.matches("(?s).*\"path\":\"[^\"]*logging\\.properties\".*"));
         Assert.assertTrue(body.contains("\"liveApply\":"));
         Assert.assertTrue(body.contains("\"id\":\"system\""));
 
