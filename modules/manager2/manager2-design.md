@@ -220,7 +220,7 @@ string).
 | DELETE | `/api/apps/{path}` | manager-gui | undeploy context; the only `DELETE` below `/api/apps/` and only for this exact path (any other path is a 404, never an undeploy) |
 | POST | `/api/apps/{path}/expire` | manager-gui | expire idle sessions: `{"idle": 30}`, in minutes; 400 `INVALID_VALUE` for anything but a whole number an `int` can hold (a fraction or a number that is too large would be cut down to zero, which ends every session) |
 | POST | `/api/apps/deploy` | manager-gui | deploy from server: `{path, version, config, war, replace}` |
-| POST | `/api/apps/upload` | manager-gui | multipart WAR upload: `war`, `path`, `version`, `replace`; 200 only when the application runs: 400 `NOT_STARTED` when it was deployed and did not start (it stays listed, stopped, to be looked at and undeployed), 400 `DEPLOY_FAILED` when it was not deployed; 403 `SELF_COMPONENT` for the path of the manager itself, as for `/api/apps/deploy`: the manager does not stop, reload or undeploy itself, and is not replaced through itself either (the archive would be written over the application that handles the request, and with one that does not start the manager is gone) |
+| POST | `/api/apps/upload` | manager-gui | multipart WAR upload: `war`, `path`, `version`, `replace`; 200 only when the application runs: 400 `NOT_STARTED` when it was deployed and did not start (it stays listed, stopped, to be looked at and undeployed), 400 `DEPLOY_FAILED` when it was not deployed; 413 `UPLOAD_TOO_LARGE` for a file over the limit of the servlet (50 MiB as shipped; the message names the limit); 403 `SELF_COMPONENT` for the path of the manager itself, as for `/api/apps/deploy`: the manager does not stop, reload or undeploy itself, and is not replaced through itself either (the archive would be written over the application that handles the request, and with one that does not start the manager is gone) |
 | GET | `/api/apps/{path}/sessions?sort=&order=` | manager-gui | session list, sorted on the server; the whole list is returned (there is no paging yet); a session that ended after the list was taken (it is still listed by its session manager and no longer answers when it was created or used) is left out, as the classic manager does |
 | GET | `/api/apps/{path}/sessions/{id}` | manager-gui | session detail incl. attributes (name, class, and the text the value gives of itself, cut at 500 characters); a value that fails to give its text is listed with `unreadable: true` and a note in the place of the value, so that the other attributes are shown and this one can be removed; 404 `SESSION_NOT_FOUND` also for a session that ended since it was looked up |
 | POST | `/api/apps/{path}/sessions/invalidate` | manager-gui | `{"ids": [...]}` |
@@ -1373,7 +1373,8 @@ must keep doing so or the style is silently ignored.
 
 ### 7.5 Request-safety invariants (inherited from the legacy servlets)
 
-- WAR upload: 50 MiB `multipart-config` cap, `.war` suffix validation,
+- WAR upload: 50 MiB `multipart-config` cap (a larger file is answered
+  413 `UPLOAD_TOO_LARGE`), `.war` suffix validation,
   submitted file name reduced to its base name, destination confined to
   the host's `appBase` via canonical-path containment check, update path
   writes `*.war.tmp` first to avoid auto-deploy races, per-context
@@ -1615,7 +1616,13 @@ The flows that the tests exercise:
    large and text, ends nothing for them, and takes whole minutes. An
    uploaded WAR is answered with 200 when the application runs, and with
    400 `NOT_STARTED` when its `web.xml` cannot be read or the file is no
-   archive. An upload and a deployment for the path of the manager
+   archive. An upload is refused, and nothing is written, when the file
+   is missing (`UPLOAD_NO_FILE`), is not a `.war` (`UPLOAD_NOT_WAR`), is
+   for a path that is not one (`INVALID_PATH`) or for an application that
+   is there already (`ALREADY_DEPLOYED`), and when it is over the limit
+   (413 `UPLOAD_TOO_LARGE`; the test checks that the limit is 50 MiB and
+   sets a small one for one request). A file name with directories in it
+   is used without them. An upload and a deployment for the path of the manager
    itself are refused (403 `SELF_COMPONENT`), with and without
    `replace`, and write nothing into the application directory. A `PUT`
    to the applications API, which the classic manager takes as a
@@ -2043,11 +2050,10 @@ Test-environment notes (discovered while implementing):
    cluster's manager template, so the test assigns the manager from
    `cluster.createManager()` explicitly.
 
-Frontend: a manual smoke-test checklist in the docs (login, each page,
-deploy upload, live chart behaviour, mobile widths); the JS is small
-enough that a lint pass (`--check` via a CI node step, optional) plus the
-integration tests above gives adequate coverage without a JS test
-harness.
+Frontend: the pages have no automated check: no JavaScript test, no lint
+step and no browser test are part of the module. They are checked by hand
+in a browser (login, each page, deploy upload, live chart behaviour,
+mobile widths).
 
 Mobile checklist (portrait 360/390/414/820 px and landscape 667/812/932 px,
 both themes, plus mid-width windows at 901/1024 px): no page-level
