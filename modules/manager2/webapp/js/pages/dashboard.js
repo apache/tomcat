@@ -17,7 +17,7 @@
 
 import { BASE, get } from '../api.js';
 import { t } from '../i18n.js';
-import { el, clear, formatBytes, formatRate, formatDuration, stateBadge } from '../ui.js';
+import { el, clear, formatBytes, formatRate, formatDuration, stateBadge, appSegment } from '../ui.js';
 import { LineChart, palette } from '../charts.js';
 
 // Fallback poll period if the server does not (yet) report one.
@@ -164,7 +164,7 @@ export async function dashboard(container) {
     // Applications table
     clear(appsTableWrap);
     const apps = data.apps || [];
-    const seg = (a) => encodeURIComponent(a.path === '' ? 'root' : a.path.replace(/^\//, ''));
+    const seg = (a) => appSegment(a.path);
     const rows = apps.map((a) => el('tr', {},
         el('td', {},
             el('a', {

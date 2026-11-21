@@ -17,24 +17,11 @@
 
 import { BASE, api, getCsrfToken, setCsrfToken } from '../api.js';
 import { el, clear, table, stateBadge, toast, modal, confirm, drawer, actionMenu,
-    formatTimestamp, formatDuration } from '../ui.js';
+    formatTimestamp, formatDuration, appSegment, appPath } from '../ui.js';
 import { t } from '../i18n.js';
 
-/**
- * The segment used in URLs to refer to a context path.
- * "" (ROOT) becomes "root"; "/docs" becomes "docs".
- */
-function toSegment(contextPath) {
-  return contextPath === '' ? 'root' : encodeURIComponent(contextPath.replace(/^\//, '').replace(/\/$/, ''));
-}
-
-function fromSegment(segment) {
-  const s = decodeURIComponent(segment);
-  return s === 'root' ? '' : '/' + s;
-}
-
 function appUrl(host, contextPath) {
-  return '/apps/' + host + '/' + toSegment(contextPath);
+  return '/apps/' + host + '/' + appSegment(contextPath);
 }
 
 // ============================ Apps list ================================
@@ -121,7 +108,7 @@ async function lifecycle(app, action) {
       });
   if (!ok) return;
   try {
-    const res = await api('POST', '/api/apps/' + toSegment(app.path) + '/' + action +
+    const res = await api('POST', '/api/apps/' + appSegment(app.path) + '/' + action +
         '?path=' + encodeURIComponent(app.path) + '&version=' + encodeURIComponent(app.version || ''));
     toast(res.message, 'ok');
     window.dispatchEvent(new PopStateEvent('popstate'));
@@ -140,7 +127,7 @@ async function undeploy(app) {
   });
   if (!ok) return;
   try {
-    const res = await api('DELETE', '/api/apps/' + toSegment(app.path) +
+    const res = await api('DELETE', '/api/apps/' + appSegment(app.path) +
         '?path=' + encodeURIComponent(app.path) + '&version=' + encodeURIComponent(app.version || ''));
     toast(res.message, 'ok');
     window.dispatchEvent(new PopStateEvent('popstate'));
@@ -305,8 +292,8 @@ function uploadWithProgress(path, formData, onProgress) {
 
 export async function appDetail(container, params) {
   const host = params.host;
-  const contextPath = fromSegment(params.path);
-  const seg = toSegment(contextPath);
+  const contextPath = appPath(params.path);
+  const seg = appSegment(contextPath);
   const query = '?path=' + encodeURIComponent(contextPath);
 
   const view = el('div', {},
