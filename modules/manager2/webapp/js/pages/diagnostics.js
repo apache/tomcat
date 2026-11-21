@@ -142,7 +142,7 @@ export async function diagnostics(container) {
                 clear(holder);
                 holder.append(document.createTextNode(t('manager2.ui.diagnostics.leaksChecking')));
                 try {
-                  const data = await api('GET', '/api/leaks');
+                  const data = await api('POST', '/api/leaks');
                   clear(holder);
                   if (!data.leaks || data.leaks.length === 0) {
                     holder.append(el('div', { class: 'empty' }, t('manager2.ui.diagnostics.leaksNone')));

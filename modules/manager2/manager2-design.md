@@ -271,7 +271,7 @@ like every failure of the classic manager.)
 | GET | `/api/ssl/certs` | manager-gui | SSL certs per connector |
 | GET | `/api/ssl/trusted` | manager-gui | SSL trusted certs per connector |
 | POST | `/api/ssl/reload` | manager-gui | `{"tlsHostName": ...}` (omit = all) |
-| GET | `/api/leaks` | manager-gui | reloaded-context memory leak candidates |
+| POST | `/api/leaks` | manager-gui | reloaded-context memory leak candidates. A `POST`, as in the classic manager, because the check runs a full garbage collection: it needs the token of the session and cannot be started by a link |
 | GET | `/api/resources?type={fqcn}` | manager-gui | global JNDI resources as `name:class` lines (the human readable status header the classic manager renders first is stripped) |
 | GET | `/api/diagnostics/vminfo` | manager-gui | VM info text |
 | GET | `/api/diagnostics/threaddump` | manager-gui | thread dump text |

@@ -905,7 +905,10 @@ public class TestManager2WebappApps extends Manager2WebappTestBase {
         Assert.assertTrue(client.getResponseBody(),
                 client.getResponseBody().contains("\"error\":\"OPERATION_FAILED\""));
 
-        request(client, "GET", MANAGER2 + "/api/leaks", token, null, 200);
+        // Looking for leaks runs a garbage collection: it is a POST with the token, not something a link can start
+        request(client, "GET", MANAGER2 + "/api/leaks", token, null, 405);
+        request(client, "POST", MANAGER2 + "/api/leaks", null, null, 403);
+        request(client, "POST", MANAGER2 + "/api/leaks", token, null, 200);
         Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"leaks\":["));
 
         request(client, "GET", MANAGER2 + "/api/diagnostics/vminfo", token, null, 200);
