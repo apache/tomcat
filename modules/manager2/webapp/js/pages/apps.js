@@ -20,6 +20,9 @@ import { el, clear, table, stateBadge, toast, modal, confirm, drawer, actionMenu
     formatTimestamp, formatSeconds, formatMs, appSegment, appOf, appLabel } from '../ui.js';
 import { t } from '../i18n.js';
 
+// How often the list of applications is asked for again.
+const LIST_REFRESH_MS = 10000;
+
 function appUrl(host, contextPath, version) {
   return '/apps/' + host + '/' + appSegment(contextPath, version);
 }
@@ -39,14 +42,26 @@ export async function apps(container) {
   const wrap = el('div', { class: 'card' });
   view.append(wrap);
 
+  // The list as it was shown last. It is asked for again every ten seconds, and drawn again only when it has
+  // changed: an application that was stopped or deployed somewhere else shows up without a reload of the page,
+  // and a list that has not changed is left alone, with whatever is open on it.
+  let shown = null;
+
   async function load() {
     let data;
     try {
       data = await api('GET', '/api/apps');
     } catch (err) {
-      wrap.append(el('div', { class: 'empty' }, err.message));
+      if (shown === null) {
+        wrap.append(el('div', { class: 'empty' }, err.message));
+      }
       return;
     }
+    const answer = JSON.stringify(data.apps);
+    if (answer === shown) {
+      return;
+    }
+    shown = answer;
     clear(wrap);
     wrap.append(table({
       columns: [
@@ -93,8 +108,26 @@ export async function apps(container) {
     }));
   }
 
+  let stopped = false;
+  let timer = 0;
+
+  async function tick() {
+    if (stopped) return;
+    // Paused while the tab is hidden.
+    if (!document.hidden) {
+      await load();
+    }
+    if (!stopped) {
+      timer = setTimeout(tick, LIST_REFRESH_MS);
+    }
+  }
+
   await load();
-  return null;
+  timer = setTimeout(tick, LIST_REFRESH_MS);
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+  };
 }
 
 async function lifecycle(app, action) {
@@ -114,6 +147,8 @@ async function lifecycle(app, action) {
     window.dispatchEvent(new PopStateEvent('popstate'));
   } catch (err) {
     toast(err.message, 'error');
+    // What failed may have failed because the page was out of date: show the application as it is now.
+    window.dispatchEvent(new PopStateEvent('popstate'));
   }
 }
 
@@ -133,6 +168,8 @@ async function undeploy(app) {
     window.dispatchEvent(new PopStateEvent('popstate'));
   } catch (err) {
     toast(err.message, 'error');
+    // What failed may have failed because the page was out of date: show the application as it is now.
+    window.dispatchEvent(new PopStateEvent('popstate'));
   }
 }
 

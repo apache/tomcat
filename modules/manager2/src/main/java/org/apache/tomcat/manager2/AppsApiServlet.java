@@ -278,6 +278,14 @@ public class AppsApiServlet extends HTMLManagerServlet {
                         Strings.sm().getString("manager2.missingPath"));
                 return;
             }
+            // An application that is not running cannot be reloaded. Asked to, the inherited operation answers with
+            // the exception it ran into, class name and all.
+            if ("reload".equals(action) && host.findChild(cn.getName()) instanceof Context stoppedOne &&
+                    !stoppedOne.getState().isAvailable()) {
+                Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "NOT_RUNNING",
+                        Strings.sm().getString("manager2.appNotRunning", cn.getDisplayName()));
+                return;
+            }
             String message = invoke(pw -> {
                 switch (action) {
                     case "start" -> super.start(pw, cn, resultSm());
