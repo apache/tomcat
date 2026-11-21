@@ -1608,6 +1608,7 @@ modules/manager2/
                               what those two groups share
     TestJson.java             the JSON that the API writes
     TestLogParser.java        the log line parser
+    TestUserRoles.java        the role that the users API gives out
     TestLogWindow.java        how a log file is gone through: line by line,
                               keeping the records that are shown
     TestStatusSnapshot.java   the status snapshot while processors and
@@ -1663,7 +1664,7 @@ build runs with different class paths:
   is the case when these tests are run with the classes of the module on
   the class path (from an IDE, for example).
 - The other tests use classes of the module directly (`TestJson`,
-  `TestLogParser`, `TestLogWindow`,
+  `TestLogParser`, `TestLogWindow`, `TestUserRoles`,
   `TestStatusSnapshot`, `TestClusterSnapshot`, `TestManager2Cluster`,
   `TestManager2Descriptions`) and run with `manager2.jar` on the class
   path.

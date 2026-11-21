@@ -936,9 +936,23 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
     }
 
 
-    private static Role findOrCreateRole(UserDatabase db, String rolename) {
+    /**
+     * The role of that name, created when the database does not have it. Two requests that give out the same new
+     * role at the same time both find that it is not there and both create it: the database hands the second one
+     * nothing, and nothing was then stored as a role of a user, after which neither a save nor a list worked.
+     */
+    static Role findOrCreateRole(UserDatabase db, String rolename) {
         Role role = db.findRole(rolename);
-        return role != null ? role : db.createRole(rolename, null);
+        if (role == null) {
+            role = db.createRole(rolename, null);
+            if (role == null) {
+                role = db.findRole(rolename);
+            }
+        }
+        if (role == null) {
+            throw new IllegalStateException(Strings.sm().getString("manager2.roleNotCreated", rolename));
+        }
+        return role;
     }
 
 
