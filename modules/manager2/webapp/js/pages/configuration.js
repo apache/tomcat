@@ -441,18 +441,22 @@ export async function configuration(container) {
       toast(t('manager2.ui.config.noChanges'), 'info');
       return;
     }
+    // A change that can break routing or a lookup is confirmed by typing the name of the component, as the tree
+    // shows it and as a removal asks for it. The server checks the same text, so it travels with the request.
+    const change = { id: node.id, name: p.name, value };
     if (RISKY_ATTRIBUTES.has(p.name)) {
       const ok = await confirm({
         title: t('manager2.ui.config.changeTitle', p.name),
         message: t('manager2.ui.config.changeMessage', p.name, node.name || typeLabel(node.type)),
         confirmLabel: t('manager2.ui.config.change'),
         danger: true,
-        requireText: formatValue(p.value) || node.name,
+        requireText: node.name,
       });
       if (!ok) return;
+      change.confirm = node.name;
     }
     try {
-      const res = await api('POST', '/api/config/attribute', { id: node.id, name: p.name, value });
+      const res = await api('POST', '/api/config/attribute', change);
       toast(res.message, 'ok');
       selectNode(selectedId);
     } catch (err) {
