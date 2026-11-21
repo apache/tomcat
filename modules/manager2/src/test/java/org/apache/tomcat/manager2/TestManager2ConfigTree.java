@@ -867,4 +867,46 @@ public class TestManager2ConfigTree extends Manager2ConfigTestBase {
 
         client.disconnect();
     }
+
+
+    /*
+     * A node has one id, the one that the tree gives it. Several ids led to the same node: whatever followed the
+     * name of an alias was not looked at, a service was accepted after any beginning, the engine of a service under
+     * any name, the cluster of a container under any number, and a position in more than one spelling. Nothing
+     * followed from it, because what is allowed is decided by the component and not by the id; an id that went on
+     * after an alias had once been one more way to reach the host.
+     */
+    @Test
+    public void testANodeHasOneId() throws Exception {
+        setup();
+        getTomcatInstance().getHost().addAlias("www.one-id.test");
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+        Map<String, Object> service = firstChildOfType(fetchTree(client), "service");
+        String serviceId = (String) service.get("id");
+        String engineId = (String) firstChildOfType(service, "engine").get("id");
+        String hostId = (String) localhostNode(fetchTree(client)).get("id");
+        String aliasId = hostId + "/alias/www.one-id.test";
+
+        // The ids of the tree
+        for (String id : new String[] { serviceId, engineId, hostId, aliasId, engineId + "/valve/0" }) {
+            fetchNode(client, id);
+        }
+        // What used to lead to the same nodes
+        for (String id : new String[] { aliasId + "/valve/0", aliasId + "/alias/www.one-id.test",
+                aliasId + "/context/+manager2", engineId + "/service/" + service.get("name"),
+                hostId + "/service/" + service.get("name"), serviceId + "/engine/another-name",
+                engineId + "/valve/00", engineId + "/valve/+0", engineId + "/valve/-0" }) {
+            request(client, "GET", MANAGER2 + "/api/config/node/" + id, null, null, 404);
+            Assert.assertEquals(id, "NOT_FOUND", parseObject(client.getResponseBody()).get("error"));
+            request(client, "POST", MANAGER2 + "/api/config/lifecycle", token,
+                    "{\"id\":\"" + id + "\",\"op\":\"stop\"}", 404);
+            Assert.assertEquals(id, "NOT_FOUND", parseObject(client.getResponseBody()).get("error"));
+        }
+
+        client.disconnect();
+    }
 }

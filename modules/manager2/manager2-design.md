@@ -335,6 +335,11 @@ as `/`), which is also the text a removal asks to confirm. Clients
 percent-encode each segment when building a URL so the container's single
 path decode yields the (id) segments the server expects.
 
+A node has one id, the one the tree gives it: a `service` is only found
+directly below the server and an engine under its name, nothing follows
+the name of an alias, and a position is written as the tree writes it
+(`0`, not `00`). Anything else is the id of nothing (404 `NOT_FOUND`).
+
 Parts that have no name (valves, listeners, connectors, certificates,
 pre-shared keys, upgrade protocols, sub realms, interceptors and the
 valves, listeners and members of a cluster) are addressed by their

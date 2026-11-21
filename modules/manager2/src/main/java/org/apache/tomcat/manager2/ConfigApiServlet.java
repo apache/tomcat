@@ -218,13 +218,12 @@ import org.apache.tomcat.util.net.SSLHostConfigPreSharedKey;
  *   server/service/{s}/connector/{i}/sslHostConfig/{h}/preSharedKey/{index}
  *   server/service/{s}/connector/{i}/upgradeProtocol/{index}
  *   server/service/{s}/executor/{name}
- *   server/service/{s}/valve/{index}
  *   server/service/{s}/listener/{index}
- *   server/valve/{index}
  *   server/listener/{index}
  * </pre>
  *
- * The tree endpoint generates these ids; clients only echo them back. The name of a context is the name its host holds
+ * The tree endpoint generates these ids; clients only echo them back. A node has no other id than the one the tree
+ * gives it. The name of a context is the name its host holds
  * it under: the context path, followed by {@code ##} and the version for a versioned web application ({@code /app##2},
  * written as {@code +app%23%232}). The context path is not used: the versions of a web application that are deployed
  * side by side share it.
@@ -2297,7 +2296,9 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
 
             switch (kind) {
                 case "service" -> {
-                    Service service = server.findService(value);
+                    // Where the tree has it: directly below the server. It was accepted after anything, so that
+                    // "server/service/A/engine/A/service/B" was one more id of the service B.
+                    Service service = current == server ? server.findService(value) : null;
                     if (service == null) {
                         throw notFound();
                     }
@@ -2305,8 +2306,9 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
                     current = service;
                 }
                 case "engine" -> {
+                    // By its name, as the tree writes it: any text led to the engine of the service.
                     if (!(current instanceof StandardService service) ||
-                            !(service.getContainer() instanceof Engine engine)) {
+                            !(service.getContainer() instanceof Engine engine) || !engine.getName().equals(value)) {
                         throw notFound();
                     }
                     parent = current;
@@ -2342,7 +2344,9 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
                     if (!(current instanceof Host host)) {
                         throw notFound();
                     }
-                    if (!Arrays.asList(host.findAliases()).contains(value)) {
+                    // The name is the end of the id, there is nothing below an alias: whatever followed was not
+                    // looked at, so that an alias had as many ids as one cared to write.
+                    if (!Arrays.asList(host.findAliases()).contains(value) || i + 2 < segments.length) {
                         throw notFound();
                     }
                     // An alias is one more name of its host, not a component of its own: the node is the name, and
@@ -2619,7 +2623,8 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
                     current = namingResources.findService(value);
                 }
                 case "cluster" -> {
-                    if (!(current instanceof Container container) || ownCluster(container) == null) {
+                    if (!(current instanceof Container container) || ownCluster(container) == null ||
+                            index(value) != 0) {
                         throw notFound();
                     }
                     parent = current;
@@ -2878,9 +2883,14 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
     }
 
 
+    /**
+     * The position that a part of an id names, or -1 when it names none. A position is written in one way, the way
+     * the tree writes it: "0", and not "00" or "+0".
+     */
     private static int index(String value) {
         try {
-            return Integer.parseInt(value);
+            int index = Integer.parseInt(value);
+            return String.valueOf(index).equals(value) ? index : -1;
         } catch (NumberFormatException e) {
             return -1;
         }
