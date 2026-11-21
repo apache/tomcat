@@ -691,6 +691,67 @@ public class TestManager2WebappApps extends Manager2WebappTestBase {
 
 
     /*
+     * The operations on an application are those of the classic manager, which answers 200 and a line of text that
+     * begins with FAIL when it could not do what it was asked. Here a failure has the status of one, and what was
+     * there before is still there.
+     */
+    @Test
+    public void testOperationsOnApplicationsThatFail() throws Exception {
+        setup(false);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+        Host host = getTomcatInstance().getHost();
+        String failed = "\"error\":\"OPERATION_FAILED\"";
+        int applications = host.findChildren().length;
+        List<String> files = List.of(host.getAppBaseFile().list());
+
+        // An application that is not there
+        for (String operation : new String[] { "start", "stop", "reload", "expire" }) {
+            request(client, "POST", MANAGER2 + "/api/apps/nosuchapp/" + operation + "?path=%2Fnosuchapp", token,
+                    "{\"idle\":1}", 400);
+            Assert.assertTrue(operation + ": " + client.getResponseBody(), client.getResponseBody().contains(failed));
+            // The classic manager wrote its text for an HTML page, with the solidus of the path as "&#47;"
+            Assert.assertTrue(operation + ": " + client.getResponseBody(),
+                    client.getResponseBody().contains("[/nosuchapp]"));
+        }
+        request(client, "DELETE", MANAGER2 + "/api/apps/nosuchapp?path=%2Fnosuchapp", token, null, 400);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains(failed));
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("[/nosuchapp]"));
+
+        // A deployment to the path of an application that is there, without asking for it to be replaced
+        File warFile = createTestWar();
+        request(client, "POST", MANAGER2 + "/api/apps/deploy", token,
+                "{\"path\":\"" + TESTAPP + "\",\"war\":\"file://" + warFile.getAbsolutePath() + "\"}", 400);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains(failed));
+        Assert.assertTrue(host.findChild(TESTAPP).getState().isAvailable());
+
+        // A deployment of a file that is not there
+        request(client, "POST", MANAGER2 + "/api/apps/deploy", token,
+                "{\"path\":\"/ghost\",\"war\":\"file:///no/such/directory/ghost.war\"}", 400);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains(failed));
+        Assert.assertNull(host.findChild("/ghost"));
+
+        // A deployment that names nothing, one with a path that is not a path, and a body that is not JSON
+        request(client, "POST", MANAGER2 + "/api/apps/deploy", token, "{}", 400);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"error\":\"INVALID_PATH\""));
+        request(client, "POST", MANAGER2 + "/api/apps/deploy", token,
+                "{\"path\":\"/a/../b\",\"war\":\"file://" + warFile.getAbsolutePath() + "\"}", 400);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"error\":\"INVALID_PATH\""));
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("[/a/../b]"));
+        Assert.assertEquals(applications, host.findChildren().length);
+        // Nothing is left in the directory of the applications by what was refused
+        Assert.assertEquals(files, List.of(host.getAppBaseFile().list()));
+        request(client, "POST", MANAGER2 + "/api/apps/deploy", token, "path=/x", 400);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"error\":\"INVALID_JSON\""));
+
+        client.disconnect();
+    }
+
+
+    /*
      * What an upload is refused for before anything is written: a request without the file, a file that is not a web
      * application archive, a path that is not one, an application that is there already, and a file over the limit.
      * The limit is the one of the classic manager. The name that the browser gives the file is used without its
@@ -715,6 +776,7 @@ public class TestManager2WebappApps extends Manager2WebappTestBase {
         Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"error\":\"UPLOAD_NOT_WAR\""));
         upload(client, token, "?path=%2Fa%2F..%2Fb", "dots.war", war, 400);
         Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"error\":\"INVALID_PATH\""));
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("[/a/../b]"));
         upload(client, token, "?path=%2Ftestapp", "testapp.war", war, 400);
         Assert.assertTrue(client.getResponseBody(),
                 client.getResponseBody().contains("\"error\":\"ALREADY_DEPLOYED\""));

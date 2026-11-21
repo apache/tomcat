@@ -1382,7 +1382,14 @@ must keep doing so or the style is silently ignored.
 - Server-side deploy: WAR/config paths are confined to `appBase` /
   `conf` via the same containment checks.
 - Context name validation (leading `/`, no `..`, version syntax) as in
-  `ManagerServlet.validateContextName`.
+  `ManagerServlet.validateContextName`. A deployment or an upload for
+  something that is not a path is refused with 400 `INVALID_PATH` before
+  anything is written.
+- The inherited operations answer in the text of the classic manager, which
+  is made for an HTML page: where it names the path of the request it
+  escapes it, the solidus included (`[&#47;shop]`). The API hands out that
+  text as plain text (`[/shop]`), since its clients show a message as it
+  is.
 - The servlet refuses to undeploy/reload the context it runs in; the host
   it runs in cannot be stopped or removed. manager2 must therefore be
   deployed in its own context (default: `/manager2`).
@@ -1626,7 +1633,13 @@ The flows that the tests exercise:
    itself are refused (403 `SELF_COMPONENT`), with and without
    `replace`, and write nothing into the application directory. A `PUT`
    to the applications API, which the classic manager takes as a
-   deployment, answers 405 and deploys nothing.
+   deployment, answers 405 and deploys nothing. The operations that fail
+   have the status of a failure and leave what was there: start, stop,
+   reload, expire and undeploy of an application that is not there (400
+   `OPERATION_FAILED`, with the path in the message as plain text), a
+   deployment to the path of an application that is there, of a file that
+   is not there, without a path, with a path that is not one
+   (`INVALID_PATH`) and with a body that is not JSON (`INVALID_JSON`).
 5. **Hosts**: add (all parameters), list (asserts the running default host
    is reported `started: true`, not matched on the raw state name), stop,
    start, remove, persist. A new host whose name is an alias of a host, or
