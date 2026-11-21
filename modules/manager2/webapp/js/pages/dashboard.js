@@ -17,7 +17,7 @@
 
 import { BASE, get } from '../api.js';
 import { t } from '../i18n.js';
-import { el, clear, formatBytes, formatRate, formatDuration, stateBadge, appSegment } from '../ui.js';
+import { el, clear, formatBytes, formatRate, formatDuration, stateBadge, appSegment, appLabel } from '../ui.js';
 import { LineChart, palette } from '../charts.js';
 
 // Fallback poll period if the server does not (yet) report one.
@@ -164,7 +164,7 @@ export async function dashboard(container) {
     // Applications table
     clear(appsTableWrap);
     const apps = data.apps || [];
-    const seg = (a) => appSegment(a.path);
+    const seg = (a) => appSegment(a.path, a.version);
     const rows = apps.map((a) => el('tr', {},
         el('td', {},
             el('a', {
@@ -174,7 +174,7 @@ export async function dashboard(container) {
                 window.history.pushState({}, '', BASE + '/apps/' + a.host + '/' + seg(a));
                 window.dispatchEvent(new PopStateEvent('popstate'));
               },
-            }, a.path === '' ? '/' : a.path)),
+            }, appLabel(a.path, a.version))),
         el('td', {}, stateBadge(a.state)),
         el('td', { class: 'num' }, String(a.activeSessions))));
     appsTableWrap.append(el('table', { class: 'data' },

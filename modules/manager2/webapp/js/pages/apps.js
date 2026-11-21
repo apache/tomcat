@@ -17,11 +17,11 @@
 
 import { BASE, api, getCsrfToken, setCsrfToken } from '../api.js';
 import { el, clear, table, stateBadge, toast, modal, confirm, drawer, actionMenu,
-    formatTimestamp, formatDuration, appSegment, appPath } from '../ui.js';
+    formatTimestamp, formatDuration, appSegment, appOf, appLabel } from '../ui.js';
 import { t } from '../i18n.js';
 
-function appUrl(host, contextPath) {
-  return '/apps/' + host + '/' + appSegment(contextPath);
+function appUrl(host, contextPath, version) {
+  return '/apps/' + host + '/' + appSegment(contextPath, version);
 }
 
 // ============================ Apps list ================================
@@ -53,10 +53,10 @@ export async function apps(container) {
         {
           key: 'path', label: t('manager2.ui.col.path'),
           render: (a) => el('a', {
-            href: BASE + appUrl(a.host, a.path),
+            href: BASE + appUrl(a.host, a.path, a.version),
             onclick: (e) => {
               e.preventDefault();
-              window.history.pushState({}, '', BASE + appUrl(a.host, a.path));
+              window.history.pushState({}, '', BASE + appUrl(a.host, a.path, a.version));
               window.dispatchEvent(new PopStateEvent('popstate'));
             },
           }, a.path === '' ? '/' : a.path),
@@ -85,7 +85,7 @@ export async function apps(container) {
         }],
       rows: data.apps,
       onRowClick: (a) => {
-        window.history.pushState({}, '', BASE + appUrl(a.host, a.path));
+        window.history.pushState({}, '', BASE + appUrl(a.host, a.path, a.version));
         window.dispatchEvent(new PopStateEvent('popstate'));
       },
       empty: t('manager2.ui.apps.noApps'),
@@ -102,13 +102,13 @@ async function lifecycle(app, action) {
       ? true
       : await confirm({
         title: action === 'stop' ? t('manager2.ui.apps.stopConfirmTitle') : t('manager2.ui.apps.reloadConfirmTitle'),
-        message: t('manager2.ui.apps.stopOrReloadConfirm', app.path === '' ? '/' : app.path),
+        message: t('manager2.ui.apps.stopOrReloadConfirm', appLabel(app.path, app.version)),
         confirmLabel: action === 'stop' ? t('manager2.ui.common.stop') : t('manager2.ui.common.reload'),
         danger: false,
       });
   if (!ok) return;
   try {
-    const res = await api('POST', '/api/apps/' + appSegment(app.path) + '/' + action +
+    const res = await api('POST', '/api/apps/' + appSegment(app.path, app.version) + '/' + action +
         '?path=' + encodeURIComponent(app.path) + '&version=' + encodeURIComponent(app.version || ''));
     toast(res.message, 'ok');
     window.dispatchEvent(new PopStateEvent('popstate'));
@@ -120,14 +120,14 @@ async function lifecycle(app, action) {
 async function undeploy(app) {
   const ok = await confirm({
     title: t('manager2.ui.apps.undeployConfirmTitle'),
-    message: t('manager2.ui.apps.undeployConfirm', app.path === '' ? '/' : app.path),
+    message: t('manager2.ui.apps.undeployConfirm', appLabel(app.path, app.version)),
     confirmLabel: t('manager2.ui.apps.undeploy'),
     danger: true,
-    requireText: app.path === '' ? '/' : app.path,
+    requireText: appLabel(app.path, app.version),
   });
   if (!ok) return;
   try {
-    const res = await api('DELETE', '/api/apps/' + appSegment(app.path) +
+    const res = await api('DELETE', '/api/apps/' + appSegment(app.path, app.version) +
         '?path=' + encodeURIComponent(app.path) + '&version=' + encodeURIComponent(app.version || ''));
     toast(res.message, 'ok');
     window.dispatchEvent(new PopStateEvent('popstate'));
@@ -292,9 +292,11 @@ function uploadWithProgress(path, formData, onProgress) {
 
 export async function appDetail(container, params) {
   const host = params.host;
-  const contextPath = appPath(params.path);
-  const seg = appSegment(contextPath);
-  const query = '?path=' + encodeURIComponent(contextPath);
+  // The application of this page: one of several versions of an application has the path of the others, so the
+  // version belongs to the address of the page and goes into every request that the page makes.
+  const { path: contextPath, version } = appOf(params.path);
+  const seg = appSegment(contextPath, version);
+  const query = '?path=' + encodeURIComponent(contextPath) + '&version=' + encodeURIComponent(version);
 
   const view = el('div', {},
       el('div', { class: 'breadcrumb' },
@@ -304,10 +306,10 @@ export async function appDetail(container, params) {
             window.dispatchEvent(new PopStateEvent('popstate'));
           } }, t('manager2.ui.nav.apps')),
           ' / ',
-          document.createTextNode(contextPath === '' ? '/' : contextPath)));
+          document.createTextNode(appLabel(contextPath, version))));
 
   const head = el('div', { class: 'page-head' },
-      el('h1', { id: 'app-title' }, contextPath === '' ? '/' : contextPath),
+      el('h1', { id: 'app-title' }, appLabel(contextPath, version)),
       el('span', { id: 'app-state' }));
   view.append(head);
 
@@ -350,7 +352,7 @@ export async function appDetail(container, params) {
       pane.append(el('div', { class: 'empty' }, err.message));
       return;
     }
-    const app = data.apps.find((a) => a.host === host && a.path === contextPath);
+    const app = data.apps.find((a) => a.host === host && a.path === contextPath && (a.version || '') === version);
     if (!app) {
       pane.append(el('div', { class: 'empty' }, t('manager2.ui.apps.notFound')));
       return;
