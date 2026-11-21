@@ -463,9 +463,7 @@ export async function appDetail(container, params) {
         }, t('manager2.ui.apps.invalidateSelected')));
     pane.append(controls, el('div', { id: 'sessions-table' }));
 
-    let sort = 'lastAccessedTime';
-    let asc = false;
-    await loadSessionTable(sort, asc);
+    await loadSessionTable('lastAccessedTime', false);
   }
 
   async function loadSessionTable(sortKey, sortAsc) {
@@ -520,15 +518,9 @@ export async function appDetail(container, params) {
         rows: data.sessions,
         sortKey: data.sort || sortKey,
         sortAsc: data.order === 'ASC',
-        onSort: (key) => {
-          if (sortKey === key) {
-            asc = !asc;
-          } else {
-            sortKey = key;
-            asc = true;
-          }
-          loadSessionTable(sortKey, asc);
-        },
+        // The same column again turns the order around, another column starts ascending. The order in use is
+        // the one this table was loaded with.
+        onSort: (key) => loadSessionTable(key, sortKey === key ? !sortAsc : true),
         onRowClick: (s) => sessionDrawer(s),
         empty: t('manager2.ui.apps.noSessions'),
         stackable: true,
