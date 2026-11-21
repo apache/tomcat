@@ -292,10 +292,9 @@ public class StatusApiServlet extends HttpServlet implements ContainerServlet, N
      * following ones.
      */
     private void recordHistory() {
-        try {
-            history.record(StatusSnapshot.snapshot(mBeanServer, threadPools, host));
-        } catch (Exception e) {
-            log(Strings.sm().getString("manager2.error.status"), e);
+        Throwable failure = history.collect(() -> StatusSnapshot.snapshot(mBeanServer, threadPools, host));
+        if (failure != null) {
+            log(Strings.sm().getString("manager2.error.status"), failure);
         }
     }
 

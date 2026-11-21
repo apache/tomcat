@@ -221,4 +221,35 @@ public class TestStatusSnapshot {
         Assert.assertEquals(List.of(), churnFailure);
         Assert.assertTrue(rows > 0);
     }
+
+
+    /*
+     * The samples of the charts are collected by a task that the server runs every two seconds, and a task like that
+     * is not run again once a run has ended with something thrown. Exceptions were caught; an error (a class that
+     * cannot be loaded, a stack that is used up) was not: the collection ended without a word, and the charts went
+     * on showing the last ten minutes that had been collected.
+     */
+    @Test
+    public void testCollectionGoesOnAfterAnError() {
+        StatusHistory history = new StatusHistory(1000, 60000);
+        Throwable failure = history.collect(() -> {
+            throw new StackOverflowError("deep");
+        });
+        Assert.assertTrue(String.valueOf(failure), failure instanceof StackOverflowError);
+        failure = history.collect(() -> {
+            throw new NoClassDefFoundError("gone");
+        });
+        Assert.assertTrue(String.valueOf(failure), failure instanceof NoClassDefFoundError);
+        failure = history.collect(() -> {
+            throw new IllegalStateException("wrong");
+        });
+        Assert.assertTrue(String.valueOf(failure), failure instanceof IllegalStateException);
+        Assert.assertEquals(0, ((List<?>) history.payload().get("samples")).size());
+
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("ts", Long.valueOf(1000));
+        snapshot.put("connectors", List.of());
+        Assert.assertNull(history.collect(() -> snapshot));
+        Assert.assertEquals(1, ((List<?>) history.payload().get("samples")).size());
+    }
 }
