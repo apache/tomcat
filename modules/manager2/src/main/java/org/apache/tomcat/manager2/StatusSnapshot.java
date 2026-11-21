@@ -93,18 +93,23 @@ public final class StatusSnapshot {
     /**
      * Build the compact live snapshot served by {@code GET /api/status}.
      *
-     * @param mBeanServer the MBean server
-     * @param threadPools ObjectNames of the connector thread pools
-     * @param host        the Host the API is installed in (may be null, in which case the application summary is empty)
+     * @param mBeanServer   the MBean server
+     * @param threadPools   ObjectNames of the connector thread pools
+     * @param requestGroups ObjectNames of the request counters of the connectors (the caller keeps both lists up to
+     *                          date as connectors come and go, so that a snapshot asks the MBean server for
+     *                          attributes only: it searched the whole of it for the counters of each connector, at
+     *                          every collection and every request)
+     * @param host          the Host the API is installed in (may be null, in which case the application summary is
+     *                          empty)
      *
      * @return the snapshot
      */
-    public static Map<String, Object> snapshot(MBeanServer mBeanServer, List<ObjectName> threadPools, Host host)
-            throws Exception {
+    public static Map<String, Object> snapshot(MBeanServer mBeanServer, List<ObjectName> threadPools,
+            List<ObjectName> requestGroups, Host host) throws Exception {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("ts", Long.valueOf(System.currentTimeMillis()));
         result.put("jvm", jvm());
-        result.put("connectors", connectors(mBeanServer, threadPools, executors(host)));
+        result.put("connectors", connectors(mBeanServer, threadPools, copyOf(requestGroups), executors(host)));
         result.put("apps", apps(host));
         return result;
     }
@@ -520,7 +525,7 @@ public final class StatusSnapshot {
 
 
     private static List<Map<String, Object>> connectors(MBeanServer mBeanServer, List<ObjectName> threadPools,
-            Map<Integer, Executor> executors) throws Exception {
+            List<ObjectName> requestGroups, Map<Integer, Executor> executors) throws Exception {
         List<Map<String, Object>> result = new ArrayList<>();
         for (ObjectName pool : copyOf(threadPools)) {
             try {
@@ -530,7 +535,7 @@ public final class StatusSnapshot {
                 } catch (AttributeNotFoundException e) {
                     // Not an endpoint that says where it listens: its threads are taken as its own.
                 }
-                result.add(connector(mBeanServer, pool, executor));
+                result.add(connector(mBeanServer, pool, requestGroups, executor));
             } catch (InstanceNotFoundException e) {
                 // The connector was removed while it was read: it is not listed.
             }
@@ -573,7 +578,8 @@ public final class StatusSnapshot {
     }
 
 
-    private static Map<String, Object> connector(MBeanServer mBeanServer, ObjectName pool, Executor executor)
+    private static Map<String, Object> connector(MBeanServer mBeanServer, ObjectName pool,
+            List<ObjectName> requestGroups, Executor executor)
             throws Exception {
         String name = pool.getKeyProperty("name");
 
@@ -602,7 +608,7 @@ public final class StatusSnapshot {
         }
         connector.put("threads", threads);
 
-        ObjectName group = findRequestGroup(mBeanServer, name);
+        ObjectName group = findRequestGroup(requestGroups, name);
         if (group != null) {
             Map<String, Object> requests = new LinkedHashMap<>();
             requests.put("maxTime", number(mBeanServer.getAttribute(group, "maxTime")));
@@ -639,8 +645,8 @@ public final class StatusSnapshot {
     }
 
 
-    private static ObjectName findRequestGroup(MBeanServer mBeanServer, String connectorName) throws Exception {
-        for (ObjectName name : mBeanServer.queryNames(new ObjectName("*:type=GlobalRequestProcessor,*"), null)) {
+    private static ObjectName findRequestGroup(List<ObjectName> requestGroups, String connectorName) {
+        for (ObjectName name : requestGroups) {
             if (connectorName.equals(name.getKeyProperty("name")) && name.getKeyProperty("Upgrade") == null) {
                 return name;
             }

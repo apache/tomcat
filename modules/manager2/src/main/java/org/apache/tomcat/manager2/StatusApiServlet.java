@@ -252,7 +252,8 @@ public class StatusApiServlet extends HttpServlet implements ContainerServlet, N
             } else if (path.equals("/api/status")) {
                 // The address itself: whatever began with it used to be answered with the status as well, so that a
                 // misspelled address looked like a working one.
-                Api.json(response, StatusSnapshot.snapshot(mBeanServer, threadPools, host));
+                Api.json(response,
+                        StatusSnapshot.snapshot(mBeanServer, threadPools, globalRequestProcessors, host));
             } else {
                 Api.notFound(response);
             }
@@ -325,7 +326,8 @@ public class StatusApiServlet extends HttpServlet implements ContainerServlet, N
      * following ones.
      */
     private void recordHistory() {
-        Throwable failure = history.collect(() -> StatusSnapshot.snapshot(mBeanServer, threadPools, host));
+        Throwable failure = history.collect(
+                () -> StatusSnapshot.snapshot(mBeanServer, threadPools, globalRequestProcessors, host));
         if (failure != null) {
             log(Strings.sm().getString("manager2.error.status"), failure);
         }
