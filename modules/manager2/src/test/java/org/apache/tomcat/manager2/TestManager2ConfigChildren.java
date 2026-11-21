@@ -1027,4 +1027,60 @@ public class TestManager2ConfigChildren extends Manager2ConfigTestBase {
 
         client.disconnect();
     }
+
+
+    /*
+     * A component is created from the name of its class, and a class that is not of the kind that was asked for is
+     * refused. It was refused after it had been made ready and an object of it had been made: whatever a class does
+     * when it is loaded, and whatever its constructor does, was done for any class of the server that a request
+     * named. The class is now looked at before anything of it runs.
+     */
+    @Test
+    public void testClassOfAnotherKindIsRefusedBeforeItRuns() throws Exception {
+        setup();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        Map<String, Object> tree = fetchTree(client);
+        String engineId = (String) firstChildOfType(firstChildOfType(tree, "service"), "engine").get("id");
+        String contextId = selfContextId(tree);
+        System.clearProperty(Bystander.LOADED);
+        System.clearProperty(Bystander.MADE);
+
+        String className = "\"className\":\"" + Bystander.class.getName() + "\"";
+        for (String body : new String[] { "{\"parent\":\"" + engineId + "\",\"type\":\"valve\"," + className + "}",
+                "{\"parent\":\"" + engineId + "\",\"type\":\"listener\"," + className + "}",
+                "{\"parent\":\"" + engineId + "\",\"type\":\"realm\"," + className + "}",
+                "{\"parent\":\"" + contextId + "\",\"type\":\"cookieProcessor\"," + className + "}" }) {
+            request(client, "POST", MANAGER2 + "/api/config/child", token, body, 400);
+            Assert.assertEquals(body + ": " + client.getResponseBody(), "INVALID_CLASS",
+                    parseObject(client.getResponseBody()).get("error"));
+        }
+        Assert.assertNull("An object of the class was made", System.getProperty(Bystander.MADE));
+        Assert.assertNull("The class was made ready", System.getProperty(Bystander.LOADED));
+
+        client.disconnect();
+    }
+
+
+    /**
+     * A class of the server that is no component of it, and that leaves a mark when it is made ready and when an
+     * object of it is made.
+     */
+    public static class Bystander {
+
+        static final String LOADED = "manager2.test.bystander.loaded";
+        static final String MADE = "manager2.test.bystander.made";
+
+        static {
+            System.setProperty("manager2.test.bystander.loaded", "true");
+        }
+
+        public Bystander() {
+            System.setProperty("manager2.test.bystander.made", "true");
+        }
+    }
 }

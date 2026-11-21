@@ -2114,6 +2114,13 @@ The flows that the tests exercise:
        `server.xml` as it was and no unfinished file, and works once
        the obstacle is gone.
 
+     A class that a request names for a new component is looked at
+     before anything of it runs: a class of the server that is not of the
+     kind that is asked for (a valve, a listener, a realm, a cookie
+     processor) is refused with `INVALID_CLASS` without having been made
+     ready or constructed (the test has a class that leaves a mark when
+     either happens).
+
      Three refusals of the editor that had no test have one: the TLS
      configuration for clients that name no host is not taken out of a
      running connector while another one is left (`SSL_DEFAULT`; the
