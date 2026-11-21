@@ -29,6 +29,7 @@ import org.junit.Assert;
 import org.junit.Test;
 
 import org.apache.catalina.Container;
+import org.apache.catalina.ContainerListener;
 import org.apache.catalina.Context;
 import org.apache.catalina.Engine;
 import org.apache.catalina.Host;
@@ -1061,6 +1062,65 @@ public class TestManager2ConfigChildren extends Manager2ConfigTestBase {
         }
         Assert.assertNull("An object of the class was made", System.getProperty(Bystander.MADE));
         Assert.assertNull("The class was made ready", System.getProperty(Bystander.LOADED));
+
+        client.disconnect();
+    }
+
+
+    /*
+     * The folder of a new host, and of a new application, is made before the host or the application is added. When
+     * the adding then fails, the folder was left: a folder that nobody asked for, and in the application folder of a
+     * host a folder is an application, which the host deploys when it looks there the next time.
+     */
+    @Test
+    public void testFolderOfWhatWasNotAddedIsNotLeftBehind() throws Exception {
+        setup();
+        Tomcat tomcat = getTomcatInstance();
+        Engine engine = tomcat.getEngine();
+        Host host = tomcat.getHost();
+        // Whatever is called "fails..." does not get in
+        ContainerListener refusing = event -> {
+            if (Container.ADD_CHILD_EVENT.equals(event.getType()) && event.getData() instanceof Container child &&
+                    child.getName().contains("fails")) {
+                throw new IllegalStateException("made to fail by the test");
+            }
+        };
+        engine.addContainerListener(refusing);
+        host.addContainerListener(refusing);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+        String hostId = hostIdOf(selfContextId(fetchTree(client)));
+        String engineId = hostId.substring(0, hostId.lastIndexOf("/host/"));
+        File base = engine.getCatalinaBase();
+
+        try {
+            request(client, "POST", MANAGER2 + "/api/config/child", token,
+                    "{\"parent\":\"" + engineId + "\",\"type\":\"host\",\"name\":\"fails.test\"}", 400);
+            Assert.assertEquals("START_FAILED", parseObject(client.getResponseBody()).get("error"));
+            Assert.assertNull(engine.findChild("fails.test"));
+            Assert.assertFalse("The folder of the host is left", new File(base, "fails.test").exists());
+
+            request(client, "POST", MANAGER2 + "/api/config/child", token,
+                    "{\"parent\":\"" + hostId + "\",\"type\":\"context\",\"path\":\"/failsapp\"}", 400);
+            Assert.assertEquals("START_FAILED", parseObject(client.getResponseBody()).get("error"));
+            Assert.assertNull(host.findChild("/failsapp"));
+            Assert.assertFalse("The folder of the application is left",
+                    new File(host.getAppBaseFile(), "failsapp").exists());
+
+            // A folder that was there before, and one with something in it, stay
+            File kept = new File(base, "kept.fails.test");
+            Assert.assertTrue(kept.mkdirs());
+            addDeleteOnTearDown(kept);
+            request(client, "POST", MANAGER2 + "/api/config/child", token, "{\"parent\":\"" + engineId +
+                    "\",\"type\":\"host\",\"name\":\"second.fails.test\",\"appBase\":\"kept.fails.test\"}", 400);
+            Assert.assertTrue(kept.isDirectory());
+        } finally {
+            engine.removeContainerListener(refusing);
+            host.removeContainerListener(refusing);
+        }
 
         client.disconnect();
     }
