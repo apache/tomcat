@@ -329,7 +329,8 @@
         <jvmarg value="--add-opens=java.base/java.util=ALL-UNNAMED"/>
         <jvmarg value="--add-opens=java.base/java.util.concurrent=ALL-UNNAMED"/>
         <classpath refid="@{classpathref}"/>
-        <sysproperty key="tomcat.test.temp" value="${tomcat.home}/output/test-tmp"/>
+        <!-- In the output of this module, not in the one of the main tree -->
+        <sysproperty key="tomcat.test.temp" value="${tomcat.output}/test-tmp"/>
         <sysproperty key="tomcat.test.basedir" value="${tomcat.build}"/>
         <sysproperty key="tomcat.test.tomcatbuild" value="${tomcat.build}"/>
         <sysproperty key="tomcat.test.reports" value="${test.reports}"/>

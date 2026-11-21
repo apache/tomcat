@@ -619,11 +619,10 @@ public abstract class Manager2ConfigTestBase extends TomcatBaseTest {
         client.setRequest(new String[] { request.toString() });
         client.connect();
         client.processRequest(true);
-        if (client.getStatusCode() != expectedStatus) {
-            System.out.println("DBG unexpected: " + method + " " + path + " status=" + client.getStatusCode() +
-                    " body=" + client.getResponseBody().substring(0, Math.min(300, client.getResponseBody().length())));
-        }
-        Assert.assertEquals(expectedStatus, client.getStatusCode());
+        // What came back goes with the failure: a status alone does not say why
+        String answer = client.getResponseBody() == null ? "" : client.getResponseBody();
+        Assert.assertEquals(method + " " + path + ": " + answer.substring(0, Math.min(300, answer.length())),
+                expectedStatus, client.getStatusCode());
     }
 
 
