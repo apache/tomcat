@@ -87,7 +87,11 @@ export async function render() {
 }
 
 export function navigate(path) {
-  window.history.pushState({}, '', BASE + path);
+  // Going to where the browser is adds nothing to its history: a second click on the entry of the page that is
+  // shown added an entry, and Back then led to the same page.
+  if (window.location.pathname + window.location.search !== BASE + path) {
+    window.history.pushState({}, '', BASE + path);
+  }
   render();
 }
 

@@ -164,6 +164,16 @@ public class TestManager2WebappShell extends Manager2WebappTestBase {
         requestRaw(client, "GET", MANAGER2 + "/apps", 200);
         Assert.assertTrue(client.getResponseBody().contains("shell-main"));
 
+        // The address of a page with a solidus at its end leads to the page (it was "not found").
+        requestRaw(client, "GET", MANAGER2 + "/configuration/", 302);
+        boolean redirected = false;
+        for (String header : client.getResponseHeaders()) {
+            redirected |= header.toLowerCase().replace(" ", "").endsWith("location:" + MANAGER2 + "/configuration") ||
+                    header.toLowerCase().replace(" ", "").endsWith(":" + getPort() + MANAGER2 + "/configuration");
+        }
+        Assert.assertTrue(String.valueOf(client.getResponseHeaders()), redirected);
+        requestRaw(client, "GET", MANAGER2 + "/users/?db=one", 302);
+
         // A multi-segment deep link (e.g. an application detail page) must also
         // serve the shell, with a base element so the shell's relative asset URLs
         // resolve against the context instead of the deep path.

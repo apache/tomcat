@@ -87,6 +87,16 @@ public class HomeServlet extends HttpServlet implements ContainerServlet {
             return;
         }
 
+        // The address of a page with a solidus at its end is that page. The browser is sent to the address without
+        // it, which is the one the pages, the login and the links know.
+        String page = request.getServletPath();
+        if (request.getPathInfo() == null && page.length() > 1 && page.endsWith("/")) {
+            String query = request.getQueryString();
+            response.sendRedirect(request.getContextPath() + page.substring(0, page.length() - 1) +
+                    (query == null ? "" : '?' + query));
+            return;
+        }
+
         if (request.getUserPrincipal() != null) {
             // The login checks the name and the password only, so an account without a role of this web
             // application signs in successfully. It cannot use the shell: the first request of the shell is refused,
