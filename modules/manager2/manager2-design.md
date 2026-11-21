@@ -217,7 +217,7 @@ string).
 | DELETE | `/api/apps/{path}` | manager-gui | undeploy context; the only `DELETE` below `/api/apps/` and only for this exact path (any other path is a 404, never an undeploy) |
 | POST | `/api/apps/{path}/expire` | manager-gui | expire idle sessions: `{"idle": 30}`, in minutes; 400 `INVALID_VALUE` for anything but a whole number an `int` can hold (a fraction or a number that is too large would be cut down to zero, which ends every session) |
 | POST | `/api/apps/deploy` | manager-gui | deploy from server: `{path, version, config, war, replace}` |
-| POST | `/api/apps/upload` | manager-gui | multipart WAR upload: `war`, `path`, `version`, `replace`; 200 only when the application runs: 400 `NOT_STARTED` when it was deployed and did not start (it stays listed, stopped, to be looked at and undeployed), 400 `DEPLOY_FAILED` when it was not deployed |
+| POST | `/api/apps/upload` | manager-gui | multipart WAR upload: `war`, `path`, `version`, `replace`; 200 only when the application runs: 400 `NOT_STARTED` when it was deployed and did not start (it stays listed, stopped, to be looked at and undeployed), 400 `DEPLOY_FAILED` when it was not deployed; 403 `SELF_COMPONENT` for the path of the manager itself, as for `/api/apps/deploy`: the manager does not stop, reload or undeploy itself, and is not replaced through itself either (the archive would be written over the application that handles the request, and with one that does not start the manager is gone) |
 | GET | `/api/apps/{path}/sessions?sort=&order=&cursor=` | manager-gui | session list, server-side sorted, cursor-paginated; a session that ended after the list was taken (it is still listed by its session manager and no longer answers when it was created or used) is left out, as the classic manager does |
 | GET | `/api/apps/{path}/sessions/{id}` | manager-gui | session detail incl. attributes (name, class, and the text the value gives of itself, cut at 500 characters); a value that fails to give its text is listed with `unreadable: true` and a note in the place of the value, so that the other attributes are shown and this one can be removed; 404 `SESSION_NOT_FOUND` also for a session that ended since it was looked up |
 | POST | `/api/apps/{path}/sessions/invalidate` | manager-gui | `{"ids": [...]}` |
@@ -1382,7 +1382,9 @@ modelled on the existing `TestManagerWebapp` but exercising the new flows:
    large and text, ends nothing for them, and takes whole minutes. An
    uploaded WAR is answered with 200 when the application runs, and with
    400 `NOT_STARTED` when its `web.xml` cannot be read or the file is no
-   archive.
+   archive. An upload and a deployment for the path of the manager
+   itself are refused (403 `SELF_COMPONENT`), with and without
+   `replace`, and write nothing into the application directory.
 5. **Hosts**: add (all parameters), list (asserts the running default host
    is reported `started: true`, not matched on the raw state name), stop,
    start, remove, persist. A new host whose name is an alias of a host, or

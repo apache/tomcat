@@ -338,6 +338,41 @@ public class TestManager2WebappApps extends Manager2WebappTestBase {
 
 
     /*
+     * The manager does not stop, reload or undeploy itself. It could be replaced, though: an upload or a deployment
+     * for its own path with "replace" wrote the new archive over the manager and deployed that. With an archive that
+     * does not start, the manager is gone, and with it the way to put it back.
+     */
+    @Test
+    public void testManagerIsNotReplacedThroughItself() throws Exception {
+        setup(false);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+        File appBase = getTomcatInstance().getHost().getAppBaseFile();
+        File war = createTestWar();
+
+        for (String query : new String[] { "?path=%2Fmanager2&replace=true", "?path=%2Fmanager2" }) {
+            upload(client, token, query, "manager2.war", Files.readAllBytes(war.toPath()), 403);
+            Assert.assertTrue(client.getResponseBody().contains("\"error\":\"SELF_COMPONENT\""));
+        }
+        upload(client, token, "?replace=true", "manager2.war", Files.readAllBytes(war.toPath()), 403);
+        request(client, "POST", MANAGER2 + "/api/apps/deploy", token,
+                "{\"path\":\"/manager2\",\"war\":\"file://" + war.getAbsolutePath() + "\",\"replace\":true}", 403);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"SELF_COMPONENT\""));
+
+        // Nothing was written where the deployer would find it, and the manager answers.
+        Assert.assertFalse(new File(appBase, "manager2.war").exists());
+        Assert.assertFalse(new File(appBase, "manager2.war.tmp").exists());
+        request(client, "GET", MANAGER2 + "/api/apps", null, null, 200);
+        Assert.assertTrue(client.getResponseBody().contains("\"path\":\"/manager2\""));
+
+        client.disconnect();
+    }
+
+
+    /*
      * Send a file to the upload of the applications API, the way the form of the page does.
      */
     private void upload(SimpleHttpClient client, String token, String query, String filename, byte[] war,

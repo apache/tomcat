@@ -345,11 +345,32 @@ public class AppsApiServlet extends HTMLManagerServlet {
                 return;
             }
 
+            if (isSelf(cn, response)) {
+                return;
+            }
             String message = invoke(pw -> super.deploy(pw, config, cn, war, replace, resultSm()));
             sendResult(response, message);
         } catch (IllegalArgumentException e) {
             Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_JSON", e.getMessage());
         }
+    }
+
+
+    /**
+     * Refuse a deployment to the path of this web application. The manager does not stop, reload or undeploy itself,
+     * and it is not replaced through itself either: the new archive would be written over the application that is
+     * handling the request, and with one that does not start the manager is gone, and with it the way to put it
+     * back. It is replaced from outside, by its files on the server.
+     *
+     * @return {@code true} when the request was refused and answered
+     */
+    private boolean isSelf(ContextName cn, HttpServletResponse response) throws IOException {
+        if (!cn.getName().equals(context.getName())) {
+            return false;
+        }
+        Api.error(response, HttpServletResponse.SC_FORBIDDEN, "SELF_COMPONENT",
+                Strings.sm().getString("manager2.deploySelf", cn.getDisplayName()));
+        return true;
     }
 
 
@@ -392,6 +413,9 @@ public class AppsApiServlet extends HTMLManagerServlet {
             }
 
             String name = cn.getName();
+            if (isSelf(cn, response)) {
+                return;
+            }
             boolean replace = "true".equals(request.getParameter("replace"));
             Context existing = (Context) host.findChild(name);
             if (existing != null && !replace) {
