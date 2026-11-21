@@ -33,6 +33,7 @@ import org.apache.catalina.ContainerListener;
 import org.apache.catalina.Context;
 import org.apache.catalina.Engine;
 import org.apache.catalina.Host;
+import org.apache.catalina.LifecycleEvent;
 import org.apache.catalina.LifecycleListener;
 import org.apache.catalina.LifecycleState;
 import org.apache.catalina.Wrapper;
@@ -137,7 +138,7 @@ public class TestManager2ConfigChildren extends Manager2ConfigTestBase {
                     "{\"id\":\"" + wrapperId + "\",\"confirm\":\"e2ewrapper\"}", 200);
             request(client, "DELETE", MANAGER2 + "/api/config/child", token,
                     "{\"id\":\"" + valveId + "\",\"confirm\":\"RemoteIpValve\"}", 200);
-            request(client, "DELETE", MANAGER2 + "/api/config/child", token, "{\"id\":\"" + aliasId + "\"}", 200);
+            remove(client, token, aliasId, 200);
             request(client, "DELETE", MANAGER2 + "/api/config/child", token,
                     "{\"id\":\"" + contextId + "\",\"confirm\":\"/e2eapp\"}", 200);
             request(client, "DELETE", MANAGER2 + "/api/config/child", token,
@@ -197,7 +198,7 @@ public class TestManager2ConfigChildren extends Manager2ConfigTestBase {
 
         // ...and it can be removed (no confirmation is required for
         // listeners).
-        request(client, "DELETE", MANAGER2 + "/api/config/child", token, "{\"id\":\"" + listenerId + "\"}", 200);
+        remove(client, token, listenerId, 200);
         Assert.assertTrue(client.getResponseBody().contains("\"ok\":true"));
         tree = fetchTree(client);
         hostNode = findChild(firstChildOfType(firstChildOfType(tree, "service"), "engine"), "host", "localhost");
@@ -221,7 +222,7 @@ public class TestManager2ConfigChildren extends Manager2ConfigTestBase {
                         "\"className\":\"org.apache.catalina.mbeans.GlobalResourcesLifecycleListener\"}",
                 400);
         Assert.assertTrue(client.getResponseBody().contains("BAD_PARENT"));
-        request(client, "DELETE", MANAGER2 + "/api/config/child", token, "{\"id\":\"" + aliasId + "\"}", 200);
+        remove(client, token, aliasId, 200);
 
         client.disconnect();
     }
@@ -994,6 +995,57 @@ public class TestManager2ConfigChildren extends Manager2ConfigTestBase {
             }
             return found;
         }
+    }
+
+
+    /*
+     * What is removed is named in the request, whatever it is. An alias, a lifecycle listener, a certificate, a
+     * pre-shared key and the parts of a cluster were removed without the name, although most of them are found by
+     * their position, and a position is another part after one before it has gone. The page has always asked for
+     * the name, so this is about a request that something else sends.
+     */
+    @Test
+    public void testEveryRemovalNeedsTheName() throws Exception {
+        setup();
+        Host host = getTomcatInstance().getHost();
+        host.addAlias("www.named.test");
+        // A listener of a class without a name. The tree shows it without one, and its type is what is typed.
+        LifecycleListener nameless = new LifecycleListener() {
+
+            @Override
+            public void lifecycleEvent(LifecycleEvent event) {
+                // Nothing to do
+            }
+        };
+        host.addLifecycleListener(nameless);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+        String hostId = hostIdOf(selfContextId(fetchTree(client)));
+        String aliasId = hostId + "/alias/www.named.test";
+        String listenerId = hostId + "/listener/" + List.of(host.findLifecycleListeners()).indexOf(nameless);
+        Assert.assertEquals("", fetchNode(client, listenerId).get("name"));
+
+        for (String id : new String[] { aliasId, listenerId }) {
+            for (String confirm : new String[] { "", ",\"confirm\":\"another name\"" }) {
+                request(client, "DELETE", MANAGER2 + "/api/config/child", token, "{\"id\":\"" + id + "\"" + confirm + "}",
+                        400);
+                Assert.assertEquals(id + confirm, "CONFIRM_REQUIRED", parseObject(client.getResponseBody()).get("error"));
+            }
+        }
+        Assert.assertEquals(List.of("www.named.test"), List.of(host.findAliases()));
+        Assert.assertTrue(List.of(host.findLifecycleListeners()).contains(nameless));
+
+        request(client, "DELETE", MANAGER2 + "/api/config/child", token,
+                "{\"id\":\"" + listenerId + "\",\"confirm\":\"listener\"}", 200);
+        Assert.assertFalse(List.of(host.findLifecycleListeners()).contains(nameless));
+        request(client, "DELETE", MANAGER2 + "/api/config/child", token,
+                "{\"id\":\"" + aliasId + "\",\"confirm\":\"www.named.test\"}", 200);
+        Assert.assertEquals(0, host.findAliases().length);
+
+        client.disconnect();
     }
 
 

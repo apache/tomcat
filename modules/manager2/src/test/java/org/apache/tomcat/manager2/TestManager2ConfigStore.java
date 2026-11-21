@@ -549,8 +549,7 @@ public class TestManager2ConfigStore extends Manager2ConfigTestBase {
             fetchTree(client);
         } finally {
             try {
-                request(client, "DELETE", MANAGER2 + "/api/config/child", token,
-                        "{\"id\":\"" + hostId + "/alias/store-test-alias\"}", 200);
+                remove(client, token, hostId + "/alias/store-test-alias", 200);
             } catch (Throwable e) {
                 // Best effort.
             }

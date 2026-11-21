@@ -5620,15 +5620,15 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
                     Strings.sm().getString("manager2.configLastSubRealm"));
         }
 
+        // What is removed is named, at every removal: the request repeats the name that the tree shows for the node,
+        // or its type where it has none (a listener of a class without a name). Many parts are found by their
+        // position, and a position is another part after one before it has gone. (An alias, a listener, a
+        // certificate, a pre-shared key and the parts of a cluster were removed without the name.)
         String label = ref.aliasValue != null ? ref.aliasValue : displayName(ref.component, ref.type);
-        if (Set.of("host", "context", "service", "connector", "executor", "wrapper", "valve", "sslHostConfig",
-                "upgradeProtocol", "realm", "cluster", "resource", "resourceLink", "resourceEnvRef", "environment",
-                "ejb", "localEjb", "serviceRef").contains(ref.type)) {
-            String confirm = string(body.get("confirm"));
-            if (!label.equals(confirm)) {
-                throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "CONFIRM_REQUIRED",
-                        Strings.sm().getString("manager2.configConfirmRequired", label));
-            }
+        String expected = label.isEmpty() ? ref.type : label;
+        if (!expected.equals(string(body.get("confirm")))) {
+            throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "CONFIRM_REQUIRED",
+                    Strings.sm().getString("manager2.configConfirmRequired", expected));
         }
 
         if ("sslHostConfig".equals(ref.type)) {

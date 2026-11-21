@@ -231,14 +231,13 @@ public class TestManager2ConfigSsl extends Manager2ConfigTestBase {
             Assert.assertTrue(client.getResponseBody().contains("\"ok\":true"));
 
             // ...and removed again.
-            request(client, "DELETE", MANAGER2 + "/api/config/child", token,
-                    "{\"id\":\"" + sslHostConfigId + "/certificate/1\"}", 200);
+            remove(client, token, sslHostConfigId + "/certificate/1", 200);
             Assert.assertTrue(client.getResponseBody().contains("\"ok\":true"));
 
             // The last certificate of a running, TLS enabled connector
             // cannot be removed (the connector would not be able to
             // start anymore).
-            request(client, "DELETE", MANAGER2 + "/api/config/child", token, "{\"id\":\"" + certificateId + "\"}", 400);
+            remove(client, token, certificateId, 400);
             Assert.assertTrue(client.getResponseBody().contains("SSL_LAST_CERTIFICATE"));
 
             // Pre-shared keys ------------------------------------------
@@ -335,8 +334,7 @@ public class TestManager2ConfigSsl extends Manager2ConfigTestBase {
             // The last pre-shared key can be removed (unlike the last
             // certificate, a key is never required) and disappears from
             // the tree.
-            request(client, "DELETE", MANAGER2 + "/api/config/child", token, "{\"id\":\"" + preSharedKeyId + "\"}",
-                    200);
+            remove(client, token, preSharedKeyId, 200);
             Assert.assertTrue(client.getResponseBody().contains("\"ok\":true"));
             tree = fetchTree(client);
             Assert.assertNull("Expected the pre-shared key to be gone",
