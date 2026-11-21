@@ -158,7 +158,12 @@ public class LoginServlet extends HttpServlet {
         // successful login lands the user back on that page.
         String requestUri = request.getRequestURI();
         if (requestUri.startsWith(contextPath) && isSpaRoute(requestUri.substring(contextPath.length()))) {
-            session.setNote(Constants.FORM_REQUEST_NOTE, savedRequest(requestUri, lifetime));
+            // The address as it was asked for, whole: with what follows its question mark, and in both of its
+            // forms. The authenticator sends the browser to the encoded one after the login, and knows the request
+            // that then arrives by the decoded one; kept as the encoded one in both places, an address with an
+            // encoded character in it was never recognised, and stayed with the session.
+            session.setNote(Constants.FORM_REQUEST_NOTE,
+                    savedRequest(requestUri, request.getDecodedRequestURI(), request.getQueryString(), lifetime));
             return;
         }
 
@@ -172,15 +177,18 @@ public class LoginServlet extends HttpServlet {
             }
         }
 
-        session.setNote(Constants.FORM_REQUEST_NOTE, savedRequest(contextPath + APP_ROOT, lifetime));
+        session.setNote(Constants.FORM_REQUEST_NOTE,
+                savedRequest(contextPath + APP_ROOT, contextPath + APP_ROOT, null, lifetime));
     }
 
 
-    private static SavedRequest savedRequest(String uri, Integer originalMaxInactiveInterval) {
+    private static SavedRequest savedRequest(String uri, String decodedUri, String queryString,
+            Integer originalMaxInactiveInterval) {
         SavedRequest saved = new SavedRequest();
         saved.setMethod("GET");
         saved.setRequestURI(uri);
-        saved.setDecodedRequestURI(uri);
+        saved.setDecodedRequestURI(decodedUri);
+        saved.setQueryString(queryString);
         if (originalMaxInactiveInterval != null) {
             saved.setOriginalMaxInactiveInterval(originalMaxInactiveInterval.intValue());
         }

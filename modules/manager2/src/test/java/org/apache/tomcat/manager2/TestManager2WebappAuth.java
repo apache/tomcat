@@ -571,6 +571,51 @@ public class TestManager2WebappAuth extends Manager2WebappTestBase {
     }
 
 
+    /*
+     * The page to return to after the login is the address that was asked for, whole: with the encoded characters of
+     * a name, and with what follows the question mark. The address was kept in its encoded form where the server
+     * compares the decoded one, so that the request after the login was not recognised as the one that was kept (it
+     * stayed with the session for good), and the part after the question mark was dropped.
+     */
+    @Test
+    public void testLoginReturnsToAnAddressWithEncodedCharactersAndAQuery() throws Exception {
+        setup(false);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String page = MANAGER2 + "/apps/localhost/my%20app?tab=sessions";
+
+        requestRaw(client, "GET", page, 200);
+        Assert.assertTrue(client.getResponseBody().contains("j_security_check"));
+        String body = "j_username=manager1&j_password=secret";
+        client.setRequest(new String[] { "POST " + MANAGER2 + "/j_security_check HTTP/1.1" + CRLF,
+                "Host: localhost:" + getPort() + CRLF, "Cookie: JSESSIONID=" + client.getSessionId() + CRLF,
+                "Content-Type: application/x-www-form-urlencoded" + CRLF, "Content-Length: " + body.length() + CRLF,
+                "Connection: Close" + CRLF, CRLF, body });
+        client.connect();
+        client.processRequest(true);
+        Assert.assertEquals(303, client.getStatusCode());
+        String location = null;
+        for (String header : client.getResponseHeaders()) {
+            if (header.toLowerCase().startsWith("location:")) {
+                location = header.substring("location:".length()).trim();
+            }
+        }
+        Assert.assertEquals(page, location);
+
+        requestRaw(client, "GET", page, 200);
+        Assert.assertTrue(client.getResponseBody().contains("shell-main"));
+        Context manager2 = (Context) getTomcatInstance().getHost().findChild(MANAGER2);
+        Session session = manager2.getManager().findSession(client.getSessionId());
+        Assert.assertNotNull(session);
+        Assert.assertNull("The request that was kept for the login is still with the session",
+                session.getNote(org.apache.catalina.authenticator.Constants.FORM_REQUEST_NOTE));
+
+        client.disconnect();
+    }
+
+
     private void send(SimpleHttpClient client, String token, String path, String contentType, String body,
             int expectedStatus) throws Exception {
         StringBuilder request = new StringBuilder();
