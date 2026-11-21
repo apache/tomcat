@@ -276,11 +276,19 @@ export async function monitoring(container) {
             : el('tr', {}, el('td', { colspan: '7', class: 'empty' }, t('manager2.ui.monitoring.noWorkers'))))));
   }
 
-  const interval = setInterval(tick, POLL_MS);
+  // One refresh after the other: the next one is set off when the last one is done. On a fixed beat a refresh that
+  // takes longer than the beat (three requests, on a slow line) would be overtaken by the next, and the older
+  // answer could be drawn over the newer one.
+  let timer = 0;
+  async function loop() {
+    await tick();
+    if (!stopped) timer = setTimeout(loop, POLL_MS);
+  }
   await tick();
+  timer = setTimeout(loop, POLL_MS);
 
   return () => {
     stopped = true;
-    clearInterval(interval);
+    clearTimeout(timer);
   };
 }
