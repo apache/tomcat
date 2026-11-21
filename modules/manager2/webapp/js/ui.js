@@ -473,7 +473,11 @@ export function table(opts) {
   const tbody = el('tbody', {}, rows.length === 0
       ? el('tr', {}, el('td', { colspan: columns.length, class: 'empty' }, empty))
        : rows.map((row) => el('tr', {
-         onclick: onRowClick ? () => onRowClick(row) : null,
+         // A click on something in the row that acts by itself (a link, a button, a checkbox) is for that and not
+         // for the row as well: a tick in a checkbox opened the row, and a link went to its page twice.
+         onclick: onRowClick
+             ? (event) => { if (!event.target.closest('a, button, input, select, label')) onRowClick(row); }
+             : null,
          style: onRowClick ? 'cursor:pointer' : null,
        }, columns.map((c) => {
           const value = c.render ? c.render(row) : row[c.key];
