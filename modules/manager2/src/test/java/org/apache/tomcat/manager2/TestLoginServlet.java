@@ -19,6 +19,7 @@ package org.apache.tomcat.manager2;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 
@@ -27,6 +28,9 @@ import jakarta.servlet.http.HttpServletResponse;
 
 import org.junit.Assert;
 import org.junit.Test;
+
+import org.apache.catalina.authenticator.SavedRequest;
+import org.apache.catalina.connector.Request;
 
 
 /**
@@ -65,5 +69,38 @@ public class TestLoginServlet {
         Assert.assertEquals(2, error.size());
         Assert.assertEquals(Integer.valueOf(HttpServletResponse.SC_INTERNAL_SERVER_ERROR), error.get(0));
         Assert.assertTrue(String.valueOf(error.get(1)), String.valueOf(error.get(1)).contains("login cannot be prepared"));
+    }
+
+
+    /*
+     * The request that follows a login is made by the authenticator from what the login page has saved for it, and
+     * has the headers and languages that were saved and no others. None were: the first page after a login was
+     * written in the language of the server, and had no user agent in the access log.
+     */
+    @Test
+    public void testRequestAfterLoginHasTheLanguagesOfTheBrowser() {
+        org.apache.coyote.Request coyoteRequest = new org.apache.coyote.Request();
+        coyoteRequest.getMimeHeaders().addValue("accept-language").setString("de-CH,fr;q=0.8");
+        coyoteRequest.getMimeHeaders().addValue("user-agent").setString("a browser");
+        coyoteRequest.getMimeHeaders().addValue("authorization").setString("Basic secret");
+        coyoteRequest.getMimeHeaders().addValue("cookie").setString("JSESSIONID=1234");
+        Request request = new Request(null, coyoteRequest);
+
+        SavedRequest saved = LoginServlet.savedRequest(request, "/manager2/apps", "/manager2/apps", null, null);
+
+        Assert.assertEquals(List.of("de-CH,fr;q=0.8"), list(saved.getHeaderValues("accept-language")));
+        Assert.assertEquals(List.of("a browser"), list(saved.getHeaderValues("user-agent")));
+        List<String> names = list(saved.getHeaderNames());
+        Collections.sort(names);
+        Assert.assertEquals(List.of("accept-language", "user-agent"), names);
+        Assert.assertEquals(List.of(Locale.forLanguageTag("de-CH"), Locale.FRENCH), list(saved.getLocales()));
+        Assert.assertEquals("GET", saved.getMethod());
+    }
+
+
+    private static <T> List<T> list(Iterator<T> iterator) {
+        List<T> result = new ArrayList<>();
+        iterator.forEachRemaining(result::add);
+        return result;
     }
 }
