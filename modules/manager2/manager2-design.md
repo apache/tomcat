@@ -922,7 +922,16 @@ server-side timestamp, so restarts and clock skew are handled.
   opens a drawer with the full record, including the stack trace.
 - Both the plain one-line format and the JSON log format
   (`org.apache.juli.JsonFormatter`) are handled; the format is detected per
-  file from the first line.
+  file from the first line, and a line that is not of that format is tried
+  as the other one, because the formatter can be changed while a file is
+  written (a JSON object that an application printed is no record: it needs
+  the time and the level the formatter writes). A line that is not read as
+  a record belongs to the record before it, so the plain format is read
+  with care: the level is everything up to the first bracket (the name is
+  in the language of the JVM and can be two words), and the thread name can
+  have brackets of its own (`Tomcat JDBC Pool Cleaner[1:2]`). A line that
+  begins like a record and is still not read as one is shown as a line of
+  its own, with its text.
 - The logging configuration panel of the page edits `conf/logging.properties`
   (`/api/logs/config/*`: read, save with a backup, apply, and a quick level
   change for one logger). *Save* checks the text before it writes it,

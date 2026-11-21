@@ -362,13 +362,18 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
         Map<String, Object> previous = null;
         Continuation continuation = null;
         for (String line : rawLines) {
-            Map<String, Object> record = "json".equals(format) ? LogParser.parseJsonLogLine(line)
-                    : LogParser.parseTextLogLine(line);
+            Map<String, Object> record = LogParser.parseLogLine(line, "json".equals(format));
             if (record == null) {
                 // Continuation line of a stack trace (plain format) or an
                 // unparsable line. It belongs to the record before it, or
-                // starts a record of its own that only has this text.
-                if (previous == null) {
+                // starts a record of its own that only has this text: when
+                // there is no record before it, and when it begins like a
+                // record (joined to the one before, it would not be seen).
+                if (previous == null || LogParser.startsLikeARecord(line)) {
+                    if (continuation != null) {
+                        continuation.finish();
+                        continuation = null;
+                    }
                     record = new LinkedHashMap<>();
                     record.put("raw", line);
                     records.add(record);

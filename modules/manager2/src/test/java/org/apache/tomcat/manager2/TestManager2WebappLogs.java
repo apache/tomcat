@@ -113,6 +113,59 @@ public class TestManager2WebappLogs extends Manager2WebappTestBase {
 
 
     /*
+     * A line that is not read as a record is joined to the record before it. Records that were not read: one of a
+     * thread with brackets in its name (the thread of the connection pool that reports abandoned connections is
+     * one), one with a level whose name is two words (the names are in the language of the JVM), and every record
+     * after the formatter was changed to JSON. They vanished from the table, from the counts and from the filter
+     * by level: a SEVERE record of such a thread ended up in the stack trace of the INFO record before it.
+     */
+    @Test
+    public void testRecordsThatWereTakenForContinuationLines() throws Exception {
+        setup(false);
+
+        File logsDir = new File(getTemporaryDirectory(), "logs");
+        Assert.assertTrue(logsDir.isDirectory() || logsDir.mkdirs());
+        writeLogFile(new File(logsDir, "catalina.2026-01-09.log"),
+                "09-Jan-2026 10:00:00.000 INFO [main] org.apache.test.A.start Server starting\n" +
+                        "09-Jan-2026 10:00:01.001 SEVERE [Tomcat JDBC Pool Cleaner[1:2]] org.apache.test.B.run " +
+                        "Connection abandoned [by] someone\n" + "\tat org.apache.test.B.run(B.java:10)\n" +
+                        "09-Jan-2026 10:00:02.002 AM FEINSTEN [main] org.apache.test.C.trace a detail\n" +
+                        "{\"time\": \"2026-01-09T10:00:03.003Z\", \"level\": \"WARNING\", \"thread\": \"main\"," +
+                        " \"class\": \"org.apache.test.D\", \"method\": \"warn\", \"message\": \"json from here\"}\n" +
+                        "{\"an\": \"object\", \"that\": \"an application printed\"}\n" +
+                        "09-Jan-2026 10:00:04.004 begins like a record and is none\n");
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        login(client, "manager1");
+
+        String file = MANAGER2 + "/api/logs/file?name=catalina.2026-01-09.log";
+        request(client, "GET", file, null, null, 200);
+        String body = client.getResponseBody();
+        Assert.assertTrue(body, body.contains("\"total\":5"));
+        Assert.assertTrue(body, body.contains("\"INFO\":1") && body.contains("\"SEVERE\":1") &&
+                body.contains("\"WARNING\":1") && body.contains("\"AM FEINSTEN\":1"));
+        Assert.assertTrue(body, body.contains("\"thread\":\"Tomcat JDBC Pool Cleaner[1:2]\""));
+        Assert.assertTrue(body, body.contains("\"message\":\"Connection abandoned [by] someone\""));
+        Assert.assertTrue(body, body.contains("\"raw\":\"09-Jan-2026 10:00:04.004 begins like a record and is none\""));
+        // What an application printed is no record: it stays with the record before it.
+        Assert.assertTrue(body, body.contains("an application printed"));
+
+        request(client, "GET", file + "&level=SEVERE", null, null, 200);
+        body = client.getResponseBody();
+        Assert.assertTrue(body, body.contains("\"matched\":1"));
+        Assert.assertTrue(body, body.contains("at org.apache.test.B.run"));
+        Assert.assertFalse(body, body.contains("Server starting"));
+        request(client, "GET", file + "&level=WARNING", null, null, 200);
+        Assert.assertTrue(client.getResponseBody().contains("\"matched\":1"));
+        Assert.assertTrue(client.getResponseBody().contains("json from here"));
+
+        client.disconnect();
+    }
+
+
+    /*
      * A line that is no log record belongs to the record before it: the lines of a stack trace, and whatever an
      * application prints to the console. There can be a great many of them in a row, and a client that is not signed
      * in can have them written (a login name with line breaks in it is logged as it is). Joining them to the record
