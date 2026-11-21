@@ -276,6 +276,18 @@ public class TestManager2WebappLogs extends Manager2WebappTestBase {
         body = client.getResponseBody();
         Assert.assertTrue(body.contains("\"matched\":1"));
         Assert.assertTrue(body.contains("/missing"));
+        // In capitals it is the same filter, and what is no status is said to be none: it used to match nothing,
+        // which looked like a log without such requests.
+        request(client, "GET", MANAGER2 + "/api/access-log/file?name=localhost_access_log.2026-01-01.txt&status=4XX",
+                null, null, 200);
+        Assert.assertTrue(client.getResponseBody().contains("\"matched\":1"));
+        for (String status : new String[] { "40", "4ax", "banana", "6xx", "099", "4040" }) {
+            request(client, "GET",
+                    MANAGER2 + "/api/access-log/file?name=localhost_access_log.2026-01-01.txt&status=" + status, null,
+                    null, 400);
+            Assert.assertTrue(status + ": " + client.getResponseBody(),
+                    client.getResponseBody().contains("\"error\":\"INVALID_FILTER\""));
+        }
 
         // Filter by method.
         request(client, "GET", MANAGER2 + "/api/access-log/file?name=localhost_access_log.2026-01-01.txt&method=POST",
