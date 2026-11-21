@@ -572,7 +572,13 @@ server-side timestamp, so restarts and clock skew are handled.
   is stopped, and loads nothing when it is started again. A change to a
   stopped connector would otherwise never be used, and a connector
   given its first TLS configuration while stopped would start as a TLS
-  connector that has loaded no certificate. Removing the last SSL host
+  connector that has loaded no certificate. A connector that asks
+  every client for a certificate turns away who has none: on the
+  connector the request arrived on, `certificateVerification` is not
+  set to `required` by a request that comes without a client
+  certificate (403 `SELF_LOCKOUT`), since no later request would get
+  through, also not the one that takes the setting back; `optional`,
+  and the same change through another connector, are taken. Removing the last SSL host
   configuration switches the connector back to plain HTTP; because
   NIO channels are pooled, the pool is emptied when the SSL flag
   changes so no stale (in)secure channel is handed out. A pre-shared
@@ -1557,7 +1563,11 @@ modelled on the existing `TestManagerWebapp` but exercising the new flows:
      one), then another keystore, and serves each certificate when it
      is started (the serial number of the certificate it presents is
      compared), and a keystore that cannot be loaded is refused while
-     it is stopped; add an SSL host configuration with its
+     it is stopped; through a second, TLS connector of the manager's
+     own service a request without a client certificate cannot make
+     the certificate a requirement there (403 `SELF_LOCKOUT`) but can
+     make it optional, and the plain connector can set the requirement;
+     add an SSL host configuration with its
      certificate (the connector serves real TLS, verified with a TLS
      handshake, and reports `sslEnabled`), node details of the host
      configuration and the certificate (including the `protocols`

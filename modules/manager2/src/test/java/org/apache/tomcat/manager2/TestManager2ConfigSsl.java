@@ -20,12 +20,15 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
 import java.math.BigInteger;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
 import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
 import java.util.List;
 import java.util.Map;
 
+import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.TrustManager;
@@ -40,12 +43,32 @@ import org.apache.catalina.LifecycleState;
 import org.apache.catalina.Loader;
 import org.apache.catalina.Manager;
 import org.apache.catalina.startup.SimpleHttpClient;
+import org.apache.tomcat.util.net.SSLHostConfig;
+import org.apache.tomcat.util.net.SSLHostConfig.CertificateVerification;
 
 /**
  * The TLS host configuration (with a generated keystore) and the context child components through the manager2
  * configuration API.
  */
 public class TestManager2ConfigSsl extends Manager2ConfigTestBase {
+
+    /*
+     * The certificates of the tests are self signed.
+     */
+    private static final TrustManager[] TRUST_ALL = new TrustManager[] { new X509TrustManager() {
+        @Override
+        public void checkClientTrusted(X509Certificate[] chain, String authType) {
+        }
+
+        @Override
+        public void checkServerTrusted(X509Certificate[] chain, String authType) {
+        }
+
+        @Override
+        public X509Certificate[] getAcceptedIssuers() {
+            return new X509Certificate[0];
+        }
+    } };
 
     @Test
     public void testSslHostConfig() throws Exception {
@@ -418,6 +441,87 @@ public class TestManager2ConfigSsl extends Manager2ConfigTestBase {
     }
 
 
+    /*
+     * A connector that asks every client for a certificate turns away who has none. Set on the connector that the
+     * request itself arrived on, by an administrator who presents no certificate, that is the administrator shutting
+     * the door on himself: no later request gets through, also not the one that would take the setting back.
+     */
+    @Test
+    public void testOwnConnectorDoesNotDemandACertificateTheCallerLacks() throws Exception {
+        setup();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+        String sessionId = client.getSessionId();
+
+        // A second connector of the service of this web application, with TLS.
+        File keystore = createKeystore(new File(getTemporaryDirectory(), "tls-own"));
+        String serviceId = (String) firstChildOfType(fetchTree(client), "service").get("id");
+        int port = freePort();
+        request(client, "POST", MANAGER2 + "/api/config/child", token, "{\"parent\":\"" + serviceId +
+                "\",\"type\":\"connector\",\"protocol\":\"HTTP/1.1\",\"port\":" + port + "}", 200);
+        String connectorId = serviceId + "/connector/1";
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + connectorId + "\",\"type\":\"sslHostConfig\"," +
+                        "\"certificate\":{\"type\":\"RSA\",\"certificateKeystoreFile\":\"" + keystore.getPath() +
+                        "\",\"certificateKeystorePassword\":\"changeit\"," +
+                        "\"certificateKeyAlias\":\"tomcat\",\"certificateKeystoreType\":\"PKCS12\"}}",
+                200);
+        SSLHostConfig sslHostConfig = getTomcatInstance().getService().findConnectors()[1].findSslHostConfigs()[0];
+        String change = "{\"id\":\"" + connectorId + "/sslHostConfig/_default_\",\"name\":\"certificateVerification\"," +
+                "\"value\":\"%s\"}";
+
+        // Through that connector, without a certificate: the demand is refused, a wish is not.
+        String[] answer = httpsPost(port, MANAGER2 + "/api/config/attribute", String.format(change, "required"),
+                sessionId, token);
+        Assert.assertEquals(answer[1], "403", answer[0]);
+        Assert.assertEquals("SELF_LOCKOUT", parseObject(answer[1]).get("error"));
+        Assert.assertEquals(CertificateVerification.NONE, sslHostConfig.getCertificateVerification());
+        answer = httpsPost(port, MANAGER2 + "/api/config/attribute", String.format(change, "optional"), sessionId,
+                token);
+        Assert.assertEquals(answer[1], "200", answer[0]);
+        Assert.assertEquals(CertificateVerification.OPTIONAL, sslHostConfig.getCertificateVerification());
+
+        // Through the other connector the demand is taken: who made the request is not kept out by it.
+        request(client, "POST", MANAGER2 + "/api/config/attribute", token, String.format(change, "required"), 200);
+        Assert.assertEquals(CertificateVerification.REQUIRED, sslHostConfig.getCertificateVerification());
+
+        client.disconnect();
+    }
+
+
+    /*
+     * A request of the signed-in administrator through a TLS connector: the status and the body of the answer.
+     */
+    private static String[] httpsPost(int port, String path, String body, String sessionId, String token)
+            throws Exception {
+        SSLContext sslContext = SSLContext.getInstance("TLS");
+        sslContext.init(null, TRUST_ALL, new SecureRandom());
+        HttpsURLConnection connection = (HttpsURLConnection) URI.create("https://localhost:" + port + path).toURL()
+                .openConnection();
+        connection.setSSLSocketFactory(sslContext.getSocketFactory());
+        connection.setHostnameVerifier((hostname, session) -> true);
+        connection.setConnectTimeout(10000);
+        connection.setReadTimeout(10000);
+        connection.setRequestMethod("POST");
+        connection.setRequestProperty("Cookie", "JSESSIONID=" + sessionId);
+        connection.setRequestProperty("X-CSRF-Token", token);
+        connection.setRequestProperty("Content-Type", "application/json");
+        connection.setDoOutput(true);
+        try {
+            connection.getOutputStream().write(body.getBytes(StandardCharsets.UTF_8));
+            int status = connection.getResponseCode();
+            InputStream in = status < 400 ? connection.getInputStream() : connection.getErrorStream();
+            return new String[] { String.valueOf(status),
+                    in == null ? "" : new String(in.readAllBytes(), StandardCharsets.UTF_8) };
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+
     private void lifecycle(SimpleHttpClient client, String token, String id, String op) throws Exception {
         request(client, "POST", MANAGER2 + "/api/config/lifecycle", token,
                 "{\"id\":\"" + id + "\",\"op\":\"" + op + "\"}", 200);
@@ -440,22 +544,8 @@ public class TestManager2ConfigSsl extends Manager2ConfigTestBase {
      * The serial number of the certificate that the connector on the given port presents.
      */
     private static BigInteger servedSerial(int port) throws Exception {
-        TrustManager[] trustAll = new TrustManager[] { new X509TrustManager() {
-            @Override
-            public void checkClientTrusted(X509Certificate[] chain, String authType) {
-            }
-
-            @Override
-            public void checkServerTrusted(X509Certificate[] chain, String authType) {
-            }
-
-            @Override
-            public X509Certificate[] getAcceptedIssuers() {
-                return new X509Certificate[0];
-            }
-        } };
         SSLContext sslContext = SSLContext.getInstance("TLS");
-        sslContext.init(null, trustAll, new SecureRandom());
+        sslContext.init(null, TRUST_ALL, new SecureRandom());
         try (SSLSocket socket = (SSLSocket) sslContext.getSocketFactory().createSocket("localhost", port)) {
             socket.setSoTimeout(10000);
             socket.startHandshake();
