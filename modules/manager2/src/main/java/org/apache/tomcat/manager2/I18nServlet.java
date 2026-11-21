@@ -30,7 +30,6 @@ import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
-import org.apache.tomcat.util.res.StringManager;
 
 
 /**
@@ -64,13 +63,13 @@ public class I18nServlet extends HttpServlet implements Servlet {
      * The rendered JSON payloads, keyed by the (internally cached) string managers. Bounded, since the string manager
      * cache itself is bounded.
      */
-    private final Map<StringManager,String> payloadCache = Collections.synchronizedMap(
+    private final Map<Messages,String> payloadCache = Collections.synchronizedMap(
             new LinkedHashMap<>(16, 0.75f, true) {
                 @Serial
                 private static final long serialVersionUID = 1L;
 
                 @Override
-                protected boolean removeEldestEntry(Map.Entry<StringManager,String> eldest) {
+                protected boolean removeEldestEntry(Map.Entry<Messages,String> eldest) {
                     return size() > 16;
                 }
             });
@@ -80,7 +79,7 @@ public class I18nServlet extends HttpServlet implements Servlet {
     protected void doGet(HttpServletRequest request, HttpServletResponse response)
             throws ServletException, IOException {
 
-        StringManager sm = Strings.manager(request);
+        Messages sm = Strings.manager(request);
         String body = payloadCache.computeIfAbsent(sm, this::buildPayload);
 
         response.setStatus(HttpServletResponse.SC_OK);
@@ -99,7 +98,7 @@ public class I18nServlet extends HttpServlet implements Servlet {
     }
 
 
-    private String buildPayload(StringManager sm) {
+    private String buildPayload(Messages sm) {
         Map<String, Object> messages = new LinkedHashMap<>();
         for (String key : clientKeys()) {
             String message = sm.getString(key);

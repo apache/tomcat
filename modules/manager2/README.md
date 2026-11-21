@@ -79,8 +79,10 @@ modules/manager2/
     HeadersFilter.java      Content-Security-Policy / Referrer-Policy
     LocaleFilter.java       Uses the locale of the request (Accept-Language)
                             for the messages of the response
-    Strings.java            The messages of the web application: finds the
-                            bundle in the web application's own jar
+    Messages.java           The messages in one language, read from the
+                            web application's own jar and kept by the copy
+                            that is deployed
+    Strings.java            The messages for the language of a request
     I18nServlet.java        /i18n: the messages of the pages as JSON
     HomeServlet.java        / + SPA deep links: login gate / SPA shell
     LoginServlet.java       /login: renders the login page, keeps the
@@ -223,6 +225,8 @@ The tests of the deployed web application:
 - `TestManager2WebappLogs`, `TestManager2WebappLogConfig` — the log viewers
   and the logging configuration
 - `TestManager2WebappUsers` — users, groups and roles, and the audit log
+- `TestManager2WebappMessages` — a copy that is deployed again answers with
+  its own messages, not with those of the copy before it
 - `TestManager2ConfigAccess`, `...Tree`, `...Attributes`, `...Children`,
   `...Lifecycle`, `...Ssl`, `...Cluster`, `...Store` — the configuration
   editor: access, reading the tree, changing attributes, adding and
