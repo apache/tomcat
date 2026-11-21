@@ -241,6 +241,32 @@ public final class Api {
 
 
     /**
+     * The answer of the API for a status that the server, and no servlet of the API, has decided on: the same
+     * envelope as every other error, with a code and a message for the status.
+     *
+     * @param response the servlet response
+     * @param status   the HTTP status
+     * @param method   the method of the request
+     *
+     * @throws IOException if writing the response fails
+     */
+    static void errorOfStatus(HttpServletResponse response, int status, String method) throws IOException {
+        if (status == HttpServletResponse.SC_FORBIDDEN) {
+            error(response, status, "FORBIDDEN", Strings.sm().getString("manager2.forbidden"));
+        } else if (status == HttpServletResponse.SC_NOT_FOUND) {
+            notFound(response);
+        } else if (status == HttpServletResponse.SC_METHOD_NOT_ALLOWED) {
+            error(response, status, "METHOD_NOT_ALLOWED", Strings.sm().getString("manager2.methodNotAllowed", method));
+        } else if (status >= HttpServletResponse.SC_INTERNAL_SERVER_ERROR) {
+            error(response, status, "INTERNAL_ERROR", Strings.sm().getString("manager2.internalError"));
+        } else {
+            error(response, status, "REQUEST_REFUSED",
+                    Strings.sm().getString("manager2.requestRefused", Integer.valueOf(status)));
+        }
+    }
+
+
+    /**
      * A request body that is not JSON. It is an {@link IllegalArgumentException} like the other things that can be
      * wrong with what a request sends, and a kind of its own so that the answer can say which it was.
      */

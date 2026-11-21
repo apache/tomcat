@@ -320,6 +320,19 @@
     <url-pattern>/*</url-pattern>
   </filter-mapping>
 
+  <!-- An answer of the API is JSON, also for what no servlet has an answer
+       to: an address that is nothing, a method that is not taken, an
+       exception that nothing caught. Before the other filters of the API,
+       so that what they refuse or throw is covered too. -->
+  <filter>
+    <filter-name>ApiErrors</filter-name>
+    <filter-class>org.apache.tomcat.manager2.ApiErrorFilter</filter-class>
+  </filter>
+  <filter-mapping>
+    <filter-name>ApiErrors</filter-name>
+    <url-pattern>/api/*</url-pattern>
+  </filter-mapping>
+
   <!-- The audit log: one line for every request to the API that changes
        something, with who made it, from where, what it was about and
        how it ended. Before the CSRF filter, so that a request it turns

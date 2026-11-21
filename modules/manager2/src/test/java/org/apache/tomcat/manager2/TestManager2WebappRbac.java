@@ -16,10 +16,18 @@
  */
 package org.apache.tomcat.manager2;
 
+import java.io.IOException;
+
+import jakarta.servlet.http.HttpServlet;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+
 import org.junit.Assert;
 import org.junit.Test;
 
+import org.apache.catalina.Context;
 import org.apache.catalina.startup.SimpleHttpClient;
+import org.apache.catalina.startup.Tomcat;
 
 /**
  * Role based access control of the manager2 webapp: what the read-only manager-status role may and may not reach.
@@ -159,5 +167,88 @@ public class TestManager2WebappRbac extends Manager2WebappTestBase {
         }
 
         client.disconnect();
+    }
+
+
+    /*
+     * An answer of the API is JSON, also when it is an error that no servlet of the API answers: an account without
+     * the role, an address that is nothing, a method that is not taken, an exception that nothing caught. These
+     * were HTML pages of the server, the last one with the stack trace of the exception. The pages of the web
+     * application keep their own error pages.
+     */
+    @Test
+    public void testErrorsOfTheApiAreJson() throws Exception {
+        setup(true);
+        Context manager2 = (Context) getTomcatInstance().getHost().findChild(MANAGER2);
+        Tomcat.addServlet(manager2, "TestTrouble", new HttpServlet() {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            protected void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {
+                if ("status".equals(request.getParameter("how"))) {
+                    response.sendError(HttpServletResponse.SC_CONFLICT);
+                    return;
+                }
+                throw new IllegalStateException("the secret of the server");
+            }
+        });
+        manager2.addServletMapping("/api/test-trouble", "TestTrouble");
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        login(client, "status1");
+        String statusToken = loginToken(client);
+
+        // An account without the role, reading and changing
+        request(client, "GET", MANAGER2 + "/api/apps", null, null, 403);
+        assertJsonError(client, "FORBIDDEN");
+        request(client, "POST", MANAGER2 + "/api/apps/testapp/stop?path=%2Ftestapp", statusToken, "{}", 403);
+        assertJsonError(client, "FORBIDDEN");
+
+        SimpleHttpClient admin = new TestClient();
+        admin.setPort(getPort());
+        admin.connect();
+        String token = loginAndGetToken(admin, "manager1");
+
+        // An address that is nothing, and a method that is not taken
+        request(admin, "GET", MANAGER2 + "/api/nothing/here", null, null, 404);
+        assertJsonError(admin, "NOT_FOUND");
+        request(admin, "DELETE", MANAGER2 + "/api/status", token, null, 405);
+        assertJsonError(admin, "METHOD_NOT_ALLOWED");
+        Assert.assertTrue(admin.getResponseBody(), admin.getResponseBody().contains("[DELETE]"));
+
+        // An error that a servlet hands to the server, and an exception that nothing catches
+        request(admin, "GET", MANAGER2 + "/api/test-trouble?how=status", null, null, 409);
+        assertJsonError(admin, "REQUEST_REFUSED");
+        request(admin, "GET", MANAGER2 + "/api/test-trouble", null, null, 500);
+        assertJsonError(admin, "INTERNAL_ERROR");
+        Assert.assertFalse(admin.getResponseBody(), admin.getResponseBody().contains("secret"));
+        Assert.assertFalse(admin.getResponseBody(), admin.getResponseBody().contains("Exception"));
+
+        // A page that is not there is still a page
+        requestRaw(admin, "GET", MANAGER2 + "/nothing-here", 404);
+        Assert.assertTrue(admin.getResponseBody(), admin.getResponseBody().contains("<html"));
+
+        client.disconnect();
+        admin.disconnect();
+    }
+
+
+    private String loginToken(SimpleHttpClient client) throws Exception {
+        request(client, "GET", MANAGER2 + "/api/info", null, null, 200);
+        return getCsrfToken(client);
+    }
+
+
+    private static void assertJsonError(SimpleHttpClient client, String code) {
+        String body = client.getResponseBody();
+        Assert.assertTrue(body, body.startsWith("{\"ok\":false,\"error\":\"" + code + "\",\"message\":\""));
+        Assert.assertFalse(body, body.contains("<html"));
+        boolean json = false;
+        for (String header : client.getResponseHeaders()) {
+            json |= header.toLowerCase(java.util.Locale.ENGLISH).startsWith("content-type: application/json");
+        }
+        Assert.assertTrue("The answer is not sent as JSON", json);
     }
 }

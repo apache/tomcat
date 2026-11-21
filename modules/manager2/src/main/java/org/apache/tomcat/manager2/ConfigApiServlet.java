@@ -6576,10 +6576,15 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
 
 
     /**
-     * The inverse of {@link #enc(String)}.
+     * The inverse of {@link #enc(String)}. A segment that is not something {@code enc} writes (a percent sign that
+     * no two hexadecimal digits follow) is the id of nothing.
      */
-    private static String dec(String value) {
-        return URLDecoder.decode(value.replace("+", "%2F"), StandardCharsets.UTF_8);
+    private static String dec(String value) throws ConfigException {
+        try {
+            return URLDecoder.decode(value.replace("+", "%2F"), StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException e) {
+            throw notFound();
+        }
     }
 
 

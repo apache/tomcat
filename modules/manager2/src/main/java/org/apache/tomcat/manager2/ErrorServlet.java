@@ -39,14 +39,28 @@ public class ErrorServlet extends HttpServlet {
     private static final String TEMPLATE_404 = "/error-404.html";
 
 
+    /**
+     * The page, or the answer, for an error that the server has found. It is asked for with the method of the request
+     * that failed, so it is the same for every method (as {@code doGet} it gave a second error, "method not
+     * allowed", for anything but a GET).
+     */
     @Override
-    protected void doGet(HttpServletRequest request, HttpServletResponse response)
+    protected void service(HttpServletRequest request, HttpServletResponse response)
             throws ServletException, IOException {
 
         int status = HttpServletResponse.SC_NOT_FOUND;
         Object errorStatus = request.getAttribute(RequestDispatcher.ERROR_STATUS_CODE);
         if (errorStatus instanceof Integer code) {
             status = code;
+        }
+
+        // An answer of the API is JSON also when the server refused the request before a filter or a servlet of the
+        // API saw it, which is what happens to an account without the role.
+        if (request.getAttribute(RequestDispatcher.ERROR_REQUEST_URI) instanceof String address &&
+                (address.equals(request.getContextPath() + "/api") ||
+                        address.startsWith(request.getContextPath() + "/api/"))) {
+            Api.errorOfStatus(response, status, request.getMethod());
+            return;
         }
 
         String template = Html.readTemplate(getServletContext(),
