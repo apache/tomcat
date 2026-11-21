@@ -429,13 +429,31 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
         String format = detectFormat(file);
         LogParser.AccessParser parser = null;
         String pattern = null;
+        // Why the lines of the file are not read, when they are not: said in the answer, because without columns
+        // and counts the page has nothing else to go by.
+        String problem = null;
+        // The other patterns the file may have lines of: a file that was begun with one pattern can go on with
+        // another, when the pattern of the valve was changed on the way.
+        List<LogParser.AccessParser> others = new ArrayList<>();
         if (!"json".equals(format)) {
-            pattern = findPattern(file, format);
-            if (pattern != null) {
+            // The newest line says which pattern the file is written with now.
+            pattern = choosePattern(rawLines.isEmpty() ? null : rawLines.get(rawLines.size() - 1));
+            List<String> candidates = patternCandidates();
+            if (pattern != null && !candidates.contains(pattern)) {
+                candidates.add(0, pattern);
+            }
+            for (String candidate : candidates) {
                 try {
-                    parser = LogParser.compile(pattern);
+                    LogParser.AccessParser compiled = LogParser.compile(candidate);
+                    if (candidate.equals(pattern)) {
+                        parser = compiled;
+                    } else {
+                        others.add(compiled);
+                    }
                 } catch (IllegalArgumentException e) {
-                    parser = null;
+                    if (candidate.equals(pattern)) {
+                        problem = e.getMessage();
+                    }
                 }
             }
         }
@@ -450,6 +468,9 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
         for (String line : rawLines) {
             Map<String, Object> record = "json".equals(format) ? LogParser.parseJsonAccessLine(line)
                     : (parser != null ? parser.parse(line) : null);
+            for (int i = 0; record == null && i < others.size() && !"json".equals(format); i++) {
+                record = others.get(i).parse(line);
+            }
             if (record == null) {
                 // A line that the pattern does not read is kept with its text. It is in no count and behind no
                 // filter but the search, so the answer says how many there are.
@@ -471,6 +492,9 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
             }
             records.add(record);
         }
+        if (problem == null && pattern != null && unparsed > 0 && unparsed == records.size()) {
+            problem = Strings.sm().getString("manager2.accessPatternMismatch", pattern);
+        }
 
         List<Map<String, Object>> matched = filter(records, method, status, user, session, search);
 
@@ -486,6 +510,7 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
         payload.put("name", file.getName());
         payload.put("format", format);
         payload.put("pattern", pattern);
+        payload.put("patternProblem", problem);
         payload.put("fields", findFields(file, format, pattern));
         payload.put("statusClasses", statusClasses);
         payload.put("methods", methods);
@@ -760,28 +785,52 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
      * for plain text files, one of the standard patterns that matches the first line.
      */
     private String findPattern(File file, String format) {
+        if ("json".equals(format)) {
+            return findValvePattern();
+        }
+        return choosePattern(firstNonEmptyLine(file));
+    }
+
+
+    /**
+     * The patterns a text access log may be written with, the likeliest first: the pattern of the valve of this
+     * host, then the two standard ones. A file can be of another valve (of an application, of another host), of a
+     * valve whose pattern was changed since, or of a valve whose pattern is a list of fields of another kind
+     * (ExtendedAccessLogValve): then one of the standard patterns may still read it.
+     */
+    private List<String> patternCandidates() {
+        List<String> candidates = new ArrayList<>();
         String valvePattern = findValvePattern();
         if (valvePattern != null) {
-            return valvePattern;
+            candidates.add(valvePattern);
         }
-        if ("json".equals(format)) {
-            return null;
-        }
-        String firstLine = firstNonEmptyLine(file);
-        if (firstLine == null) {
-            return null;
-        }
-        for (String candidate : new String[] { org.apache.catalina.valves.Constants.AccessLog.COMMON_PATTERN,
-                org.apache.catalina.valves.Constants.AccessLog.COMBINED_PATTERN }) {
-            try {
-                if (LogParser.compile(candidate).parse(firstLine) != null) {
-                    return candidate;
-                }
-            } catch (IllegalArgumentException e) {
-                // Try the next candidate.
+        for (String standard : new String[] { org.apache.catalina.valves.Constants.AccessLog.COMBINED_PATTERN,
+                org.apache.catalina.valves.Constants.AccessLog.COMMON_PATTERN }) {
+            if (!candidates.contains(standard)) {
+                candidates.add(standard);
             }
         }
-        return null;
+        return candidates;
+    }
+
+
+    /**
+     * The pattern that reads the given line of a file: the first of the candidates that does. When none does, the
+     * pattern of the valve, which the answer then names as the one that does not fit.
+     */
+    private String choosePattern(String line) {
+        if (line != null) {
+            for (String candidate : patternCandidates()) {
+                try {
+                    if (LogParser.compile(candidate).parse(line) != null) {
+                        return candidate;
+                    }
+                } catch (IllegalArgumentException e) {
+                    // Try the next candidate.
+                }
+            }
+        }
+        return findValvePattern();
     }
 
 

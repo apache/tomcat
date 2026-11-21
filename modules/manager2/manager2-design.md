@@ -973,6 +973,18 @@ server-side timestamp, so restarts and clock skew are handled.
   that the pattern does not read is kept with its text (`raw`); it is in no
   count and behind no filter but the search, and the answer says how many
   such lines there are (`unparsed`).
+- A file is read with the pattern of the access log valve of the host (or
+  of its engine) and with the `combined` and `common` patterns: a file can
+  be of another valve, of a valve whose pattern was changed since, or of a
+  valve whose pattern is no such pattern (`ExtendedAccessLogValve`). The
+  pattern that reads the newest line of the file is the pattern of the
+  file, and gives the columns; a line that it does not read is tried with
+  the others, so that a file that was begun with one pattern and goes on
+  with another is read from end to end. When nothing reads the file, or
+  the pattern has a directive that is not supported, the answer says so
+  in `patternProblem` and has the lines with their text. The time taken
+  in a unit of choice (`%{ms}T` and its siblings) is the field
+  `elapsedTime-<unit>`.
 - The pattern based format is parsed with the pattern of the configured
   `AccessLogValve` (falling back to the common and combined patterns when no
   valve is configured), and the JSON format
