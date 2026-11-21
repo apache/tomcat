@@ -172,6 +172,19 @@ public class AppsApiServlet extends HTMLManagerServlet {
     }
 
 
+    /**
+     * The classic manager, which this servlet is built on, takes an application as the body of a PUT request (for
+     * its Ant tasks). This API has its own two ways to deploy. Left as inherited, a PUT would store a body of any
+     * size as an application and deploy it, and answer in plain text with the status 200 whatever happened.
+     */
+    @Override
+    public void doPut(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        response.setHeader("Allow", "GET, POST, DELETE");
+        Api.error(response, HttpServletResponse.SC_METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED",
+                Strings.sm().getString("manager2.methodNotAllowed", "PUT"));
+    }
+
+
     @Override
     public void doDelete(HttpServletRequest request, HttpServletResponse response) throws IOException {
         try {
