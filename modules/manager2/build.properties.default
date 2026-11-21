@@ -19,7 +19,9 @@
 #
 # Copy this file to "build.properties" (in this directory) and customize it
 # for your local environment. Values in "build.properties" override the
-# values here.
+# values here, and so do the values of the build.properties of the main tree
+# (a base.path set there for the main build also counts for this module).
+# The version comes from the build.properties.default of the main tree.
 # -----------------------------------------------------------------------------
 
 # ----- Base path of the Tomcat source tree -----
