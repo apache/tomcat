@@ -207,7 +207,11 @@ export async function logPage(container, opts) {
     fields: [],
   };
 
-  let loading = false;
+  // The number of the last request for a file. The answer to an older request is not shown: what was chosen
+  // since is what the page is waiting for.
+  let requested = 0;
+  // What the filter controls were last built from (see buildFilters).
+  let filtersBuiltFor = null;
 
   // ---- controls ----
 
@@ -262,9 +266,24 @@ export async function logPage(container, opts) {
   // The current filter values are kept across reloads; they are only reset
   // when the file changes.
   function buildFilters(fields, meta) {
+    // The controls depend on the file: on its fields, and on the levels, methods and status counts found in it.
+    // While these stay the same the controls are left as they are. Built anew for every answer, the box that is
+    // being typed into would be replaced by another one after each pause, and the keyboard would be talking to
+    // nothing.
+    const builtFor = JSON.stringify([state.file, fields, meta.levels || null, meta.methods || null,
+      meta.statusClasses || null]);
+    if (builtFor === filtersBuiltFor) return;
+    filtersBuiltFor = builtFor;
+    // When they do have to be built anew, the control that has the focus gets it back.
+    const focused = Array.from(filterHolder.querySelectorAll('input, select')).indexOf(document.activeElement);
     clear(filterHolder);
     const f = state.filters;
     if (fields.length === 0) return;
+    const refocus = () => {
+      const control = focused >= 0 ? filterHolder.querySelectorAll('input, select')[focused] : null;
+      if (control) control.focus();
+    };
+    queueMicrotask(refocus);
 
     if (kind === 'log') {
       // Severity filter from the levels present in the file.
@@ -351,8 +370,10 @@ export async function logPage(container, opts) {
   }
 
   async function loadFile() {
-    if (!state.file || loading) return;
-    loading = true;
+    if (!state.file) return;
+    // A request that is made while another one runs is not dropped: it is the one that counts, and the answer
+    // to the older one is.
+    const mine = ++requested;
     clear(tableHolder);
     tableHolder.append(el('div', { class: 'spinner', role: 'status', 'aria-label': t('manager2.ui.common.loading') }));
 
@@ -367,11 +388,12 @@ export async function logPage(container, opts) {
     try {
       data = await api('GET', opts.fileUrl + '?' + params.toString());
     } catch (err) {
+      if (mine !== requested) return;
       clear(tableHolder);
       tableHolder.append(el('div', { class: 'empty' }, err.message));
-      loading = false;
       return;
     }
+    if (mine !== requested) return;
 
     // The identd field (%l, "User (identd)") is dead in practice: the value
     // is always "-", so it is dropped from the columns and the user filter.
@@ -404,7 +426,6 @@ export async function logPage(container, opts) {
       tbl.classList.add('log-table');
       tableHolder.append(tbl);
     }
-    loading = false;
   }
 
   await loadList();
