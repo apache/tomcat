@@ -274,7 +274,7 @@ public final class StatusSnapshot {
             Map<String, Object> physical = new LinkedHashMap<>();
             physical.put("total", Long.valueOf(physicalTotal.longValue()));
             physical.put("free", Long.valueOf(physicalFree.longValue()));
-            Long available = memAvailable();
+            Long available = memAvailable(physicalTotal.longValue());
             if (available != null) {
                 physical.put("available", available);
             }
@@ -308,27 +308,73 @@ public final class StatusSnapshot {
      * applications can get without swapping, free plus the reclaimable part
      * of the caches. Where that file exists (and has that line), its figure
      * is reported as the "available" key of the physical memory; the
-     * consumers can then show total minus available as the used figure. In a
-     * container without /proc virtualisation the file shows the memory of the
-     * host, as the MXBean values do.
+     * consumers can then show total minus available as the used figure.
+     *
+     * The two sources do not always speak of the same memory. Under a memory
+     * limit (a container, a systemd unit) the MXBean reports the limit as the
+     * total and the limit minus the usage as free, while the file still shows
+     * the machine unless it is virtualised: a limit of 2 GiB on a machine with
+     * 48 GiB available would give "available" 48 GiB of a total of 2 GiB, and a
+     * negative "used". So the figure of the file is only taken when the file
+     * speaks of the same total as the MXBean; otherwise the consumers fall
+     * back to "free".
      */
     private static final Path MEMINFO_PATH = Path.of("/proc/meminfo");
 
+    private static final String MEM_TOTAL_PREFIX = "MemTotal:";
+
     private static final String MEM_AVAILABLE_PREFIX = "MemAvailable:";
 
-    private static Long memAvailable() {
+    private static Long memAvailable(long total) {
         try {
-            for (String line : Files.readAllLines(MEMINFO_PATH, StandardCharsets.UTF_8)) {
-                if (line.startsWith(MEM_AVAILABLE_PREFIX)) {
-                    // The kernel writes the value in kB: "MemAvailable:   <n> kB".
-                    return Long.valueOf(Long.parseLong(line.substring(MEM_AVAILABLE_PREFIX.length()).strip()
-                            .split("\\s+")[0]) * 1024L);
-                }
-            }
-        } catch (IOException | IndexOutOfBoundsException | NumberFormatException | SecurityException e) {
+            return memAvailable(Files.readAllLines(MEMINFO_PATH, StandardCharsets.UTF_8), total);
+        } catch (IOException | SecurityException e) {
             // No usable figure: report the metric as unavailable.
+            return null;
         }
-        return null;
+    }
+
+
+    /**
+     * The memory that is available according to the lines of {@code /proc/meminfo}, when they speak of the memory
+     * that has the given total.
+     *
+     * @param meminfo the lines of the file
+     * @param total   the total physical memory the MXBean reports, in bytes
+     *
+     * @return the available memory in bytes, or {@code null} when the file has no such figure or speaks of another
+     *             memory
+     */
+    static Long memAvailable(List<String> meminfo, long total) {
+        Long fileTotal = null;
+        Long available = null;
+        for (String line : meminfo) {
+            if (line.startsWith(MEM_TOTAL_PREFIX)) {
+                fileTotal = kiloBytes(line.substring(MEM_TOTAL_PREFIX.length()));
+            } else if (line.startsWith(MEM_AVAILABLE_PREFIX)) {
+                available = kiloBytes(line.substring(MEM_AVAILABLE_PREFIX.length()));
+            }
+        }
+        if (fileTotal == null || available == null || available.longValue() > fileTotal.longValue()) {
+            return null;
+        }
+        // The same memory: the totals agree, but for what a kernel may round.
+        if (Math.abs(fileTotal.longValue() - total) > total / 64) {
+            return null;
+        }
+        return available;
+    }
+
+
+    /**
+     * The value of a line of {@code /proc/meminfo}, which the kernel writes in kB: {@code "   <n> kB"}.
+     */
+    private static Long kiloBytes(String value) {
+        try {
+            return Long.valueOf(Long.parseLong(value.strip().split("\\s+")[0]) * 1024L);
+        } catch (IndexOutOfBoundsException | NumberFormatException e) {
+            return null;
+        }
     }
 
 
