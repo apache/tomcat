@@ -165,12 +165,12 @@ public class TestManager2WebappApps extends Manager2WebappTestBase {
         // cannot be relied on for this, so it is always English and the same
         // request has the same result whatever language the client asks for.
         for (String language : new String[] { null, "en", "de", "es", "fr", "ja", "ko", "ru", "zh-CN" }) {
-            // There is no such application and no such host.
-            request(client, "POST", MANAGER2 + "/api/apps/nosuchapp/stop?path=%2Fnosuchapp", token, "{}", language,
-                    400);
+            // The application is there already, and there is no such host.
+            request(client, "POST", MANAGER2 + "/api/apps/deploy", token,
+                    "{\"path\":\"/testapp\",\"war\":\"file:///no/such.war\"}", language, 400);
             Assert.assertTrue(language, client.getResponseBody().contains("\"error\":\"OPERATION_FAILED\""));
-            Assert.assertTrue(language,
-                    client.getResponseBody().contains("\"message\":\"FAIL - No context exists named ["));
+            Assert.assertTrue(language, client.getResponseBody()
+                    .contains("\"message\":\"FAIL - Application already exists at path [/testapp]\""));
             request(client, "POST", MANAGER2 + "/api/hosts/nosuchhost/stop", token, "{}", language, 400);
             Assert.assertTrue(language, client.getResponseBody().contains("\"error\":\"OPERATION_FAILED\""));
             Assert.assertTrue(language,
@@ -753,18 +753,32 @@ public class TestManager2WebappApps extends Manager2WebappTestBase {
         int applications = host.findChildren().length;
         List<String> files = List.of(host.getAppBaseFile().list());
 
-        // An application that is not there
-        for (String operation : new String[] { "start", "stop", "reload", "expire" }) {
+        // An application that is not there is not found, whatever is asked of it
+        String missing = "\"error\":\"APP_NOT_FOUND\"";
+        for (String operation : new String[] { "start", "stop", "reload", "expire", "sessions/invalidate",
+                "sessions/attributes/remove" }) {
             request(client, "POST", MANAGER2 + "/api/apps/nosuchapp/" + operation + "?path=%2Fnosuchapp", token,
-                    "{\"idle\":1}", 400);
-            Assert.assertTrue(operation + ": " + client.getResponseBody(), client.getResponseBody().contains(failed));
-            // The classic manager wrote its text for an HTML page, with the solidus of the path as "&#47;"
+                    "{\"idle\":1,\"ids\":[\"x\"],\"id\":\"x\",\"name\":\"x\"}", 404);
+            Assert.assertTrue(operation + ": " + client.getResponseBody(), client.getResponseBody().contains(missing));
             Assert.assertTrue(operation + ": " + client.getResponseBody(),
                     client.getResponseBody().contains("[/nosuchapp]"));
         }
-        request(client, "DELETE", MANAGER2 + "/api/apps/nosuchapp?path=%2Fnosuchapp", token, null, 400);
-        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains(failed));
-        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("[/nosuchapp]"));
+        request(client, "DELETE", MANAGER2 + "/api/apps/nosuchapp?path=%2Fnosuchapp", token, null, 404);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains(missing));
+        request(client, "GET", MANAGER2 + "/api/apps/nosuchapp/sessions?path=%2Fnosuchapp", token, null, 404);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains(missing));
+        request(client, "GET", MANAGER2 + "/api/apps/nosuchapp/sessions/x?path=%2Fnosuchapp", token, null, 404);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains(missing));
+
+        // A body that is not JSON is called that, by every operation that reads one
+        for (String operation : new String[] { "expire", "sessions/invalidate", "sessions/attributes/remove" }) {
+            request(client, "POST", MANAGER2 + "/api/apps/testapp/" + operation + "?path=%2Ftestapp", token,
+                    "not json", 400);
+            Assert.assertTrue(operation + ": " + client.getResponseBody(),
+                    client.getResponseBody().contains("\"error\":\"INVALID_JSON\""));
+        }
+        request(client, "POST", MANAGER2 + "/api/ssl/reload", token, "not json", 400);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"error\":\"INVALID_JSON\""));
 
         // A deployment to the path of an application that is there, without asking for it to be replaced
         File warFile = createTestWar();
@@ -818,6 +832,10 @@ public class TestManager2WebappApps extends Manager2WebappTestBase {
         // Without the token of the session, an upload is refused like any other change
         upload(client, null, "?path=%2Fnotoken", "notoken.war", war, 403);
         Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"error\":\"CSRF\""));
+        // Something that is not an upload at all
+        request(client, "POST", MANAGER2 + "/api/apps/upload?path=%2Fnoupload", token, "{}", 415);
+        Assert.assertTrue(client.getResponseBody(),
+                client.getResponseBody().contains("\"error\":\"UNSUPPORTED_MEDIA_TYPE\""));
         upload(client, token, "?path=%2Fnofile", "other", "nofile.war", war, 400);
         Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"error\":\"UPLOAD_NO_FILE\""));
         upload(client, token, "?path=%2Fnotes", "notes.txt", war, 400);
@@ -1014,7 +1032,8 @@ public class TestManager2WebappApps extends Manager2WebappTestBase {
         request(client, "POST", apps + "deploy", token, "{\"path\":\"/\"," + war + "}", 200);
         Context root = (Context) host.findChild("");
         Assert.assertNotNull(root);
-        request(client, "POST", apps + "root/stop", token, "{}", 400);
+        request(client, "POST", apps + "root/stop", token, "{}", 404);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("[/root]"));
         Assert.assertTrue(client.getResponseBody(), root.getState().isAvailable());
         request(client, "POST", apps + "ROOT/stop", token, "{}", 200);
         Assert.assertFalse(root.getState().isAvailable());

@@ -62,7 +62,7 @@ public class AppsApiServlet extends HTMLManagerServlet {
         try {
             doGetInternal(request, response);
         } catch (IllegalArgumentException e) {
-            Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_PATH", e.getMessage());
+            badRequest(response, e);
         }
     }
 
@@ -139,7 +139,7 @@ public class AppsApiServlet extends HTMLManagerServlet {
         try {
             doPostInternal(request, response);
         } catch (IllegalArgumentException e) {
-            Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_PATH", e.getMessage());
+            badRequest(response, e);
         }
     }
 
@@ -190,7 +190,7 @@ public class AppsApiServlet extends HTMLManagerServlet {
         try {
             doDeleteInternal(request, response);
         } catch (IllegalArgumentException e) {
-            Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_PATH", e.getMessage());
+            badRequest(response, e);
         }
     }
 
@@ -273,9 +273,7 @@ public class AppsApiServlet extends HTMLManagerServlet {
     private void handleLifecycle(HttpServletRequest request, HttpServletResponse response, ContextName cn,
             String action) throws IOException {
         try {
-            if (cn == null) {
-                Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_PATH",
-                        Strings.sm().getString("manager2.missingPath"));
+            if (applicationOf(cn, response) == null) {
                 return;
             }
             // An application that is not running cannot be reloaded. Asked to, the inherited operation answers with
@@ -297,7 +295,7 @@ public class AppsApiServlet extends HTMLManagerServlet {
             });
             sendResult(response, message);
         } catch (IllegalArgumentException e) {
-            Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_PATH", e.getMessage());
+            badRequest(response, e);
         }
     }
 
@@ -305,15 +303,13 @@ public class AppsApiServlet extends HTMLManagerServlet {
     private void handleUndeploy(HttpServletRequest request, HttpServletResponse response, ContextName cn)
             throws IOException {
         try {
-            if (cn == null) {
-                Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_PATH",
-                        Strings.sm().getString("manager2.missingPath"));
+            if (applicationOf(cn, response) == null) {
                 return;
             }
             String message = invoke(pw -> super.undeploy(pw, cn, resultSm()));
             sendResult(response, message);
         } catch (IllegalArgumentException e) {
-            Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_PATH", e.getMessage());
+            badRequest(response, e);
         }
     }
 
@@ -321,9 +317,7 @@ public class AppsApiServlet extends HTMLManagerServlet {
     private void handleExpire(HttpServletRequest request, HttpServletResponse response, ContextName cn)
             throws IOException {
         try {
-            if (cn == null) {
-                Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_PATH",
-                        Strings.sm().getString("manager2.missingPath"));
+            if (applicationOf(cn, response) == null) {
                 return;
             }
             Map<String, Object> body = Api.readJson(request);
@@ -345,7 +339,7 @@ public class AppsApiServlet extends HTMLManagerServlet {
             String message = invoke(pw -> super.sessions(pw, cn, idleFinal, resultSm()));
             sendResult(response, message);
         } catch (IllegalArgumentException e) {
-            Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_PATH", e.getMessage());
+            badRequest(response, e);
         }
     }
 
@@ -379,8 +373,40 @@ public class AppsApiServlet extends HTMLManagerServlet {
             String message = invoke(pw -> super.deploy(pw, config, cn, war, replace, resultSm()));
             sendResult(response, message);
         } catch (IllegalArgumentException e) {
-            Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_JSON", e.getMessage());
+            badRequest(response, e);
         }
+    }
+
+
+    /**
+     * The application that a request is for, when the host has it. The request is answered here when it names no
+     * application (400) and when it names one that is not there (404): left to the classic manager, which does the
+     * work, the second was a line of text that begins with FAIL and so a 400 like every other failure.
+     *
+     * @return the application, or {@code null} when the request has been answered
+     */
+    private Context applicationOf(ContextName cn, HttpServletResponse response) throws IOException {
+        if (cn == null) {
+            Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_PATH",
+                    Strings.sm().getString("manager2.missingPath"));
+            return null;
+        }
+        if (host.findChild(cn.getName()) instanceof Context found) {
+            return found;
+        }
+        Api.error(response, HttpServletResponse.SC_NOT_FOUND, "APP_NOT_FOUND",
+                Strings.sm().getString("manager2.appNotFound", cn.getDisplayName()));
+        return null;
+    }
+
+
+    /**
+     * The answer to a request that cannot be read: by its kind, a body that is not JSON or something else, which is
+     * an address that does not name one application.
+     */
+    private static void badRequest(HttpServletResponse response, IllegalArgumentException e) throws IOException {
+        Api.error(response, HttpServletResponse.SC_BAD_REQUEST,
+                e instanceof Api.InvalidJson ? "INVALID_JSON" : "INVALID_PATH", e.getMessage());
     }
 
 
@@ -421,6 +447,12 @@ public class AppsApiServlet extends HTMLManagerServlet {
 
     private void handleUpload(HttpServletRequest request, HttpServletResponse response) throws IOException {
         try {
+            String type = request.getContentType();
+            if (type == null || !type.toLowerCase(Locale.ENGLISH).startsWith("multipart/form-data")) {
+                Api.error(response, HttpServletResponse.SC_UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_MEDIA_TYPE",
+                        Strings.sm().getString("manager2.uploadNotMultipart"));
+                return;
+            }
             Part warPart;
             try {
                 warPart = request.getPart("war");
@@ -481,7 +513,7 @@ public class AppsApiServlet extends HTMLManagerServlet {
             File target = replace ? new File(deployedWar.getAbsolutePath() + ".tmp") : deployedWar;
             if (!replace && target.exists()) {
                 Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "WAR_EXISTS",
-                        Strings.sm().getString("manager2.uploadWarExists", filename));
+                        Strings.sm().getString("manager2.uploadWarExists", deployedWar.getName()));
                 return;
             }
 
@@ -524,7 +556,7 @@ public class AppsApiServlet extends HTMLManagerServlet {
                         Strings.sm().getString("manager2.deployFailed", cn.getDisplayName()));
             }
         } catch (IllegalArgumentException e) {
-            Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_JSON", e.getMessage());
+            badRequest(response, e);
         } catch (Exception e) {
             log(Strings.sm().getString("manager2.error.upload"), e);
             Api.error(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "UPLOAD_FAILED",
@@ -545,9 +577,7 @@ public class AppsApiServlet extends HTMLManagerServlet {
     private void handleSessionsList(HttpServletRequest request, HttpServletResponse response, ContextName cn)
             throws IOException {
         try {
-            if (cn == null) {
-                Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_PATH",
-                        Strings.sm().getString("manager2.missingPath"));
+            if (applicationOf(cn, response) == null) {
                 return;
             }
             StringManager smClient = legacySm(request);
@@ -587,7 +617,7 @@ public class AppsApiServlet extends HTMLManagerServlet {
             payload.put("sessions", result);
             Api.json(response, payload);
         } catch (IllegalArgumentException e) {
-            Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_PATH", e.getMessage());
+            badRequest(response, e);
         }
     }
 
@@ -595,9 +625,7 @@ public class AppsApiServlet extends HTMLManagerServlet {
     private void handleSessionDetail(HttpServletRequest request, HttpServletResponse response, ContextName cn)
             throws IOException {
         try {
-            if (cn == null) {
-                Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_PATH",
-                        Strings.sm().getString("manager2.missingPath"));
+            if (applicationOf(cn, response) == null) {
                 return;
             }
             String path = path(request);
@@ -626,7 +654,7 @@ public class AppsApiServlet extends HTMLManagerServlet {
             }
             Api.json(response, payload);
         } catch (IllegalArgumentException e) {
-            Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_PATH", e.getMessage());
+            badRequest(response, e);
         }
     }
 
@@ -634,9 +662,7 @@ public class AppsApiServlet extends HTMLManagerServlet {
     private void handleInvalidate(HttpServletRequest request, HttpServletResponse response, ContextName cn)
             throws IOException {
         try {
-            if (cn == null) {
-                Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_PATH",
-                        Strings.sm().getString("manager2.missingPath"));
+            if (applicationOf(cn, response) == null) {
                 return;
             }
             Map<String, Object> body = Api.readJson(request);
@@ -655,7 +681,7 @@ public class AppsApiServlet extends HTMLManagerServlet {
             payload.put("message", Strings.sm().getString("manager2.sessionsInvalidated", Integer.valueOf(count)));
             Api.json(response, payload);
         } catch (IllegalArgumentException e) {
-            Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_PATH", e.getMessage());
+            badRequest(response, e);
         }
     }
 
@@ -663,9 +689,7 @@ public class AppsApiServlet extends HTMLManagerServlet {
     private void handleRemoveAttribute(HttpServletRequest request, HttpServletResponse response, ContextName cn)
             throws IOException {
         try {
-            if (cn == null) {
-                Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_PATH",
-                        Strings.sm().getString("manager2.missingPath"));
+            if (applicationOf(cn, response) == null) {
                 return;
             }
             // The session id and the attribute name are free text. An attribute can be named "", ".." or "a/b", none
@@ -674,7 +698,7 @@ public class AppsApiServlet extends HTMLManagerServlet {
             try {
                 body = Api.readJson(request);
             } catch (IllegalArgumentException e) {
-                Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_JSON", e.getMessage());
+                badRequest(response, e);
                 return;
             }
             if (!(body.get("id") instanceof String sessionId) || !(body.get("name") instanceof String attributeName)) {
@@ -700,7 +724,7 @@ public class AppsApiServlet extends HTMLManagerServlet {
                         Strings.sm().getString("manager2.attributeNotFound", attributeName));
             }
         } catch (IllegalArgumentException e) {
-            Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_PATH", e.getMessage());
+            badRequest(response, e);
         }
     }
 
@@ -709,10 +733,19 @@ public class AppsApiServlet extends HTMLManagerServlet {
         try {
             Map<String, Object> body = Api.readJson(request);
             String tlsHostName = string(body.get("tlsHostName"));
-            String message = invoke(pw -> super.sslReload(pw, tlsHostName, resultSm()));
+            String message;
+            try {
+                message = invoke(pw -> super.sslReload(pw, tlsHostName, resultSm()));
+            } catch (RuntimeException e) {
+                // A keystore that cannot be read, for example: the connector says so with an exception.
+                log(Strings.sm().getString("manager2.error.sslReload"), e);
+                Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "OPERATION_FAILED",
+                        Strings.sm().getString("manager2.sslReloadFailed", String.valueOf(e.getMessage())));
+                return;
+            }
             sendResult(response, message);
         } catch (IllegalArgumentException e) {
-            Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_JSON", e.getMessage());
+            badRequest(response, e);
         }
     }
 

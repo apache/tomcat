@@ -17,6 +17,7 @@
 package org.apache.tomcat.manager2;
 
 import java.io.IOException;
+import java.io.Serial;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -175,7 +176,7 @@ public final class Api {
         try {
             return new JSONParser(body).parseObject();
         } catch (Exception | TokenMgrError e) {
-            throw new IllegalArgumentException(Strings.sm().getString("manager2.invalidJsonBody"));
+            throw new InvalidJson(Strings.sm().getString("manager2.invalidJsonBody"));
         }
     }
 
@@ -236,6 +237,21 @@ public final class Api {
         String body = Json.write(payload);
         response.setContentLength(body.getBytes(StandardCharsets.UTF_8).length);
         response.getWriter().print(body);
+    }
+
+
+    /**
+     * A request body that is not JSON. It is an {@link IllegalArgumentException} like the other things that can be
+     * wrong with what a request sends, and a kind of its own so that the answer can say which it was.
+     */
+    static final class InvalidJson extends IllegalArgumentException {
+
+        @Serial
+        private static final long serialVersionUID = 1L;
+
+        InvalidJson(String message) {
+            super(message);
+        }
     }
 
 

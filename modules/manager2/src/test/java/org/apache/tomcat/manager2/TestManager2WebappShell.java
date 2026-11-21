@@ -321,7 +321,7 @@ public class TestManager2WebappShell extends Manager2WebappTestBase {
         assertPolicyHeaders(client);
         Assert.assertEquals("no-store", header(client, "cache-control"));
         // An error of the API as well
-        request(client, "POST", MANAGER2 + "/api/apps/nosuchapp/start?path=%2Fnosuchapp", token, "{}", 400);
+        request(client, "POST", MANAGER2 + "/api/apps/nosuchapp/start?path=%2Fnosuchapp", token, "{}", 404);
         assertPolicyHeaders(client);
         Assert.assertEquals("no-store", header(client, "cache-control"));
 
