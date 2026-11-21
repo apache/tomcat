@@ -132,6 +132,8 @@ export async function dashboard(container) {
   // poll therefore renders the full window; nothing is accumulated in the
   // browser, so the charts always show the last windowMs of server activity
   // no matter when the page was opened.
+  // The list of applications as it was drawn last (see render).
+  let appsShown = null;
   let subtitleSet = false;
 
   function render(data) {
@@ -162,9 +164,16 @@ export async function dashboard(container) {
     rateChart.setData(data.samples.map((s) => [s.ts, [s.rps, s.eps]]));
     bytesChart.setData(data.samples.map((s) => [s.ts, [s.bpsSent, s.bpsRecv]]));
 
-    // Applications table
-    clear(appsTableWrap);
+    // Applications table. Its links are what the keyboard reaches on this page, and a table that is replaced at
+    // every refresh takes the focus away from them every two seconds. It is drawn again only when it has changed,
+    // and then the link that had the focus gets it back.
     const apps = data.apps || [];
+    const answer = JSON.stringify(apps);
+    if (answer === appsShown) return;
+    appsShown = answer;
+    const focused = appsTableWrap.contains(document.activeElement)
+        ? document.activeElement.getAttribute('href') : null;
+    clear(appsTableWrap);
     const seg = (a) => appSegment(a.path, a.version);
     const rows = apps.map((a) => el('tr', {},
         el('td', {},
@@ -185,6 +194,10 @@ export async function dashboard(container) {
             el('th', {}, t('manager2.ui.col.sessions')))),
         el('tbody', {}, rows.length > 0 ? rows
             : el('tr', {}, el('td', { colspan: '3', class: 'empty' }, 'No applications deployed')))));
+    if (focused) {
+      const again = Array.from(appsTableWrap.querySelectorAll('a')).find((a) => a.getAttribute('href') === focused);
+      if (again) again.focus();
+    }
   }
 
   // ---------------- Polling ----------------
