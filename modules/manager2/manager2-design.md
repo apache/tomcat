@@ -218,8 +218,8 @@ string).
 | POST | `/api/apps/{path}/expire` | manager-gui | expire idle sessions: `{"idle": 30}` |
 | POST | `/api/apps/deploy` | manager-gui | deploy from server: `{path, version, config, war, replace}` |
 | POST | `/api/apps/upload` | manager-gui | multipart WAR upload: `war`, `path`, `version`, `replace` |
-| GET | `/api/apps/{path}/sessions?sort=&order=&cursor=` | manager-gui | session list, server-side sorted, cursor-paginated |
-| GET | `/api/apps/{path}/sessions/{id}` | manager-gui | session detail incl. attributes |
+| GET | `/api/apps/{path}/sessions?sort=&order=&cursor=` | manager-gui | session list, server-side sorted, cursor-paginated; a session that ended after the list was taken (it is still listed by its session manager and no longer answers when it was created or used) is left out, as the classic manager does |
+| GET | `/api/apps/{path}/sessions/{id}` | manager-gui | session detail incl. attributes; 404 `SESSION_NOT_FOUND` also for a session that ended since it was looked up |
 | POST | `/api/apps/{path}/sessions/invalidate` | manager-gui | `{"ids": [...]}` |
 | POST | `/api/apps/{path}/sessions/attributes/remove` | manager-gui | remove one session attribute: `{"id": "...", "name": "..."}`; the session id and the attribute name are free text (an attribute can be named `..` or `a/b`) and are sent in the body, never in the path (400 `MISSING_FIELD` when either is absent, 404 `ATTRIBUTE_NOT_FOUND`) |
 | GET | `/api/status` | manager-gui, manager-status | compact live snapshot (see below) |
@@ -1373,7 +1373,10 @@ modelled on the existing `TestManagerWebapp` but exercising the new flows:
    deploy (server-side + upload), start/stop/reload/undeploy, session
    list/sort/detail/invalidate/attribute-removal, expire idle, global JNDI
    resources (asserts the classic manager's human readable status header is
-   stripped from the `name:class` lines).
+   stripped from the `name:class` lines). A session that ended while it is
+   still listed by its session manager is left out of the list, sorted or
+   not, and answers 404 `SESSION_NOT_FOUND` for its detail and for the
+   removal of an attribute.
 5. **Hosts**: add (all parameters), list (asserts the running default host
    is reported `started: true`, not matched on the raw state name), stop,
    start, remove, persist. A new host whose name is an alias of a host, or
