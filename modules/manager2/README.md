@@ -136,7 +136,8 @@ ant            # produces output/manager2.jar and output/manager2.war
 ant deploy     # also puts manager2.war and the unpacked manager2/ into the
                # webapps directory of the main build, replacing what is
                # there
-ant test       # builds, deploys and runs the tests
+ant test       # builds and runs the tests, with the web application of
+               # the module's own output (nothing is deployed)
 ant validate -Dexecute.validate=true
                # style check with the rules of the main tree
 ```

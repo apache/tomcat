@@ -509,11 +509,7 @@ public abstract class Manager2ConfigTestBase extends TomcatBaseTest {
         // production server.xml; it loads the users from the file above.
         ((StandardEngine) tomcat.getEngine()).setRealm(new MemoryRealm());
 
-        File webapps = new File(getBuildDirectory(), "webapps");
-        File appDir = new File(webapps, "manager2");
-        File appWar = new File(webapps, "manager2.war");
-        File source = appDir.exists() ? appDir : appWar;
-        Assert.assertTrue("manager2 webapp missing - run 'ant deploy' first", source.exists());
+        File source = Manager2WebappTestBase.webappUnderTest(getBuildDirectory());
 
         // Deploy from a private copy of the webapp under the per-test-class
         // temporary directory. The store test makes the manager rewrite its
