@@ -24,6 +24,7 @@ import java.nio.file.Files;
 import java.util.AbstractMap;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -232,8 +233,14 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
         UserDatabase db = dbEntry.getValue();
 
         // Read first: whether a database can be reached is only known once it has been asked.
-        List<Map<String, Object>> users = listUsers(db);
-        List<Map<String, Object>> groups = listGroups(db);
+        // The users and the groups are read once each, and both lists are made from that. Every group was asked
+        // for its users, which makes a database go through all of its users again for each group, and every user
+        // and every group of the lists was then looked up once more, one at a time: behind a data source each of
+        // those is a round of statements.
+        List<User> allUsers = collect(db.getUsers());
+        List<Group> allGroups = collect(db.getGroups());
+        List<Map<String, Object>> users = listUsers(allUsers, allGroups);
+        List<Map<String, Object>> groups = listGroups(allUsers, allGroups);
         List<Map<String, Object>> roles = listRoles(db);
 
         List<Map<String, Object>> databases = new ArrayList<>();
@@ -261,9 +268,13 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
     }
 
 
-    private List<Map<String, Object>> listUsers(UserDatabase db) {
+    private List<Map<String, Object>> listUsers(List<User> allUsers, List<Group> allGroups) {
+        Map<String, Group> groupOfName = new HashMap<>();
+        for (Group group : allGroups) {
+            groupOfName.put(group.getGroupname(), group);
+        }
         List<Map<String, Object>> result = new ArrayList<>();
-        for (User user : collect(db.getUsers())) {
+        for (User user : allUsers) {
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("username", user.getUsername());
             item.put("fullName", user.getFullName());
@@ -274,7 +285,8 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
             item.put("groups", groups);
             Set<String> effective = new LinkedHashSet<>(roles);
             for (String groupname : groups) {
-                Group group = db.findGroup(groupname);
+                // A group that the database has: a name that it does not know gives no role
+                Group group = groupOfName.get(groupname);
                 if (group != null) {
                     effective.addAll(collectNames(group.getRoles(), Role::getRolename));
                 }
@@ -287,20 +299,21 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
     }
 
 
-    private List<Map<String, Object>> listGroups(UserDatabase db) {
+    private List<Map<String, Object>> listGroups(List<User> allUsers, List<Group> allGroups) {
+        // Who is in which group, from the users of the database: a member is a user that it has.
+        Map<String, List<String>> membersOf = new HashMap<>();
+        for (User user : allUsers) {
+            for (String groupname : collectNames(user.getGroups(), Group::getGroupname)) {
+                membersOf.computeIfAbsent(groupname, name -> new ArrayList<>()).add(user.getUsername());
+            }
+        }
         List<Map<String, Object>> result = new ArrayList<>();
-        for (Group group : collect(db.getGroups())) {
+        for (Group group : allGroups) {
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("groupname", group.getGroupname());
             item.put("description", group.getDescription());
             item.put("roles", collectNames(group.getRoles(), Role::getRolename));
-            // Drop members that no longer exist in the database.
-            List<String> members = new ArrayList<>();
-            for (User user : collect(group.getUsers())) {
-                if (db.findUser(user.getUsername()) != null) {
-                    members.add(user.getUsername());
-                }
-            }
+            List<String> members = membersOf.getOrDefault(group.getGroupname(), new ArrayList<>());
             members.sort(String::compareTo);
             item.put("members", members);
             result.add(item);
