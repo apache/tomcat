@@ -43,6 +43,7 @@ import org.junit.Test;
 
 import org.apache.catalina.Context;
 import org.apache.catalina.Role;
+import org.apache.catalina.Server;
 import org.apache.catalina.User;
 import org.apache.catalina.startup.SimpleHttpClient;
 import org.apache.catalina.users.DataSourceUserDatabase;
@@ -1109,5 +1110,69 @@ public class TestManager2WebappUsers extends Manager2WebappTestBase {
         Assert.assertEquals(broken, readFile(xmlFile));
 
         client.disconnect();
+    }
+
+
+    /*
+     * The user databases are found among the resources of the server. Looking for them made every resource of the
+     * server ready, a pool of database connections for example, and one resource that could not be made ready ended
+     * the search: the page then said that the server has no user database. A database whose name has a part before
+     * a solidus ("auth/Users") was not found either.
+     */
+    @Test
+    public void testUserDatabasesAreFoundNextToOtherResources() throws Exception {
+        setup(false, true);
+
+        Server server = getTomcatInstance().getServer();
+        // A resource that cannot be made ready, with a name that comes before the others
+        ContextResource broken = new ContextResource();
+        broken.setName("AAA-broken");
+        broken.setType("javax.sql.DataSource");
+        broken.setProperty("factory", "org.apache.tomcat.manager2.NoSuchFactory");
+        server.getGlobalNamingResources().addResource(broken);
+        // One that leaves a mark when it is made ready
+        System.clearProperty(MarkingFactory.MADE);
+        ContextResource marking = new ContextResource();
+        marking.setName("BBB-marking");
+        marking.setType("java.lang.String");
+        marking.setProperty("factory", MarkingFactory.class.getName());
+        server.getGlobalNamingResources().addResource(marking);
+
+        File xmlFile = new File(getTemporaryDirectory(), "tomcat-users-found.xml");
+        writeUserDatabaseXml(xmlFile, "  <role rolename=\"manager-gui\"/>\n" +
+                "  <user username=\"manager1\" password=\"secret\" roles=\"manager-gui\"/>\n");
+        addUserDatabase("Users", xmlFile, false);
+        File nestedFile = new File(getTemporaryDirectory(), "tomcat-users-nested.xml");
+        writeUserDatabaseXml(nestedFile, "  <user username=\"nested1\" password=\"secret\"/>\n");
+        addUserDatabase("auth/Users", nestedFile, false);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        loginAndGetToken(client, "manager1");
+
+        request(client, "GET", MANAGER2 + "/api/users?name=Users", null, null, 200);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"username\":\"manager1\""));
+        request(client, "GET", MANAGER2 + "/api/users?name=auth%2FUsers", null, null, 200);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"username\":\"nested1\""));
+        Assert.assertNull("A resource that is no user database was made ready", System.getProperty(MarkingFactory.MADE));
+
+        client.disconnect();
+    }
+
+
+    /**
+     * A resource factory that leaves a mark when it is asked for its object.
+     */
+    public static class MarkingFactory implements ObjectFactory {
+
+        static final String MADE = "manager2.test.resource.made";
+
+        @Override
+        public Object getObjectInstance(Object obj, Name name, javax.naming.Context nameCtx,
+                Hashtable<?,?> environment) {
+            System.setProperty("manager2.test.resource.made", "true");
+            return "made";
+        }
     }
 }

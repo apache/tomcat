@@ -32,10 +32,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 
-import javax.naming.Binding;
-import javax.naming.NamingEnumeration;
 import javax.naming.NamingException;
-import javax.naming.Reference;
 
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServlet;
@@ -56,6 +53,7 @@ import org.apache.catalina.UserDatabase;
 import org.apache.catalina.Wrapper;
 import org.apache.catalina.users.DataSourceUserDatabase;
 import org.apache.catalina.users.MemoryUserDatabase;
+import org.apache.tomcat.util.descriptor.web.ContextResource;
 
 
 /**
@@ -706,44 +704,39 @@ public class UsersApiServlet extends HttpServlet implements ContainerServlet {
 
 
     /**
-     * Discover the user databases configured as JNDI resources of the global naming context of this server. Bindings
-     * whose type is {@code org.apache.catalina.UserDatabase} are resolved (other bindings are left untouched).
+     * The user databases of this server: the resources of its global naming context that are declared as one.
+     * <p>
+     * They are taken from the declarations and asked for one by one. Listing what the naming context holds made every
+     * resource of the server ready, a pool of database connections as well, at every request for the list of users,
+     * and one resource that could not be made ready ended the listing, so that the page said that the server has no
+     * user database. A database whose name has a solidus in it ({@code auth/Users}) was not found that way either.
      */
     private List<Map.Entry<String, UserDatabase>> discover() {
 
         List<Map.Entry<String, UserDatabase>> found = new ArrayList<>();
-        if (server == null) {
+        if (server == null || server.getGlobalNamingResources() == null) {
             return found;
         }
         javax.naming.Context jndi = server.getGlobalNamingContext();
         if (jndi == null) {
             return found;
         }
-        try {
-            NamingEnumeration<Binding> bindings = jndi.listBindings("");
-            while (bindings.hasMore()) {
-                String name = bindings.next().getName();
-                if (name.isEmpty()) {
-                    continue;
-                }
-                try {
-                    Object bound = jndi.lookupLink(name);
-                    if (bound instanceof UserDatabase udb) {
-                        found.add(new AbstractMap.SimpleEntry<>(name, udb));
-                        continue;
-                    }
-                    if (bound instanceof Reference ref && UDB_TYPE.equals(ref.getClassName())) {
-                        Object resolved = jndi.lookup(name);
-                        if (resolved instanceof UserDatabase udb) {
-                            found.add(new AbstractMap.SimpleEntry<>(name, udb));
-                        }
-                    }
-                } catch (NamingException e) {
-                    log(Strings.sm().getString("manager2.userDatabaseLookup", name), e);
-                }
+        List<String> names = new ArrayList<>();
+        for (ContextResource resource : server.getGlobalNamingResources().findResources()) {
+            if (UDB_TYPE.equals(resource.getType())) {
+                names.add(resource.getName());
             }
-        } catch (NamingException e) {
-            log(Strings.sm().getString("manager2.error.users"), e);
+        }
+        // In an order that does not change from one request to the next
+        Collections.sort(names);
+        for (String name : names) {
+            try {
+                if (jndi.lookup(name) instanceof UserDatabase udb) {
+                    found.add(new AbstractMap.SimpleEntry<>(name, udb));
+                }
+            } catch (NamingException e) {
+                log(Strings.sm().getString("manager2.userDatabaseLookup", name), e);
+            }
         }
         return found;
     }

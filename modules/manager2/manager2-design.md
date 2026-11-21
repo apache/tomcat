@@ -1825,7 +1825,10 @@ The flows that the tests exercise:
      the users that hold it), remove group/user — each verified against the
      persisted XML file; duplicate names → 409, unknown members → 400
      `UNKNOWN_GROUP_MEMBER`, unknown user/group/role → 404, self removal →
-     400 `SELF_REMOVAL`; a request that replaces a list without saying
+     400 `SELF_REMOVAL`; the databases are found next to a resource
+     that cannot be made ready and under a name with a solidus in it,
+     and no other resource of the server is made ready by the search;
+     a request that replaces a list without saying
      what the list is changes nothing (400 `MISSING_FIELD`; an empty list
      is how to remove all); a name of dots only or of more than 255
      characters is refused (`INVALID_NAME`); a file based database that
