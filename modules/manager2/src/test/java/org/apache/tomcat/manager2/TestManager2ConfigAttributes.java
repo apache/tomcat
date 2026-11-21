@@ -519,6 +519,50 @@ public class TestManager2ConfigAttributes extends Manager2ConfigTestBase {
 
 
     /*
+     * A component that does not take a value does not always say so. A connector keeps the length of its queue when
+     * it is given zero, and the generator of session ids keeps the length of its ids when it is given one, with a
+     * line in the log. The answer was "updated" both times, and the value on the page was the old one.
+     */
+    @Test
+    public void testValueThatIsNotTakenIsNotReportedAsSet() throws Exception {
+        setup();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        Map<String, Object> tree = fetchTree(client);
+        String serviceId = (String) firstChildOfType(tree, "service").get("id");
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + serviceId + "\",\"type\":\"connector\",\"port\":" + freePort() + "}", 200);
+        String connectorId = serviceId + "/connector/1";
+        Connector connector = getTomcatInstance().getService().findConnectors()[1];
+        String queue = String.valueOf(connector.getProperty("acceptCount"));
+
+        setAttribute(client, token, connectorId, "acceptCount", "0", 400);
+        Assert.assertEquals(client.getResponseBody(), "VALUE_NOT_TAKEN",
+                parseObject(client.getResponseBody()).get("error"));
+        Assert.assertEquals(queue, String.valueOf(connector.getProperty("acceptCount")));
+        // The value it has, and another one, are taken
+        setAttribute(client, token, connectorId, "acceptCount", queue, 200);
+        setAttribute(client, token, connectorId, "acceptCount", "50", 200);
+        Assert.assertEquals("50", String.valueOf(connector.getProperty("acceptCount")));
+
+        String generatorId = selfContextId(tree) + "/manager/0/sessionIdGenerator/0";
+        Object length = findProperty(fetchNode(client, generatorId), "sessionIdLength").get("value");
+        setAttribute(client, token, generatorId, "sessionIdLength", "1", 400);
+        Assert.assertEquals(client.getResponseBody(), "VALUE_NOT_TAKEN",
+                parseObject(client.getResponseBody()).get("error"));
+        Assert.assertEquals(length, findProperty(fetchNode(client, generatorId), "sessionIdLength").get("value"));
+        setAttribute(client, token, generatorId, "sessionIdLength", "20", 200);
+        setAttribute(client, token, generatorId, "sessionIdLength", String.valueOf(length), 200);
+
+        client.disconnect();
+    }
+
+
+    /*
      * A connector hands most of its settings on to its protocol handler: it has no method of its own for the number of
      * threads, the timeouts or the queue of waiting connections. Tomcat reads and writes them by name, and so must
      * this API. Asked for methods of the connector, it showed these settings empty and could not change them.
