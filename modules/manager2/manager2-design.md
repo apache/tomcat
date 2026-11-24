@@ -268,7 +268,7 @@ like every failure of the classic manager.)
 | POST | `/api/apps/{path}/start` | manager-gui | start context (`?version=`) |
 | POST | `/api/apps/{path}/stop` | manager-gui | stop context |
 | POST | `/api/apps/{path}/reload` | manager-gui | reload context; 400 `NOT_RUNNING` for an application that is not running (the inherited operation would answer with the exception it ran into) |
-| DELETE | `/api/apps/{path}` | manager-gui | undeploy context; the only `DELETE` below `/api/apps/` and only for this exact path (any other path is a 404, never an undeploy) |
+| DELETE | `/api/apps/{path}` | manager-gui | undeploy context: the application is stopped, and its WAR file, its directory in the application directory of the host and its context file are deleted, as Undeploy of the classic manager does (what an application keeps outside that directory stays); the only `DELETE` below `/api/apps/` and only for this exact path (any other path is a 404, never an undeploy) |
 | POST | `/api/apps/{path}/expire` | manager-gui | expire idle sessions: `{"idle": 30}`, in minutes; 400 `INVALID_VALUE` for anything but a whole number an `int` can hold (a fraction or a number that is too large would be cut down to zero, which ends every session) |
 | POST | `/api/apps/deploy` | manager-gui | deploy from server: `{path, version, config, war, replace}` |
 | POST | `/api/apps/upload` | manager-gui | multipart WAR upload: `war`, `path`, `version`, `replace`; 200 only when the application runs: 400 `NOT_STARTED` when it was deployed and did not start (it stays listed, stopped, to be looked at and undeployed), 400 `DEPLOY_FAILED` when it was not deployed; 415 `UNSUPPORTED_MEDIA_TYPE` for a request that is not a multipart form; 413 `UPLOAD_TOO_LARGE` for a file over the limit of the servlet (50 MiB as shipped; the message names the limit); 403 `SELF_COMPONENT` for the path of the manager itself, as for `/api/apps/deploy`: the manager does not stop, reload or undeploy itself, and is not replaced through itself either (the archive would be written over the application that handles the request, and with one that does not start the manager is gone) |
@@ -507,7 +507,8 @@ pages print a dash for a figure that is not there.
   sessions, docBase, in the order the server gives (by path, then by
   version). There is no filter box, and the columns cannot be sorted.
 - Row actions: start / stop / reload / undeploy (confirm modal, undeploy
-  asks for typing the context path), sessions.
+  says that the files of the application are deleted and asks for typing
+  the context path), sessions.
 - Deploy wizard (modal, two tabs): *Upload* (file picker, progress
   bar, optional version + replace; no drag-and-drop) and *From server* (path,
   version, WAR file/dir, context config file, replace).
