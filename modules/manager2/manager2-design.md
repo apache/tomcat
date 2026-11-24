@@ -1231,7 +1231,14 @@ pages print a dash for a figure that is not there.
   screen reader (`inert`), it is named after its title, `Esc` closes the
   layer on top and only that one, and the focus goes back to what
   opened it; a confirmation that asks for a name marks the field as
-  wrong (`aria-invalid`) when another text was typed,
+  wrong (`aria-invalid`) when another text was typed; when a page or a
+  part of it is drawn again after an action (a list after a removal, the
+  settings of a component after *Apply*), the keyboard is put back where
+  it was: on the same control of the same row (a table row is known by
+  what it is about, `data-row`), on the row that takes the place of a
+  removed one, or on the page as a whole when nothing there can take the
+  focus any more; a button that cannot be used while its request runs
+  gets the focus back afterwards,
   `aria-live="polite"` toasts, live chart updates announced at reduced
   frequency, contrast ≥ 4.5:1.
 

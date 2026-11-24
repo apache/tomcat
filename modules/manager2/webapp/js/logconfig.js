@@ -20,7 +20,7 @@
 // table of the server class loader contexts with quick level changes.
 
 import { api } from './api.js';
-import { el, clear, table, toast, confirm } from './ui.js';
+import { el, clear, table, toast, confirm, focusPlace, focusAgain, busy } from './ui.js';
 import { t } from './i18n.js';
 
 const LEVEL_NAMES = ['OFF', 'SEVERE', 'WARNING', 'INFO', 'CONFIG', 'FINE', 'FINER', 'FINEST', 'ALL'];
@@ -63,8 +63,7 @@ export async function logConfigPanel(container) {
   // Nothing can be saved before the file has been loaded, and one save runs at a time. The time of the file as it
   // was loaded goes with the save: the server writes nothing when the file has changed since.
   saveBtn.disabled = true;
-  saveBtn.addEventListener('click', async () => {
-    saveBtn.disabled = true;
+  saveBtn.addEventListener('click', () => busy(saveBtn, async () => {
     try {
       const res = await api('POST', '/api/logs/config/file', { text: editor.value, modified: state.modified });
       if (typeof res.modified === 'number') state.modified = res.modified;
@@ -72,10 +71,8 @@ export async function logConfigPanel(container) {
       toast(res.message || '', 'success');
     } catch (e) {
       toast(e.message || String(e), 'error');
-    } finally {
-      saveBtn.disabled = false;
     }
-  });
+  }));
 
   applyBtn.addEventListener('click', async () => {
     const ok = await confirm({
@@ -133,6 +130,8 @@ export async function logConfigPanel(container) {
   }
 
   function renderLoggers() {
+    // The table is drawn again after a level was set: the keyboard stays on the row of that logger.
+    const place = focusPlace(loggerHolder);
     clear(loggerHolder);
     const context = state.contexts.find((c) => c.id === state.context);
     if (!context) return;
@@ -149,8 +148,10 @@ export async function logConfigPanel(container) {
           render: (r) => handlerList(r) },
       ],
       rows,
+      rowKey: (r) => r.name,
       sortKey: 'name',
     }));
+    focusAgain(loggerHolder, place);
   }
 
   function levelEditor(row) {
@@ -164,15 +165,20 @@ export async function logConfigPanel(container) {
     const setBtn = el('button', { type: 'button', class: 'btn btn-sm' },
         t('manager2.ui.logconfig.set'));
     setBtn.addEventListener('click', async () => {
+      // The place of the keyboard, before the button is one that cannot be used and loses the focus: the table
+      // is drawn again when the level is set, and the keyboard goes to the same button of the same logger.
+      const place = focusPlace(loggerHolder);
       setBtn.disabled = true;
       try {
         const res = await api('POST', '/api/logs/config/level',
             { context: row.contextId, name: row.name, level: select.value });
         statusLine.textContent = res.message || '';
         await loadLoggers();
+        focusAgain(loggerHolder, place);
       } catch (e) {
         toast(e.message || String(e), 'error');
         setBtn.disabled = false;
+        focusAgain(loggerHolder, place);
       }
     });
     return el('div', { class: 'log-btns' }, select, setBtn);

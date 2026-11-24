@@ -18,7 +18,7 @@
 import { BASE, get } from './api.js';
 import { t, loadMessages } from './i18n.js';
 import { register, setNotFound, render, setNavUpdater } from './router.js';
-import { el, clear, icon, svgPath, toast, formatDuration } from './ui.js';
+import { el, clear, icon, svgPath, toast, formatDuration, focusPlace, focusAgain } from './ui.js';
 import { dashboard } from './pages/dashboard.js';
 import { apps, appDetail } from './pages/apps.js';
 import { hosts } from './pages/hosts.js';
@@ -163,9 +163,17 @@ function nextView() {
   return container;
 }
 
+// The address of the page that is shown.
+let shownPath = null;
+
 function pageRoute(pattern, handler) {
   register(pattern, async (params, path) => {
+    // A page is drawn again after an action on it (an application was stopped, for example). The keyboard keeps
+    // the place it had: put on the page as a whole, as it is after going to another page, it was back at the start
+    // after every action.
+    const place = path === shownPath ? focusPlace(document.getElementById('view')) : null;
     const container = nextView();
+    shownPath = path;
     const mine = navigation;
     container.append(el('div', { class: 'spinner', role: 'status', 'aria-label': t('manager2.ui.common.loading') }));
     try {
@@ -189,7 +197,9 @@ function pageRoute(pattern, handler) {
           el('h3', {}, t('manager2.ui.common.errorTitle')),
           el('p', { style: 'color:var(--text-soft);' }, err.message)));
     }
-    container.focus({ preventScroll: true });
+    if (!focusAgain(container, place)) {
+      container.focus({ preventScroll: true });
+    }
   });
 }
 
@@ -243,6 +253,7 @@ async function boot() {
 
   setNotFound((path) => {
     const container = nextView();
+    shownPath = path;
     container.append(el('div', { class: 'card empty' },
         el('p', {}, t('manager2.ui.common.notFoundPath', path))));
     container.focus({ preventScroll: true });
