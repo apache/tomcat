@@ -62,6 +62,8 @@ export async function apps(container) {
       return;
     }
     shown = answer;
+    // The list is drawn again when it has changed: the keyboard stays on the row and the button it was on.
+    const place = focusPlace(wrap);
     clear(wrap);
     wrap.append(table({
       columns: [
@@ -103,6 +105,7 @@ export async function apps(container) {
           ]),
         }],
       rows: data.apps,
+      rowKey: (a) => a.host + ' ' + appLabel(a.path, a.version),
       onRowClick: (a) => {
         window.history.pushState({}, '', BASE + appUrl(a.host, a.path, a.version));
         window.dispatchEvent(new PopStateEvent('popstate'));
@@ -110,6 +113,7 @@ export async function apps(container) {
       empty: t('manager2.ui.apps.noApps'),
       stackable: true,
     }));
+    focusAgain(wrap, place);
   }
 
   let stopped = false;
@@ -443,6 +447,9 @@ export async function appDetail(container, params) {
   // ---------------- Sessions ----------------
   async function loadSessions() {
     const pane = paneNodes[1];
+    // The tab is drawn again after sessions were ended: the keyboard stays where it was, and goes to the row that
+    // takes the place of a session that is gone.
+    const place = focusPlace(pane);
     clear(pane);
 
     const controls = el('div', { class: 'row-actions', style: 'margin-bottom:12px;' },
@@ -498,6 +505,7 @@ export async function appDetail(container, params) {
     pane.append(controls, el('div', { id: 'sessions-table' }));
 
     await loadSessionTable('lastAccessedTime', false);
+    focusAgain(pane, place);
   }
 
   async function loadSessionTable(sortKey, sortAsc) {
@@ -561,6 +569,7 @@ export async function appDetail(container, params) {
         // the one this table was loaded with.
         onSort: (key) => loadSessionTable(key, sortKey === key ? !sortAsc : true),
         onRowClick: (s) => sessionDrawer(s),
+        rowKey: (s) => s.id,
         empty: t('manager2.ui.apps.noSessions'),
         stackable: true,
       }));

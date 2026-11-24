@@ -16,7 +16,7 @@
  */
 
 import { api } from '../api.js';
-import { el, clear, table, toast, modal, confirm, actionMenu, labelFor } from '../ui.js';
+import { el, clear, table, toast, modal, confirm, actionMenu, labelFor, focusPlace, focusAgain } from '../ui.js';
 import { t } from '../i18n.js';
 
 export async function hosts(container) {
@@ -40,6 +40,8 @@ export async function hosts(container) {
       wrap.append(el('div', { class: 'empty' }, err.message));
       return;
     }
+    // The list is drawn again after every change: the keyboard stays on the row and the button it was on.
+    const place = focusPlace(wrap);
     clear(wrap);
     wrap.append(table({
       columns: [
@@ -75,9 +77,11 @@ export async function hosts(container) {
         },
       ],
       rows: data,
+      rowKey: (h) => h.name,
       empty: t('manager2.ui.hosts.empty'),
       stackable: true,
     }));
+    focusAgain(wrap, place);
   }
 
   async function startStop(host, action) {

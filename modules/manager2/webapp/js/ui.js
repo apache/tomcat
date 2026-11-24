@@ -220,39 +220,102 @@ export function formatTime(ts) {
 
 // ============================ The place of the keyboard ================
 
+const CONTROLS = 'a[href], button, input:not([type="hidden"]), select, textarea, [tabindex="0"]';
+
+function controlsOf(node) {
+  return Array.from(node.querySelectorAll(CONTROLS)).filter((control) => control.getClientRects().length > 0);
+}
+
 /**
  * Where the keyboard is inside a part of the page, said in a way that is still true after the part has been drawn
- * again: the kind of control, what it is for, and which of the controls of that kind and purpose it is. Drawing a
- * part again makes new controls, and the one that had the focus is gone with the old ones: the keyboard was nowhere
- * then, and the next Tab started at the top of the page.
+ * again. Drawing a part again makes new controls, and the one that had the focus is gone with the old ones: the
+ * keyboard was nowhere then, and the next Tab started at the top of the page. The place is said three ways, from
+ * the most to the least exact: the row of a table (by what the row is about) and which control of the row; the
+ * kind of control, what it is for, and which of those it is; and which control of the part it is, counted from
+ * its start.
  *
  * @param {HTMLElement} root the part of the page
  * @returns {object|null} the place, or null when the focus is not inside the part
  */
 export function focusPlace(root) {
   const active = document.activeElement;
-  if (!active || active === document.body || !root.contains(active)) return null;
+  if (!root || !active || active === document.body || !root.contains(active)) return null;
   const key = placeKey(active);
   const alike = Array.from(root.querySelectorAll(active.tagName)).filter((node) => placeKey(node) === key);
-  return { tag: active.tagName, key, index: alike.indexOf(active) };
+  const place = { tag: active.tagName, key, index: alike.indexOf(active), order: controlsOf(root).indexOf(active) };
+  const row = active.closest('[data-row]');
+  if (row && root.contains(row)) {
+    place.row = row.dataset.row;
+    place.rowIndex = Array.from(root.querySelectorAll('[data-row]')).indexOf(row);
+    place.at = controlsOf(row).indexOf(active);
+  }
+  return place;
 }
 
 /**
- * Put the keyboard back on the place it had (see focusPlace) after the part of the page was drawn again: on the
- * control of the same kind and purpose, and on the last of them when there are fewer now (a row was removed).
+ * Put the keyboard back on the place it had (see focusPlace) after the part of the page was drawn again. A row
+ * that is gone (it was removed) gives its place to the row that is where it was; a control that is gone or can no
+ * longer be used gives it to the next one. The keyboard is left alone when it has gone somewhere else in the
+ * meantime.
  *
  * @param {HTMLElement} root the part of the page
  * @param {object|null} place what focusPlace returned before the part was drawn again
  * @returns {boolean} whether there was a control to put it on
  */
 export function focusAgain(root, place) {
-  if (!place) return false;
-  const alike = Array.from(root.querySelectorAll(place.tag))
-      .filter((node) => placeKey(node) === place.key && !node.disabled);
-  const target = alike[Math.min(place.index, alike.length - 1)];
-  if (!target) return false;
+  if (!place || !root) return false;
+  const active = document.activeElement;
+  if (active && active !== document.body && !root.contains(active)) return false;
+  const usable = (control) => control && !control.disabled;
+  const from = (controls, at) => {
+    const start = Math.max(0, Math.min(at, controls.length - 1));
+    return controls.slice(start).find(usable) || controls.slice(0, start).reverse().find(usable) || null;
+  };
+  let target = null;
+  if (place.row !== undefined) {
+    const rows = Array.from(root.querySelectorAll('[data-row]'));
+    const row = rows.find((candidate) => candidate.dataset.row === place.row)
+        || rows[Math.min(place.rowIndex, rows.length - 1)];
+    if (row) target = from(controlsOf(row), place.at);
+  }
+  if (!target) {
+    const alike = Array.from(root.querySelectorAll(place.tag)).filter((node) => placeKey(node) === place.key);
+    target = alike.length > 0 ? from(alike, place.index) : null;
+  }
+  if (!target && place.order >= 0) {
+    target = from(controlsOf(root), place.order);
+  }
+  if (!target) {
+    // Nothing in the part can take the focus any more (the last row that could be acted on is gone): the page as
+    // a whole, which is where the keyboard is after going to a page.
+    const view = document.getElementById('view');
+    if (view && (!active || active === document.body)) view.focus({ preventScroll: true });
+    return false;
+  }
   target.focus();
   return true;
+}
+
+/**
+ * Do something that takes time for a button. The button cannot be used meanwhile, as before; a button that cannot
+ * be used loses the focus, and it gets it back afterwards when it had it and is still there. Without that the
+ * keyboard was nowhere after every such button.
+ *
+ * @param {HTMLButtonElement} button the button
+ * @param {function} action what the button does; may return a promise
+ * @returns {Promise<*>} what the action returned
+ */
+export async function busy(button, action) {
+  const had = document.activeElement === button;
+  button.disabled = true;
+  try {
+    return await action();
+  } finally {
+    button.disabled = false;
+    if (had && button.isConnected && (!document.activeElement || document.activeElement === document.body)) {
+      button.focus({ preventScroll: true });
+    }
+  }
 }
 
 function placeKey(node) {
@@ -406,8 +469,16 @@ export function modal({ title, content, actions = [], wide = false, onClose = nu
           const button = event.currentTarget;
           const result = a.onClick(close);
           if (result && typeof result.finally === 'function') {
+            // A button that cannot be used loses the focus. It gets it back when the dialog is still open
+            // afterwards (the action failed): the keyboard was nowhere then.
+            const had = document.activeElement === button;
             button.disabled = true;
-            result.finally(() => { button.disabled = false; });
+            result.finally(() => {
+              button.disabled = false;
+              if (had && !closed && (!document.activeElement || document.activeElement === document.body)) {
+                button.focus();
+              }
+            });
           }
         },
       }, a.label)));
@@ -666,11 +737,13 @@ export function actionMenu(actions) {
  *          what a click on the row does; its value says what that opens,
  *          'dialog' for a drawer)}],
  *          rows: [object], sortKey, sortAsc, onSort(key), onRowClick(row),
+ *          rowKey(row) (what a row is about, as a text: the keyboard is
+ *          put back on its row by it when the table is drawn again),
  *          empty (string), stackable (boolean - render as stacked cards on
  *          narrow screens; each cell carries its column label) }
  */
 export function table(opts) {
-  const { columns, rows, sortKey = null, sortAsc = true, onSort, onRowClick,
+  const { columns, rows, sortKey = null, sortAsc = true, onSort, onRowClick, rowKey = null,
       empty = t('manager2.ui.common.noData'), stackable = false } = opts;
 
   const thead = el('tr', {}, columns.map((c) => {
@@ -695,6 +768,7 @@ export function table(opts) {
   const tbody = el('tbody', {}, rows.length === 0
       ? el('tr', {}, el('td', { colspan: columns.length, class: 'empty' }, empty))
        : rows.map((row) => el('tr', {
+         'data-row': rowKey ? String(rowKey(row)) : null,
          // A click on something in the row that acts by itself (a link, a button, a checkbox) is for that and not
          // for the row as well: a tick in a checkbox opened the row, and a link went to its page twice.
          // Nor is the click that ends marking a text of the row with the mouse.

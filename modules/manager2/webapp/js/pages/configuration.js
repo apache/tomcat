@@ -16,7 +16,8 @@
  */
 
 import { api } from '../api.js';
-import { el, clear, toast, modal, confirm, stateBadge, actionMenu, labelFor, hintFor, wrongText } from '../ui.js';
+import { el, clear, toast, modal, confirm, stateBadge, actionMenu, labelFor, hintFor, wrongText, focusPlace,
+    focusAgain } from '../ui.js';
 import { t, has } from '../i18n.js';
 
 // Localized display name of a component type: falls back to the raw type
@@ -405,6 +406,11 @@ export async function configuration(container) {
   // ============================ Detail ===============================
 
   async function selectNode(id) {
+    // The settings are drawn again after every change to the part that is shown: the keyboard stays on the field
+    // or the button it was on. When another part is shown from here (one of the parts below, by its button), the
+    // button is gone: the keyboard goes to the row of that part in the tree, or to the row the tree stops at.
+    const place = id === selectedId ? focusPlace(detailCard) : null;
+    const fromHere = detailCard.contains(document.activeElement);
     selectedId = id;
     markSelected();
     clear(detailCard);
@@ -420,6 +426,11 @@ export async function configuration(container) {
     }
     selectedDetail = data;
     renderDetail();
+    if (!focusAgain(detailCard, place) && fromHere
+        && (document.activeElement === document.body || document.activeElement === null)) {
+      const row = rowOf(id) || rowOf(focusId);
+      if (row) row.focus();
+    }
     // On narrow screens the detail card is stacked below the tree; bring it
     // into view after a selection so the result is immediately visible.
     if (window.matchMedia('(max-width: 900px)').matches) {

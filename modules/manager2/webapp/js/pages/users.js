@@ -16,7 +16,8 @@
  */
 
 import { api, get } from '../api.js';
-import { el, clear, toast, table, modal, confirm, icon, actionMenu, labelled, hintFor } from '../ui.js';
+import { el, clear, toast, table, modal, confirm, icon, actionMenu, labelled, hintFor, focusPlace,
+    focusAgain } from '../ui.js';
 import { t } from '../i18n.js';
 
 // Build a localized message with inline code spans: the {0}, {1}, ...
@@ -73,6 +74,9 @@ export async function users(container) {
   }
 
   function render() {
+    // The page is drawn again after every change: the keyboard stays on the row and the button it was on, and
+    // goes to the row that takes the place of one that was removed.
+    const place = focusPlace(view);
     clear(view);
 
     view.append(header());
@@ -84,6 +88,7 @@ export async function users(container) {
     view.append(usersCard());
     view.append(groupsCard());
     view.append(rolesCard());
+    focusAgain(view, place);
   }
 
   function header() {
@@ -168,6 +173,7 @@ export async function users(container) {
         },
       ],
       rows: data.users || [],
+      rowKey: (u) => 'user ' + u.username,
       empty: t('manager2.ui.users.noUsers'),
       stackable: true,
     });
@@ -201,6 +207,7 @@ export async function users(container) {
         },
       ],
       rows: data.groups || [],
+      rowKey: (g) => 'group ' + g.groupname,
       empty: t('manager2.ui.users.noGroups'),
       stackable: true,
     });
@@ -237,6 +244,7 @@ export async function users(container) {
         },
       ],
       rows: data.roles || [],
+      rowKey: (r) => 'role ' + r.rolename,
       empty: t('manager2.ui.users.noRoles'),
       stackable: true,
     });

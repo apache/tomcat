@@ -16,7 +16,7 @@
  */
 
 import { api } from '../api.js';
-import { el, clear, toast, confirm } from '../ui.js';
+import { el, clear, toast, confirm, busy } from '../ui.js';
 import { t } from '../i18n.js';
 
 export async function diagnostics(container) {
@@ -139,9 +139,7 @@ export async function diagnostics(container) {
         el('div', { class: 'row-actions' },
             el('button', {
               type: 'button', class: 'btn',
-              onclick: async (e) => {
-                const btn = e.currentTarget;
-                btn.disabled = true;
+              onclick: (e) => busy(e.currentTarget, async () => {
                 clear(holder);
                 holder.append(document.createTextNode(t('manager2.ui.diagnostics.leaksChecking')));
                 try {
@@ -155,10 +153,8 @@ export async function diagnostics(container) {
                 } catch (err) {
                   clear(holder);
                   holder.append(el('div', { class: 'empty' }, err.message));
-                } finally {
-                  btn.disabled = false;
                 }
-              },
+              }),
             }, t('manager2.ui.diagnostics.leaksCheck'))),
         holder));
   }
@@ -245,18 +241,17 @@ export async function diagnostics(container) {
       }
       clear(body);
       body.append(el('div', { class: 'spinner' }));
-      btn.disabled = true;
-      try {
-        const data = await api('GET', url);
-        const text = which === 'info' ? data.info : data.dump;
-        clear(body);
-        body.append(el('pre', { class: 'block' }, text || t('manager2.ui.common.empty')));
-      } catch (err) {
-        clear(body);
-        body.append(el('div', { class: 'empty' }, err.message));
-      } finally {
-        btn.disabled = false;
-      }
+      await busy(btn, async () => {
+        try {
+          const data = await api('GET', url);
+          const text = which === 'info' ? data.info : data.dump;
+          clear(body);
+          body.append(el('pre', { class: 'block' }, text || t('manager2.ui.common.empty')));
+        } catch (err) {
+          clear(body);
+          body.append(el('div', { class: 'empty' }, err.message));
+        }
+      });
     }
   }
 
