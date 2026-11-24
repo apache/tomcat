@@ -1091,9 +1091,10 @@ export async function configuration(container) {
   }
 
   // The connection was interrupted during a lifecycle operation (the
-  // component that serves this page - the server, a service, an engine,
-  // the host, the connector or this context - was restarted and its
-  // start phase has not necessarily finished yet). Wait for the server
+  // component that serves this page - a service, an engine, the host,
+  // the connector or this context - was restarted and its start phase
+  // has not necessarily finished yet; the server itself has no Restart,
+  // since that would end Tomcat). Wait for the server
   // to come back and reconnect: a read-only API call re-establishes the
   // CSRF token; when the admin session was reset by the restart, api()
   // navigates to the login page, and a successful login returns to this
