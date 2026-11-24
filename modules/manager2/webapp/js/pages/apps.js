@@ -445,7 +445,7 @@ export async function appDetail(container, params) {
 
     const controls = el('div', { class: 'row-actions', style: 'margin-bottom:12px;' },
         el('input', {
-          type: 'number', id: 'expire-idle', min: '0', placeholder: t('manager2.ui.apps.idleSecondsPlaceholder'),
+          type: 'number', id: 'expire-idle', min: '0', placeholder: t('manager2.ui.apps.idleMinutesPlaceholder'),
           class: 'expire-idle-input',
         }),
         el('button', {
