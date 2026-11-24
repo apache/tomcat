@@ -1249,8 +1249,11 @@ pages print a dash for a figure that is not there.
   upload that says how far it is; the message of a failed sign-in read
   with the user name field, which has the focus when the login page
   comes back (`aria-describedby`),
-  `aria-live="polite"` toasts, live chart updates announced at reduced
-  frequency, contrast ≥ 4.5:1.
+  `aria-live="polite"` toasts, a text in place of each chart of the
+  Dashboard for who cannot see it (the chart is a picture named with the
+  newest, the lowest and the highest value of each of its series in the
+  window; the text is kept up to date and is not read out as it
+  changes), contrast ≥ 4.5:1.
 
 ## 6. Live updating
 

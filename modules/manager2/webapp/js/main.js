@@ -67,6 +67,9 @@ function updateThemeIcon() {
   svg.setAttribute('viewBox', '0 0 24 24');
   svg.setAttribute('width', '18');
   svg.setAttribute('height', '18');
+  // The button has its name; the picture in it is for the eye, and was one more picture without a name on every
+  // page for a screen reader.
+  svg.setAttribute('aria-hidden', 'true');
   const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
   path.setAttribute('d', dark ? svgPath('sun') : svgPath('moon'));
   svg.append(path);
