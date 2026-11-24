@@ -103,6 +103,27 @@ export class LineChart {
     this.draw();
   }
 
+  /**
+   * What the chart shows, as figures: for every series the newest, the lowest and the highest value of its
+   * points, or null for a series without points. A chart is a picture, and this is what is said in its place to
+   * who cannot see it.
+   *
+   * @returns {Array<{last: number, min: number, max: number}|null>} one entry for each series
+   */
+  summary() {
+    return this.series.map((s, i) => {
+      const arr = this.points.get(i) || [];
+      if (arr.length === 0) return null;
+      let min = arr[0][1];
+      let max = arr[0][1];
+      for (const [, v] of arr) {
+        if (v < min) min = v;
+        if (v > max) max = v;
+      }
+      return { last: arr[arr.length - 1][1], min, max };
+    });
+  }
+
   draw() {
     const canvas = this.canvas;
     const dpr = window.devicePixelRatio || 1;

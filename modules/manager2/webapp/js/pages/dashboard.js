@@ -31,7 +31,23 @@ function chartCard(title, extra) {
   return el('div', { class: 'card chart-card' + (extra ? ' ' + extra : '') },
       el('div', { class: 'card-title-row' },
           el('h3', {}, el('span', { class: 'live-dot' }), title)),
-      el('canvas'));
+      // A picture for a screen reader, named after the chart until there is something to say about it (see
+      // describe): it was nothing at all, and the charts were not there for who cannot see them.
+      el('canvas', { role: 'img', 'aria-label': title }));
+}
+
+/**
+ * Say in words what a chart shows: for every series its newest, its lowest and its highest value in the window.
+ * The text is the name of the picture for a screen reader; it is not read out when it changes.
+ */
+function describe(canvas, title, chart, names, windowMs) {
+  const series = chart.summary()
+      .map((s, i) => (s ? t('manager2.ui.dashboard.chart.altSeries', names[i], chart.formatValue(s.last),
+          chart.formatValue(s.min), chart.formatValue(s.max)) : null))
+      .filter(Boolean);
+  canvas.setAttribute('aria-label', series.length > 0
+      ? t('manager2.ui.dashboard.chart.alt', title, formatDuration(windowMs), series.join('; '))
+      : title);
 }
 
 export async function dashboard(container) {
@@ -163,6 +179,16 @@ export async function dashboard(container) {
     threadsChart.setData(data.samples.map((s) => [s.ts, [s.threadsBusy]]));
     rateChart.setData(data.samples.map((s) => [s.ts, [s.rps, s.eps]]));
     bytesChart.setData(data.samples.map((s) => [s.ts, [s.bpsSent, s.bpsRecv]]));
+    describe(heapCanvas, t('manager2.ui.dashboard.chart.heap'), heapChart,
+        [t('manager2.ui.dashboard.legend.used'), t('manager2.ui.dashboard.legend.committed')], data.windowMs);
+    describe(threadsCanvas, t('manager2.ui.dashboard.chart.threads'), threadsChart,
+        [t('manager2.ui.dashboard.kpi.busyThreads')], data.windowMs);
+    describe(rateCanvas, t('manager2.ui.dashboard.chart.requestRate'), rateChart,
+        [t('manager2.ui.dashboard.legend.requestsPerSecond'), t('manager2.ui.dashboard.legend.errorsPerSecond')],
+        data.windowMs);
+    describe(bytesCanvas, t('manager2.ui.dashboard.chart.network'), bytesChart,
+        [t('manager2.ui.dashboard.legend.sentPerSecond'), t('manager2.ui.dashboard.legend.receivedPerSecond')],
+        data.windowMs);
 
     // Applications table. Its links are what the keyboard reaches on this page, and a table that is replaced at
     // every refresh takes the focus away from them every two seconds. It is drawn again only when it has changed,
