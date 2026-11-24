@@ -268,3 +268,6 @@ The other tests:
   stand for: a setting that Tomcat adds, renames or takes away fails it
 - `TestLoginServlet` — the login page where it cannot prepare a login,
   and what it saves for the request that follows a login
+- `TestManager2PageTexts` — every text that a script or a page template
+  asks for by its key is in the message file (a key that is not would be
+  shown as the key)
