@@ -535,9 +535,11 @@ pages print a dash for a figure that is not there.
   - *Sessions*: table that can be sorted by id, user, creation time, last
     accessed and max inactive interval (the server also sorts by new,
     locale, used time, inactive time and TTL, which the page does not
-    offer),
+    offer; a header is sorted by with the keyboard as well, Enter or the
+    space bar on it, and says its order to a screen reader),
     row click opens a drawer with attributes (remove attribute, invalidate
-    session), bulk invalidate, "expire idle ≥ N minutes".
+    session; the id of the row is the way of the keyboard to it), bulk
+    invalidate, "expire idle ≥ N minutes".
   - *Metrics*: per-servlet table (request count, processing time, max time,
     error count, load time, class-load time), JSP stats, session manager
     stats, startup/TLD-scan times.
@@ -1215,7 +1217,10 @@ pages print a dash for a figure that is not there.
   hover/focus as a fixed flyout that never resizes the view (see §5.1).
 - Accessibility (the aim is WCAG 2.1 AA, which is not reached everywhere
   yet): semantic landmarks, visible focus states, a configuration tree
-  that the keyboard and a screen reader can use,
+  that the keyboard and a screen reader can use, tables whose sorting
+  and whose rows (where a click on a row opens something: a session, a
+  line of a log) work with the keyboard, with the order of a sorted
+  column said by its header (`aria-sort`),
   keyboard-operable modals/drawers (`Esc` closes; the focus is not kept
   inside an open dialog yet),
   `aria-live="polite"` toasts, live chart updates announced at reduced
