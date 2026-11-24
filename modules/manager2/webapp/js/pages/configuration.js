@@ -198,13 +198,13 @@ export async function configuration(container) {
           el('button', { type: 'button', class: 'btn btn-primary', onclick: () => saveToServerXml() }, t('manager2.ui.config.save'))));
   view.append(el('div', { class: 'config-split' },
       el('div', { class: 'card config-tree-card' }, el('div', { class: 'card-title-row' },
-          el('h3', {}, t('manager2.ui.config.components')))),
+          el('h3', { id: 'config-tree-title' }, t('manager2.ui.config.components')))),
       el('div', { class: 'card config-detail-card' })));
   container.append(view);
 
   const treeCard = view.querySelector('.config-tree-card');
   const detailCard = view.querySelector('.config-detail-card');
-  const treeWrap = el('div', { class: 'config-tree' });
+  const treeWrap = el('div', { class: 'config-tree', 'aria-labelledby': 'config-tree-title' });
   treeCard.append(treeWrap);
 
   // ============================ Tree ==================================
@@ -224,24 +224,90 @@ export async function configuration(container) {
     }
   }
 
+  // The tree as the server sent it last. A branch is opened and closed from it, without asking the server again:
+  // asked again for every branch, the rows were gone while the answer was on its way, and the keyboard with them.
+  let treeData = null;
+  // The parent of every node of the tree, by id (the root has none).
+  let parents = new Map();
+  // The row that the keyboard is on. The tree is one stop of the Tab key, and the arrow keys move inside it: this
+  // is the row that the stop leads to.
+  let focusId = 'server';
+
   async function loadTree() {
     const savedScroll = treeWrap.scrollTop;
+    const hadFocus = treeWrap.contains(document.activeElement);
     clear(treeWrap);
+    treeWrap.removeAttribute('role');
     treeWrap.append(el('div', { class: 'spinner', role: 'status', 'aria-label': t('manager2.ui.common.loading') }));
     let data;
     try {
       data = await api('GET', '/api/config/tree');
     } catch (err) {
+      treeData = null;
       clear(treeWrap);
       treeWrap.append(el('div', { class: 'empty' }, err.message));
       return;
     }
-    clear(treeWrap);
-    treeWrap.append(buildTree(data.tree, 0));
+    treeData = data.tree;
+    parents = new Map();
+    const index = (node, parent) => {
+      parents.set(node.id, parent);
+      (node.children || []).forEach((child) => index(child, node.id));
+    };
+    index(treeData, null);
+    renderTree(hadFocus);
     treeWrap.scrollTop = savedScroll;
   }
 
-  function buildTree(node, depth) {
+  // Draw the tree from what the server sent last. With `focus`, the keyboard is put on its row again: the rows
+  // are new ones, and the one it was on is gone.
+  function renderTree(focus) {
+    if (!treeData) return;
+    const savedScroll = treeWrap.scrollTop;
+    // A row that is not shown (its branch was closed, or it was removed) cannot be the stop of the Tab key: the
+    // closest row above it that is shown takes over.
+    while (focusId !== null && parents.has(focusId) && !shown(focusId)) {
+      focusId = parents.get(focusId);
+    }
+    if (focusId === null || !parents.has(focusId)) {
+      focusId = treeData.id;
+    }
+    clear(treeWrap);
+    // What the rows are is said to a screen reader as well: a tree, its rows, their level, and whether a row is
+    // open and whether it is the one whose settings are shown.
+    treeWrap.setAttribute('role', 'tree');
+    treeWrap.append(buildTree(treeData, 0, 1, 1));
+    treeWrap.scrollTop = savedScroll;
+    if (focus) {
+      // The tree is where it was, and so is the row: giving it the focus must not move the tree as well.
+      const row = rowOf(focusId);
+      if (row) row.focus({ preventScroll: true });
+    }
+  }
+
+  // Whether a node has a row: every node above it is open.
+  function shown(id) {
+    for (let parent = parents.get(id); parent !== null && parent !== undefined; parent = parents.get(parent)) {
+      if (!expanded.has(parent)) return false;
+    }
+    return true;
+  }
+
+  function rows() {
+    return Array.from(treeWrap.querySelectorAll('[role="treeitem"]'));
+  }
+
+  function rowOf(id) {
+    return rows().find((row) => row.dataset.id === id) || null;
+  }
+
+  function toggle(node, open) {
+    if (open) expanded.add(node.id); else expanded.delete(node.id);
+    focusId = node.id;
+    renderTree(true);
+  }
+
+  function buildTree(node, depth, position, siblings) {
     const kids = node.children || [];
     const hasKids = kids.length > 0;
     const isOpen = expanded.has(node.id);
@@ -249,17 +315,26 @@ export async function configuration(container) {
     // The indent is capped so that deeply nested branches still fit on
     // narrow screens.
     const row = el('div', { class: 'config-node', style: 'padding-left:' + (Math.min(depth, 6) * 16 + 4) + 'px' },
+        // The arrow is for the mouse. The keyboard opens and closes a branch with the arrow keys on the row, and a
+        // screen reader is told by the row whether it is open, so the arrow is neither a stop of the Tab key nor
+        // read out: it was both, for every row, also for the rows that have nothing to open.
         el('button', {
           type: 'button', class: 'config-node-toggle' + (hasKids ? '' : ' leaf'),
-          'aria-label': hasKids ? t('manager2.ui.config.toggle') : '',
+          tabindex: '-1', 'aria-hidden': 'true', disabled: !hasKids,
           onclick: (e) => {
             e.stopPropagation();
-            if (!hasKids) return;
-            if (isOpen) expanded.delete(node.id); else expanded.add(node.id);
-            loadTree();
+            toggle(node, !isOpen);
           },
-        }, hasKids ? (isOpen ? '\u25BC' : '\u25B6') : ''),
-        el('span', { class: 'config-node-label', onclick: () => selectNode(node.id), style: 'cursor:pointer' },
+        }, hasKids ? (isOpen ? '▼' : '▶') : ''),
+        el('span', {
+          class: 'config-node-label', style: 'cursor:pointer',
+          role: 'treeitem', tabindex: node.id === focusId ? '0' : '-1',
+          'aria-level': String(depth + 1), 'aria-posinset': String(position), 'aria-setsize': String(siblings),
+          'aria-expanded': hasKids ? String(isOpen) : null,
+          'aria-selected': String(node.id === selectedId),
+          dataset: { id: node.id },
+          onclick: () => selectNode(node.id),
+        },
             el('span', { class: 'config-type ' + node.type }, typeLabel(node.type)),
             el('span', { class: 'config-node-name' }, node.name || t('manager2.ui.config.unnamed')),
             node.self ? el('span', { class: 'badge plain', style: 'margin-left:6px' }, t('manager2.ui.config.thisApp')) : '',
@@ -271,17 +346,67 @@ export async function configuration(container) {
     const frag = document.createDocumentFragment();
     frag.append(row);
     if (hasKids && isOpen) {
-      for (const child of kids) {
-        frag.append(buildTree(child, depth + 1));
-      }
+      kids.forEach((child, i) => frag.append(buildTree(child, depth + 1, i + 1, kids.length)));
     }
     return frag;
+  }
+
+  // The row that gets the focus, by the keyboard or by a click, is the stop of the Tab key from then on.
+  treeWrap.addEventListener('focusin', (e) => {
+    const row = e.target.closest('[role="treeitem"]');
+    if (!row || row.dataset.id === focusId) return;
+    const before = rowOf(focusId);
+    if (before) before.setAttribute('tabindex', '-1');
+    row.setAttribute('tabindex', '0');
+    focusId = row.dataset.id;
+  });
+
+  // The keys of a tree: up and down along the rows, right to open a branch or to go into it, left to close it or
+  // to go to the row it belongs to, Home and End, and Enter or the space bar to show the settings of the row.
+  treeWrap.addEventListener('keydown', (e) => {
+    const row = e.target.closest('[role="treeitem"]');
+    if (!row || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const all = rows();
+    const at = all.indexOf(row);
+    const id = row.dataset.id;
+    const open = row.getAttribute('aria-expanded');
+    let target = null;
+    switch (e.key) {
+      case 'ArrowDown': target = all[at + 1]; break;
+      case 'ArrowUp': target = all[at - 1]; break;
+      case 'Home': target = all[0]; break;
+      case 'End': target = all[all.length - 1]; break;
+      case 'ArrowRight':
+        if (open === 'false') toggle({ id }, true);
+        else if (open === 'true') target = all[at + 1];
+        break;
+      case 'ArrowLeft':
+        if (open === 'true') toggle({ id }, false);
+        else target = rowOf(parents.get(id));
+        break;
+      case 'Enter':
+      case ' ':
+        selectNode(id);
+        break;
+      default:
+        return;
+    }
+    e.preventDefault();
+    if (target) target.focus();
+  });
+
+  // Say to a screen reader which row is the one whose settings are shown.
+  function markSelected() {
+    for (const row of rows()) {
+      row.setAttribute('aria-selected', String(row.dataset.id === selectedId));
+    }
   }
 
   // ============================ Detail ===============================
 
   async function selectNode(id) {
     selectedId = id;
+    markSelected();
     clear(detailCard);
     detailCard.append(el('div', { class: 'spinner', role: 'status', 'aria-label': t('manager2.ui.common.loading') }));
     let data;
@@ -990,7 +1115,14 @@ export async function configuration(container) {
       selectedDetail = null;
       clear(detailCard);
       renderEmpty();
+      // The row of what was removed is gone, and so is the button that removed it: the keyboard goes to the row
+      // that it belonged to, where it would otherwise be nowhere on the page.
+      if (parents.get(d.id)) focusId = parents.get(d.id);
       await loadTree();
+      if (document.activeElement === document.body || document.activeElement === null) {
+        const row = rowOf(focusId);
+        if (row) row.focus();
+      }
     } catch (err) {
       await failed(err);
     }

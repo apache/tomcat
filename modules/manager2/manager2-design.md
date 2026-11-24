@@ -561,8 +561,19 @@ pages print a dash for a figure that is not there.
    configurations with their certificates and pre-shared keys), and the
    upgrade protocols of a connector). Each row: a type badge, the name, a state badge
    for lifecycle components, and a "this app" badge on the context
-   hosting this webapp. Nodes expand/collapse; the
-  `Server` node starts expanded. A container only shows the realm it
+   hosting this webapp. Nodes expand/collapse, from the tree as it
+  was loaded last (the server is not asked again for a branch); the
+  `Server` node starts expanded. The tree is used with the keyboard as
+  well as with the mouse: it is one stop of the Tab key, the arrow keys
+  move along the rows (up, down, Home, End), right opens a branch or
+  goes into it, left closes it or goes to the row it belongs to, and
+  Enter or the space bar shows the settings of the row. To a screen
+  reader it is a tree (`role="tree"`, a `treeitem` for every row with
+  its level, whether it is open, and whether it is the row whose
+  settings are shown); the arrows next to the rows are for the mouse
+  and are neither a stop of the Tab key nor read out. After a removal
+  the keyboard is on the row that the removed part belonged to. The row
+  whose settings are shown is not marked for the eye yet. A container only shows the realm it
   owns; an inherited parent realm is not a child (the same
    comparison storeconfig uses to decide whether to write a `<Realm>`
    element). A `realm` node shows its sub realms when it is a
@@ -1203,7 +1214,8 @@ pages print a dash for a figure that is not there.
   is shown; in landscape viewports it pops out at full width and label on
   hover/focus as a fixed flyout that never resizes the view (see §5.1).
 - Accessibility (the aim is WCAG 2.1 AA, which is not reached everywhere
-  yet): semantic landmarks, visible focus states,
+  yet): semantic landmarks, visible focus states, a configuration tree
+  that the keyboard and a screen reader can use,
   keyboard-operable modals/drawers (`Esc` closes; the focus is not kept
   inside an open dialog yet),
   `aria-live="polite"` toasts, live chart updates announced at reduced
