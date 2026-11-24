@@ -963,6 +963,10 @@ pages print a dash for a figure that is not there.
   description. Roles can also still be created implicitly when assigned to a
   user or group; removing the last user or group that uses a role leaves the
   (now unused) role defined, matching `UserDatabase` semantics.
+- The lists are asked for again after every change, and after a change
+  that failed as well: it may have failed because the page was out of
+  date (a user that somebody else removed). One request for them runs at
+  a time, and one that is asked for meanwhile is made when it is done.
 - Security notes: passwords are stored exactly as provided (same semantics as
   the `password` attribute of `tomcat-users.xml`) and are never returned by
   the API; the signed-in account cannot remove itself, nor a role it holds

@@ -61,16 +61,34 @@ export async function users(container) {
     return api(method, path, Object.assign({}, body, { name: data.name }));
   }
 
+  // One request for the list at a time. A list that is asked for while another one is on its way is not dropped:
+  // it is asked for once more when that one is there. Dropped, the table showed the state before the change that
+  // had asked for it.
+  let again = false;
+
   async function load() {
-    if (loading) return;
+    if (loading) {
+      again = true;
+      return;
+    }
     loading = true;
     try {
-      const query = dbName ? '?name=' + encodeURIComponent(dbName) : '';
-      data = await get('/api/users' + query);
-      render();
+      do {
+        again = false;
+        const query = dbName ? '?name=' + encodeURIComponent(dbName) : '';
+        data = await get('/api/users' + query);
+        render();
+      } while (again);
     } finally {
       loading = false;
     }
+  }
+
+  // Show the lists as they are now, after a change and after a change that failed: what failed may have failed
+  // because the page was out of date (a user that somebody else removed stayed in the table). A list that cannot
+  // be loaded says so, where it failed without a word.
+  function reload() {
+    load().catch((err) => toast(err.message, 'error'));
   }
 
   function render() {
@@ -112,7 +130,7 @@ export async function users(container) {
         'aria-label': t('manager2.ui.users.dbSelect'),
         onchange: () => {
           dbName = select.value;
-          load();
+          reload();
         },
       }, data.databases.map((d) => el('option', { value: d.name, selected: d.name === data.name || null },
           d.name)));
@@ -313,9 +331,10 @@ export async function users(container) {
               const res = await change('POST', '/api/users', body);
               close();
               toast(res.message || t('manager2.ui.users.userAdded'));
-              load();
+              reload();
             } catch (err) {
               toast(err.message, 'error');
+              reload();
             }
           },
         },
@@ -343,9 +362,10 @@ export async function users(container) {
               const res = await change('POST', field + '/roles', { roles: parseList(input.value) });
               close();
               toast(res.message || t('manager2.ui.users.rolesSaved'));
-              load();
+              reload();
             } catch (err) {
               toast(err.message, 'error');
+              reload();
             }
           },
         },
@@ -373,9 +393,10 @@ export async function users(container) {
                   { password: password.value });
               close();
               toast(res.message || t('manager2.ui.users.passwordSaved'));
-              load();
+              reload();
             } catch (err) {
               toast(err.message, 'error');
+              reload();
             }
           },
         },
@@ -396,9 +417,10 @@ export async function users(container) {
     try {
       const res = await change('DELETE', '/api/users/' + encodeURIComponent(user.username));
       toast(res.message || t('manager2.ui.users.userRemoved'));
-      load();
+      reload();
     } catch (err) {
       toast(err.message, 'error');
+      reload();
     }
   }
 
@@ -428,9 +450,10 @@ export async function users(container) {
               const res = await change('POST', '/api/groups', body);
               close();
               toast(res.message || t('manager2.ui.users.groupAdded'));
-              load();
+              reload();
             } catch (err) {
               toast(err.message, 'error');
+              reload();
             }
           },
         },
@@ -457,9 +480,10 @@ export async function users(container) {
                   { members: parseList(input.value) });
               close();
               toast(res.message || t('manager2.ui.users.membersSaved'));
-              load();
+              reload();
             } catch (err) {
               toast(err.message, 'error');
+              reload();
             }
           },
         },
@@ -480,9 +504,10 @@ export async function users(container) {
     try {
       const res = await change('DELETE', '/api/groups/' + encodeURIComponent(group.groupname));
       toast(res.message || t('manager2.ui.users.groupRemoved'));
-      load();
+      reload();
     } catch (err) {
       toast(err.message, 'error');
+      reload();
     }
   }
 
@@ -507,9 +532,10 @@ export async function users(container) {
               const res = await change('POST', '/api/roles', body);
               close();
               toast(res.message || t('manager2.ui.users.roleAdded'));
-              load();
+              reload();
             } catch (err) {
               toast(err.message, 'error');
+              reload();
             }
           },
         },
@@ -530,9 +556,10 @@ export async function users(container) {
     try {
       const res = await change('DELETE', '/api/roles/' + encodeURIComponent(role.rolename));
       toast(res.message || t('manager2.ui.users.roleRemoved'));
-      load();
+      reload();
     } catch (err) {
       toast(err.message, 'error');
+      reload();
     }
   }
 
