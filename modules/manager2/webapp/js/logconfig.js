@@ -29,7 +29,10 @@ export async function logConfigPanel(container) {
   const card = el('div', { class: 'card', style: 'margin-top:18px;' });
   container.append(card);
 
-  const editor = el('textarea', { rows: '16', spellcheck: 'false', style: 'width:100%;' });
+  // The editor and the list below it have no label of their own: they are named after their headings.
+  const editor = el('textarea', {
+    rows: '16', spellcheck: 'false', style: 'width:100%;', 'aria-labelledby': 'logconfig-title',
+  });
   const fileMissing = el('div', { class: 'muted', style: 'display:none;' },
       t('manager2.ui.logconfig.fileMissing'));
   const saveBtn = el('button', { type: 'button', class: 'btn btn-sm btn-primary' },
@@ -41,17 +44,17 @@ export async function logConfigPanel(container) {
   const noteLine = el('div', { class: 'muted', style: 'margin:6px 2px 0;display:none;' });
   const statusLine = el('div', { class: 'muted', style: 'margin:6px 2px 0;' });
 
-  const contextSelect = el('select', {});
+  const contextSelect = el('select', { 'aria-labelledby': 'logconfig-loggers' });
   const loggerHolder = el('div', {});
 
   const state = { contexts: [], context: null };
 
-  card.append(el('h2', {}, t('manager2.ui.logconfig.title')),
+  card.append(el('h2', { id: 'logconfig-title' }, t('manager2.ui.logconfig.title')),
       el('p', { class: 'muted' }, t('manager2.ui.logconfig.subtitle')),
       fileMissing, editor,
       el('div', { class: 'log-btns', style: 'margin-top:8px;' }, saveBtn, applyBtn, reloadBtn),
       noteLine, statusLine,
-      el('h3', { style: 'margin-top:var(--space-4);' }, t('manager2.ui.logconfig.loggers')),
+      el('h3', { id: 'logconfig-loggers', style: 'margin-top:var(--space-4);' }, t('manager2.ui.logconfig.loggers')),
       contextSelect, loggerHolder);
 
   contextSelect.addEventListener('change', () => { state.context = contextSelect.value; renderLoggers(); });
@@ -154,7 +157,9 @@ export async function logConfigPanel(container) {
     if (row.name === '') return el('span', { class: 'muted' }, row.level || '-');
     const options = [{ value: 'INHERIT', label: t('manager2.ui.logconfig.inherit') }]
         .concat(LEVEL_NAMES.map((n) => ({ value: n, label: n })));
-    const select = el('select', {}, options.map((o) => el('option', { value: o.value }, o.label)));
+    // Named after its logger: every row has such a list, and a screen reader said "combo box" for each of them.
+    const select = el('select', { 'aria-label': t('manager2.ui.logconfig.levelOf', row.name) },
+        options.map((o) => el('option', { value: o.value }, o.label)));
     select.value = row.level || 'INHERIT';
     const setBtn = el('button', { type: 'button', class: 'btn btn-sm' },
         t('manager2.ui.logconfig.set'));

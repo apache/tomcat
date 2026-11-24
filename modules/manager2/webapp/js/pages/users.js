@@ -16,7 +16,7 @@
  */
 
 import { api, get } from '../api.js';
-import { el, clear, toast, table, modal, confirm, icon, actionMenu } from '../ui.js';
+import { el, clear, toast, table, modal, confirm, icon, actionMenu, labelled, hintFor } from '../ui.js';
 import { t } from '../i18n.js';
 
 // Build a localized message with inline code spans: the {0}, {1}, ...
@@ -256,7 +256,7 @@ export async function users(container) {
     }
     const input = el('input', { type: 'text', list: id, placeholder: placeholder || '' });
     input.value = (values || []).join(', ');
-    return el('div', { class: 'field' }, el('label', {}, label), input, list);
+    return el('div', { class: 'field' }, labelled(label, input), list);
   }
 
   function parseList(value) {
@@ -284,9 +284,9 @@ export async function users(container) {
     modal({
       title: t('manager2.ui.users.addUser'),
       content: el('div', {},
-          el('div', { class: 'field' }, el('label', {}, t('manager2.ui.col.username')), username),
-          el('div', { class: 'field' }, el('label', {}, t('manager2.ui.col.password')), password),
-          el('div', { class: 'field' }, el('label', {}, t('manager2.ui.users.fullNameField')), fullName),
+          el('div', { class: 'field' }, labelled(t('manager2.ui.col.username'), username)),
+          el('div', { class: 'field' }, labelled(t('manager2.ui.col.password'), password)),
+          el('div', { class: 'field' }, labelled(t('manager2.ui.users.fullNameField'), fullName)),
           roles),
       actions: [
         { label: t('manager2.ui.common.cancel') },
@@ -352,9 +352,8 @@ export async function users(container) {
       title: t('manager2.ui.users.passwordFor', user.username),
       content: el('div', {},
           el('div', { class: 'field' },
-              el('label', {}, t('manager2.ui.users.newPassword')),
-              password,
-              el('span', { class: 'hint' }, t('manager2.ui.users.passwordHint')))),
+              labelled(t('manager2.ui.users.newPassword'), password),
+              hintFor(password, el('span', { class: 'hint' }, t('manager2.ui.users.passwordHint'))))),
       actions: [
         { label: t('manager2.ui.common.cancel') },
         {
@@ -404,8 +403,8 @@ export async function users(container) {
     modal({
       title: t('manager2.ui.users.addGroup'),
       content: el('div', {},
-          el('div', { class: 'field' }, el('label', {}, t('manager2.ui.users.groupNameField')), groupname),
-          el('div', { class: 'field' }, el('label', {}, t('manager2.ui.users.descriptionField')), description),
+          el('div', { class: 'field' }, labelled(t('manager2.ui.users.groupNameField'), groupname)),
+          el('div', { class: 'field' }, labelled(t('manager2.ui.users.descriptionField'), description)),
           roles),
       actions: [
         { label: t('manager2.ui.common.cancel') },
@@ -486,8 +485,8 @@ export async function users(container) {
     modal({
       title: t('manager2.ui.users.addRole'),
       content: el('div', {},
-          el('div', { class: 'field' }, el('label', {}, t('manager2.ui.users.roleNameField')), rolename),
-          el('div', { class: 'field' }, el('label', {}, t('manager2.ui.users.descriptionField')), description)),
+          el('div', { class: 'field' }, labelled(t('manager2.ui.users.roleNameField'), rolename)),
+          el('div', { class: 'field' }, labelled(t('manager2.ui.users.descriptionField'), description))),
       actions: [
         { label: t('manager2.ui.common.cancel') },
         {

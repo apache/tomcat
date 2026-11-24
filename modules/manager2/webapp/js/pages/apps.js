@@ -183,31 +183,33 @@ function deployModal() {
   let tab = 'upload';
 
   const uploadPane = el('div', {},
+      // Every label is tied to its field (for), and the hint of a field to the field: a screen reader reads both
+      // when the field gets the focus.
       el('div', { class: 'field' },
-          el('label', {}, t('manager2.ui.apps.warFile')),
+          el('label', { for: 'deploy-war' }, t('manager2.ui.apps.warFile')),
           el('input', { type: 'file', accept: '.war', id: 'deploy-war' })),
       el('div', { class: 'form-grid' },
           el('div', { class: 'field' },
-              el('label', {}, t('manager2.ui.apps.contextPathOptional')),
-              el('input', { type: 'text', id: 'deploy-path', placeholder: '/myapp' }),
-              el('span', { class: 'hint' }, t('manager2.ui.apps.contextPathHint'))),
+              el('label', { for: 'deploy-path' }, t('manager2.ui.apps.contextPathOptional')),
+              el('input', { type: 'text', id: 'deploy-path', placeholder: '/myapp', 'aria-describedby': 'deploy-path-hint' }),
+              el('span', { class: 'hint', id: 'deploy-path-hint' }, t('manager2.ui.apps.contextPathHint'))),
           el('div', { class: 'field' },
-              el('label', {}, t('manager2.ui.apps.versionOptional')),
+              el('label', { for: 'deploy-version' }, t('manager2.ui.apps.versionOptional')),
               el('input', { type: 'text', id: 'deploy-version' }))));
 
   const serverPane = el('div', { style: 'display:none' },
       el('div', { class: 'form-grid' },
           el('div', { class: 'field' },
-              el('label', {}, t('manager2.ui.apps.contextPath')),
+              el('label', { for: 'srv-path' }, t('manager2.ui.apps.contextPath')),
               el('input', { type: 'text', id: 'srv-path', placeholder: '/myapp' })),
           el('div', { class: 'field' },
-              el('label', {}, t('manager2.ui.apps.versionOptional')),
+              el('label', { for: 'srv-version' }, t('manager2.ui.apps.versionOptional')),
               el('input', { type: 'text', id: 'srv-version' })),
           el('div', { class: 'field span-2' },
-              el('label', {}, t('manager2.ui.apps.xmlConfigOptional')),
+              el('label', { for: 'srv-config' }, t('manager2.ui.apps.xmlConfigOptional')),
               el('input', { type: 'text', id: 'srv-config', placeholder: 'http://.../context.xml' })),
           el('div', { class: 'field span-2' },
-              el('label', {}, t('manager2.ui.apps.warLocationOptional')),
+              el('label', { for: 'srv-war' }, t('manager2.ui.apps.warLocationOptional')),
               el('input', { type: 'text', id: 'srv-war', placeholder: 'file:///.../myapp.war' })),
           el('div', { class: 'field span-2' },
               el('label', {}, ''),
@@ -444,8 +446,10 @@ export async function appDetail(container, params) {
     clear(pane);
 
     const controls = el('div', { class: 'row-actions', style: 'margin-bottom:12px;' },
+        // The hint in the field is all that says what it is for: it is its name for a screen reader as well.
         el('input', {
           type: 'number', id: 'expire-idle', min: '0', placeholder: t('manager2.ui.apps.idleMinutesPlaceholder'),
+          'aria-label': t('manager2.ui.apps.idleMinutesPlaceholder'),
           class: 'expire-idle-input',
         }),
         el('button', {
@@ -519,6 +523,7 @@ export async function appDetail(container, params) {
           key: 'check', label: '',
           render: (s) => el('input', {
             type: 'checkbox', class: 'session-check', 'data-id': s.id,
+            'aria-label': t('manager2.ui.apps.selectSession', s.id),
             style: 'accent-color:var(--accent);',
           }),
         },

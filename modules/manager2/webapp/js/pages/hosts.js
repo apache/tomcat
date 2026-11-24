@@ -16,7 +16,7 @@
  */
 
 import { api } from '../api.js';
-import { el, clear, table, toast, modal, confirm, actionMenu } from '../ui.js';
+import { el, clear, table, toast, modal, confirm, actionMenu, labelFor } from '../ui.js';
 import { t } from '../i18n.js';
 
 export async function hosts(container) {
@@ -197,12 +197,18 @@ export async function hosts(container) {
     });
   }
 
+  // The label of a field is tied to its control. A checkbox is named by the text next to it, which is around
+  // it: the text above such a checkbox is a caption and names nothing.
+  function caption(label, input) {
+    return /^(INPUT|SELECT|TEXTAREA)$/.test(input.tagName) ? labelFor(input, label) : el('label', {}, label);
+  }
+
   function field(label, input) {
-    return el('div', { class: 'field' }, el('label', {}, label), input);
+    return el('div', { class: 'field' }, caption(label, input), input);
   }
 
   function fieldSpan2(label, input) {
-    return el('div', { class: 'field span-2' }, el('label', {}, label), input);
+    return el('div', { class: 'field span-2' }, caption(label, input), input);
   }
 
   await load();

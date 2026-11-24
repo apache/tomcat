@@ -1220,7 +1220,12 @@ pages print a dash for a figure that is not there.
   that the keyboard and a screen reader can use, tables whose sorting
   and whose rows (where a click on a row opens something: a session, a
   line of a log) work with the keyboard, with the order of a sorted
-  column said by its header (`aria-sort`),
+  column said by its header (`aria-sort`), form controls that are all
+  named for a screen reader (the label of a field is tied to it with
+  `for`, a field whose only description is the hint inside it or the
+  heading above it is named with `aria-label` or `aria-labelledby`, and
+  the hint or the description of a field is read with it through
+  `aria-describedby`),
   keyboard-operable modals/drawers (`Esc` closes; the focus is not kept
   inside an open dialog yet),
   `aria-live="polite"` toasts, live chart updates announced at reduced

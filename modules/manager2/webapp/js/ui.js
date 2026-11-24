@@ -70,6 +70,48 @@ export function clear(node) {
   return node;
 }
 
+// ============================ Labels ===================================
+
+let fieldIds = 0;
+
+/**
+ * The label of a form control, tied to it. A label that only stands next to its control names nothing: a screen
+ * reader said "edit text" for every field of a dialog, and a click on the label went nowhere. The control gets an
+ * id when it has none.
+ *
+ * @param {HTMLElement} control the input, select or textarea
+ * @param {...(Node|string)} content what the label says
+ * @returns {HTMLLabelElement} the label
+ */
+export function labelFor(control, ...content) {
+  if (!control.id) {
+    control.id = 'field-' + (++fieldIds);
+  }
+  return el('label', { for: control.id }, ...content);
+}
+
+/**
+ * A label and its control, for a field: both, in that order (see labelFor).
+ */
+export function labelled(text, control) {
+  return [labelFor(control, text), control];
+}
+
+/**
+ * Tie the hint of a form control to it, so that a screen reader reads the hint with the control.
+ *
+ * @param {HTMLElement} control the input, select or textarea
+ * @param {HTMLElement} hint the element with the hint
+ * @returns {HTMLElement} the hint
+ */
+export function hintFor(control, hint) {
+  if (!hint.id) {
+    hint.id = 'hint-' + (++fieldIds);
+  }
+  control.setAttribute('aria-describedby', hint.id);
+  return hint;
+}
+
 // ============================ Formatting ===============================
 
 const fBytes1 = () => numberFormatter({ minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -335,9 +377,10 @@ export function confirm(opts) {
             : opts.message);
     let input = null;
     if (opts.requireText) {
+      const typed = el('input', { type: 'text', autocomplete: 'off' });
       input = el('div', { class: 'field', style: 'margin-top:16px;' },
-          typeToConfirmLabel(opts.requireText),
-          el('input', { type: 'text', autocomplete: 'off' }));
+          typeToConfirmLabel(opts.requireText, typed),
+          typed);
       content.append(input);
     }
     const close = modal({
@@ -370,8 +413,8 @@ export function confirm(opts) {
  * The label of a confirmation that requires typing a value; the typed value
  * keeps its code styling and its position is defined by the message itself.
  */
-function typeToConfirmLabel(value) {
-  const label = el('label', {});
+function typeToConfirmLabel(value, control) {
+  const label = labelFor(control);
   t('manager2.ui.confirm.typeToConfirm', '\u0000').split('\u0000').forEach((part, index) => {
     if (index > 0) {
       label.append(el('code', {}, value));
