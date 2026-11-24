@@ -1246,7 +1246,9 @@ pages print a dash for a figure that is not there.
   (one stop of the Tab key, the arrow keys, Home and End along the tabs,
   Enter or the space bar to show one); a menu of row actions with the
   arrow keys, whose button says whether it is open; the bar of an
-  upload that says how far it is,
+  upload that says how far it is; the message of a failed sign-in read
+  with the user name field, which has the focus when the login page
+  comes back (`aria-describedby`),
   `aria-live="polite"` toasts, live chart updates announced at reduced
   frequency, contrast ≥ 4.5:1.
 

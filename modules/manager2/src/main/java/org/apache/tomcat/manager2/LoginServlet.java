@@ -141,6 +141,12 @@ public class LoginServlet extends HttpServlet {
         }
         if (request.getParameter("error") != null) {
             template = template.replace("id=\"login-error\" hidden", "id=\"login-error\"");
+            // The message is tied to the field that has the focus when the page is shown, so that a screen reader
+            // reads it with the field. A message that is on a page from the start is not read out by itself, and
+            // the focus is in the user name field at once: who does not see the page was back at the form without
+            // a word about why.
+            template = template.replace("id=\"j_username\" name=\"j_username\"",
+                    "id=\"j_username\" name=\"j_username\" aria-describedby=\"login-error\"");
         }
         Html.render(request, response, template);
     }

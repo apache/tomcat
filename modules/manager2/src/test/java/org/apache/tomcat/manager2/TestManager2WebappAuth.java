@@ -303,9 +303,12 @@ public class TestManager2WebappAuth extends Manager2WebappTestBase {
         client.setPort(getPort());
         client.connect();
 
-        // Show the login page (establishes the session).
+        // Show the login page (establishes the session). It has the text of the error, not shown, and nothing
+        // points at it.
         requestRaw(client, "GET", MANAGER2 + "/", 200);
         Assert.assertTrue(client.getResponseBody().contains("j_security_check"));
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("id=\"login-error\" hidden"));
+        Assert.assertFalse(client.getResponseBody(), client.getResponseBody().contains("aria-describedby"));
 
         // Submit the login form with a bad password.
         String body = "j_username=manager1&j_password=wrong";
@@ -321,6 +324,12 @@ public class TestManager2WebappAuth extends Manager2WebappTestBase {
         Assert.assertEquals(200, client.getStatusCode());
         Assert.assertTrue(client.getResponseBody().contains("j_security_check"));
         Assert.assertTrue(client.getResponseBody().contains("Sign in failed"));
+        Assert.assertFalse(client.getResponseBody(), client.getResponseBody().contains("id=\"login-error\" hidden"));
+        // The message is read with the field that has the focus when the page is shown. A message that is on the
+        // page from the start is not read out by itself, and the focus is in the user name field at once: someone
+        // who does not see the page was back at the form without a word about why.
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody()
+                .contains("id=\"j_username\" name=\"j_username\" aria-describedby=\"login-error\""));
 
         client.disconnect();
     }
