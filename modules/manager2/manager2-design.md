@@ -1061,7 +1061,8 @@ pages print a dash for a figure that is not there.
   with a `DeltaManager` have message counters, which is `deltaManagers`
   next to `contexts` (the applications with any cluster manager, so that a
   cluster of applications with a `BackupManager` has its replication block
-  as well).
+  as well). The page shows a dash, not a zero, for the figures of a source
+  that does not count; it does not say why yet.
 
 **Diagnostics**
 - SSL: ciphers / certs / trusted certs tables per connector; "reload SSL
