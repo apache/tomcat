@@ -333,6 +333,12 @@
         available to applications and combine multiple <code>priority</code>
         field lines before parsing them. (abernal)
       </fix>
+      <fix>
+        Do not close an HTTP/2 connection when a <code>PRIORITY_UPDATE</code>
+        frame references a stream that has not yet been opened or has been
+        closed. The priority for a stream that has not yet been opened is
+        retained and applied when the stream is opened. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
