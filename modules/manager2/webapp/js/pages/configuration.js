@@ -16,7 +16,7 @@
  */
 
 import { api } from '../api.js';
-import { el, clear, toast, modal, confirm, stateBadge, actionMenu } from '../ui.js';
+import { el, clear, toast, modal, confirm, stateBadge, actionMenu, labelFor, hintFor } from '../ui.js';
 import { t, has } from '../i18n.js';
 
 // Localized display name of a component type: falls back to the raw type
@@ -486,9 +486,11 @@ export async function configuration(container) {
   }
 
   function propRow(node, p) {
+    const description = p.description
+        ? el('span', { class: 'config-prop-desc', title: p.description }, p.description) : null;
     const label = el('label', { class: 'config-prop-name' }, p.name,
         p.param ? el('span', { class: 'config-param-hint' }, t('manager2.ui.config.parameter')) : '',
-        p.description ? el('span', { class: 'config-prop-desc', title: p.description }, p.description) : '');
+        description);
     if (!p.writable) {
       return el('div', { class: 'config-prop readonly' },
           label,
@@ -496,6 +498,12 @@ export async function configuration(container) {
     }
     const input = buildInput(p);
     input.dataset.name = p.name;
+    // The name of the setting is the name of its field for a screen reader, and its description is read with it:
+    // the text next to the field named nothing, and every field of the list was "edit text".
+    input.setAttribute('aria-label', p.name);
+    if (description) {
+      hintFor(input, description);
+    }
     const edit = el('div', { class: 'config-prop-edit' },
         input,
         el('button', {
@@ -613,8 +621,15 @@ export async function configuration(container) {
       existing.remove();
       return;
     }
-    const nameInput = el('input', { type: 'text', class: 'config-input', placeholder: t('manager2.ui.config.paramNamePlaceholder') });
-    const valueInput = el('input', { type: 'text', class: 'config-input', placeholder: t('manager2.ui.config.valuePlaceholder') });
+    // The hints in the two fields are all that says what they are for: they are their names as well.
+    const nameInput = el('input', {
+      type: 'text', class: 'config-input', placeholder: t('manager2.ui.config.paramNamePlaceholder'),
+      'aria-label': t('manager2.ui.config.paramNamePlaceholder'),
+    });
+    const valueInput = el('input', {
+      type: 'text', class: 'config-input', placeholder: t('manager2.ui.config.valuePlaceholder'),
+      'aria-label': t('manager2.ui.config.valuePlaceholder'),
+    });
     const form = el('div', { class: 'config-param-form' },
         nameInput,
         valueInput,
@@ -721,8 +736,8 @@ export async function configuration(container) {
       clear(noteWrap);
       for (const [label, input, span2] of childFields(type, ctx)) {
         fieldsWrap.append(span2
-            ? el('div', { class: 'field span-2' }, el('label', {}, label), input)
-            : el('div', { class: 'field' }, el('label', {}, label), input));
+            ? el('div', { class: 'field span-2' }, labelFor(input, label), input)
+            : el('div', { class: 'field' }, labelFor(input, label), input));
       }
       for (const id in previous) {
         const node = document.getElementById(id);
@@ -760,7 +775,7 @@ export async function configuration(container) {
     renderFields();
 
     const body = el('div', {},
-        el('div', { class: 'field' }, el('label', {}, t('manager2.ui.config.componentType')), select),
+        el('div', { class: 'field' }, labelFor(select, t('manager2.ui.config.componentType')), select),
         fieldsWrap,
         noteWrap);
 
@@ -1287,7 +1302,7 @@ export async function configuration(container) {
     }
     body.append(
         el('div', { class: 'field', style: 'margin-bottom:12px' },
-            el('label', {}, ...codeNodes('manager2.ui.confirm.typeToConfirm', ['server.xml'])), input),
+            labelFor(input, ...codeNodes('manager2.ui.confirm.typeToConfirm', ['server.xml'])), input),
         pre);
     if (data.restartsManager) {
       body.append(el('div', { class: 'config-store-warning' },

@@ -21,7 +21,7 @@
 // provides is filterable.
 
 import { api, BASE } from './api.js';
-import { el, clear, table, drawer, formatBytes, formatMs, formatMicros } from './ui.js';
+import { el, clear, table, drawer, labelled, formatBytes, formatMs, formatMicros } from './ui.js';
 import { t } from './i18n.js';
 
 // Column definitions per field name. `render` receives the row and returns a
@@ -251,9 +251,9 @@ export async function logPage(container, opts) {
   const filterHolder = el('div', { class: 'log-filters' });
 
   const fileField = el('div', { class: 'field log-field' },
-      el('label', {}, t('manager2.ui.logviewer.file')), fileSelect);
+      labelled(t('manager2.ui.logviewer.file'), fileSelect));
   const linesField = el('div', { class: 'field log-field' },
-      el('label', {}, t('manager2.ui.logviewer.maxLines')), linesSelect);
+      labelled(t('manager2.ui.logviewer.maxLines'), linesSelect));
   const refreshField = el('div', { class: 'field log-field log-field-btn' },
       el('label', {}, '\u00a0'),
       el('div', { class: 'log-btns' }, refreshBtn, downloadBtn));
@@ -296,44 +296,44 @@ export async function logPage(container, opts) {
         const options = [{ value: '', label: t('manager2.ui.logviewer.allSeverities') }]
             .concat(levels.map((l) => ({ value: l, label: l })));
         filterHolder.append(el('div', { class: 'field log-field' },
-            el('label', {}, t('manager2.ui.logviewer.severity')),
-            select(options, f.level || '', (v) => { state.filters.level = v; loadFile(); })));
+            labelled(t('manager2.ui.logviewer.severity'),
+                select(options, f.level || '', (v) => { state.filters.level = v; loadFile(); }))));
       }
     } else {
       if (has(fields, 'method') || has(fields, 'request')) {
         const methods = (meta.methods || []).map((m) => m.name);
         filterHolder.append(el('div', { class: 'field log-field' },
-            el('label', {}, t('manager2.ui.logviewer.col.method')),
-            select([{ value: '', label: t('manager2.ui.common.all') }].concat(methods.map((m) => ({ value: m, label: m }))),
-                f.method || '', (v) => { state.filters.method = v; loadFile(); })));
+            labelled(t('manager2.ui.logviewer.col.method'),
+                select([{ value: '', label: t('manager2.ui.common.all') }].concat(methods.map((m) => ({ value: m, label: m }))),
+                    f.method || '', (v) => { state.filters.method = v; loadFile(); }))));
       }
       if (has(fields, 'statusCode')) {
         const cls = ['1xx', '2xx', '3xx', '4xx', '5xx'];
         const counts = meta.statusClasses || {};
         filterHolder.append(el('div', { class: 'field log-field' },
-            el('label', {}, t('manager2.ui.logviewer.col.status')),
-            select(
-                [{ value: '', label: t('manager2.ui.common.all') }].concat(cls.map((c) => ({
-                    value: c,
-                    label: c + (counts[c] ? ' (' + counts[c] + ')' : ''),
-                }))),
-                f.status || '', (v) => { state.filters.status = v; loadFile(); })));
+            labelled(t('manager2.ui.logviewer.col.status'),
+                select(
+                    [{ value: '', label: t('manager2.ui.common.all') }].concat(cls.map((c) => ({
+                        value: c,
+                        label: c + (counts[c] ? ' (' + counts[c] + ')' : ''),
+                    }))),
+                    f.status || '', (v) => { state.filters.status = v; loadFile(); }))));
       }
       if (has(fields, 'user')) {
         filterHolder.append(el('div', { class: 'field log-field' },
-            el('label', {}, t('manager2.ui.logviewer.col.user')),
-            textInput(t('manager2.ui.logviewer.filterByUser'), (v) => { state.filters.user = v; loadFile(); }, f.user || '')));
+            labelled(t('manager2.ui.logviewer.col.user'),
+                textInput(t('manager2.ui.logviewer.filterByUser'), (v) => { state.filters.user = v; loadFile(); }, f.user || ''))));
       }
       if (has(fields, 'sessionId')) {
         filterHolder.append(el('div', { class: 'field log-field' },
-            el('label', {}, t('manager2.ui.logviewer.sessionId')),
-            textInput(t('manager2.ui.logviewer.filterBySessionId'), (v) => { state.filters.session = v; loadFile(); }, f.session || '')));
+            labelled(t('manager2.ui.logviewer.sessionId'),
+                textInput(t('manager2.ui.logviewer.filterBySessionId'), (v) => { state.filters.session = v; loadFile(); }, f.session || ''))));
       }
     }
     // Free text search is available for both kinds.
     filterHolder.append(el('div', { class: 'field log-field log-field-search' },
-        el('label', {}, t('manager2.ui.logviewer.search')),
-        textInput(t('manager2.ui.logviewer.searchPlaceholder'), (v) => { state.filters.search = v; loadFile(); }, f.search || '')));
+        labelled(t('manager2.ui.logviewer.search'),
+            textInput(t('manager2.ui.logviewer.searchPlaceholder'), (v) => { state.filters.search = v; loadFile(); }, f.search || ''))));
   }
 
   // ---- loading ----

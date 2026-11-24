@@ -57,8 +57,11 @@ export async function diagnostics(container) {
   async function loadSsl() {
     const pane = paneNodes[0];
     const reloadRow = el('div', { class: 'row-actions', style: 'margin-bottom:14px;' },
+        // The hint in the field is all that says what it is for, and a hint is gone once something is typed: it
+        // is the name of the field for a screen reader as well.
         el('input', {
           type: 'text', placeholder: t('manager2.ui.diagnostics.tlsHostPlaceholder'), class: 'tls-host', id: 'tls-host',
+          'aria-label': t('manager2.ui.diagnostics.tlsHostPlaceholder'),
         }),
         el('button', {
           type: 'button', class: 'btn btn-sm',
@@ -165,7 +168,7 @@ export async function diagnostics(container) {
     const pane = paneNodes[2];
     pane.append(el('div', { class: 'card' },
         el('div', { class: 'row-actions', style: 'margin-bottom:14px;' },
-            el('select', { id: 'res-type', class: 'res-type' },
+            el('select', { id: 'res-type', class: 'res-type', 'aria-label': t('manager2.ui.diagnostics.resourceType') },
                 el('option', { value: '' }, t('manager2.ui.diagnostics.allTypes')),
                 el('option', { value: 'env/java:comp/env' }, 'env/java:comp/env'),
                 el('option', { value: 'env/ejb' }, 'env/ejb'),
