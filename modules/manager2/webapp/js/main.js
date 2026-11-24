@@ -166,6 +166,18 @@ function nextView() {
 // The address of the page that is shown.
 let shownPath = null;
 
+// The title of the browser tab says which page is shown, in the form the login page and the error pages have
+// ("Log in \u00b7 Tomcat Manager"): it was "Tomcat Manager" on every page, so that tabs and the history of the
+// browser could not be told apart, and a screen reader, which reads the title first, said the same for all of them.
+// The page is called what its own heading calls it.
+function titlePage(container, fallback) {
+  const heading = container.querySelector('h1');
+  const name = heading && heading.textContent.trim() ? heading.textContent.trim() : fallback;
+  document.title = name
+      ? t('manager2.ui.shell.title', name, t('manager2.ui.brand.name'))
+      : t('manager2.ui.brand.name');
+}
+
 function pageRoute(pattern, handler) {
   register(pattern, async (params, path) => {
     // A page is drawn again after an action on it (an application was stopped, for example). The keyboard keeps
@@ -197,6 +209,9 @@ function pageRoute(pattern, handler) {
           el('h3', {}, t('manager2.ui.common.errorTitle')),
           el('p', { style: 'color:var(--text-soft);' }, err.message)));
     }
+    const nav = document.querySelector('.nav-item[data-nav="' + NAV_ITEMS.map((item) => item.route)
+        .filter((route) => isActive(route, path)).pop() + '"]');
+    titlePage(container, nav ? nav.getAttribute('aria-label') : null);
     if (!focusAgain(container, place)) {
       container.focus({ preventScroll: true });
     }
@@ -256,6 +271,7 @@ async function boot() {
     shownPath = path;
     container.append(el('div', { class: 'card empty' },
         el('p', {}, t('manager2.ui.common.notFoundPath', path))));
+    titlePage(container, t('manager2.ui.error.404.heading'));
     container.focus({ preventScroll: true });
   });
 
