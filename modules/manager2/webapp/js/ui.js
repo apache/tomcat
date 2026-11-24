@@ -585,6 +585,59 @@ function typeToConfirmLabel(value, control) {
   return label;
 }
 
+// ============================ Tabs =====================================
+
+/**
+ * Say of a row of tab buttons what it is, to a screen reader and to the keyboard: the row is a tab list, each
+ * button a tab that says whether it is the one shown, and what it shows is its panel. The row is one stop of the
+ * Tab key, on the tab that is shown; the left and right arrows, Home and End move along the tabs, and Enter or the
+ * space bar shows the tab the keyboard is on (it is a button). They were plain buttons, of which a screen reader
+ * could not say which one was chosen, nor that choosing one changes what is below.
+ *
+ * @param {HTMLElement} list the element around the tab buttons (class "tab")
+ * @param {HTMLElement[]} panels the panel of each tab; the same element for every tab when one area shows what
+ *          the chosen tab loads
+ * @returns {function(number)} to be called with the position of the tab that is shown, at first and whenever it
+ *          changes
+ */
+export function tabList(list, panels) {
+  const tabs = Array.from(list.querySelectorAll('.tab'));
+  const shared = panels.length > 1 && panels.every((panel) => panel === panels[0]);
+  list.setAttribute('role', 'tablist');
+  tabs.forEach((tab, at) => {
+    tab.setAttribute('role', 'tab');
+    if (!tab.id) tab.id = 'tab-' + (++fieldIds);
+    const panel = panels[at];
+    if (panel) {
+      if (!panel.id) panel.id = 'tabpanel-' + (++fieldIds);
+      tab.setAttribute('aria-controls', panel.id);
+      panel.setAttribute('role', 'tabpanel');
+      if (!shared) panel.setAttribute('aria-labelledby', tab.id);
+    }
+  });
+  list.addEventListener('keydown', (event) => {
+    const at = tabs.indexOf(event.target.closest('.tab'));
+    if (at < 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    let to;
+    switch (event.key) {
+      case 'ArrowRight': to = tabs[(at + 1) % tabs.length]; break;
+      case 'ArrowLeft': to = tabs[(at - 1 + tabs.length) % tabs.length]; break;
+      case 'Home': to = tabs[0]; break;
+      case 'End': to = tabs[tabs.length - 1]; break;
+      default: return;
+    }
+    event.preventDefault();
+    to.focus();
+  });
+  return (shown) => {
+    tabs.forEach((tab, at) => {
+      tab.setAttribute('aria-selected', String(at === shown));
+      tab.setAttribute('tabindex', at === shown ? '0' : '-1');
+    });
+    if (shared && panels[0] && tabs[shown]) panels[0].setAttribute('aria-labelledby', tabs[shown].id);
+  };
+}
+
 // ============================ Drawer ===================================
 
 /**
@@ -650,6 +703,28 @@ export function menu({ trigger, items }) {
   const layer = { nodes: [backdrop, node], modal: false, close: () => close() };
   openLayer(layer);
   document.body.append(backdrop, node);
+  // The button that opened the menu says that it is open, and the keys of a menu work in it: up and down along
+  // what can be chosen, Home and End, and the Tab key closes it and goes on from the button.
+  trigger.setAttribute('aria-expanded', 'true');
+  node.addEventListener('keydown', (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key === 'Tab') {
+      close();
+      return;
+    }
+    const choices = Array.from(node.querySelectorAll('.menu-item:not(:disabled)'));
+    const at = choices.indexOf(document.activeElement);
+    let to;
+    switch (event.key) {
+      case 'ArrowDown': to = choices[(at + 1) % choices.length]; break;
+      case 'ArrowUp': to = choices[(at - 1 + choices.length) % choices.length]; break;
+      case 'Home': to = choices[0]; break;
+      case 'End': to = choices[choices.length - 1]; break;
+      default: return;
+    }
+    event.preventDefault();
+    if (to) to.focus();
+  });
 
   // Position below the trigger, right aligned; flip above when there is no
   // room and clamp to the viewport.
@@ -670,6 +745,7 @@ export function menu({ trigger, items }) {
     node.remove();
     window.removeEventListener('popstate', onLeave);
     closeLayer(layer);
+    trigger.setAttribute('aria-expanded', 'false');
     trigger.focus({ preventScroll: true });
   }
   const onLeave = leaving(close);
@@ -707,6 +783,7 @@ export function actionMenu(actions) {
     class: 'row-actions-kebab',
     'aria-label': t('manager2.ui.common.moreActions'),
     'aria-haspopup': 'menu',
+    'aria-expanded': 'false',
     onclick: (e) => {
       e.stopPropagation();
       menu({
