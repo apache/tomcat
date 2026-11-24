@@ -286,6 +286,77 @@ export function toast(message, type = 'info', timeout = 5000) {
   }, timeout);
 }
 
+// ============================ Layers ===================================
+
+// What is open over the page, the last one on top: dialogs, drawers and menus. While a dialog or a drawer is open,
+// the page below it and every layer below it are out of reach of the keyboard and of a screen reader (inert), as
+// they are out of reach of the mouse, which the backdrop takes care of: the Tab key used to walk out of a dialog
+// into the page behind it, where a second dialog could be opened under the first.
+const layers = [];
+
+/**
+ * Put a layer on top.
+ *
+ * @param {object} layer { nodes: the elements of the layer, close: the function that closes it, modal: whether
+ *          what is below it is out of reach while it is open (a menu is not) }
+ */
+function openLayer(layer) {
+  // What had the focus gets it back when the layer is closed.
+  layer.opener = document.activeElement;
+  layers.push(layer);
+  reach();
+}
+
+/**
+ * Take a layer away, and give the focus back to what had it before the layer was opened. Without that the
+ * keyboard was nowhere after a dialog, and the next Tab started at the top of the page.
+ */
+function closeLayer(layer) {
+  const at = layers.indexOf(layer);
+  if (at < 0) return;
+  const wasTop = at === layers.length - 1;
+  layers.splice(at, 1);
+  reach();
+  if (!wasTop) return;
+  const opener = layer.opener;
+  if (opener && opener.isConnected && opener !== document.body && !opener.disabled) {
+    opener.focus({ preventScroll: true });
+    if (document.activeElement === opener) return;
+  }
+  // What opened the layer is gone, or cannot take the focus: the layer below, or the page.
+  const below = layers.length > 0 ? layers[layers.length - 1].nodes[layers[layers.length - 1].nodes.length - 1]
+      : document.getElementById('view');
+  if (below) {
+    const first = layers.length > 0 ? below.querySelector('button, input, select, textarea') : below;
+    if (first) first.focus({ preventScroll: true });
+  }
+}
+
+/** Say what can be reached: the top layer, and the page when no dialog or drawer is open. */
+function reach() {
+  const app = document.getElementById('app');
+  if (app) {
+    app.inert = layers.some((layer) => layer.modal);
+  }
+  layers.forEach((layer, at) => {
+    const covered = layers.slice(at + 1).some((above) => above.modal);
+    for (const node of layer.nodes) {
+      node.inert = covered;
+    }
+  });
+}
+
+// Escape closes what is on top, and only that: every layer listened for the key by itself, and one Escape on a
+// confirmation closed the drawer below it as well. While a text is being composed (an input method), Escape belongs
+// to that.
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || event.isComposing || layers.length === 0) return;
+  event.stopPropagation();
+  layers[layers.length - 1].close();
+}, true);
+
+let titleIds = 0;
+
 // ============================ Modal / confirm ==========================
 
 /**
@@ -307,15 +378,17 @@ function leaving(close) {
  */
 export function modal({ title, content, actions = [], wide = false, onClose = null }) {
   const root = document.getElementById('modal-root');
+  const layer = { nodes: [], modal: true };
+  let closed = false;
   const close = () => {
+    if (closed) return;
+    closed = true;
     backdrop.remove();
-    document.removeEventListener('keydown', onKey, true);
     window.removeEventListener('popstate', onLeave);
+    closeLayer(layer);
     if (onClose) onClose();
   };
-  const onKey = (e) => {
-    if (e.key === 'Escape') close();
-  };
+  layer.close = close;
   const onLeave = leaving(close);
 
   const actionRow = el('div', { class: 'modal-actions' },
@@ -340,16 +413,21 @@ export function modal({ title, content, actions = [], wide = false, onClose = nu
       }, a.label)));
 
   const body = typeof content === 'function' ? content() : content;
-  const box = el('div', { class: 'modal' + (wide ? ' wide' : ''), role: 'dialog', 'aria-modal': 'true' },
-      el('h2', {}, title),
+  // The dialog is named after its title: a screen reader said "dialog" and nothing else.
+  const titleId = 'layer-title-' + (++titleIds);
+  const box = el('div', {
+    class: 'modal' + (wide ? ' wide' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId,
+  },
+      el('h2', { id: titleId }, title),
       body,
       actionRow);
 
   const backdrop = el('div', { class: 'modal-backdrop', onclick: (e) => {
     if (e.target === backdrop) close();
   } }, box);
+  layer.nodes.push(backdrop);
+  openLayer(layer);
   root.append(backdrop);
-  document.addEventListener('keydown', onKey, true);
   window.addEventListener('popstate', onLeave);
   const firstButton = box.querySelector('button, input, select, textarea');
   if (firstButton) firstButton.focus();
@@ -393,9 +471,9 @@ export function confirm(opts) {
           class: opts.danger ? 'btn-danger' : 'btn-primary',
           onClick: () => {
             if (input) {
-              const value = input.querySelector('input').value;
-              if (value !== opts.requireText) {
-                input.querySelector('input').focus();
+              const field = input.querySelector('input');
+              if (field.value !== opts.requireText) {
+                wrongText(field);
                 return;
               }
             }
@@ -407,6 +485,18 @@ export function confirm(opts) {
       onClose: () => finish(false),
     });
   });
+}
+
+/**
+ * What was typed into the field of a confirmation is not the text that it asks for: the field gets the focus, as
+ * before, and is marked as wrong for a screen reader until its text is changed. Nothing said so before.
+ *
+ * @param {HTMLInputElement} field the field of the confirmation
+ */
+export function wrongText(field) {
+  field.setAttribute('aria-invalid', 'true');
+  field.addEventListener('input', () => field.removeAttribute('aria-invalid'), { once: true });
+  field.focus();
 }
 
 /**
@@ -430,28 +520,32 @@ function typeToConfirmLabel(value, control) {
  * Show a right-hand drawer. Returns a close function.
  */
 export function drawer({ title, content, onClose = null }) {
+  const layer = { nodes: [], modal: true };
+  let closed = false;
   const close = () => {
+    if (closed) return;
+    closed = true;
     backdrop.remove();
     panel.remove();
-    document.removeEventListener('keydown', onKey, true);
     window.removeEventListener('popstate', onLeave);
+    closeLayer(layer);
     if (onClose) onClose();
   };
-  const onKey = (e) => {
-    if (e.key === 'Escape') close();
-  };
+  layer.close = close;
   const onLeave = leaving(close);
 
-  const panel = el('aside', { class: 'drawer', role: 'dialog', 'aria-modal': 'true' },
+  const titleId = 'layer-title-' + (++titleIds);
+  const panel = el('aside', { class: 'drawer', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId },
       el('div', { class: 'drawer-head' },
-          el('h3', {}, title),
+          el('h3', { id: titleId }, title),
           el('button', { type: 'button', class: 'icon-btn', 'aria-label': t('manager2.ui.common.close'), onclick: close },
               el('span', { text: '\u00D7', style: 'font-size:20px;line-height:1;' }))),
       el('div', { class: 'drawer-body' }, content));
 
   const backdrop = el('div', { class: 'drawer-backdrop', onclick: close });
+  layer.nodes.push(backdrop, panel);
+  openLayer(layer);
   document.body.append(backdrop, panel);
-  document.addEventListener('keydown', onKey, true);
   window.addEventListener('popstate', onLeave);
   const firstButton = panel.querySelector('button, input, select, textarea');
   if (firstButton) firstButton.focus();
@@ -482,6 +576,8 @@ export function menu({ trigger, items }) {
       }, it.label)));
 
   const backdrop = el('div', { class: 'menu-backdrop' });
+  const layer = { nodes: [backdrop, node], modal: false, close: () => close() };
+  openLayer(layer);
   document.body.append(backdrop, node);
 
   // Position below the trigger, right aligned; flip above when there is no
@@ -501,15 +597,11 @@ export function menu({ trigger, items }) {
     closed = true;
     backdrop.remove();
     node.remove();
-    document.removeEventListener('keydown', onKey, true);
     window.removeEventListener('popstate', onLeave);
+    closeLayer(layer);
     trigger.focus({ preventScroll: true });
   }
-  const onKey = (e) => {
-    if (e.key === 'Escape') close();
-  };
   const onLeave = leaving(close);
-  document.addEventListener('keydown', onKey, true);
   window.addEventListener('popstate', onLeave);
   backdrop.addEventListener('click', close);
   const first = node.querySelector('.menu-item:not(:disabled)');

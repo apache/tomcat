@@ -16,7 +16,7 @@
  */
 
 import { api } from '../api.js';
-import { el, clear, toast, modal, confirm, stateBadge, actionMenu, labelFor, hintFor } from '../ui.js';
+import { el, clear, toast, modal, confirm, stateBadge, actionMenu, labelFor, hintFor, wrongText } from '../ui.js';
 import { t, has } from '../i18n.js';
 
 // Localized display name of a component type: falls back to the raw type
@@ -1322,7 +1322,7 @@ export async function configuration(container) {
           class: 'btn-primary',
           onClick: async (close) => {
             if (input.value.trim() !== 'server.xml') {
-              input.focus();
+              wrongText(input);
               return;
             }
             try {

@@ -1226,8 +1226,12 @@ pages print a dash for a figure that is not there.
   heading above it is named with `aria-label` or `aria-labelledby`, and
   the hint or the description of a field is read with it through
   `aria-describedby`),
-  keyboard-operable modals/drawers (`Esc` closes; the focus is not kept
-  inside an open dialog yet),
+  keyboard-operable modals/drawers: while one is open, the page behind
+  it and every layer below it are out of reach of the keyboard and of a
+  screen reader (`inert`), it is named after its title, `Esc` closes the
+  layer on top and only that one, and the focus goes back to what
+  opened it; a confirmation that asks for a name marks the field as
+  wrong (`aria-invalid`) when another text was typed,
   `aria-live="polite"` toasts, live chart updates announced at reduced
   frequency, contrast ≥ 4.5:1.
 
