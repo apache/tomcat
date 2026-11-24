@@ -1216,7 +1216,10 @@ pages print a dash for a figure that is not there.
   is shown; in landscape viewports it pops out at full width and label on
   hover/focus as a fixed flyout that never resizes the view (see §5.1).
 - Accessibility (the aim is WCAG 2.1 AA, which is not reached everywhere
-  yet): semantic landmarks, visible focus states, a configuration tree
+  yet): semantic landmarks, a browser title for every page (what the
+  page's heading calls it, then the name of the application, as the
+  login and error pages have it: "Virtual hosts · Tomcat Manager"),
+  visible focus states, a configuration tree
   that the keyboard and a screen reader can use, tables whose sorting
   and whose rows (where a click on a row opens something: a session, a
   line of a log) work with the keyboard, with the order of a sorted
