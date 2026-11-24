@@ -193,7 +193,7 @@ export async function dashboard(container) {
             el('th', {}, t('manager2.ui.col.state')),
             el('th', {}, t('manager2.ui.col.sessions')))),
         el('tbody', {}, rows.length > 0 ? rows
-            : el('tr', {}, el('td', { colspan: '3', class: 'empty' }, 'No applications deployed')))));
+            : el('tr', {}, el('td', { colspan: '3', class: 'empty' }, t('manager2.ui.apps.noApps'))))));
     if (focused) {
       const again = Array.from(appsTableWrap.querySelectorAll('a')).find((a) => a.getAttribute('href') === focused);
       if (again) again.focus();

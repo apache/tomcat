@@ -657,9 +657,10 @@ export async function configuration(container) {
                 if (node.checked) assignField(bodyObj, key, true);
               } else {
                 const value = node.value.trim();
-                // Empty fields (and the "(default)" placeholder of the
-                // certificate type select) are omitted from the payload.
-                if (value === '' || value === '(default)') continue;
+                // Empty fields are omitted from the payload, and so is the
+                // choice of a list that stands for the default (its value
+                // is empty).
+                if (value === '') continue;
                 assignField(bodyObj, key, value);
               }
             }
@@ -679,7 +680,10 @@ export async function configuration(container) {
     });
   }
 
-  const CERT_TYPES = ['(default)', 'RSA', 'DSA', 'EC', 'MLDSA'];
+  // The first choice of a list that may be left alone: its value is empty, and its text comes from the messages.
+  const DEFAULT_CHOICE = { value: '', label: t('manager2.ui.config.defaultChoice') };
+
+  const CERT_TYPES = [DEFAULT_CHOICE, 'RSA', 'DSA', 'EC', 'MLDSA'];
 
   // The fields shared by a certificate: the type plus the keystore
   // location (and, for PEM files, the individual file paths).
@@ -719,7 +723,7 @@ export async function configuration(container) {
         fields.push([name, checkbox(id)]);
         ids.push(['params.' + name, id]);
       } else {
-        fields.push([name, input(id, 'text', kind === 'i' || kind === 'l' ? 'number' : '')]);
+        fields.push([name, input(id, 'text', kind === 'i' || kind === 'l' ? t('manager2.ui.config.numberPlaceholder') : '')]);
         ids.push(['params.' + name, id]);
       }
     }
@@ -860,7 +864,7 @@ export async function configuration(container) {
         return [
           [t('manager2.ui.config.pskIdentity'), input('c-psk-identity', 'text', 'client-identity')],
           [t('manager2.ui.config.pskKey'), input('c-psk-key', 'text', t('manager2.ui.config.pskKeyPlaceholder')), true],
-          [t('manager2.ui.config.pskDigest'), select('c-psk-digest', ['(default)', 'SHA256', 'SHA384'])],
+          [t('manager2.ui.config.pskDigest'), select('c-psk-digest', [DEFAULT_CHOICE, 'SHA256', 'SHA384'])],
         ];
       case 'upgradeProtocol':
         return [[t('manager2.ui.config.className'), input('c-class', 'text', 'org.apache.coyote.http2.Http2Protocol'), true]];
@@ -944,8 +948,11 @@ export async function configuration(container) {
 
   function select(id, options) {
     const node = el('select', { id, class: 'config-input' });
+    // A choice is its own text, or a value with the text that is shown for it.
     for (const option of options) {
-      node.append(el('option', { value: option }, option));
+      node.append(typeof option === 'string'
+          ? el('option', { value: option }, option)
+          : el('option', { value: option.value }, option.label));
     }
     return node;
   }
@@ -1153,6 +1160,8 @@ export async function configuration(container) {
     if (data.restartsManager) {
       body.append(el('div', { class: 'config-store-warning' },
           el('strong', {}, t('manager2.ui.config.warning')),
+          // The two texts are two words of one sentence: without the space they were shown as "Warning:the file".
+          ' ',
           t('manager2.ui.config.storeManagerWarning')));
     }
     modal({

@@ -137,7 +137,8 @@ export async function logConfigPanel(container) {
     loggerHolder.append(table({
       columns: [
         { key: 'name', label: t('manager2.ui.logconfig.col.logger'), sortable: true,
-          render: (r) => (r.name === '' ? '(' + t('manager2.ui.logconfig.root') + ')' : r.name) },
+          // The text for the root logger has its brackets: put into more of them here, it was shown as "((root))".
+          render: (r) => (r.name === '' ? t('manager2.ui.logconfig.root') : r.name) },
         { key: 'level', label: t('manager2.ui.logconfig.col.level'),
           render: (r) => levelEditor(r) },
         { key: 'effectiveLevel', label: t('manager2.ui.logconfig.col.effectiveLevel') },
