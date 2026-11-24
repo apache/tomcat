@@ -16,7 +16,7 @@
  */
 
 import { BASE, api, getCsrfToken, setCsrfToken } from '../api.js';
-import { el, clear, table, stateBadge, toast, modal, confirm, drawer, actionMenu,
+import { el, clear, table, stateBadge, toast, modal, confirm, drawer, actionMenu, focusPlace, focusAgain,
     formatTimestamp, formatSeconds, formatMs, appSegment, appOf, appLabel } from '../ui.js';
 import { t } from '../i18n.js';
 
@@ -510,6 +510,8 @@ export async function appDetail(container, params) {
       holder.append(el('div', { class: 'empty' }, err.message));
       return;
     }
+    // The table is drawn again, by a click on a header for example: the keyboard stays on the header it was on.
+    const place = focusPlace(holder);
     clear(holder);
     holder.append(table({
       columns: [
@@ -522,6 +524,8 @@ export async function appDetail(container, params) {
         },
         {
           key: 'id', label: t('manager2.ui.apps.colId'), sortable: true,
+          // The way of the keyboard to the details of the session, which a click on the row opens
+          rowAction: 'dialog',
           render: (s) => el('code', {}, s.id),
         },
         {
@@ -555,6 +559,7 @@ export async function appDetail(container, params) {
         empty: t('manager2.ui.apps.noSessions'),
         stackable: true,
       }));
+    focusAgain(holder, place);
   }
 
   function sessionDrawer(session) {

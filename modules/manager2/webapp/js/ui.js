@@ -176,6 +176,50 @@ export function formatTime(ts) {
   return new Date(ts).toLocaleTimeString(locale);
 }
 
+// ============================ The place of the keyboard ================
+
+/**
+ * Where the keyboard is inside a part of the page, said in a way that is still true after the part has been drawn
+ * again: the kind of control, what it is for, and which of the controls of that kind and purpose it is. Drawing a
+ * part again makes new controls, and the one that had the focus is gone with the old ones: the keyboard was nowhere
+ * then, and the next Tab started at the top of the page.
+ *
+ * @param {HTMLElement} root the part of the page
+ * @returns {object|null} the place, or null when the focus is not inside the part
+ */
+export function focusPlace(root) {
+  const active = document.activeElement;
+  if (!active || active === document.body || !root.contains(active)) return null;
+  const key = placeKey(active);
+  const alike = Array.from(root.querySelectorAll(active.tagName)).filter((node) => placeKey(node) === key);
+  return { tag: active.tagName, key, index: alike.indexOf(active) };
+}
+
+/**
+ * Put the keyboard back on the place it had (see focusPlace) after the part of the page was drawn again: on the
+ * control of the same kind and purpose, and on the last of them when there are fewer now (a row was removed).
+ *
+ * @param {HTMLElement} root the part of the page
+ * @param {object|null} place what focusPlace returned before the part was drawn again
+ * @returns {boolean} whether there was a control to put it on
+ */
+export function focusAgain(root, place) {
+  if (!place) return false;
+  const alike = Array.from(root.querySelectorAll(place.tag))
+      .filter((node) => placeKey(node) === place.key && !node.disabled);
+  const target = alike[Math.min(place.index, alike.length - 1)];
+  if (!target) return false;
+  target.focus();
+  return true;
+}
+
+function placeKey(node) {
+  const purpose = node.dataset.key || node.dataset.id || node.dataset.name || node.getAttribute('aria-label')
+      || node.getAttribute('name')
+      || (/^(INPUT|SELECT|TEXTAREA)$/.test(node.tagName) ? node.type : node.textContent.trim());
+  return (node.getAttribute('role') || '') + '|' + purpose;
+}
+
 // ============================ State badges =============================
 
 export function stateBadge(state) {
@@ -482,7 +526,10 @@ export function actionMenu(actions) {
  * Build a data table.
  *
  * @param {object} opts { columns: [{key, label, sortable, render, numeric,
- *          wide (long text column that may wrap on narrow screens)}],
+ *          wide (long text column that may wrap on narrow screens),
+ *          rowAction (the column whose cell is the way of the keyboard to
+ *          what a click on the row does; its value says what that opens,
+ *          'dialog' for a drawer)}],
  *          rows: [object], sortKey, sortAsc, onSort(key), onRowClick(row),
  *          empty (string), stackable (boolean - render as stacked cards on
  *          narrow screens; each cell carries its column label) }
@@ -492,14 +539,22 @@ export function table(opts) {
       empty = t('manager2.ui.common.noData'), stackable = false } = opts;
 
   const thead = el('tr', {}, columns.map((c) => {
-    const label = c.sortable
-        ? c.label + (sortKey === c.key ? (sortAsc ? ' \u25B2' : ' \u25BC') : '')
-        : c.label;
+    const sorts = Boolean(c.sortable && onSort);
+    const sorted = Boolean(c.sortable && sortKey === c.key);
+    // The arrow is for the eye. A screen reader is told the order by the header itself (aria-sort), which stays a
+    // column header: as a button it was no header any more, and the order was not said at all.
+    const arrow = sorted ? el('span', { 'aria-hidden': 'true' }, sortAsc ? ' \u25B2' : ' \u25BC') : null;
     return el('th', {
       class: (c.sortable ? 'sortable' : '') + (c.numeric ? ' num' : ''),
-      role: c.sortable ? 'button' : null,
-      onclick: c.sortable && onSort ? () => onSort(c.key) : null,
-    }, label);
+      'aria-sort': sorted ? (sortAsc ? 'ascending' : 'descending') : null,
+      onclick: sorts ? () => onSort(c.key) : null,
+    }, sorts
+        // What a click on the header does, for the keyboard: a button around its text, with nothing to see.
+        ? el('span', {
+          role: 'button', tabindex: '0', dataset: { key: c.key },
+          onkeydown: (event) => pressed(event, () => onSort(c.key)),
+        }, c.label, arrow)
+        : [c.label, arrow]);
   }));
 
   const tbody = el('tbody', {}, rows.length === 0
@@ -507,12 +562,30 @@ export function table(opts) {
        : rows.map((row) => el('tr', {
          // A click on something in the row that acts by itself (a link, a button, a checkbox) is for that and not
          // for the row as well: a tick in a checkbox opened the row, and a link went to its page twice.
+         // Nor is the click that ends marking a text of the row with the mouse.
          onclick: onRowClick
-             ? (event) => { if (!event.target.closest('a, button, input, select, label')) onRowClick(row); }
+             ? (event) => {
+               if (event.target.closest('a, button, input, select, label') || marking(event.currentTarget)) return;
+               onRowClick(row);
+             }
              : null,
          style: onRowClick ? 'cursor:pointer' : null,
        }, columns.map((c) => {
-          const value = c.render ? c.render(row) : row[c.key];
+          let value = c.render ? c.render(row) : row[c.key];
+          if (c.rowAction && onRowClick) {
+            // What a click on the row does, for the keyboard: the content of this cell is a button, with nothing
+            // to see. A row cannot be reached with the Tab key, and what a click on it opened could not be opened
+            // without a mouse. The content itself is made the button where it is an element: one more element
+            // around it would have a line of its own, and the row would be that much higher where the cells are
+            // stacked.
+            const missing = value === null || value === undefined;
+            const button = !missing && value.nodeType === 1 ? value : el('span', {}, missing ? '-' : value);
+            button.setAttribute('role', 'button');
+            button.setAttribute('tabindex', '0');
+            if (c.rowAction !== true) button.setAttribute('aria-haspopup', c.rowAction);
+            button.addEventListener('keydown', (event) => pressed(event, () => onRowClick(row)));
+            value = button;
+          }
           const classes = [];
           if (c.numeric) classes.push('num');
           else if (c.muted) classes.push('muted');
@@ -533,6 +606,25 @@ export function table(opts) {
 
   return el('div', { class: 'table-wrap' + (stackable ? ' stackable' : '') },
       el('table', { class: 'data' }, el('thead', {}, thead), tbody));
+}
+
+/**
+ * Enter and the space bar on something that is a button without being one for the browser (role="button").
+ */
+function pressed(event, action) {
+  if (event.key !== 'Enter' && event.key !== ' ') return;
+  if (event.altKey || event.ctrlKey || event.metaKey) return;
+  event.preventDefault();
+  action();
+}
+
+/**
+ * Whether a text inside the element is marked: a click that ends marking it is not a click on the element.
+ */
+function marking(element) {
+  const selection = window.getSelection();
+  return Boolean(selection) && !selection.isCollapsed && selection.toString().trim() !== ''
+      && element.contains(selection.anchorNode);
 }
 
 // ============================ Icons ====================================

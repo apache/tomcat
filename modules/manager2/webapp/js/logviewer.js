@@ -153,6 +153,10 @@ function columnsFor(fields) {
           : null,
     });
   }
+  // The first column is the way of the keyboard to the whole record, which a click on the row opens.
+  if (cols.length > 0) {
+    cols[0].rowAction = 'dialog';
+  }
   return cols;
 }
 
