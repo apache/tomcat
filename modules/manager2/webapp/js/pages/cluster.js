@@ -124,21 +124,33 @@ function clusterCard(cluster) {
     const highlight = (value) => (value > 0
         ? el('span', { class: 'badge warn' }, numberFormatter().format(value))
         : numberFormatter().format(value));
+    // What is not counted is not a zero, and is shown as a dash. The figures have two sources, and the answer
+    // says of each whether it counts: the replication valve counts only when it is told to, and the valve that a
+    // cluster makes by itself is not; the messages are counted by one of the two cluster managers only. The page
+    // printed 0 for both, next to figures that grew. (An answer that does not say is taken as counted.)
+    const valve = replication.valveStatistics !== false;
+    const messages = replication.deltaManagers !== 0;
+    const counted = (by, value) => (by ? value : null);
     card.append(el('div', { class: 'card-title-row' }, el('h3', {},
         t('manager2.ui.cluster.replication'))),
         el('div', { class: 'sys-facts' },
             fact(t('manager2.ui.cluster.contexts'), numberFormatter().format(replication.contexts)),
-            fact(t('manager2.ui.cluster.requests'), numberFormatter().format(replication.requests)),
-            fact(t('manager2.ui.cluster.sendRequests'), numberFormatter().format(replication.sendRequests)),
+            fact(t('manager2.ui.cluster.requests'), counted(valve, numberFormatter().format(replication.requests))),
+            fact(t('manager2.ui.cluster.sendRequests'),
+                counted(valve, numberFormatter().format(replication.sendRequests))),
             fact(t('manager2.ui.cluster.avgSendTime'),
-                replication.avgSendTimeMs != null ? formatMs(replication.avgSendTimeMs) : '-'),
-            fact(t('manager2.ui.cluster.lastSend'), lastSendText(replication.lastSendTime, replication.now)),
-            fact(t('manager2.ui.cluster.messagesSent'), numberFormatter().format(replication.messagesSent)),
-            fact(t('manager2.ui.cluster.messagesReceived'), numberFormatter().format(replication.messagesReceived))),
+                valve && replication.avgSendTimeMs != null ? formatMs(replication.avgSendTimeMs) : '-'),
+            fact(t('manager2.ui.cluster.lastSend'),
+                counted(valve, lastSendText(replication.lastSendTime, replication.now))),
+            fact(t('manager2.ui.cluster.messagesSent'),
+                counted(messages, numberFormatter().format(replication.messagesSent))),
+            fact(t('manager2.ui.cluster.messagesReceived'),
+                counted(messages, numberFormatter().format(replication.messagesReceived)))),
         el('div', { class: 'sys-facts' },
-            fact(t('manager2.ui.cluster.rejectedSessions'), highlight(replication.rejectedSessions)),
-            fact(t('manager2.ui.cluster.duplicates'), highlight(replication.duplicates)),
-            fact(t('manager2.ui.cluster.receivedQueueSize'), highlight(replication.receivedQueueSize))));
+            fact(t('manager2.ui.cluster.rejectedSessions'), counted(messages, highlight(replication.rejectedSessions))),
+            fact(t('manager2.ui.cluster.duplicates'), counted(messages, highlight(replication.duplicates))),
+            fact(t('manager2.ui.cluster.receivedQueueSize'),
+                counted(messages, highlight(replication.receivedQueueSize)))));
   }
 
   return card;
