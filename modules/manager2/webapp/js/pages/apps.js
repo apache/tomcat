@@ -16,7 +16,7 @@
  */
 
 import { BASE, api, getCsrfToken, setCsrfToken } from '../api.js';
-import { el, clear, table, stateBadge, toast, modal, confirm, drawer, actionMenu, focusPlace, focusAgain,
+import { el, clear, table, stateBadge, toast, modal, confirm, drawer, actionMenu, focusPlace, focusAgain, tabList,
     formatTimestamp, formatSeconds, formatMs, appSegment, appOf, appLabel } from '../ui.js';
 import { t } from '../i18n.js';
 
@@ -225,6 +225,9 @@ function deployModal() {
       el('button', { type: 'button', class: 'tab active', onclick: () => switchTab('upload') }, t('manager2.ui.apps.tabUpload')),
       el('button', { type: 'button', class: 'tab', onclick: () => switchTab('server') }, t('manager2.ui.apps.tabServer')));
 
+  const markTab = tabList(tabs, [uploadPane, serverPane]);
+  markTab(0);
+
   function switchTab(name) {
     tab = name;
     tabs.querySelectorAll('.tab').forEach((tab, i) => {
@@ -232,9 +235,14 @@ function deployModal() {
     });
     uploadPane.style.display = name === 'upload' ? '' : 'none';
     serverPane.style.display = name === 'server' ? '' : 'none';
+    markTab(name === 'upload' ? 0 : 1);
   }
 
-  const progress = el('div', { class: 'progress', style: 'display:none' }, el('div'));
+  // The bar of the upload says how far it is to a screen reader as well.
+  const progress = el('div', {
+    class: 'progress', style: 'display:none', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100',
+    'aria-valuenow': '0', 'aria-label': t('manager2.ui.apps.tabUpload'),
+  }, el('div'));
   let busy = false;
 
   const close = modal({
@@ -270,8 +278,10 @@ function deployModal() {
               if (version) fd.append('version', version);
               progress.style.display = '';
               progress.firstChild.style.width = '0%';
+              progress.setAttribute('aria-valuenow', '0');
               message = await uploadWithProgress('/api/apps/upload', fd, (p) => {
                 progress.firstChild.style.width = p + '%';
+                progress.setAttribute('aria-valuenow', String(p));
               });
             } else {
               const body = {};
@@ -374,10 +384,13 @@ export async function appDetail(container, params) {
   const tabButtons = tabs.querySelectorAll('.tab');
   const paneNodes = panes.querySelectorAll('.pane');
   let loaded = [false, false, false];
+  const markTab = tabList(tabs, Array.from(paneNodes));
+  markTab(0);
 
   function switchTab(index) {
     tabButtons.forEach((tab, i) => tab.classList.toggle('active', i === index));
     paneNodes.forEach((p, i) => { p.style.display = i === index ? '' : 'none'; });
+    markTab(index);
     if (!loaded[index]) {
       loaded[index] = true;
       if (index === 0) loadOverview();

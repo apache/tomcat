@@ -16,7 +16,7 @@
  */
 
 import { api } from '../api.js';
-import { el, clear, toast, confirm, busy } from '../ui.js';
+import { el, clear, toast, confirm, busy, tabList } from '../ui.js';
 import { t } from '../i18n.js';
 
 export async function diagnostics(container) {
@@ -42,10 +42,13 @@ export async function diagnostics(container) {
   const paneNodes = panes.querySelectorAll('.pane');
   const loaders = [loadSsl, loadLeaks, loadResources, loadJvm];
   let loaded = [false, false, false, false];
+  const markTab = tabList(tabs, Array.from(paneNodes));
+  markTab(0);
 
   function switchTab(index) {
     tabButtons.forEach((tab, i) => tab.classList.toggle('active', i === index));
     paneNodes.forEach((p, i) => { p.style.display = i === index ? '' : 'none'; });
+    markTab(index);
     if (!loaded[index]) {
       loaded[index] = true;
       loaders[index]();
@@ -90,13 +93,18 @@ export async function diagnostics(container) {
         el('button', { type: 'button', class: 'tab active' }, t('manager2.ui.diagnostics.cipherSuites')),
         el('button', { type: 'button', class: 'tab' }, t('manager2.ui.diagnostics.certificates')),
         el('button', { type: 'button', class: 'tab' }, t('manager2.ui.diagnostics.trustedCertificates')));
-    list.append(subTabs, el('div', { id: 'ssl-content' }));
+    const sslContent = el('div', { id: 'ssl-content' });
+    list.append(subTabs, sslContent);
 
     let current = 'ciphers';
     const subButtons = subTabs.querySelectorAll('.tab');
     const urls = { ciphers: '/api/ssl/ciphers', certs: '/api/ssl/certs', trusted: '/api/ssl/trusted' };
+    // The three tabs show what they load in one area.
+    const markSubTab = tabList(subTabs, [sslContent, sslContent, sslContent]);
+    markSubTab(0);
     subButtons.forEach((btn, i) => btn.addEventListener('click', () => {
       subButtons.forEach((b, j) => b.classList.toggle('active', i === j));
+      markSubTab(i);
       current = Object.keys(urls)[i];
       loadCurrent();
     }));
