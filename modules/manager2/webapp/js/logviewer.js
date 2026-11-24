@@ -199,7 +199,9 @@ export async function logPage(container, opts) {
   container.append(head);
 
   const controls = el('div', { class: 'card log-controls' });
-  const statusLine = el('div', { class: 'muted log-status', style: 'margin:0 2px 10px;' });
+  // The line that says how many lines are shown. It changes when a filter does, and a screen reader reads it then
+  // (role="status"): the table changed without a word for who does not see it.
+  const statusLine = el('div', { class: 'muted log-status', role: 'status', style: 'margin:0 2px 10px;' });
   const tableHolder = el('div', { class: 'card', style: 'margin-top:0;' });
   container.append(controls, statusLine, tableHolder);
 
