@@ -448,7 +448,8 @@ pages print a dash for a figure that is not there.
 - Top bar: Tomcat logo (the `tomcat.svg` mascot from the root webapp, also
   used as `favicon.ico` and on the login page) + product name, server
   identity (version, host, uptime), a logout button and the theme toggle.
-  There is no search.
+  The uptime goes on while the page stays open (it showed the figure of
+  the moment the page was loaded). There is no search.
 - Left navigation (collapses to bottom tab bar under 900 px — slightly
   above the old 768 px breakpoint so iPad portrait and small tablets get
   the phone layout): Dashboard,
