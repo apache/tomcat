@@ -292,10 +292,23 @@ async function boot() {
     version.title = serverInfo.server.info;
   }
   if (serverInfo.runtime && serverInfo.host) {
+    // The server said how long it has been up when the page was loaded. The time goes on, and the bar with it: it
+    // showed the figure of that moment for as long as the page stayed open.
+    const answered = Date.now();
+    const uptime = el('span', {});
+    const showUptime = () => {
+      const text = t('manager2.ui.shell.uptime',
+          formatDuration(serverInfo.runtime.uptimeMs + (Date.now() - answered)));
+      if (uptime.textContent !== text) {
+        uptime.textContent = text;
+      }
+    };
+    showUptime();
+    window.setInterval(showUptime, 1000);
     status.append(
         el('span', {}, serverInfo.host.name),
         el('span', { style: 'color:var(--text-faint);' }, '·'),
-        el('span', {}, t('manager2.ui.shell.uptime', formatDuration(serverInfo.runtime.uptimeMs))));
+        uptime);
   }
 
   document.getElementById('app').hidden = false;
