@@ -352,6 +352,42 @@ public class TestManager2ConfigTree extends Manager2ConfigTestBase {
 
 
     /*
+     * The detail of a node names the nodes directly below it, and the tree has what is below those. The detail
+     * carried the whole part of the tree below its node: the detail of the server was the tree once more.
+     */
+    @Test
+    public void testNodeDetailNamesItsDirectChildrenOnly() throws Exception {
+        setup();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        login(client, "manager1");
+
+        Map<String, Object> tree = fetchTree(client);
+        List<Object> inTree = getList(tree, "children");
+        List<Object> inDetail = getList(fetchNode(client, (String) tree.get("id")), "children");
+        Assert.assertEquals(inTree.size(), inDetail.size());
+        boolean deeper = false;
+        for (int i = 0; i < inTree.size(); i++) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> ofTree = (Map<String, Object>) inTree.get(i);
+            @SuppressWarnings("unchecked")
+            Map<String, Object> ofDetail = (Map<String, Object>) inDetail.get(i);
+            Assert.assertEquals(ofTree.get("id"), ofDetail.get("id"));
+            Assert.assertEquals(ofTree.get("type"), ofDetail.get("type"));
+            Assert.assertEquals(ofTree.get("name"), ofDetail.get("name"));
+            Assert.assertNull("The detail has what is below " + ofDetail.get("id"), ofDetail.get("children"));
+            deeper |= ofTree.get("children") != null && !getList(ofTree, "children").isEmpty();
+        }
+        // A server whose parts have nothing below them would let the test pass whatever the detail carries.
+        Assert.assertTrue(deeper);
+
+        client.disconnect();
+    }
+
+
+    /*
      * What is addressed to an alias must not reach its host. While the node of an alias was the host under a second
      * id, a stop of the alias stopped the host, and an attribute or a child meant for the alias went to the host.
      */

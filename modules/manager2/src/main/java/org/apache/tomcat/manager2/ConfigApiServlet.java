@@ -1381,9 +1381,23 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         }
         out.put("properties", properties);
 
-        // The direct children of this node (one level, no recursion)
-        Map<String, Object> built = build(component, ref.id, ref.type);
-        out.put("children", built.get("children"));
+        // The direct children of this node, each without what is below it: that is in the tree. (The whole part of
+        // the tree below the node was sent with it, so that the detail of the server was the tree once more.)
+        List<Map<String, Object>> children = new ArrayList<>();
+        if (build(component, ref.id, ref.type).get("children") instanceof List<?> below) {
+            for (Object child : below) {
+                if (child instanceof Map<?, ?> entry) {
+                    Map<String, Object> shallow = new LinkedHashMap<>();
+                    for (Map.Entry<?, ?> field : entry.entrySet()) {
+                        if (!"children".equals(field.getKey())) {
+                            shallow.put(String.valueOf(field.getKey()), field.getValue());
+                        }
+                    }
+                    children.add(shallow);
+                }
+            }
+        }
+        out.put("children", children);
         return out;
     }
 
