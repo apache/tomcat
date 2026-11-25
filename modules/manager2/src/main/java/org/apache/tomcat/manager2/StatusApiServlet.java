@@ -116,6 +116,12 @@ public class StatusApiServlet extends HttpServlet implements ContainerServlet, N
     @Override
     public void init() throws ServletException {
 
+        // Said once, when the web application starts: two of its pages will not work on this server.
+        List<String> missing = Api.missingLibraries();
+        if (!missing.isEmpty()) {
+            log(Strings.sm().getString("manager2.librariesMissing", String.join(", ", missing)));
+        }
+
         mBeanServer = Registry.getRegistry(null).getMBeanServer();
 
         try {
@@ -248,7 +254,9 @@ public class StatusApiServlet extends HttpServlet implements ContainerServlet, N
             } else if (path.equals("/api/status/system")) {
                 Api.json(response, StatusSnapshot.system());
             } else if (path.equals("/api/status/cluster")) {
-                Api.json(response, ClusterSnapshot.snapshot(host));
+                if (!Api.libraryMissing(response)) {
+                    Api.json(response, ClusterSnapshot.snapshot(host));
+                }
             } else if (path.equals("/api/status")) {
                 // The address itself: whatever began with it used to be answered with the status as well, so that a
                 // misspelled address looked like a working one.

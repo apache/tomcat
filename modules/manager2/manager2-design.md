@@ -232,6 +232,19 @@ API answers 401 `UNAUTHENTICATED` in its place, which sends the page to
 the login. It used to tell the administrator that the account lacks the
 role.
 
+The configuration and the cluster part use classes of three jars that a
+Tomcat can be without (`catalina-ha.jar`, `catalina-tribes.jar`,
+`catalina-storeconfig.jar`; the classic manager works without them). On
+such a server `/api/config/*` and `/api/status/cluster` answer 501
+`LIBRARY_MISSING`, naming the jars, and the log names them when the web
+application starts; everything else works. The servlet of the
+configuration cannot be loaded there, so it is loaded when the web
+application starts (`load-on-startup`): the server then answers "not
+found" for its addresses from the first request on, and `ErrorServlet`
+puts the answer above in its place. These requests used to be answered
+with an error page of the server at first and with "not found"
+afterwards, and the cluster with 500.
+
 In the addresses below `/api/apps/`, `{path}` names the application by
 the name that its files have in the application directory (its base
 name): `ROOT` for the application at the root of the host, `docs` for
@@ -1733,6 +1746,9 @@ modules/manager2/
     TestManager2Descriptions.java
                               the attribute descriptions against the
                               descriptors of the server
+    TestManager2WebappWithoutOptionalJars.java
+                              a server without the jars of clustering
+                              and of the configuration writer
   webapp/                   SPA shell, login and error pages, css, images,
                             js (one module per page in js/pages),
                             WEB-INF/web.xml, META-INF/context.xml

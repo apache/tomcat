@@ -95,6 +95,12 @@
   <servlet>
     <servlet-name>ConfigApi</servlet-name>
     <servlet-class>org.apache.tomcat.manager2.ConfigApiServlet</servlet-class>
+    <!-- Loaded when the web application starts, not at its first request:
+         this servlet needs the jars of clustering and of the configuration
+         writer, which a Tomcat can be without. The server then finds out
+         here, and every request for the configuration, from the first one
+         on, is answered with what is missing (see ErrorServlet). -->
+    <load-on-startup>2</load-on-startup>
   </servlet>
   <!-- Serves the SPA entry point and the SPA deep-link routes. Unauthenticated
        visitors see the login page; authenticated users get the SPA shell. -->
