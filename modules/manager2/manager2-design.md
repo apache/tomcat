@@ -1131,7 +1131,9 @@ pages print a dash for a figure that is not there.
   root logger) they hold the handler objects of the owner. A closed handler
   drops what it is given without an error, so without the second step an
   *Apply*, even of an unchanged file, ends all logging to files until the
-  server is restarted.
+  server is restarted. The loggers are listed by name, and a click on the
+  header of the names turns the order round (the header looked like one
+  that does and did nothing).
 
 **Access log**
 - File selector over the access log files, max-lines selector, refresh and
