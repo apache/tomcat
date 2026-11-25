@@ -405,6 +405,8 @@ export async function configuration(container) {
 
   // ============================ Detail ===============================
 
+  let detailRequests = 0;
+
   async function selectNode(id) {
     // The settings are drawn again after every change to the part that is shown: the keyboard stays on the field
     // or the button it was on. When another part is shown from here (one of the parts below, by its button), the
@@ -413,17 +415,23 @@ export async function configuration(container) {
     const fromHere = detailCard.contains(document.activeElement);
     selectedId = id;
     markSelected();
+    // The answer for a part that is not the selected one any more is dropped. Two parts chosen quickly one after
+    // the other are two requests, and when the first answer came last, the settings and the buttons of the first
+    // part were shown next to the tree that marks the second.
+    const mine = ++detailRequests;
     clear(detailCard);
     detailCard.append(el('div', { class: 'spinner', role: 'status', 'aria-label': t('manager2.ui.common.loading') }));
     let data;
     try {
       data = await api('GET', '/api/config/node/' + nodePath(id));
     } catch (err) {
+      if (mine !== detailRequests) return;
       clear(detailCard);
       detailCard.append(el('div', { class: 'empty' }, err.message));
       selectedDetail = null;
       return;
     }
+    if (mine !== detailRequests) return;
     selectedDetail = data;
     renderDetail();
     if (!focusAgain(detailCard, place) && fromHere
