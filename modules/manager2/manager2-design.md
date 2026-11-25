@@ -1246,7 +1246,11 @@ pages print a dash for a figure that is not there.
   what it is about, `data-row`), on the row that takes the place of a
   removed one, or on the page as a whole when nothing there can take the
   focus any more; a button that cannot be used while its request runs
-  gets the focus back afterwards; tabs that are tabs to a screen reader
+  gets the focus back afterwards; a click on something that is still at
+  work for the click before does nothing (the two clicks of a double
+  click on *Start* of a host sent the request twice, and the page showed
+  the error of the second one after the success of the first); tabs
+  that are tabs to a screen reader
   (a tab list, the tab that is shown, its panel) and to the keyboard
   (one stop of the Tab key, the arrow keys, Home and End along the tabs,
   Enter or the space bar to show one); a menu of row actions with the

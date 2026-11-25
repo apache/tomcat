@@ -35,7 +35,10 @@ export function el(tag, attrs = {}, ...children) {
     if (key.startsWith('on')) {
       // A handler is a function. Text is never made one: as an attribute it would be script written into the page.
       if (typeof value === 'function') {
-        node.addEventListener(key.substring(2).toLowerCase(), value);
+        const type = key.substring(2).toLowerCase();
+        // A click on something that is still at work for the click before is not a second order: the two clicks
+        // of a double click on a button sent its request twice.
+        node.addEventListener(type, type === 'click' ? oneAtATime(value) : value);
       }
     } else if (key === 'class') {
       node.className = value;
@@ -68,6 +71,30 @@ export function clear(node) {
     node.removeChild(node.firstChild);
   }
   return node;
+}
+
+/**
+ * Make a function that is not started again while it is still at work. What the function returns says whether it
+ * is: a promise is work under way until it is settled, anything else is work that is done.
+ *
+ * @param {function} action the function
+ * @returns {function} a function that calls it, and does nothing while the call before has not finished
+ */
+export function oneAtATime(action) {
+  let running = false;
+  return function guarded(...args) {
+    if (running) {
+      return undefined;
+    }
+    const result = action.apply(this, args);
+    if (result && typeof result.then === 'function') {
+      running = true;
+      // Watched to its end, not caught: what goes wrong in the action is still reported as an error that nothing
+      // handled, which a second handler for the failure would have kept from being said.
+      Promise.resolve(result).finally(() => { running = false; });
+    }
+    return result;
+  };
 }
 
 // ============================ Labels ===================================
@@ -766,7 +793,9 @@ export function menu({ trigger, items }) {
  */
 export function actionMenu(actions) {
   const wrap = el('div', { class: 'row-actions has-kebab' });
-  for (const a of actions) {
+  // An action is at work for its button and for its entry of the menu alike, whichever of the two started it.
+  const run = actions.map((a) => (a.onclick ? oneAtATime(a.onclick) : null));
+  actions.forEach((a, at) => {
     wrap.append(el('button', {
       type: 'button',
       class: 'btn btn-sm' + (a.class ? ' ' + a.class : ''),
@@ -774,10 +803,10 @@ export function actionMenu(actions) {
       title: a.title || null,
       onclick: (e) => {
         e.stopPropagation();
-        if (a.onclick) a.onclick();
+        if (run[at]) run[at]();
       },
     }, a.label));
-  }
+  });
   const kebab = el('button', {
     type: 'button',
     class: 'row-actions-kebab',
@@ -788,13 +817,13 @@ export function actionMenu(actions) {
       e.stopPropagation();
       menu({
         trigger: kebab,
-        items: actions.map((a) => ({
+        items: actions.map((a, at) => ({
           label: a.label,
           variant: a.class === 'btn-danger' ? 'danger'
               : (a.class === 'btn-primary' ? 'primary' : ''),
           disabled: a.disabled,
           title: a.title,
-          onClick: a.onclick,
+          onClick: run[at],
         })),
       });
     },
@@ -822,6 +851,8 @@ export function actionMenu(actions) {
 export function table(opts) {
   const { columns, rows, sortKey = null, sortAsc = true, onSort, onRowClick, rowKey = null,
       empty = t('manager2.ui.common.noData'), stackable = false } = opts;
+  // The table is put in order once at a time, whichever header asks for it and whether by a click or by a key.
+  const sort = onSort ? oneAtATime(onSort) : null;
 
   const thead = el('tr', {}, columns.map((c) => {
     const sorts = Boolean(c.sortable && onSort);
@@ -832,12 +863,12 @@ export function table(opts) {
     return el('th', {
       class: (c.sortable ? 'sortable' : '') + (c.numeric ? ' num' : ''),
       'aria-sort': sorted ? (sortAsc ? 'ascending' : 'descending') : null,
-      onclick: sorts ? () => onSort(c.key) : null,
+      onclick: sorts ? () => { sort(c.key); } : null,
     }, sorts
         // What a click on the header does, for the keyboard: a button around its text, with nothing to see.
         ? el('span', {
           role: 'button', tabindex: '0', dataset: { key: c.key },
-          onkeydown: (event) => pressed(event, () => onSort(c.key)),
+          onkeydown: (event) => pressed(event, () => sort(c.key)),
         }, c.label, arrow)
         : [c.label, arrow]);
   }));
