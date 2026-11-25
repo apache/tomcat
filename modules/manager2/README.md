@@ -9,7 +9,10 @@ single web application deployed at `/manager2` that combines:
   start, stop, reload, undeploy, and session management (list, detail,
   attributes, invalidate, expire idle sessions).
 - **Virtual host management** — list, add, start, stop, remove and persist
-  hosts.
+  hosts. An instance manages the applications of the host it is deployed
+  to, like the classic manager; a host can be added with a copy of this
+  web application, at the same path and with the settings it comes with
+  (only local addresses are let in).
 - **Runtime monitoring** — JVM, memory and thread-pool gauges, per-connector
   worker statistics, per-application detail, plus diagnostics (memory leaks,
   global resources, VM info, thread dump, SSL ciphers/certificates).

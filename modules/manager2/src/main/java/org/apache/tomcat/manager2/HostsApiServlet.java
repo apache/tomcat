@@ -16,16 +16,22 @@
  */
 package org.apache.tomcat.manager2;
 
+import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.PrintWriter;
 import java.io.Serial;
 import java.io.StringWriter;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.StringTokenizer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -33,8 +39,12 @@ import jakarta.servlet.http.HttpServletResponse;
 
 import org.apache.catalina.Container;
 import org.apache.catalina.Host;
+import org.apache.catalina.LifecycleListener;
 import org.apache.catalina.manager.host.HostManagerServlet;
+import org.apache.catalina.startup.HostConfig;
+import org.apache.catalina.util.ContextName;
 import org.apache.tomcat.util.res.StringManager;
+import org.apache.tomcat.util.security.Escape;
 
 
 /**
@@ -46,6 +56,9 @@ public class HostsApiServlet extends HostManagerServlet {
 
     @Serial
     private static final long serialVersionUID = 1L;
+
+    /** The start of the root element of a context file, where the attributes of the application begin. */
+    private static final Pattern CONTEXT_ELEMENT = Pattern.compile("<Context(?=[\\s/>])");
 
 
     @Override
@@ -113,6 +126,7 @@ public class HostsApiServlet extends HostManagerServlet {
         Audit.detail("aliases", aliases);
         String appBase = string(body.get("appBase"));
         boolean manager = booleanValue(body.get("manager"), false);
+        Audit.detail("manager", manager ? Boolean.TRUE : null);
         boolean autoDeploy = booleanValue(body.get("autoDeploy"), true);
         boolean deployOnStartup = booleanValue(body.get("deployOnStartup"), true);
         boolean deployXML = booleanValue(body.get("deployXML"), true);
@@ -141,8 +155,104 @@ public class HostsApiServlet extends HostManagerServlet {
             }
         }
 
-        sendResult(response, invoke(pw -> super.add(pw, name, aliases, appBase, manager, autoDeploy, deployOnStartup,
-                deployXML, unpackWARs, copyXML, resultSm())));
+        // The manager of the new host is this web application. The inherited operation takes it from a file of the
+        // host manager (WEB-INF/manager.xml, which names the classic manager) and fails without it, so it is asked
+        // for a host without a manager, and the manager is deployed to the host afterwards.
+        String descriptor = null;
+        if (manager) {
+            descriptor = managerDescriptor();
+            if (descriptor == null) {
+                Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "MANAGER_UNAVAILABLE",
+                        Strings.sm().getString("manager2.hostManagerUnavailable"));
+                return;
+            }
+        }
+
+        String message = invoke(pw -> super.add(pw, name, aliases, appBase, false, autoDeploy, deployOnStartup,
+                deployXML, unpackWARs, copyXML, resultSm()));
+        if (descriptor != null && message.startsWith("OK -")) {
+            Host added = Api.hostWithName(engine, name);
+            if (added == null || !deployManager(added, descriptor)) {
+                // The host is there. To take it away again would need what a removal needs; the answer says what
+                // was done and what was not.
+                Api.error(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "MANAGER_NOT_DEPLOYED",
+                        Strings.sm().getString("manager2.hostManagerNotDeployed", name));
+                return;
+            }
+            message = Strings.sm().getString("manager2.hostManagerDeployed", message, context.getPath());
+        }
+        sendResult(response, message);
+    }
+
+
+    /**
+     * The context file for a copy of this web application in another host: the settings that the web application
+     * comes with ({@code META-INF/context.xml}: it may reach the server, and only local addresses may reach it),
+     * with the place of its files. It is what {@code WEB-INF/manager.xml} of the host manager is for the classic
+     * manager, whose place is known beforehand.
+     *
+     * @return the text of the file, or {@code null} when the files or the settings of this web application are not
+     *             found
+     *
+     * @throws IOException if the settings cannot be read
+     */
+    private String managerDescriptor() throws IOException {
+        File docBase = new File(context.getDocBase());
+        if (!docBase.isAbsolute()) {
+            docBase = new File(installedHost.getAppBaseFile(), docBase.getPath());
+        }
+        if (!docBase.exists()) {
+            return null;
+        }
+        String settings;
+        try (InputStream in = getServletContext().getResourceAsStream("/META-INF/context.xml")) {
+            if (in == null) {
+                return null;
+            }
+            // Without its comments, and the lines that they leave empty: a comment could hold the start of an
+            // element.
+            settings = new String(in.readAllBytes(), StandardCharsets.UTF_8).replaceAll("(?s)<!--.*?-->", "")
+                    .replaceAll("(?m)^[ \\t]*\\R", "");
+        }
+        Matcher element = CONTEXT_ELEMENT.matcher(settings);
+        if (!element.find() || settings.substring(element.end(), settings.indexOf('>', element.end()))
+                .contains("docBase")) {
+            return null;
+        }
+        return settings.substring(0, element.end()) + " docBase=\"" + Escape.xml(docBase.getCanonicalPath()) + "\"" +
+                settings.substring(element.end());
+    }
+
+
+    /**
+     * Deploy this web application to a host that was just added, at the path that it has here.
+     *
+     * @param host       the host
+     * @param descriptor the context file, see {@link #managerDescriptor()}
+     *
+     * @return {@code true} if the web application runs in the host now
+     */
+    private boolean deployManager(Host host, String descriptor) {
+        ContextName name = new ContextName(context.getPath(), "");
+        try {
+            File configBase = host.getConfigBaseFile();
+            if (!configBase.isDirectory() && !configBase.mkdirs()) {
+                throw new IOException(configBase.getPath());
+            }
+            Files.writeString(new File(configBase, name.getBaseName() + ".xml").toPath(), descriptor,
+                    StandardCharsets.UTF_8);
+            // The deployer of the host looks at the file now, whether the host deploys by itself or not.
+            for (LifecycleListener listener : host.findLifecycleListeners()) {
+                if (listener instanceof HostConfig deployer) {
+                    deployer.check(name.getName());
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            log(Strings.sm().getString("manager2.hostManagerNotDeployed", host.getName()), e);
+            return false;
+        }
+        Container copy = host.findChild(name.getName());
+        return copy != null && copy.getState().isAvailable();
     }
 
 

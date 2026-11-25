@@ -36,8 +36,10 @@ import org.apache.catalina.Context;
 import org.apache.catalina.Engine;
 import org.apache.catalina.Host;
 import org.apache.catalina.Session;
+import org.apache.catalina.Valve;
 import org.apache.catalina.Wrapper;
 import org.apache.catalina.startup.SimpleHttpClient;
+import org.apache.catalina.valves.RemoteCIDRValve;
 
 /**
  * The application lifecycle API of the manager2 webapp: listing, start/stop/undeploy, deployment from a server-side
@@ -252,6 +254,61 @@ public class TestManager2WebappApps extends Manager2WebappTestBase {
         Assert.assertEquals(List.of("free.hosts.test"), List.of(added.findAliases()));
         request(client, "DELETE", MANAGER2 + "/api/hosts/new.hosts.test", token, null, 200);
 
+        client.disconnect();
+    }
+
+
+    /*
+     * "Deploy the manager webapp to this host" of the Hosts page. The code of the host manager, which adds the host,
+     * takes the manager from a file that only the host manager has (WEB-INF/manager.xml, which names the classic
+     * manager): with the option, a host was never added. A host that is added with it gets this web application, at
+     * the path that it has here and with the settings that it comes with.
+     */
+    @Test
+    public void testNewHostWithTheManager() throws Exception {
+        setup(false);
+        Engine engine = getTomcatInstance().getEngine();
+        // The descriptors of the applications of a host are kept below conf, which the server of a test does not have.
+        File conf = new File(getTemporaryDirectory(), "conf");
+        Assert.assertTrue(conf.mkdirs() || conf.isDirectory());
+        addDeleteOnTearDown(conf);
+        addDeleteOnTearDown(new File(getTemporaryDirectory(), "managed.hosts.test"));
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        request(client, "POST", MANAGER2 + "/api/hosts", token, "{\"name\":\"managed.hosts.test\",\"manager\":true}",
+                200);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("[" + MANAGER2 + "]"));
+        Host added = (Host) engine.findChild("managed.hosts.test");
+        Assert.assertNotNull(added);
+
+        // The manager of the new host: this web application, running, from the same files.
+        Context here = (Context) getTomcatInstance().getHost().findChild(MANAGER2);
+        Context there = (Context) added.findChild(MANAGER2);
+        Assert.assertNotNull("The manager was not deployed to the new host", there);
+        Assert.assertTrue(there.getState().isAvailable());
+        Assert.assertEquals(new File(here.getDocBase()).getCanonicalFile(),
+                new File(there.getDocBase()).getCanonicalFile());
+        // As the web application comes: it may reach the server, and only local addresses may reach it.
+        Assert.assertTrue(there.getPrivileged());
+        boolean addressFilter = false;
+        for (Valve valve : there.getPipeline().getValves()) {
+            addressFilter |= valve instanceof RemoteCIDRValve;
+        }
+        Assert.assertTrue(addressFilter);
+        File descriptor = new File(added.getConfigBaseFile(), "manager2.xml");
+        Assert.assertTrue(descriptor.isFile());
+
+        // Without the option a host gets no manager.
+        addDeleteOnTearDown(new File(getTemporaryDirectory(), "plain.hosts.test"));
+        request(client, "POST", MANAGER2 + "/api/hosts", token, "{\"name\":\"plain.hosts.test\"}", 200);
+        Assert.assertNull(engine.findChild("plain.hosts.test").findChild(MANAGER2));
+
+        request(client, "DELETE", MANAGER2 + "/api/hosts/plain.hosts.test", token, null, 200);
+        request(client, "DELETE", MANAGER2 + "/api/hosts/managed.hosts.test", token, null, 200);
         client.disconnect();
     }
 

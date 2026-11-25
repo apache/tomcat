@@ -259,7 +259,7 @@ like every failure of the classic manager.)
 | GET | `/api/info` | any authenticated | server version, JVM, OS, host name/IP, uptime |
 | GET | `/api/csrf` | any authenticated | current CSRF token |
 | GET | `/api/hosts` | manager-gui | hosts: name, aliases, appBase, state, started (true while the host is accepting applications - the same `getState().isAvailable()` test the classic host manager uses) |
-| POST | `/api/hosts` | manager-gui | add host: name, aliases[], appBase, manager, autoDeploy, deployOnStartup, deployXML, unpackWARs, copyXML; 409 `DUPLICATE` when the name of the new host is an alias of a host, or one of its aliases is the name or an alias of a host (a name leads to one host; the inherited operation only asks whether a host has the name) |
+| POST | `/api/hosts` | manager-gui | add host: name, aliases[], appBase, manager, autoDeploy, deployOnStartup, deployXML, unpackWARs, copyXML; 409 `DUPLICATE` when the name of the new host is an alias of a host, or one of its aliases is the name or an alias of a host (a name leads to one host; the inherited operation only asks whether a host has the name). With `manager`, this web application is deployed to the new host as well, at the path it has here: a context file for it is written to the configuration directory of the host (the settings of `META-INF/context.xml` with the place of the files), and the deployer of the host is asked to look at it. The answer names the path; 400 `MANAGER_UNAVAILABLE` (nothing is added) when the files or the settings of this web application are not found, 500 `MANAGER_NOT_DEPLOYED` when the host was added and the manager could not be deployed to it. The inherited operation takes the manager from `WEB-INF/manager.xml` of the host manager, which names the classic manager and which this web application does not have: with the option, a host was never added |
 | POST | `/api/hosts/{name}/start` | manager-gui | start host |
 | POST | `/api/hosts/{name}/stop` | manager-gui | stop host |
 | DELETE | `/api/hosts/{name}` | manager-gui | remove host |
@@ -549,7 +549,11 @@ pages print a dash for a figure that is not there.
 - Table: name, aliases, appBase, state.
 - "Add host" modal with all parameters from the legacy add form
   (name, aliases, appBase, manager, autoDeploy, deployOnStartup,
-  deployXML, unpackWARs, copyXML).
+  deployXML, unpackWARs, copyXML). With *manager* the new host gets this
+  web application, at the path it has here: an instance manages the
+  applications of its own host, as the classic manager does, and the
+  classic host manager gives a new host the classic manager in the same
+  way.
 - Row actions: start/stop/remove (own host shown as protected, as today).
 - "Persist configuration to server.xml" button with confirmation.
 
