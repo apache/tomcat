@@ -21,7 +21,7 @@
 // provides is filterable.
 
 import { api, BASE } from './api.js';
-import { el, clear, table, drawer, labelled, formatBytes, formatMs, formatMicros } from './ui.js';
+import { el, clear, table, drawer, labelled, toast, formatBytes, formatMs, formatMicros } from './ui.js';
 import { t } from './i18n.js';
 
 // Column definitions per field name. `render` receives the row and returns a
@@ -238,8 +238,17 @@ export async function logPage(container, opts) {
   const downloadBtn = el('button', { type: 'button', class: 'btn btn-sm' },
       t('manager2.ui.common.download'));
   downloadBtn.disabled = true;
-  downloadBtn.addEventListener('click', () => {
+  downloadBtn.addEventListener('click', async () => {
     if (!state.file) return;
+    // The browser follows the link by itself and saves whatever comes back under the name of the log: once the
+    // session had ended, that was the login page. So the server is asked for the list of files first, the way
+    // every other request is made, and that way leads to the login when nobody is signed in.
+    try {
+      await api('GET', opts.listUrl);
+    } catch (err) {
+      toast(err.message, 'error');
+      return;
+    }
     const path = kind === 'log' ? '/api/logs/download' : '/api/access-log/download';
     const a = el('a', {
       href: BASE + path + '?name=' + encodeURIComponent(state.file),

@@ -1443,7 +1443,11 @@ saved request (sending the browser to a CSS file after login). Instead:
   signed in is not answered to the code that made it, neither with a result
   nor with an error: the page is on its way to the login, and an error at
   that point was shown as a failed request with the message
-  "unauthenticated".
+  "unauthenticated". The download of a log does not go through that code:
+  the browser follows its link by itself and saves whatever comes back
+  under the name of the log, which was the login page once the session had
+  ended. The page therefore asks for the list of files first, and follows
+  the link when that was answered.
 
   This matters when the session is lost while the user is mid-application
   (e.g. the webapp is redeployed, which destroys all in-memory sessions): the
