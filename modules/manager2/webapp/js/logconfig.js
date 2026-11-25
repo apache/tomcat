@@ -47,7 +47,7 @@ export async function logConfigPanel(container) {
   const contextSelect = el('select', { 'aria-labelledby': 'logconfig-loggers' });
   const loggerHolder = el('div', {});
 
-  const state = { contexts: [], context: null };
+  const state = { contexts: [], context: null, loggersAscending: true };
 
   card.append(el('h2', { id: 'logconfig-title' }, t('manager2.ui.logconfig.title')),
       el('p', { class: 'muted' }, t('manager2.ui.logconfig.subtitle')),
@@ -135,7 +135,10 @@ export async function logConfigPanel(container) {
     clear(loggerHolder);
     const context = state.contexts.find((c) => c.id === state.context);
     if (!context) return;
+    // The server lists the loggers by name. The header of the names says so and looks like the headers that put
+    // a table in order, and a click on it did nothing: it turns the order round now, as those do.
     const rows = context.loggers.map((l) => Object.assign({ contextId: context.id }, l));
+    if (!state.loggersAscending) rows.reverse();
     loggerHolder.append(table({
       columns: [
         { key: 'name', label: t('manager2.ui.logconfig.col.logger'), sortable: true,
@@ -150,6 +153,8 @@ export async function logConfigPanel(container) {
       rows,
       rowKey: (r) => r.name,
       sortKey: 'name',
+      sortAsc: state.loggersAscending,
+      onSort: () => { state.loggersAscending = !state.loggersAscending; renderLoggers(); },
     }));
     focusAgain(loggerHolder, place);
   }
