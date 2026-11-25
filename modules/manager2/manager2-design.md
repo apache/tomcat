@@ -1447,7 +1447,11 @@ saved request (sending the browser to a CSS file after login). Instead:
   the browser follows its link by itself and saves whatever comes back
   under the name of the log, which was the login page once the session had
   ended. The page therefore asks for the list of files first, and follows
-  the link when that was answered.
+  the link when that was answered. The upload of a WAR is sent in a way of
+  its own as well (to show how far it is), and its answer is read like any
+  other: a 401, or the login page, leads to the login. The login page that
+  came back for a small file used to be shown as the message of a
+  successful upload.
 
   This matters when the session is lost while the user is mid-application
   (e.g. the webapp is redeployed, which destroys all in-memory sessions): the

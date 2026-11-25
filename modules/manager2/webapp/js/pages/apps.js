@@ -15,7 +15,7 @@
  *  limitations under the License.
  */
 
-import { BASE, api, getCsrfToken, setCsrfToken } from '../api.js';
+import { BASE, api, getCsrfToken, setCsrfToken, isPage, signedOut } from '../api.js';
 import { el, clear, table, stateBadge, toast, modal, confirm, drawer, actionMenu, focusPlace, focusAgain, tabList,
     formatTimestamp, formatSeconds, formatMs, appSegment, appOf, appLabel } from '../ui.js';
 import { t } from '../i18n.js';
@@ -331,6 +331,14 @@ function uploadWithProgress(path, formData, onProgress) {
         data = JSON.parse(xhr.responseText);
       } catch (e) {
         // not JSON
+      }
+      // Nobody is signed in any more. The server says so (401) when it could not keep the upload until after the
+      // login, and for a small file that it could keep it answers with the login page, which was then shown as
+      // the message of a successful upload. Either way the next step is the login, as for any other request.
+      if (xhr.status === 401 || (xhr.status >= 200 && xhr.status < 300
+          && isPage(xhr.getResponseHeader('Content-Type'), xhr.responseText))) {
+        signedOut();
+        return;
       }
       if (xhr.status >= 200 && xhr.status < 300) {
         resolve(data ? data.message : xhr.responseText);
