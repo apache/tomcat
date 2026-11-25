@@ -1439,7 +1439,11 @@ saved request (sending the browser to a CSS file after login). Instead:
   second bounce within a few seconds (falling back to the root) so a bad
   credential cannot spin a reload loop. Note that error responses (4xx/5xx,
   including the container's HTML error page) are surfaced to the page and are
-  *not* treated as an unauthenticated condition.
+  *not* treated as an unauthenticated condition. A request that finds nobody
+  signed in is not answered to the code that made it, neither with a result
+  nor with an error: the page is on its way to the login, and an error at
+  that point was shown as a failed request with the message
+  "unauthenticated".
 
   This matters when the session is lost while the user is mid-application
   (e.g. the webapp is redeployed, which destroys all in-memory sessions): the
