@@ -60,7 +60,6 @@ import org.apache.catalina.Loader;
 import org.apache.catalina.Server;
 import org.apache.catalina.Service;
 import org.apache.catalina.Wrapper;
-import org.apache.catalina.startup.Bootstrap;
 import org.apache.catalina.startup.Catalina;
 import org.apache.juli.ClassLoaderLogManager;
 
@@ -757,20 +756,21 @@ public class LogConfigApiServlet extends HttpServlet implements ContainerServlet
      * {@code conf/logging.properties} of this server unless somebody chose another file. Without the property it is
      * that file. (It was always that file: with another one in use the editor showed and wrote a file that the log
      * manager had not read, and applying it made that file the configuration.)
-     * <p>
-     * The {@code manager2.store.base} system property overrides the base directory (the same override the
-     * configuration store uses; the integration tests use it to redirect the write to a throw-away directory).
      */
-    private static File configFile() {
-        String base = System.getProperty("manager2.store.base");
-        if (base == null || base.isEmpty()) {
-            String named = System.getProperty("java.util.logging.config.file");
-            if (named != null && !named.isEmpty()) {
-                return new File(withProperties(named));
-            }
-            base = Bootstrap.getCatalinaBase();
+    private File configFile() {
+        String named = System.getProperty("java.util.logging.config.file");
+        if (named != null && !named.isEmpty()) {
+            return new File(withProperties(named));
         }
-        return new File(new File(base, "conf"), "logging.properties");
+        return usualFile();
+    }
+
+
+    /**
+     * {@code conf/logging.properties} of the server that this web application runs in.
+     */
+    private File usualFile() {
+        return new File(new File(((Context) wrapper.getParent()).getCatalinaBase(), "conf"), "logging.properties");
     }
 
 
@@ -799,13 +799,8 @@ public class LogConfigApiServlet extends HttpServlet implements ContainerServlet
      * How the file is named to the user: {@code conf/logging.properties} when it is that file of this server, and
      * its whole path when it is another one.
      */
-    private static String shownPath(File file) {
-        String base = System.getProperty("manager2.store.base");
-        if (base == null || base.isEmpty()) {
-            base = Bootstrap.getCatalinaBase();
-        }
-        File usual = new File(new File(base, "conf"), "logging.properties");
-        return sameFile(usual, file) ? "conf/logging.properties" : file.getAbsolutePath();
+    private String shownPath(File file) {
+        return sameFile(usualFile(), file) ? "conf/logging.properties" : file.getAbsolutePath();
     }
 
 

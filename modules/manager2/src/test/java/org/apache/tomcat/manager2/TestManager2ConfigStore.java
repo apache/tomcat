@@ -44,7 +44,7 @@ import org.apache.tomcat.util.buf.UriUtil;
 
 /**
  * Persistence through the manager2 configuration API: the global naming resources round trip and the store
- * preview and save of {@code server.xml} (with backups) to the redirected store base, together with the files of the
+ * preview and save of {@code server.xml} (with backups) of the server of the test, together with the files of the
  * web applications that were changed, and of no other.
  */
 public class TestManager2ConfigStore extends Manager2ConfigTestBase {
@@ -256,11 +256,7 @@ public class TestManager2ConfigStore extends Manager2ConfigTestBase {
 
             // The global naming resources round trip to server.xml,
             // including the web service reference (ServiceRef).
-            File storeBase = new File(getTemporaryDirectory(), "store-naming-base");
-            File storeConf = new File(storeBase, "conf");
-            Assert.assertTrue(storeConf.mkdirs());
-            addDeleteOnTearDown(storeBase);
-            setStoreBase(storeBase);
+            storeConf();
             request(client, "GET", MANAGER2 + "/api/config/store/preview", null, null, 200);
             String xml = (String) parseObject(client.getResponseBody()).get("xml");
             Assert.assertTrue(xml.contains("<GlobalNamingResources"));
@@ -454,11 +450,7 @@ public class TestManager2ConfigStore extends Manager2ConfigTestBase {
     public void testStorePreviewDoesNotWrite() throws Exception {
         setup();
 
-        File storeBase = new File(getTemporaryDirectory(), "store-preview-base");
-        File conf = new File(storeBase, "conf");
-        Assert.assertTrue(conf.mkdirs());
-        addDeleteOnTearDown(storeBase);
-        setStoreBase(storeBase);
+        File conf = storeConf();
 
         int before = conf.list().length;
 
@@ -505,11 +497,7 @@ public class TestManager2ConfigStore extends Manager2ConfigTestBase {
     public void testStoreWritesFileAndBackup() throws Exception {
         setup();
 
-        File storeBase = new File(getTemporaryDirectory(), "store-base");
-        File conf = new File(storeBase, "conf");
-        Assert.assertTrue(conf.mkdirs());
-        addDeleteOnTearDown(storeBase);
-        setStoreBase(storeBase);
+        File conf = storeConf();
         // A pre-existing server.xml so that a backup can be created.
         try (PrintWriter pw = new PrintWriter(new File(conf, "server.xml"), StandardCharsets.UTF_8)) {
             pw.println("<Server port=\"8005\" shutdown=\"SHUTDOWN\"></Server>");
@@ -567,7 +555,7 @@ public class TestManager2ConfigStore extends Manager2ConfigTestBase {
     @Test
     public void testSaveLeavesUnchangedApplicationsAlone() throws Exception {
         setup();
-        File conf = storeConf("store-unchanged");
+        File conf = storeConf();
 
         Tomcat tomcat = getTomcatInstance();
         File withFile = contextFileOf(addApplicationWithItsOwnFile("/withfile"));
@@ -607,7 +595,7 @@ public class TestManager2ConfigStore extends Manager2ConfigTestBase {
     @Test
     public void testSaveWritesTheApplicationsThatWereChanged() throws Exception {
         setup();
-        storeConf("store-changed");
+        storeConf();
 
         Tomcat tomcat = getTomcatInstance();
         File withFile = contextFileOf(addApplicationWithItsOwnFile("/withfile"));
@@ -666,7 +654,7 @@ public class TestManager2ConfigStore extends Manager2ConfigTestBase {
     @Test
     public void testChangesAreRememberedAcrossARestartOfTheManager() throws Exception {
         setup();
-        storeConf("store-restart");
+        storeConf();
 
         Tomcat tomcat = getTomcatInstance();
         tomcat.addContext("/plain", null);
@@ -707,7 +695,7 @@ public class TestManager2ConfigStore extends Manager2ConfigTestBase {
     @Test
     public void testSavesAtTheSameTime() throws Exception {
         setup();
-        File conf = storeConf("store-concurrent");
+        File conf = storeConf();
         try (PrintWriter pw = new PrintWriter(new File(conf, "server.xml"), StandardCharsets.UTF_8)) {
             pw.println("<Server port=\"8005\" shutdown=\"SHUTDOWN\"></Server>");
         }
@@ -764,7 +752,7 @@ public class TestManager2ConfigStore extends Manager2ConfigTestBase {
     @Test
     public void testSaveOfAnApplicationWhoseFileIsInsideItsArchive() throws Exception {
         setup();
-        File conf = storeConf("store-archive");
+        File conf = storeConf();
 
         Tomcat tomcat = getTomcatInstance();
         StandardContext packed = (StandardContext) tomcat.addContext("/packed", null);
@@ -809,7 +797,7 @@ public class TestManager2ConfigStore extends Manager2ConfigTestBase {
     public void testSaveKeepsThePermissionsOfTheFiles() throws Exception {
         Assume.assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
         setup();
-        File conf = storeConf("store-permissions");
+        File conf = storeConf();
         File serverXml = new File(conf, "server.xml");
         try (PrintWriter pw = new PrintWriter(serverXml, StandardCharsets.UTF_8)) {
             pw.println("<Server port=\"8005\" shutdown=\"SHUTDOWN\"></Server>");
@@ -845,7 +833,7 @@ public class TestManager2ConfigStore extends Manager2ConfigTestBase {
     @Test
     public void testFailedSaveLeavesNoUnfinishedFile() throws Exception {
         setup();
-        File conf = storeConf("store-failing");
+        File conf = storeConf();
         File serverXml = new File(conf, "server.xml");
         try (PrintWriter pw = new PrintWriter(serverXml, StandardCharsets.UTF_8)) {
             pw.println("<Server port=\"8005\" shutdown=\"SHUTDOWN\"></Server>");
@@ -871,7 +859,8 @@ public class TestManager2ConfigStore extends Manager2ConfigTestBase {
         request(client, "POST", MANAGER2 + "/api/config/store", token, "{}", 500);
         Assert.assertTrue(client.getResponseBody().contains("\"error\":\"STORE_FAILED\""));
         Assert.assertEquals(before, readFile(serverXml));
-        Assert.assertEquals(List.of("server.xml"), List.of(conf.list()));
+        // Nothing next to it: no unfinished file, no copy of the old one.
+        Assert.assertEquals(List.of("server.xml"), List.of(conf.list((dir, name) -> name.startsWith("server.xml"))));
         Assert.assertTrue(descriptor.isDirectory());
         for (String name : descriptor.getParentFile().list()) {
             Assert.assertFalse("An unfinished file was left: " + name, name.endsWith(".new"));
@@ -887,15 +876,6 @@ public class TestManager2ConfigStore extends Manager2ConfigTestBase {
         client.disconnect();
     }
 
-
-    private File storeConf(String name) throws Exception {
-        File storeBase = new File(getTemporaryDirectory(), name);
-        File conf = new File(storeBase, "conf");
-        Assert.assertTrue(conf.mkdirs());
-        addDeleteOnTearDown(storeBase);
-        setStoreBase(storeBase);
-        return conf;
-    }
 
 
     /*
@@ -930,11 +910,7 @@ public class TestManager2ConfigStore extends Manager2ConfigTestBase {
     public void testSaveOfTheHostsPageIsTheSaveOfTheConfiguration() throws Exception {
         setup();
 
-        File storeBase = new File(getTemporaryDirectory(), "store-hosts-base");
-        File conf = new File(storeBase, "conf");
-        Assert.assertTrue(conf.mkdirs());
-        addDeleteOnTearDown(storeBase);
-        setStoreBase(storeBase);
+        File conf = storeConf();
         try (PrintWriter pw = new PrintWriter(new File(conf, "server.xml"), StandardCharsets.UTF_8)) {
             pw.println("<Server port=\"8005\" shutdown=\"SHUTDOWN\"></Server>");
         }
