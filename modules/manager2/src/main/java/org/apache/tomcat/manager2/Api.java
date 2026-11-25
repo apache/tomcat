@@ -45,6 +45,56 @@ public final class Api {
 
 
     /**
+     * The jars of Tomcat that the Configuration page and the Cluster page need and that a Tomcat can be without, each
+     * with a class that it has: clustering and the writer of the configuration are optional parts of a server.
+     */
+    private static final String[][] OPTIONAL_LIBRARIES =
+            { { "org.apache.catalina.ha.CatalinaCluster", "catalina-ha.jar" },
+                    { "org.apache.catalina.tribes.Channel", "catalina-tribes.jar" },
+                    { "org.apache.catalina.storeconfig.StoreConfig", "catalina-storeconfig.jar" } };
+
+
+    /**
+     * The jars of {@link #OPTIONAL_LIBRARIES} that this server is without.
+     *
+     * @return their file names, none when all are there
+     */
+    static List<String> missingLibraries() {
+        List<String> missing = new ArrayList<>();
+        for (String[] library : OPTIONAL_LIBRARIES) {
+            try {
+                Class.forName(library[0], false, Api.class.getClassLoader());
+            } catch (ClassNotFoundException | LinkageError e) {
+                missing.add(library[1]);
+            }
+        }
+        return missing;
+    }
+
+
+    /**
+     * Answer that a jar is missing, when one is: what needs it cannot be done on this server, and the answer says
+     * which jars to put back. Without it the answer was "not found" for the configuration, whose servlet the server
+     * cannot load then, and an error of the server for the cluster.
+     *
+     * @param response the response
+     *
+     * @return {@code true} if the request was answered
+     *
+     * @throws IOException if the answer cannot be written
+     */
+    static boolean libraryMissing(HttpServletResponse response) throws IOException {
+        List<String> missing = missingLibraries();
+        if (missing.isEmpty()) {
+            return false;
+        }
+        error(response, HttpServletResponse.SC_NOT_IMPLEMENTED, "LIBRARY_MISSING",
+                Strings.sm().getString("manager2.librariesMissing", String.join(", ", missing)));
+        return true;
+    }
+
+
+    /**
      * The host of an engine that a name leads to: the host with that name, or the host that has it as an alias. A
      * name leads to one host. Tomcat keeps the names of hosts and their aliases in lower case and maps each of them
      * once: a name that is taken is skipped without an error when it is given to a second host, so that host would

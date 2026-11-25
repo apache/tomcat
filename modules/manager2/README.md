@@ -166,6 +166,12 @@ usual `manager-gui` role in `conf/tomcat-users.xml`. Log in at `/manager2/`
 header of every API response. As shipped, `META-INF/context.xml` lets in
 requests from the local machine only.
 
+The Configuration page and the Cluster page need three jars of Tomcat that
+a server can be without: `catalina-ha.jar`, `catalina-tribes.jar` and
+`catalina-storeconfig.jar`. A default Tomcat has them. Where they were
+taken out, the other pages work, these two say which jars are missing, and
+so does the log when the web application starts.
+
 What a role gives:
 
 - `manager-status` gives read-only access to the status endpoints, which is
@@ -274,3 +280,6 @@ The other tests:
 - `TestManager2PageTexts` — every text that a script or a page template
   asks for by its key is in the message file (a key that is not would be
   shown as the key)
+- `TestManager2WebappWithoutOptionalJars` — a server without the jars of
+  clustering and of the configuration writer: the pages that need them say
+  which are missing, the others work

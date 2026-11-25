@@ -72,6 +72,12 @@ public class ErrorServlet extends HttpServlet {
                         Strings.sm().getString("manager2.unauthenticated"));
                 return;
             }
+            // The configuration, on a server that is without a jar that its servlet needs: the server cannot load
+            // the servlet and answers "not found" for each of its addresses.
+            if (status == HttpServletResponse.SC_NOT_FOUND &&
+                    address.startsWith(request.getContextPath() + "/api/config") && Api.libraryMissing(response)) {
+                return;
+            }
             Api.errorOfStatus(response, status, request.getMethod());
             return;
         }
