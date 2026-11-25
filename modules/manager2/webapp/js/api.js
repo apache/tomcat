@@ -72,14 +72,10 @@ export async function api(method, path, body) {
   // Unauthenticated: the container redirected to the login page, or the
   // response is a 401.
   if (resp.redirected || resp.status === 401) {
-    redirectToLogin();
-    throw new Error('unauthenticated');
+    return signedOut();
   }
 
-  const type = (resp.headers.get('Content-Type') || '').toLowerCase();
-  const isHtml = type.includes('text/html')
-      || /^\s*<!DOCTYPE/i.test(text)
-      || /^\s*<html/i.test(text);
+  const isHtml = isPage(resp.headers.get('Content-Type'), text);
 
   // Error (4xx/5xx): surface the message to the page. Even when the error
   // body is HTML (the container's error page), this is not an
@@ -109,8 +105,7 @@ export async function api(method, path, body) {
   // 200 with the login page HTML instead of JSON (the API servlets only
   // ever produce JSON, so a 200 HTML response can only be the login page).
   if (isHtml) {
-    redirectToLogin();
-    throw new Error('unauthenticated');
+    return signedOut();
   }
 
   let data = null;
@@ -121,6 +116,33 @@ export async function api(method, path, body) {
   }
 
   return data !== null ? data : text;
+}
+
+/**
+ * Whether an answer is a page and not data. The API only ever answers with JSON, so a page that comes back with
+ * the status of a success can only be the login page, which the server shows in place of any answer when nobody is
+ * signed in.
+ *
+ * @param {string|null} contentType the Content-Type of the answer
+ * @param {string} text the body of the answer
+ * @returns {boolean} true for an HTML page
+ */
+export function isPage(contentType, text) {
+  return (contentType || '').toLowerCase().includes('text/html')
+      || /^\s*<!DOCTYPE/i.test(text)
+      || /^\s*<html/i.test(text);
+}
+
+/**
+ * Nobody is signed in any more: the browser is sent to the login page, and whoever asked gets no answer, neither
+ * a result nor an error. The page is on its way out. An error at this point was shown by every page the way it
+ * shows a request that failed, with the one word "unauthenticated" as its message, until the login page came.
+ *
+ * @returns {Promise<never>} a promise that is never settled
+ */
+export function signedOut() {
+  redirectToLogin();
+  return new Promise(() => {});
 }
 
 export function getCsrfToken() {

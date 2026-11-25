@@ -1279,8 +1279,8 @@ export async function configuration(container) {
         }
         return;
       } catch (err) {
-        // api() has already navigated to the login page.
-        if (err && err.message === 'unauthenticated') return;
+        // The server is not back yet: the next attempt asks again. (When the session did not outlive the restart,
+        // api() goes to the login page and answers nothing more, so this loop ends there.)
       }
     }
     toast(t('manager2.ui.config.reconnectFailed'), 'error', 10000);
