@@ -595,7 +595,7 @@ export async function configuration(container) {
     // parameter, and re-applying an already stored "false" is a no-op.
     const noOp = p.param && p.type === 'boolean'
         ? Boolean(value) === (p.value === 'true')
-        : sameValue(value, p.value);
+        : sameValue(value, p.value) || untouched(value, p.value);
     if (noOp) {
       toast(t('manager2.ui.config.noChanges'), 'info');
       return;
@@ -684,6 +684,13 @@ export async function configuration(container) {
     } catch (err) {
       await failed(err);
     }
+  }
+
+  // A field is empty when its setting has no value. Applied as it is, that is no change: it was sent as an empty
+  // text (an empty list for a list), which gave the setting a value that it did not have.
+  function untouched(value, stored) {
+    return (stored === null || stored === undefined)
+        && (value === '' || (Array.isArray(value) && value.length === 0));
   }
 
   function sameValue(a, b) {
