@@ -542,10 +542,7 @@ public class TestManager2ConfigTree extends Manager2ConfigTestBase {
     @Test
     public void testApplicationThatCouldNotBeDeployed() throws Exception {
         setup();
-        File storeBase = new File(getTemporaryDirectory(), "store-placeholder");
-        Assert.assertTrue(new File(storeBase, "conf").mkdirs());
-        addDeleteOnTearDown(storeBase);
-        setStoreBase(storeBase);
+        storeConf();
 
         // The way the deployer of a host leaves an application that it could not deploy.
         Host host = getTomcatInstance().getHost();

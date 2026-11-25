@@ -50,8 +50,8 @@ import org.apache.tomcat.util.descriptor.web.ContextResource;
  *
  * <p>
  * All temporary state is kept under {@link #getTemporaryDirectory()} (unique per test class) so that concurrent test
- * classes never touch the same path. JVM-global state (the {@code manager2.store.base} system property, the JULI
- * loggers) is only mutated by the log configuration subclass, whose methods run sequentially.
+ * classes never touch the same path. JVM-global state (the system property that names the file of the log manager,
+ * the JULI loggers) is only mutated by the log configuration subclass, whose methods run sequentially.
  */
 public abstract class Manager2WebappTestBase extends TomcatBaseTest {
 

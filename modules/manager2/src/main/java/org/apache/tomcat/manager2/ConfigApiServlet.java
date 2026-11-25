@@ -6435,13 +6435,12 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
 
 
     /**
-     * The Catalina base directory that the store writes to. Normally the base of the running server. The
-     * {@code manager2.store.base} system property overrides it (used by the integration tests to redirect the write to
-     * a throw-away directory).
+     * The Catalina base directory that the store writes to: the one of the server that this web application runs
+     * in. (It was the directory that the start-up class of Tomcat has worked out for the JVM, which is another one
+     * for a server that is embedded in a program, and a system property that only the tests set could name a third.)
      */
-    private static String storeBase() {
-        String base = System.getProperty("manager2.store.base");
-        return (base != null && !base.isEmpty()) ? base : Bootstrap.getCatalinaBase();
+    private String storeBase() {
+        return server.getCatalinaBase().getPath();
     }
 
 

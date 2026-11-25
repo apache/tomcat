@@ -40,13 +40,14 @@ import org.apache.tomcat.util.json.JSONParser;
 
 /**
  * The log configuration API of the manager2 webapp: saving (with backup) and applying {@code conf/logging.properties}
- * and setting logger levels. These tests mutate JVM-global state (the {@code manager2.store.base} system property, the
- * JULI loggers), so they live in their own class: the JUnit task runs them sequentially within a single thread while
- * the other test classes of the suite run in parallel.
+ * and setting logger levels. These tests mutate JVM-global state (the system property that names the file of the log
+ * manager, the JULI loggers), so they live in their own class: the JUnit task runs them sequentially within a single
+ * thread while the other test classes of the suite run in parallel.
  * <p>
- * A test that saves the file has to say where it is ({@code manager2.store.base}, or a file of its own named by
- * {@code java.util.logging.config.file}). The editor writes the file that the log manager was started with, and the
- * JVM of a test is started with {@code conf/logging.properties} of the Tomcat build it runs from.
+ * A test that saves the file has to say where it is, with a file of its own named by
+ * {@code java.util.logging.config.file} (see {@link #useLoggingFile(File)}). The editor writes the file that the log
+ * manager was started with, and the JVM of a test is started with {@code conf/logging.properties} of the Tomcat
+ * build it runs from.
  */
 public class TestManager2WebappLogConfig extends Manager2WebappTestBase {
 
@@ -54,10 +55,10 @@ public class TestManager2WebappLogConfig extends Manager2WebappTestBase {
     public void testLogConfigSaveBackupAndApply() throws Exception {
         setup(false);
 
-        // Redirect conf/logging.properties to a throw-away base (the same
-        // override the configuration store tests use). The base is kept
-        // under the per-test-class temporary directory so that test classes
-        // running in parallel never share (and delete) the same path.
+        // A file of its own for the test, in place of the one that the JVM
+        // was started with. It is kept under the per-test-class temporary
+        // directory so that test classes running in parallel never share
+        // (and delete) the same path.
         File base = new File(getTemporaryDirectory(), "manager2-logconfig");
         deleteRecursive(base);
         File conf = new File(base, "conf");
@@ -65,7 +66,7 @@ public class TestManager2WebappLogConfig extends Manager2WebappTestBase {
         addDeleteOnTearDown(base);
         File file = new File(conf, "logging.properties");
         writeLogFile(file, "# original\nhandlers = java.util.logging.ConsoleHandler\n");
-        System.setProperty("manager2.store.base", base.getAbsolutePath());
+        String started = useLoggingFile(file);
         try {
             SimpleHttpClient client = new TestClient();
             client.setPort(getPort());
@@ -111,7 +112,7 @@ public class TestManager2WebappLogConfig extends Manager2WebappTestBase {
 
             client.disconnect();
         } finally {
-            System.clearProperty("manager2.store.base");
+            restoreLoggingFile(started);
         }
     }
 
@@ -143,7 +144,7 @@ public class TestManager2WebappLogConfig extends Manager2WebappTestBase {
         } catch (UnsupportedOperationException | IOException e) {
             Assume.assumeNoException("Links cannot be made here", e);
         }
-        System.setProperty("manager2.store.base", base.getAbsolutePath());
+        String started = useLoggingFile(file);
         try {
             SimpleHttpClient client = new TestClient();
             client.setPort(getPort());
@@ -189,7 +190,7 @@ public class TestManager2WebappLogConfig extends Manager2WebappTestBase {
 
             client.disconnect();
         } finally {
-            System.clearProperty("manager2.store.base");
+            restoreLoggingFile(started);
         }
     }
 
@@ -277,7 +278,7 @@ public class TestManager2WebappLogConfig extends Manager2WebappTestBase {
         File file = new File(conf, "logging.properties");
         String original = "# original\nhandlers = java.util.logging.ConsoleHandler\n";
         writeLogFile(file, original);
-        System.setProperty("manager2.store.base", base.getAbsolutePath());
+        String started = useLoggingFile(file);
         try {
             SimpleHttpClient client = new TestClient();
             client.setPort(getPort());
@@ -323,14 +324,34 @@ public class TestManager2WebappLogConfig extends Manager2WebappTestBase {
                     200);
             Assert.assertEquals(taken, readFile(file));
             // And so is the file that Tomcat ships with, which is the one this JVM logs with.
-            String shipped = readFile(new File(System.getProperty("java.util.logging.config.file")));
+            String shipped = readFile(new File(started));
             Assert.assertTrue(shipped.contains("AsyncFileHandler"));
             request(client, "POST", MANAGER2 + "/api/logs/config/file", token, "{\"text\":" + quoted(shipped) + "}",
                     200);
 
             client.disconnect();
         } finally {
-            System.clearProperty("manager2.store.base");
+            restoreLoggingFile(started);
+        }
+    }
+
+
+    /*
+     * Make a file the one that the log manager was started with, which is the file that the editor shows and writes.
+     * The JVM of a test is started with the file of the Tomcat build, and that one is not to be written.
+     */
+    private static String useLoggingFile(File file) {
+        String started = System.getProperty("java.util.logging.config.file");
+        System.setProperty("java.util.logging.config.file", file.getAbsolutePath());
+        return started;
+    }
+
+
+    private static void restoreLoggingFile(String started) {
+        if (started == null) {
+            System.clearProperty("java.util.logging.config.file");
+        } else {
+            System.setProperty("java.util.logging.config.file", started);
         }
     }
 
@@ -420,7 +441,7 @@ public class TestManager2WebappLogConfig extends Manager2WebappTestBase {
                 serverRoot.getHandlers(), ownRoot.getHandlers());
         Handler[] before = serverRoot.getHandlers();
 
-        System.setProperty("manager2.store.base", base.getAbsolutePath());
+        String started = useLoggingFile(file);
         try {
             SimpleHttpClient client = new TestClient();
             client.setPort(getPort());
@@ -456,7 +477,7 @@ public class TestManager2WebappLogConfig extends Manager2WebappTestBase {
                         200);
                 client.disconnect();
             } finally {
-                System.clearProperty("manager2.store.base");
+                restoreLoggingFile(started);
             }
         }
     }

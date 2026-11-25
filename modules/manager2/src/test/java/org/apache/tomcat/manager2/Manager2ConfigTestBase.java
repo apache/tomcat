@@ -63,24 +63,18 @@ import org.apache.tomcat.util.json.JSONParser;
  * <p>
  * All mutable state lives under {@link #getTemporaryDirectory()} (unique per test class): the webapp is deployed from
  * a private copy so that the store tests can rewrite the manager's own context file without restarting the contexts
- * of the other test classes, and the {@code manager2.store.base} system property is set per method and cleared in the
- * {@code @After} tear down.
+ * of the other test classes. A save writes {@code conf/server.xml} of the server of the test, whose base directory
+ * is that temporary directory: see {@link #storeConf()}.
  */
 public abstract class Manager2ConfigTestBase extends TomcatBaseTest {
 
     protected static final String MANAGER2 = "/manager2";
 
-    private String storeBaseProp = null;
-
     protected File manager2DocBase = null;
 
 
     @After
-    public void clearStoreBase() {
-        if (storeBaseProp != null) {
-            System.clearProperty("manager2.store.base");
-            storeBaseProp = null;
-        }
+    public void forgetChangedContexts() {
         // What the configuration API remembers about changed web applications lasts as long as the JVM, and the
         // test methods of a class share one.
         System.clearProperty("org.apache.tomcat.manager2.modifiedContexts");
@@ -148,9 +142,17 @@ public abstract class Manager2ConfigTestBase extends TomcatBaseTest {
     // -----------------------------------------------------------------------
 
 
-    protected void setStoreBase(File storeBase) {
-        System.setProperty("manager2.store.base", storeBase.getAbsolutePath());
-        storeBaseProp = storeBase.getAbsolutePath();
+    /**
+     * The directory that a save of the configuration writes {@code server.xml} to: {@code conf} of the server of the
+     * test. It is made when it is not there, and taken away with what is in it when the test has ended.
+     *
+     * @return the directory
+     */
+    protected File storeConf() {
+        File conf = new File(getTemporaryDirectory(), "conf");
+        Assert.assertTrue(conf.isDirectory() || conf.mkdirs());
+        addDeleteOnTearDown(conf);
+        return conf;
     }
 
 
