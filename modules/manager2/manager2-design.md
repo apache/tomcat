@@ -622,7 +622,10 @@ pages print a dash for a figure that is not there.
   immediately to the running server; writing back the current value is
   suppressed client-side ("No changes to apply."), and so is applying
   the empty field of an attribute that has no value (it was sent as an
-  empty text, which gave the attribute a value). The attributes
+  empty text, which gave the attribute a value). The detail that is
+  shown is the one of the component that the tree marks: an answer for a
+  component that was chosen before it and that arrives later is dropped
+  (it used to replace the detail, buttons included). The attributes
   `name`, `path` and `defaultHost` are treated as risky and require a
   type-to-confirm. What is typed is the name of the component as the
   tree shows it (the name of the engine for its `defaultHost`), which is
