@@ -602,7 +602,9 @@ pages print a dash for a figure that is not there.
   writable attributes shown read-only) with a per-property *Apply*,
   and a children chip row for drilling down. Changes are applied
   immediately to the running server; writing back the current value is
-  suppressed client-side ("No changes to apply."). The attributes
+  suppressed client-side ("No changes to apply."), and so is applying
+  the empty field of an attribute that has no value (it was sent as an
+  empty text, which gave the attribute a value). The attributes
   `name`, `path` and `defaultHost` are treated as risky and require a
   type-to-confirm. What is typed is the name of the component as the
   tree shows it (the name of the engine for its `defaultHost`), which is
