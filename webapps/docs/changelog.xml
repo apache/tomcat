@@ -229,6 +229,11 @@
         7.4. (abernal)
       </fix>
       <fix>
+        When the static resource cache is full and none of the cached entries
+        has expired, do not scan the whole cache for entries to evict on every
+        cache miss until the first entry expires. (abernal)
+      </fix>
+      <fix>
         When processing an SSI <code>exec</code> directive with a
         <code>cmd</code> parameter, split the command into arguments before
         substituting variables rather than after so that the value of a
