@@ -1358,14 +1358,17 @@ public abstract class SocketWrapperBase<E> {
                         state.state = currentState;
                     }
                     state.end();
-                    if (completion && state.handler != null && state.callHandler.compareAndSet(true, false)) {
-                        state.handler.completed(Long.valueOf(state.nBytes), state.attachment);
-                    }
-                    synchronized (state) {
-                        state.completionDone = true;
-                        if (notify) {
-                            state.state = currentState;
-                            state.notify();
+                    try {
+                        if (completion && state.handler != null && state.callHandler.compareAndSet(true, false)) {
+                            state.handler.completed(Long.valueOf(state.nBytes), state.attachment);
+                        }
+                    } finally {
+                        synchronized (state) {
+                            state.completionDone = true;
+                            if (notify) {
+                                state.state = currentState;
+                                state.notify();
+                            }
                         }
                     }
                 } else {
@@ -1404,14 +1407,17 @@ public abstract class SocketWrapperBase<E> {
                 state.state = state.isInline() ? CompletionState.ERROR : CompletionState.DONE;
             }
             state.end();
-            if (state.handler != null && state.callHandler.compareAndSet(true, false)) {
-                state.handler.failed(exc, state.attachment);
-            }
-            synchronized (state) {
-                state.completionDone = true;
-                if (notify) {
-                    state.state = state.isInline() ? CompletionState.ERROR : CompletionState.DONE;
-                    state.notify();
+            try {
+                if (state.handler != null && state.callHandler.compareAndSet(true, false)) {
+                    state.handler.failed(exc, state.attachment);
+                }
+            } finally {
+                synchronized (state) {
+                    state.completionDone = true;
+                    if (notify) {
+                        state.state = state.isInline() ? CompletionState.ERROR : CompletionState.DONE;
+                        state.notify();
+                    }
                 }
             }
         }
@@ -1726,8 +1732,8 @@ public abstract class SocketWrapperBase<E> {
 
     /**
      * The completion thread has claimed the right to call the handler but has not yet finished doing so. Wait for it to
-     * finish (it updates the state and notifies once the handler has returned) so that the caller does not return
-     * before the handler has been called. The caller must hold the monitor for the state.
+     * finish (it updates the state and notifies once the handler has returned or thrown) so that the caller does not
+     * return before the handler has been called. The caller must hold the monitor for the state.
      */
     private void awaitHandlerCompletion(OperationState<?> state) {
         boolean interrupted = false;

@@ -522,6 +522,10 @@
         waiting to be processed continues to count towards the limit on the
         number of concurrent streams until that work has been processed. (markt)
       </fix>
+      <fix>
+        Ensure that a blocking read or write using asynchronous I/O does not
+        wait indefinitely if its completion handler throws an exception.
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
