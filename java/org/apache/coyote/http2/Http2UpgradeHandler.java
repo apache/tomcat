@@ -1191,7 +1191,22 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
     }
 
 
-    void writeBody(Stream stream, ByteBuffer data, int len, boolean finished) throws IOException {
+    /**
+     * Writes a DATA frame for the given stream. The connection flow control window for the data must already have
+     * been allocated to the stream.
+     *
+     * @param stream   The stream the data is for
+     * @param data     The data to write
+     * @param len      The number of bytes of data to write
+     * @param finished Whether this is the last DATA frame for the stream
+     *
+     * @return {@code true} if the frame was written (or an attempt was made to write it) and {@code false} if the
+     *             stream could no longer be written to so the data was not written and the connection flow control
+     *             window allocated to it was not used
+     *
+     * @throws IOException If an I/O error occurs while writing the frame
+     */
+    boolean writeBody(Stream stream, ByteBuffer data, int len, boolean finished) throws IOException {
         if (log.isTraceEnabled()) {
             log.trace(sm.getString("upgradeHandler.writeBody", connectionId, stream.getIdAsString(),
                     Integer.toString(len), Boolean.valueOf(finished)));
@@ -1224,6 +1239,7 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
                 socketWrapper.getLock().unlock();
             }
         }
+        return writable;
     }
 
 
@@ -2329,6 +2345,26 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
     @Override
     public void onSwallowedUnknownFrame(int streamId, int frameTypeId, int flags, int size) throws IOException {
         // NO-OP.
+    }
+
+
+    /**
+     * Releases connection flow control window that was allocated to a stream that will not use it, for example because
+     * the stream was reset after the window was allocated, so that the window is available to other streams. The
+     * client only counts the data the server sends against the window (see
+     * <a href="https://www.rfc-editor.org/rfc/rfc9113#section-6.9.1">section 6.9.1</a> of RFC 9113) so window that is
+     * allocated but not used must be released, or the server's view of the window will be smaller than the client's.
+     *
+     * @param allocation The number of bytes of the connection window to release
+     */
+    void releaseConnectionAllocation(int allocation) {
+        if (allocation > 0) {
+            try {
+                incrementWindowSize(allocation);
+            } catch (Http2Exception e) {
+                closeConnection(e);
+            }
+        }
     }
 
 
