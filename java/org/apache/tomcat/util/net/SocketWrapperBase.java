@@ -62,7 +62,7 @@ public abstract class SocketWrapperBase<E> {
      */
     private static final AtomicLong connectionIdGenerator = new AtomicLong(0);
 
-    private E socket;
+    private volatile E socket;
     private final AbstractEndpoint<E,?> endpoint;
     private final Lock lock = new ReentrantLock();
 
