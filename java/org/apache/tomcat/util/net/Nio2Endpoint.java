@@ -1000,15 +1000,21 @@ public class Nio2Endpoint extends AbstractNetworkChannelEndpoint<Nio2Channel,Asy
             if (log.isTraceEnabled()) {
                 log.trace("Calling [" + getEndpoint() + "].closeSocket([" + this + "])");
             }
+            /*
+             * Switch to the closed channel first so that any operation started from this point on fails rather than
+             * using a channel that is about to be closed, reset and returned to the cache.
+             */
+            Nio2Channel channel = getSocket();
+            reset(Nio2Channel.CLOSED_NIO2_CHANNEL);
             try {
-                getEndpoint().connections.remove(getSocket().getIOChannel());
-                if (getSocket().isOpen()) {
-                    getSocket().close(true);
+                getEndpoint().connections.remove(channel.getIOChannel());
+                if (channel.isOpen()) {
+                    channel.close(true);
                 }
                 if (getEndpoint().running) {
-                    getSocket().reset(null, null);
-                    if (nioChannels == null || !nioChannels.push(getSocket())) {
-                        getSocket().free();
+                    channel.reset(null, null);
+                    if (nioChannels == null || !nioChannels.push(channel)) {
+                        channel.free();
                     }
                 }
             } catch (Throwable e) {
@@ -1019,7 +1025,6 @@ public class Nio2Endpoint extends AbstractNetworkChannelEndpoint<Nio2Channel,Asy
             } finally {
                 socketBufferHandler = SocketBufferHandler.EMPTY;
                 nonBlockingWriteBuffer.clear();
-                reset(Nio2Channel.CLOSED_NIO2_CHANNEL);
             }
             try {
                 SendfileData data = getSendfileData();
