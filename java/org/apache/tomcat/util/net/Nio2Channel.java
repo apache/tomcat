@@ -171,12 +171,22 @@ public class Nio2Channel implements AsynchronousByteChannel {
 
     public <A> void read(ByteBuffer dst, long timeout, TimeUnit unit, A attachment,
             CompletionHandler<Integer,? super A> handler) {
-        sc.read(dst, timeout, unit, attachment, handler);
+        AsynchronousSocketChannel channel = sc;
+        if (channel == null) {
+            handler.failed(new ClosedChannelException(), attachment);
+            return;
+        }
+        channel.read(dst, timeout, unit, attachment, handler);
     }
 
     public <A> void read(ByteBuffer[] dsts, int offset, int length, long timeout, TimeUnit unit, A attachment,
             CompletionHandler<Long,? super A> handler) {
-        sc.read(dsts, offset, length, timeout, unit, attachment, handler);
+        AsynchronousSocketChannel channel = sc;
+        if (channel == null) {
+            handler.failed(new ClosedChannelException(), attachment);
+            return;
+        }
+        channel.read(dsts, offset, length, timeout, unit, attachment, handler);
     }
 
     @Override
@@ -191,12 +201,22 @@ public class Nio2Channel implements AsynchronousByteChannel {
 
     public <A> void write(ByteBuffer src, long timeout, TimeUnit unit, A attachment,
             CompletionHandler<Integer,? super A> handler) {
-        sc.write(src, timeout, unit, attachment, handler);
+        AsynchronousSocketChannel channel = sc;
+        if (channel == null) {
+            handler.failed(new ClosedChannelException(), attachment);
+            return;
+        }
+        channel.write(src, timeout, unit, attachment, handler);
     }
 
     public <A> void write(ByteBuffer[] srcs, int offset, int length, long timeout, TimeUnit unit, A attachment,
             CompletionHandler<Long,? super A> handler) {
-        sc.write(srcs, offset, length, timeout, unit, attachment, handler);
+        AsynchronousSocketChannel channel = sc;
+        if (channel == null) {
+            handler.failed(new ClosedChannelException(), attachment);
+            return;
+        }
+        channel.write(srcs, offset, length, timeout, unit, attachment, handler);
     }
 
     private static final Future<Boolean> DONE = new Future<Boolean>() {
