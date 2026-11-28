@@ -356,6 +356,10 @@
       </update>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
       <fix>
+        Ensure that a change to the socket wrapped by a socket wrapper is
+        visible to all threads. (markt)
+      </fix>
+      <fix>
         <bug>70287</bug>: Restore the keep-alive timeout after a sendfile write.
         Patch provided by Artur Shellunts. (markt)
       </fix>
