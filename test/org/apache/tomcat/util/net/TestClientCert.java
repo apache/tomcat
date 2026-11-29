@@ -19,7 +19,9 @@ package org.apache.tomcat.util.net;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.junit.Assert;
 import org.junit.Assume;
@@ -190,7 +192,10 @@ public class TestClientCert extends TomcatBaseTest {
 
         // Protected resource
         res.recycle();
-        int rc = postUrl(body, "https://localhost:" + getPort() + "/protected", res, null);
+
+        Map<String, List<String>> resHeaders = new HashMap<String,List<String>>();
+
+        int rc = postUrl(body, "https://localhost:" + getPort() + "/protected", res, resHeaders);
 
         count = TesterSupport.getLastClientAuthRequestedIssuerCount();
         if (log.isDebugEnabled()) {
@@ -202,6 +207,10 @@ public class TestClientCert extends TomcatBaseTest {
 
         if (expectProtectedFail) {
             Assert.assertEquals(401, rc);
+            // Per RFC - https://httpwg.org/specs/rfc9110.html#field.www-authenticate
+            Assert.assertNotNull(
+                    "a 401 (Unauthorized) response MUST send a WWW-Authenticate header field containing at least one challenge",
+                    resHeaders.get("WWW-Authenticate"));
             // POST body buffer fails so TLS handshake never happens
             Assert.assertEquals(0, count);
         } else {
