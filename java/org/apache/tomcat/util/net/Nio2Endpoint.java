@@ -995,6 +995,36 @@ public class Nio2Endpoint extends AbstractNetworkChannelEndpoint<Nio2Channel,Asy
         }
 
 
+        /**
+         * Is this wrapper's channel idle? Must only be called once the wrapper has been switched to the closed
+         * channel.
+         */
+        private boolean isIdle() {
+            boolean readFree = readPending.tryAcquire();
+            boolean writeFree = false;
+            boolean lockFree = false;
+            try {
+                if (readFree) {
+                    writeFree = writePending.tryAcquire();
+                }
+                if (readFree && writeFree) {
+                    lockFree = getLock().tryLock();
+                    if (lockFree) {
+                        getLock().unlock();
+                    }
+                }
+            } finally {
+                if (writeFree) {
+                    writePending.release();
+                }
+                if (readFree) {
+                    readPending.release();
+                }
+            }
+            return readFree && writeFree && lockFree;
+        }
+
+
         @Override
         protected void doClose() {
             if (log.isTraceEnabled()) {
@@ -1012,9 +1042,20 @@ public class Nio2Endpoint extends AbstractNetworkChannelEndpoint<Nio2Channel,Asy
                     channel.close(true);
                 }
                 if (getEndpoint().running) {
-                    channel.reset(null, null);
-                    if (nioChannels == null || !nioChannels.push(channel)) {
-                        channel.free();
+                    /*
+                     * Only recycle the channel if nothing is using it. Operations hold the read or write permit from
+                     * before they use the channel until their completion handler (including any TLS handling that
+                     * runs in the callbacks) has finished. A thread processing this socket holds the socket wrapper
+                     * lock. If either is held, a thread may still be about to use, or be part way through using, the
+                     * channel and must not find it has been reset and passed to a different connection. Leave the
+                     * channel to be garbage collected in that case. The wrapper already refers to the closed channel
+                     * so no new operation can use it.
+                     */
+                    if (isIdle()) {
+                        channel.reset(null, null);
+                        if (nioChannels == null || !nioChannels.push(channel)) {
+                            channel.free();
+                        }
                     }
                 }
             } catch (Throwable e) {

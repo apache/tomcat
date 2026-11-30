@@ -405,6 +405,10 @@
         window was lost, and the connection could stall waiting for a window
         update the client had no reason to send. (markt)
       </fix>
+      <fix>
+        Only return an NIO2 channel to the cache of channels for re-use once
+        the connection that was using it is idle. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
