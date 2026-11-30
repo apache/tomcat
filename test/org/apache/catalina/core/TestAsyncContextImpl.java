@@ -2601,13 +2601,17 @@ public class TestAsyncContextImpl extends TomcatBaseTest {
         Assert.assertTrue("Request waited for the async timeout: " + elapsed + "ms", elapsed < 5000);
         Assert.assertTrue("The caller must be told about the failure", servlet.callerException.get() instanceof
                 UnsupportedOperationException);
+        /*
+         * The client can receive the response before the container thread calls onError() so wait for onComplete(),
+         * which is called after onError(), before checking what onError() received.
+         */
+        Assert.assertTrue("onComplete() must be called", servlet.completed.await(5, TimeUnit.SECONDS));
         // The failure is handled like any other failure of an async dispatch so may be wrapped
         Throwable listenerThrowable = servlet.listenerThrowable.get();
         while (listenerThrowable != null && !(listenerThrowable instanceof UnsupportedOperationException)) {
             listenerThrowable = listenerThrowable.getCause();
         }
         Assert.assertNotNull("onError() must be called with the failure", listenerThrowable);
-        Assert.assertTrue("onComplete() must be called", servlet.completed.await(5, TimeUnit.SECONDS));
     }
 
 
@@ -2668,9 +2672,13 @@ public class TestAsyncContextImpl extends TomcatBaseTest {
         long elapsed = doTestAsyncDispatchNoArgFailure(servlet, null, responseBody);
 
         Assert.assertTrue("Request waited for the async timeout: " + elapsed + "ms", elapsed < 5000);
+        /*
+         * The client can receive the response before the container thread calls the listeners so wait for onComplete(),
+         * which is called after onError(), before checking what the second listener's onError() did.
+         */
+        Assert.assertTrue("onComplete() must be called", servlet.completed.await(5, TimeUnit.SECONDS));
         Assert.assertNull("The second listener must be able to use the AsyncContext",
                 servlet.secondListenerException.get());
-        Assert.assertTrue("onComplete() must be called", servlet.completed.await(5, TimeUnit.SECONDS));
     }
 
 
