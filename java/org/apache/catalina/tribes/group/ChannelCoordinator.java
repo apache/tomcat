@@ -202,7 +202,14 @@ public class ChannelCoordinator extends ChannelInterceptorBase implements Messag
                 membershipService.setMembershipListener(this);
                 membershipService.setChannel(getChannel());
                 if (membershipService instanceof McastService) {
-                    ((McastService) membershipService).setMessageListener(this);
+                    /*
+                     * Data broadcasts received over multicast are unauthenticated clear text datagrams. A secure
+                     * channel cannot send them (see GroupChannel.send()) so do not accept them either. Without a
+                     * listener the membership service only processes membership pings. The listener is explicitly
+                     * cleared as it may have been set when the membership service was configured.
+                     */
+                    boolean secure = getChannel() instanceof GroupChannel groupChannel && groupChannel.getSecure();
+                    ((McastService) membershipService).setMessageListener(secure ? null : this);
                 }
                 membershipService.start(MembershipService.MBR_RX);
                 startLevel = startLevel | Channel.MBR_RX_SEQ;

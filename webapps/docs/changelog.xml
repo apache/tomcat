@@ -449,6 +449,11 @@
         Increase visibility of TLS errors when receiving cluster messages.
         (markt)
       </fix>
+      <fix>
+        When a Tribes channel is configured as secure, do not accept channel
+        messages received as clear text multicast datagrams on the membership
+        port. A secure channel cannot send such messages. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="WebSocket">
