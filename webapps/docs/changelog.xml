@@ -610,6 +610,11 @@
   </subsection>
   <subsection name="WebSocket">
     <changelog>
+      <fix>
+        Avoid using stack proportional to the message size when a large
+        WebSocket message is written in blocking mode with batching enabled.
+        (markt)
+      </fix>
       <update>
         Update Tomcat's WebSocket support to version 2.3 of the Jakarta
         WebSocket API. (markt)

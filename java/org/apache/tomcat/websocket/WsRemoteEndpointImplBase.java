@@ -34,6 +34,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
 
 import javax.naming.NamingException;
@@ -1058,6 +1059,8 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
         private final boolean flushRequired;
         private final WsRemoteEndpointImplBase endpoint;
         private volatile int maskIndex = 0;
+        private volatile SendResult pendingResult;
+        private final AtomicInteger pendingResults = new AtomicInteger();
 
         OutputBufferSendHandler(SendHandler completion, boolean blocking, long writeTimeoutExpiry,
                 ByteBuffer headerBuffer, ByteBuffer payload, byte[] mask, ByteBuffer outputBuffer, boolean flushRequired,
@@ -1133,6 +1136,29 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
         // ------------------------------------------------- SendHandler methods
         @Override
         public void onResult(SendResult result) {
+            /*
+             * If a write completes inline, this method is called from within the call that started that write, which
+             * was itself started from this method. Handling each result by recursing would use stack proportional to
+             * the size of the message. Instead, the result is recorded and handled by the loop below, which is
+             * running further up the stack (possibly on another thread). Only one write is ever outstanding so there
+             * is at most one result waiting to be handled.
+             */
+            pendingResult = result;
+            if (pendingResults.getAndIncrement() != 0) {
+                return;
+            }
+            do {
+                try {
+                    handleResult(pendingResult);
+                } catch (Throwable t) {
+                    pendingResults.set(0);
+                    throw t;
+                }
+            } while (pendingResults.decrementAndGet() > 0);
+        }
+
+
+        private void handleResult(SendResult result) {
             if (result.isOK()) {
                 if (outputBuffer.hasRemaining()) {
                     endpoint.doWrite(this, blocking, writeTimeoutExpiry, outputBuffer);
