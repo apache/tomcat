@@ -236,6 +236,14 @@ public class TestStreamProcessorAsyncCloseClean extends Http2TestBase {
         if (!inService.await(WAIT_LIMIT, TimeUnit.MILLISECONDS)) {
             Assert.fail("Request did not reach the servlet");
         }
+        // The latch is released from inside the servlet. The processor is only added to the waiting processors once
+        // service() has returned on the container thread. Wait for that, else the tests can check, or send data,
+        // before the processor is registered.
+        long end = System.currentTimeMillis() + WAIT_LIMIT;
+        while (waitingProcessors() == 0 && System.currentTimeMillis() < end) {
+            Thread.sleep(10);
+        }
+        Assert.assertEquals(1, waitingProcessors());
         return asyncContext.get();
     }
 
