@@ -1397,14 +1397,18 @@ public abstract class SocketWrapperBase<E> {
                         state.state = currentState;
                     }
                     state.end();
-                    if (completion && state.handler != null && state.callHandler.compareAndSet(true, false)) {
-                        state.handler.completed(Long.valueOf(state.nBytes), state.attachment);
-                    }
-                    synchronized (state) {
-                        state.completionDone = true;
-                        if (notify) {
-                            state.state = currentState;
-                            state.notify();
+                    try {
+                        if (completion && state.handler != null && state.callHandler.compareAndSet(true, false)) {
+                            state.handler.completed(Long.valueOf(state.nBytes), state.attachment);
+                        }
+                    } finally {
+                        // Always update the state so a caller waiting for the handler is never left waiting
+                        synchronized (state) {
+                            state.completionDone = true;
+                            if (notify) {
+                                state.state = currentState;
+                                state.notify();
+                            }
                         }
                     }
                 } else {
@@ -1443,14 +1447,18 @@ public abstract class SocketWrapperBase<E> {
                 state.state = state.isInline() ? CompletionState.ERROR : CompletionState.DONE;
             }
             state.end();
-            if (state.handler != null && state.callHandler.compareAndSet(true, false)) {
-                state.handler.failed(exc, state.attachment);
-            }
-            synchronized (state) {
-                state.completionDone = true;
-                if (notify) {
-                    state.state = state.isInline() ? CompletionState.ERROR : CompletionState.DONE;
-                    state.notify();
+            try {
+                if (state.handler != null && state.callHandler.compareAndSet(true, false)) {
+                    state.handler.failed(exc, state.attachment);
+                }
+            } finally {
+                // Always update the state so a caller waiting for the handler is never left waiting
+                synchronized (state) {
+                    state.completionDone = true;
+                    if (notify) {
+                        state.state = state.isInline() ? CompletionState.ERROR : CompletionState.DONE;
+                        state.notify();
+                    }
                 }
             }
         }
