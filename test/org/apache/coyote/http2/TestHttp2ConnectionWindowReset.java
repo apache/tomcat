@@ -23,10 +23,10 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
-import jakarta.servlet.ServletException;
-import jakarta.servlet.http.HttpServlet;
-import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
+import javax.servlet.ServletException;
+import javax.servlet.http.HttpServlet;
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
 
 import org.junit.Assert;
 import org.junit.Test;
@@ -170,8 +170,8 @@ public class TestHttp2ConnectionWindowReset extends Http2TestBase {
         public InternalHttpUpgradeHandler getInternalUpgradeHandler(SocketWrapperBase<?> socketWrapper,
                 Adapter adapter, Request coyoteRequest) {
             Http2UpgradeHandler result = socketWrapper.hasAsyncIO() ?
-                    new ResetAfterReservationAsyncHandler(this, adapter, coyoteRequest, socketWrapper) :
-                    new ResetAfterReservationHandler(this, adapter, coyoteRequest, socketWrapper);
+                    new ResetAfterReservationAsyncHandler(this, adapter, coyoteRequest) :
+                    new ResetAfterReservationHandler(this, adapter, coyoteRequest);
             handler = result;
             return result;
         }
@@ -188,9 +188,8 @@ public class TestHttp2ConnectionWindowReset extends Http2TestBase {
 
     private static class ResetAfterReservationHandler extends Http2UpgradeHandler {
 
-        ResetAfterReservationHandler(Http2Protocol protocol, Adapter adapter, Request coyoteRequest,
-                SocketWrapperBase<?> socketWrapper) {
-            super(protocol, adapter, coyoteRequest, socketWrapper);
+        ResetAfterReservationHandler(Http2Protocol protocol, Adapter adapter, Request coyoteRequest) {
+            super(protocol, adapter, coyoteRequest);
         }
 
         @Override
@@ -202,9 +201,8 @@ public class TestHttp2ConnectionWindowReset extends Http2TestBase {
 
     private static class ResetAfterReservationAsyncHandler extends Http2AsyncUpgradeHandler {
 
-        ResetAfterReservationAsyncHandler(Http2Protocol protocol, Adapter adapter, Request coyoteRequest,
-                SocketWrapperBase<?> socketWrapper) {
-            super(protocol, adapter, coyoteRequest, socketWrapper);
+        ResetAfterReservationAsyncHandler(Http2Protocol protocol, Adapter adapter, Request coyoteRequest) {
+            super(protocol, adapter, coyoteRequest);
         }
 
         @Override
