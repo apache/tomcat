@@ -136,8 +136,16 @@ public abstract class ElementValue {
             case CLASS:
                 return new ClassElementValue(CLASS, input.readUnsignedShort(), cpool);
             case ANNOTATION:
-                // TODO isRuntimeVisible
-                return new AnnotationElementValue(ANNOTATION, new AnnotationEntry(input, cpool), cpool);
+                arrayNesting++;
+                if (arrayNesting > Const.MAX_ARRAY_DIMENSIONS) {
+                    // Annotation element values may legitimately nest (annotations whose members are annotations or
+                    // arrays thereof), but a malicious class file can alternate annotation and array nesting to
+                    // recurse without limit. Count both kinds of nesting against the same JVM spec 4.4.1 bound so
+                    // the depth cannot be reset by wrapping an array in an annotation (CWE-674).
+                    throw new ClassFormatException("Annotation element values are only valid if they nest %,d or fewer levels.",
+                            Integer.valueOf(Const.MAX_ARRAY_DIMENSIONS));
+                }
+                return new AnnotationElementValue(ANNOTATION, new AnnotationEntry(input, cpool, arrayNesting), cpool);
             case ARRAY:
                 arrayNesting++;
                 if (arrayNesting > Const.MAX_ARRAY_DIMENSIONS) {
@@ -152,7 +160,7 @@ public abstract class ElementValue {
                 }
                 return new ArrayElementValue(ARRAY, evalues, cpool);
             default:
-                throw new ClassFormatException("Unexpected element value kind in annotation: " + tag);
+                throw new ClassFormatException("Unexpected element value tag in annotation: " + tag);
         }
     }
 

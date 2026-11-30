@@ -42,6 +42,19 @@ public class AnnotationEntry {
      * @throws IOException
      */
     AnnotationEntry(final DataInput input, final ConstantPool constantPool) throws IOException {
+        this(input, constantPool, 0);
+    }
+
+    /*
+     * Creates an AnnotationEntry from a DataInputStream, carrying the nesting depth of the enclosing element values
+     * so that ElementValue.readElementValue() can bound the combined annotation/array nesting depth.
+     *
+     * @param input
+     * @param constantPool
+     * @param nesting
+     * @throws IOException
+     */
+    AnnotationEntry(final DataInput input, final ConstantPool constantPool, final int nesting) throws IOException {
 
         this.constantPool = constantPool;
 
@@ -50,7 +63,7 @@ public class AnnotationEntry {
 
         elementValuePairs = new ArrayList<>(numElementValuePairs);
         for (int i = 0; i < numElementValuePairs; i++) {
-            elementValuePairs.add(new ElementValuePair(input, constantPool));
+            elementValuePairs.add(new ElementValuePair(input, constantPool, nesting));
         }
     }
 

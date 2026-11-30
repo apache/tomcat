@@ -110,8 +110,8 @@ public class ConstantPool {
             throw new ClassFormatException("Invalid constant pool reference using index: %,d. Constant pool size is: %,d", Integer.valueOf(index), Integer.valueOf(constantPool.length));
         }
         if (constantPool[index] != null && !castTo.isAssignableFrom(constantPool[index].getClass())) {
-            throw new ClassFormatException("Invalid constant pool reference at index: " + index +
-                    ". Expected " + castTo + " but was " + constantPool[index].getClass());
+            throw new ClassFormatException("Invalid constant pool reference at index: %,d. Expected %s but was %s", Integer.valueOf(index), castTo,
+                    constantPool[index].getClass());
         }
         if (index > 1) {
             final Constant prev = constantPool[index - 1];
