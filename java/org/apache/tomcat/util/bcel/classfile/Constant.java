@@ -69,7 +69,7 @@ public abstract class Constant {
                 skipSize = 4; // unsigned short, unsigned short
                 break;
             default:
-                throw new ClassFormatException("Invalid byte tag in constant pool: " + b);
+                throw new ClassFormatException("Invalid byte tag in constant pool: %s", Byte.valueOf(b));
         }
         Utility.skipFully(dataInput, skipSize);
         return null;

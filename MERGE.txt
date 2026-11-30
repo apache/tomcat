@@ -37,7 +37,7 @@ Unused code is removed
 Sub-tree:
 src/main/java/org/apache/bcel
 The SHA1 ID / tag for the most recent commit to be merged to Tomcat is:
-rel/commons-bcel-6.12.0 (2026-01-22)
+rel/commons-bcel-6.14.1 (2026-11-30)
 
 FileUpload
 ----------
