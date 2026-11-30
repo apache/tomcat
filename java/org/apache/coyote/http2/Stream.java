@@ -1259,8 +1259,10 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
                             return true;
                         }
                         // Do the write
-                        handler.writeBody(Stream.this, buffer, connectionReservation, !writeInProgress && closed &&
-                                left == connectionReservation && coyoteResponse.getTrailerFields() == null);
+                        if (!handler.writeBody(Stream.this, buffer, connectionReservation, !writeInProgress && closed &&
+                                left == connectionReservation && coyoteResponse.getTrailerFields() == null)) {
+                            handler.releaseConnectionAllocation(connectionReservation);
+                        }
                         streamReservation -= connectionReservation;
                         left -= connectionReservation;
                     }
