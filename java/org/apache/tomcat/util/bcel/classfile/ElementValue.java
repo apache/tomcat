@@ -104,18 +104,6 @@ public abstract class ElementValue {
      */
     static final ElementValue[] EMPTY_ARRAY = {};
 
-    /**
-     * Reads an {@code element_value} as an {@code ElementValue}.
-     *
-     * @param input Raw data input.
-     * @param cpool Constant pool.
-     * @return A new ElementValue.
-     * @throws IOException Thrown if an I/O error occurs.
-     */
-    public static ElementValue readElementValue(final DataInput input, final ConstantPool cpool) throws IOException {
-        return readElementValue(input, cpool, 0);
-    }
-
     static ElementValue readElementValue(final DataInput input, final ConstantPool cpool, int arrayNesting)
             throws IOException {
         final byte tag = input.readByte();
