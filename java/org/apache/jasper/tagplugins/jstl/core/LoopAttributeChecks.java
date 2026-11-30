@@ -83,7 +83,7 @@ final class LoopAttributeChecks {
         ctxt.generateJavaSource("} finally {");
         ctxt.generateJavaSource("_jspx_page_context.removeAttribute(");
         ctxt.generateAttribute("var");
-        ctxt.generateJavaSource(", jakarta.servlet.jsp.PageContext.PAGE_SCOPE);");
+        ctxt.generateJavaSource(", javax.servlet.jsp.PageContext.PAGE_SCOPE);");
         ctxt.generateJavaSource("}");
     }
 
