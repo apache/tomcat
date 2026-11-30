@@ -30,13 +30,10 @@ import org.apache.tomcat.util.bcel.Const;
 public final class ConstantUtf8 extends Constant {
 
     /**
-     * Gets a new or cached instance of the given value.
-     * <p>
-     * See {@link ConstantUtf8} class Javadoc for details.
-     * </p>
+     * Reads a new instance from the given input.
      *
-     * @param dataInput the value.
-     * @return a new or cached instance of the given value.
+     * @param dataInput the input to read the value from.
+     * @return a new instance of the value read.
      * @throws IOException if an I/O error occurs.
      */
     static ConstantUtf8 getInstance(final DataInput dataInput) throws IOException {
