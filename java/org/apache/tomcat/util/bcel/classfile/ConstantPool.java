@@ -90,7 +90,7 @@ public class ConstantPool {
     public <T extends Constant> T getConstant(final int index, final byte tag) throws ClassFormatException {
         final T c = getConstant(index);
         if (c.getTag() != tag) {
-            throw new ClassFormatException("Expected class '" + Const.getConstantName(tag) + "' at index " + index + " and got " + c);
+            throw new ClassFormatException("Expected class '%s' at index %,d and got %s", Const.getConstantName(tag), Integer.valueOf(index), c);
         }
         return c;
     }
@@ -107,7 +107,7 @@ public class ConstantPool {
      */
     public <T extends Constant> T getConstant(final int index, final Class<T> castTo) throws ClassFormatException {
         if (index >= constantPool.length || index < 1) {
-            throw new ClassFormatException("Invalid constant pool reference using index: " + index + ". Constant pool size is: " + constantPool.length);
+            throw new ClassFormatException("Invalid constant pool reference using index: %,d. Constant pool size is: %,d", Integer.valueOf(index), Integer.valueOf(constantPool.length));
         }
         if (constantPool[index] != null && !castTo.isAssignableFrom(constantPool[index].getClass())) {
             throw new ClassFormatException("Invalid constant pool reference at index: " + index +
@@ -116,14 +116,14 @@ public class ConstantPool {
         if (index > 1) {
             final Constant prev = constantPool[index - 1];
             if (prev != null && (prev.getTag() == Const.CONSTANT_Double || prev.getTag() == Const.CONSTANT_Long)) {
-                throw new ClassFormatException("Constant pool at index " + index + " is invalid. The index is unused due to the preceeding "
-                        + Const.getConstantName(prev.getTag()) + ".");
+                throw new ClassFormatException("Constant pool at index %,d is invalid. The index is unused due to the preceding %s.", Integer.valueOf(index),
+                        Const.getConstantName(prev.getTag()));
             }
         }
         // Previous check ensures this won't throw a ClassCastException
         final T c = castTo.cast(constantPool[index]);
         if (c == null) {
-            throw new ClassFormatException("Constant pool at index " + index + " is null.");
+            throw new ClassFormatException("Constant pool at index %,d is null.", Integer.valueOf(index));
         }
         return c;
     }
