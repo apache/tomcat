@@ -526,7 +526,7 @@
         Return the HTTP/2 connection flow control window reserved for a stream
         that is reset before the reserved data is written. Previously that
         window was lost, and the connection could stall waiting for a window
-        update the client had no reason to send.
+        update the client had no reason to send. (markt)
       </fix>
     </changelog>
   </subsection>
