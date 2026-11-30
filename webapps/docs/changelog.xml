@@ -448,6 +448,11 @@
   <subsection name="WebSocket">
     <changelog>
       <fix>
+        Avoid using stack proportional to the message size when a large
+        WebSocket message is written in blocking mode with batching enabled.
+        (markt)
+      </fix>
+      <fix>
         Fix the handling of compressed WebSocket messages for which there is no
         message handler when the <code>permessage-deflate</code> extension is
         used with context takeover. Such messages are now decompressed and

@@ -25,12 +25,20 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
+import jakarta.servlet.ServletContextEvent;
 import jakarta.websocket.ClientEndpointConfig.Builder;
 import jakarta.websocket.ContainerProvider;
+import jakarta.websocket.DeploymentException;
 import jakarta.websocket.Endpoint;
+import jakarta.websocket.EndpointConfig;
+import jakarta.websocket.MessageHandler;
+import jakarta.websocket.OnOpen;
 import jakarta.websocket.Session;
 import jakarta.websocket.WebSocketContainer;
+import jakarta.websocket.server.ServerContainer;
+import jakarta.websocket.server.ServerEndpoint;
 
 import org.junit.Assert;
 import org.junit.Test;
@@ -44,6 +52,8 @@ import org.apache.tomcat.websocket.TesterMessageCountClient.AsyncText;
 import org.apache.tomcat.websocket.TesterMessageCountClient.TesterAnnotatedEndpoint;
 import org.apache.tomcat.websocket.TesterMessageCountClient.TesterEndpoint;
 import org.apache.tomcat.websocket.TesterMessageCountClient.TesterProgrammaticEndpoint;
+import org.apache.tomcat.websocket.server.Constants;
+import org.apache.tomcat.websocket.server.WsContextListener;
 
 public class TestWsRemoteEndpoint extends WebSocketBaseTest {
 
@@ -243,5 +253,70 @@ public class TestWsRemoteEndpoint extends WebSocketBaseTest {
         }
         Assert.assertEquals(1, messages.size());
         Assert.assertEquals(TesterEchoServer.WriterError.RESULT_PASS, messages.get(0));
+    }
+
+    /*
+     * A large message sent with batching enabled is written to the socket in output buffer sized chunks. The handling
+     * of the completion of each chunk must not use stack proportional to the number of chunks.
+     */
+    @Test
+    public void testLargeBatchedBlockingSend() throws Exception {
+        startServer(LargeMessageConfig.class);
+
+        CountDownLatch latch = new CountDownLatch(1);
+        AtomicLong received = new AtomicLong();
+        Endpoint endpoint = new Endpoint() {
+            @Override
+            public void onOpen(Session session, EndpointConfig config) {
+                session.addMessageHandler(ByteBuffer.class, new MessageHandler.Partial<ByteBuffer>() {
+                    @Override
+                    public void onMessage(ByteBuffer data, boolean last) {
+                        received.addAndGet(data.remaining());
+                        if (last) {
+                            latch.countDown();
+                        }
+                    }
+                });
+            }
+        };
+
+        WebSocketContainer wsContainer = ContainerProvider.getWebSocketContainer();
+        wsContainer.connectToServer(endpoint, Builder.create().build(),
+                new URI("ws://localhost:" + getPort() + LargeMessageEndpoint.PATH));
+
+        Assert.assertTrue(latch.await(30, TimeUnit.SECONDS));
+        Assert.assertEquals(LargeMessageEndpoint.SIZE, received.get());
+    }
+
+
+    @ServerEndpoint(LargeMessageEndpoint.PATH)
+    public static class LargeMessageEndpoint {
+
+        public static final String PATH = "/large";
+        // Many times the output buffer size
+        public static final int SIZE = 32 * 1024 * 1024;
+
+        @OnOpen
+        public void onOpen(Session session) throws Exception {
+            session.getBasicRemote().setBatchingAllowed(true);
+            session.getBasicRemote().sendBinary(ByteBuffer.allocate(SIZE));
+            session.getBasicRemote().flushBatch();
+        }
+    }
+
+
+    public static class LargeMessageConfig extends WsContextListener {
+
+        @Override
+        public void contextInitialized(ServletContextEvent sce) {
+            super.contextInitialized(sce);
+            ServerContainer sc = (ServerContainer) sce.getServletContext()
+                    .getAttribute(Constants.SERVER_CONTAINER_SERVLET_CONTEXT_ATTRIBUTE);
+            try {
+                sc.addEndpoint(LargeMessageEndpoint.class);
+            } catch (DeploymentException e) {
+                throw new IllegalStateException(e);
+            }
+        }
     }
 }
