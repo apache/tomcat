@@ -1405,21 +1405,6 @@
     <Bug code="NP" />
   </Match>
   <Match>
-    <!-- Class name is appropriate -->
-    <Class name="org.apache.tomcat.util.bcel.classfile.CodeException"/>
-    <Bug code="Nm" />
-  </Match>
-  <Match>
-    <!-- Field by field copy is fine for clone in this case -->
-    <Class name="org.apache.tomcat.util.bcel.classfile.StackMapType"/>
-    <Bug code="CN" />
-  </Match>
-  <Match>
-    <!-- Fall-through expected -->
-    <Class name="org.apache.tomcat.util.bcel.classfile.Utility"/>
-    <Bug code="SF" />
-  </Match>
-  <Match>
     <!-- Handled by abstract base class -->
     <Or>
       <Class name="org.apache.tomcat.util.buf.ByteChunk"/>

@@ -90,7 +90,7 @@ public final class ClassParser {
         readAttributes(false);
 
         // Return the information we have gathered in a new object
-        return new JavaClass(className, superclassName, accessFlags, constantPool, interfaceNames,
+        return new JavaClass(className, superclassName, accessFlags, interfaceNames,
                 runtimeVisibleAnnotations, runtimeVisibleFieldOrMethodAnnotations);
     }
 
