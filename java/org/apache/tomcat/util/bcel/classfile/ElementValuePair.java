@@ -33,10 +33,10 @@ public class ElementValuePair {
 
     private final int elementNameIndex;
 
-    ElementValuePair(final DataInput file, final ConstantPool constantPool) throws IOException {
+    ElementValuePair(final DataInput file, final ConstantPool constantPool, final int nesting) throws IOException {
         this.constantPool = constantPool;
         this.elementNameIndex = file.readUnsignedShort();
-        this.elementValue = ElementValue.readElementValue(file, constantPool);
+        this.elementValue = ElementValue.readElementValue(file, constantPool, nesting);
     }
 
     /**
