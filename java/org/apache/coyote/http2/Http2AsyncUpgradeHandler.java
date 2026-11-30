@@ -238,7 +238,7 @@ public class Http2AsyncUpgradeHandler extends Http2UpgradeHandler {
 
 
     @Override
-    void writeBody(Stream stream, ByteBuffer data, int len, boolean finished) throws IOException {
+    boolean writeBody(Stream stream, ByteBuffer data, int len, boolean finished) throws IOException {
         if (log.isTraceEnabled()) {
             log.trace(sm.getString("upgradeHandler.writeBody", connectionId, stream.getIdAsString(),
                     Integer.toString(len), Boolean.valueOf(finished)));
@@ -264,6 +264,7 @@ public class Http2AsyncUpgradeHandler extends Http2UpgradeHandler {
             data.limit(orgLimit);
             handleAsyncException();
         }
+        return writable;
     }
 
 
@@ -412,13 +413,7 @@ public class Http2AsyncUpgradeHandler extends Http2UpgradeHandler {
         int unused = sendfile.connectionReservation;
         sendfile.connectionReservation = 0;
         sendfile.streamReservation = 0;
-        if (unused > 0) {
-            try {
-                incrementWindowSize(unused);
-            } catch (Http2Exception e) {
-                closeConnection(e);
-            }
-        }
+        releaseConnectionAllocation(unused);
     }
 
     /**

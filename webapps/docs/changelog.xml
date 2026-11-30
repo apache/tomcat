@@ -399,6 +399,12 @@
         waiting to be processed continues to count towards the limit on the
         number of concurrent streams until that work has been processed. (markt)
       </fix>
+      <fix>
+        Return the HTTP/2 connection flow control window reserved for a stream
+        that is reset before the reserved data is written. Previously that
+        window was lost, and the connection could stall waiting for a window
+        update the client had no reason to send. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
