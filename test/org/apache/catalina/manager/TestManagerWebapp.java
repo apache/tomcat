@@ -120,7 +120,7 @@ public class TestManagerWebapp extends TomcatBaseTest {
         client.connect();
         client.processRequest(true);
         Assert.assertEquals(HttpServletResponse.SC_OK, client.getStatusCode());
-        Assert.assertTrue(client.getResponseBody().contains("/manager/css/manager.css"));
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("/manager/css/manager.css"));
 
         // @formatter:off
         client.setRequest(new String[] {
@@ -134,7 +134,7 @@ public class TestManagerWebapp extends TomcatBaseTest {
         client.connect();
         client.processRequest(true);
         Assert.assertEquals(HttpServletResponse.SC_OK, client.getStatusCode());
-        Assert.assertTrue(client.getResponseBody().contains("MiB"));
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("MiB"));
 
         // @formatter:off
         client.setRequest(new String[] {
@@ -148,7 +148,7 @@ public class TestManagerWebapp extends TomcatBaseTest {
         client.connect();
         client.processRequest(true);
         Assert.assertEquals(HttpServletResponse.SC_OK, client.getStatusCode());
-        Assert.assertTrue(client.getResponseBody().contains("Tomcat:type=ThreadPool,name="));
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("Tomcat:type=ThreadPool,name="));
 
         // @formatter:off
         client.setRequest(new String[] {
@@ -162,7 +162,7 @@ public class TestManagerWebapp extends TomcatBaseTest {
         client.connect();
         client.processRequest(true);
         Assert.assertEquals(HttpServletResponse.SC_OK, client.getStatusCode());
-        Assert.assertTrue(client.getResponseBody().contains(" - "));
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains(" - "));
 
         // @formatter:off
         client.setRequest(new String[] {
@@ -176,7 +176,7 @@ public class TestManagerWebapp extends TomcatBaseTest {
         client.connect();
         client.processRequest(true);
         Assert.assertEquals(HttpServletResponse.SC_OK, client.getStatusCode());
-        Assert.assertTrue(client.getResponseBody().contains("[1]"));
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("[1]"));
 
         // @formatter:off
         client.setRequest(new String[] {
@@ -190,7 +190,7 @@ public class TestManagerWebapp extends TomcatBaseTest {
         client.connect();
         client.processRequest(true);
         Assert.assertEquals(HttpServletResponse.SC_OK, client.getStatusCode());
-        Assert.assertTrue(client.getResponseBody().contains(" - "));
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains(" - "));
 
         // @formatter:off
         client.setRequest(new String[] {
@@ -204,7 +204,8 @@ public class TestManagerWebapp extends TomcatBaseTest {
         client.connect();
         client.processRequest(true);
         Assert.assertEquals(HttpServletResponse.SC_OK, client.getStatusCode());
-        Assert.assertTrue(client.getResponseBody().contains("[" + ServerInfo.getServerInfo() + "]"));
+        Assert.assertTrue(client.getResponseBody(),
+                client.getResponseBody().contains("[" + ServerInfo.getServerInfo() + "]"));
 
         // @formatter:off
         client.setRequest(new String[] {
@@ -218,7 +219,7 @@ public class TestManagerWebapp extends TomcatBaseTest {
         client.connect();
         client.processRequest(true);
         Assert.assertEquals(HttpServletResponse.SC_OK, client.getStatusCode());
-        Assert.assertTrue(client.getResponseBody().contains("vmName: "));
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("vmName: "));
 
         // @formatter:off
         client.setRequest(new String[] {
@@ -232,7 +233,7 @@ public class TestManagerWebapp extends TomcatBaseTest {
         client.connect();
         client.processRequest(true);
         Assert.assertEquals(HttpServletResponse.SC_OK, client.getStatusCode());
-        Assert.assertTrue(client.getResponseBody().contains("http-"));
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("http-"));
 
         // @formatter:off
         client.setRequest(new String[] {
@@ -246,7 +247,7 @@ public class TestManagerWebapp extends TomcatBaseTest {
         client.connect();
         client.processRequest(true);
         Assert.assertEquals(HttpServletResponse.SC_OK, client.getStatusCode());
-        Assert.assertTrue(client.getResponseBody().contains("/manager:running"));
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("/manager:running"));
 
         tomcat.stop();
     }
@@ -311,7 +312,7 @@ public class TestManagerWebapp extends TomcatBaseTest {
         client.connect();
         client.processRequest(true);
         Assert.assertEquals(HttpServletResponse.SC_OK, client.getStatusCode());
-        Assert.assertTrue(client.getResponseBody().contains("OK - "));
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("OK - "));
 
         // @formatter:off
         client.setRequest(new String[] {
@@ -324,7 +325,8 @@ public class TestManagerWebapp extends TomcatBaseTest {
         client.connect();
         client.processRequest(true);
         Assert.assertEquals(HttpServletResponse.SC_OK, client.getStatusCode());
-        Assert.assertTrue(client.getResponseBody().contains("/examples/servlets/servlet/RequestInfoExample"));
+        Assert.assertTrue(client.getResponseBody(),
+                client.getResponseBody().contains("/examples/servlets/servlet/RequestInfoExample"));
 
         // @formatter:off
         client.setRequest(new String[] {
@@ -375,7 +377,8 @@ public class TestManagerWebapp extends TomcatBaseTest {
         client.connect();
         client.processRequest(true);
         Assert.assertEquals(HttpServletResponse.SC_OK, client.getStatusCode());
-        Assert.assertTrue(client.getResponseBody().contains("/examples/servlets/servlet/RequestInfoExample"));
+        Assert.assertTrue(client.getResponseBody(),
+                client.getResponseBody().contains("/examples/servlets/servlet/RequestInfoExample"));
 
         // @formatter:off
         client.setRequest(new String[] {
@@ -451,7 +454,8 @@ public class TestManagerWebapp extends TomcatBaseTest {
         client.connect();
         client.processRequest(true);
         Assert.assertEquals(HttpServletResponse.SC_OK, client.getStatusCode());
-        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("/examples/servlets/servlet/RequestInfoExample"));
+        Assert.assertTrue(client.getResponseBody(),
+                client.getResponseBody().contains("/examples/servlets/servlet/RequestInfoExample"));
 
         // @formatter:off
         client.setRequest(new String[] {
@@ -786,8 +790,8 @@ public class TestManagerWebapp extends TomcatBaseTest {
         client.connect();
         client.processRequest(true);
         Assert.assertEquals(HttpServletResponse.SC_OK, client.getStatusCode());
-        Assert.assertTrue(client.getResponseBody().contains("Sessions Administration"));
-        Assert.assertTrue(client.getResponseBody().contains("active Sessions"));
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("Sessions Administration"));
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("active Sessions"));
 
         tomcat.stop();
     }
