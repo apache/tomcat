@@ -843,6 +843,13 @@ public class DataSourceProxy implements PoolConfiguration {
     }
 
 
+    /**
+     * Sets the URL used to connect to the database. Only connections established from now on use the new URL: an
+     * existing idle or in-use pooled connection keeps the session it already holds until it is evicted, expires, or is
+     * re-established for another reason. {@inheritDoc}
+     *
+     * @param url the configured URL for this connection pool
+     */
     @Override
     public void setUrl(String url) {
         this.poolProperties.setUrl(url);
@@ -1698,6 +1705,13 @@ public class DataSourceProxy implements PoolConfiguration {
         getPoolProperties().setName(name);
     }
 
+    /**
+     * Sets the backing data source. Only connections established from now on use the new provider: an existing idle or
+     * in-use pooled connection keeps the session it already holds until it is evicted, expires, or is re-established
+     * for another reason. {@inheritDoc}
+     *
+     * @param ds the data source to use for creating connections to be pooled
+     */
     @Override
     public void setDataSource(Object ds) {
         getPoolProperties().setDataSource(ds);

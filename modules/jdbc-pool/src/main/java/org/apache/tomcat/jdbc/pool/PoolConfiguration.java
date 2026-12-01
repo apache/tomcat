@@ -666,7 +666,11 @@ public interface PoolConfiguration {
     String getUrl();
 
     /**
-     * Sets the URL used to connect to the database
+     * Sets the URL used to connect to the database.
+     * <p>
+     * A change on a running pool applies to connections established from then on. An existing idle or in-use pooled
+     * connection keeps the session it already holds until that connection is evicted, expires, or is re-established for
+     * another reason; changing the URL does not move those sessions to the new database.
      *
      * @param url the configured URL for this connection pool
      *
@@ -1037,6 +1041,10 @@ public interface PoolConfiguration {
      * credentials, or configure neither so the provider's no-argument method and its own defaults are used. A provider
      * that treats a null password as an empty password rather than its configured default can also authenticate
      * differently than the pool configuration suggests.
+     * <p>
+     * A change on a running pool applies to connections established from then on. An existing idle or in-use pooled
+     * connection keeps the session it already holds until that connection is evicted, expires, or is re-established for
+     * another reason; changing the data source does not move those sessions to the new provider.
      *
      * @param ds the {@link javax.sql.DataSource} to be used for creating connections to be pooled.
      */
