@@ -331,6 +331,12 @@
         when the container's error handling and the application complete the
         request concurrently. (markt)
       </fix>
+      <fix>
+        Avoid an <code>IllegalStateException</code> being logged, and the
+        completion of the asynchronous request being skipped, when the
+        application completes an asynchronous request while the container is
+        completing it after an error. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">

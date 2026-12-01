@@ -612,7 +612,19 @@ public class AsyncContextImpl implements AsyncContext, AsyncContextCallback {
             if (result.get()) {
                 // Still in the error state. The error page did not call
                 // complete() or dispatch(). Complete the async processing.
-                complete();
+                try {
+                    complete();
+                } catch (IllegalStateException ise) {
+                    /*
+                     * The application (or another container thread) may have called complete() or dispatch() after the
+                     * check above. That is not an error and the processing that call triggered will clean up. Only
+                     * propagate the exception if the request is still in the error state.
+                     */
+                    request.getCoyoteRequest().action(ActionCode.ASYNC_IS_ERROR, result);
+                    if (result.get()) {
+                        throw ise;
+                    }
+                }
             }
         } else if (request.isAsyncDispatching()) {
             /*
