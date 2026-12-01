@@ -161,6 +161,7 @@ abstract class PoolUtilitiesBase {
         source.setProperty(PoolUtilities.PROP_PASSWORD, "secret1");
         source.setProperty("pass", "secret2");
         source.setProperty("pwd", "secret3");
+        source.setProperty("passwd", "secret3b");
         source.setProperty("PASSWORD", "secret4");
         source.setProperty(" Password ", "secret5");
 
@@ -176,6 +177,7 @@ abstract class PoolUtilitiesBase {
         Properties defaults = new Properties();
         defaults.setProperty("pass", "secret1");
         defaults.setProperty("pwd", "secret2");
+        defaults.setProperty("passwd", "secret2b");
         defaults.setProperty("PASSWORD", "secret3");
         defaults.setProperty("sslmode", "verify-full");
         Properties source = new Properties(defaults);

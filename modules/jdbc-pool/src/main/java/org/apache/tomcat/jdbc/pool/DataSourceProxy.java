@@ -1345,7 +1345,7 @@ public class DataSourceProxy implements PoolConfiguration {
 
     /**
      * Returns a copy of the database properties with the credential entries removed. A credential entry is one whose
-     * key is {@code password}, {@code pass} or {@code pwd}, ignoring case and surrounding whitespace. This object
+     * key is {@code password}, {@code pass}, {@code pwd} or {@code passwd}, ignoring case and surrounding whitespace. This object
      * doubles as its own JMX/bean surface and {@link #setPassword(String)} puts the password into the database
      * properties, so returning them as they are would expose the plaintext password through a getter while
      * {@link #getPassword()} is explicitly masked -
