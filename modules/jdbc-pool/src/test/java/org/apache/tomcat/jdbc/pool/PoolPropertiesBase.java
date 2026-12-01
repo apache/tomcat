@@ -1001,6 +1001,25 @@ abstract class PoolPropertiesBase {
     }
 
     @Test
+    void toStringMasksUserinfoPasswordsCarryingPathFragmentOrWhitespaceCharacters() {
+        String[][] cases = {
+                { "jdbc:mysql://user:pa/ss@host/db", "jdbc:mysql://user:********@host/db", "pa/ss" },
+                { "jdbc:mysql://user:pa#ss@host/db", "jdbc:mysql://user:********@host/db", "pa#ss" },
+                { "jdbc:mysql://user:pa ss@host/db", "jdbc:mysql://user:********@host/db", "pa ss" } };
+        for (String[] testCase : cases) {
+            PoolProperties properties = new PoolProperties();
+            properties.setUrl(testCase[0]);
+
+            String asString = properties.toString();
+
+            Assertions.assertFalse(asString.contains(testCase[2]),
+                    "the password carrying the delimiter must not leak: " + testCase[0] + ", was: " + asString);
+            Assertions.assertTrue(asString.contains("url=" + testCase[1]),
+                    "the user and host must stay readable around the mask: " + testCase[0] + ", was: " + asString);
+        }
+    }
+
+    @Test
     void toStringDoesNotMistakeAFragmentOrQueryAtSignForAUserinfoPassword() {
         String[] urls = {
                 "jdbc:mysql://host:80#frag@x",
