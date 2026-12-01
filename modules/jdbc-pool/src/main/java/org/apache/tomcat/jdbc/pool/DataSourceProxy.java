@@ -684,7 +684,7 @@ public class DataSourceProxy implements PoolConfiguration {
     /**
      * Sets the number of connections pre-loaded when the pool starts. The value is used when the pool is created; a
      * later write would only change the configuration without pre-loading any connection, so it is rejected like the
-     * other start-time properties.
+     * other start-time properties, including a write that lands while the pool is being constructed.
      *
      * @param initialSize the number of connections to pre-load
      *
@@ -921,9 +921,7 @@ public class DataSourceProxy implements PoolConfiguration {
      *
      * @param property           the property name
      * @param rejectConstructing whether a write that lands while the pool is
-     *                               being built is rejected; {@code initialSize}
-     *                               is deliberately not, as its consumption is
-     *                               bounded where the pre-load array is allocated
+     *                               being built is rejected
      *
      * @throws UnsupportedOperationException if the pool exists, the construction
      *                                          rejects start-time writes, or this
