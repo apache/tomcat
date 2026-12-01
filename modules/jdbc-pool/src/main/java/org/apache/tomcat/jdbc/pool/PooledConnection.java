@@ -1113,6 +1113,14 @@ public class PooledConnection implements PooledConnectionMBean {
         java.sql.Connection session;
         javax.sql.XAConnection xa;
         javax.sql.PooledConnection cpds;
+        if (finalize) {
+            // The terminal notification clears the cached credentials even
+            // when there is no session left to close below. A failed connect
+            // marks the connection discarded with all session fields null, so
+            // the early return in the monitor would otherwise skip this block.
+            attributes.remove(PROP_USER);
+            attributes.remove(PROP_PASSWORD);
+        }
         // Take the terminal session out of the fields under the monitor shared
         // with the release claim and the connect completion check. Only this
         // call captures it, so a concurrent release/connect/post-connect
@@ -1150,14 +1158,6 @@ public class PooledConnection implements PooledConnectionMBean {
             // Close any handle too: an XA/CPDS handle owns the physical
             // session even when obtaining its logical connection failed.
             closeSession(session, xa, cpds);
-        }
-        if (finalize) {
-            // The terminal release ends the connection's ability to renew
-            // itself, so the cached credentials have no further use and must
-            // not stay in the attribute map of an object other code may still
-            // hold.
-            attributes.remove(PROP_USER);
-            attributes.remove(PROP_PASSWORD);
         }
         // The chain's teardown reset is delivered once, by the release that
         // clears the handler after it has freed the pool slot - see

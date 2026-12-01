@@ -18,6 +18,7 @@ package org.apache.tomcat.jdbc.pool;
 
 import java.lang.reflect.Field;
 import java.sql.Connection;
+import java.sql.SQLException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Assertions;
@@ -80,6 +81,35 @@ abstract class PooledConnectionConfigurationReadsBase extends JdbcPoolBaseTest {
                 "a terminal release must not leave the cached user name behind");
         Assertions.assertFalse(pooled.getAttributes().containsKey(PooledConnection.PROP_PASSWORD),
                 "a terminal release must not leave the cached password behind");
+    }
+
+    @Test
+    void aFailedConnectReleaseRemovesTheCachedCredentials() throws Exception {
+        DataSource ds = newDataSource();
+        ds.createPool();
+        PoolProperties failing = new PoolProperties();
+        failing.setUrl("jdbc:h2:mem:missing-" + System.nanoTime() + ";IFEXISTS=TRUE");
+        failing.setDriverClassName("org.h2.Driver");
+        failing.setUsername("secretUser");
+        failing.setPassword("secretPass");
+        PooledConnection pooled = new PooledConnection(failing, ds.getPool());
+        try {
+            Assertions.assertThrows(SQLException.class, pooled::connect,
+                    "the missing database must fail the connect");
+            Assertions.assertEquals("secretUser", pooled.getAttributes().get(PooledConnection.PROP_USER),
+                    "precondition: the failed attempt staged the user name");
+            Assertions.assertEquals("secretPass", pooled.getAttributes().get(PooledConnection.PROP_PASSWORD),
+                    "precondition: the failed attempt staged the password");
+
+            pooled.release();
+
+            Assertions.assertFalse(pooled.getAttributes().containsKey(PooledConnection.PROP_USER),
+                    "a terminal release must clear the cached user name of a failed connect");
+            Assertions.assertFalse(pooled.getAttributes().containsKey(PooledConnection.PROP_PASSWORD),
+                    "a terminal release must clear the cached password of a failed connect");
+        } finally {
+            pooled.release();
+        }
     }
 
     @Test
