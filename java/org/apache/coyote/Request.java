@@ -1014,6 +1014,7 @@ public final class Request {
      * @return the protocol request ID
      */
     public String getProtocolRequestId() {
+        ActionHook hook = this.hook;
         if (hook != null) {
             AtomicReference<String> ref = new AtomicReference<>();
             hook.action(ActionCode.PROTOCOL_REQUEST_ID, ref);
@@ -1030,6 +1031,7 @@ public final class Request {
      * @return the servlet connection
      */
     public ServletConnection getServletConnection() {
+        ActionHook hook = this.hook;
         if (hook != null) {
             AtomicReference<ServletConnection> ref = new AtomicReference<>();
             hook.action(ActionCode.SERVLET_CONNECTION, ref);
