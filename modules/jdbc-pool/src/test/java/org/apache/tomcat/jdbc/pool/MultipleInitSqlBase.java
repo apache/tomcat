@@ -160,6 +160,21 @@ abstract class MultipleInitSqlBase extends JdbcPoolBaseTest {
     }
 
     @Test
+    void connectionStateDoesNotBreakTheInitSqlTransaction() throws Exception {
+        String table = createTable();
+        DataSource ds = poolWithStatements(Arrays.asList(
+                "INSERT INTO " + table + " VALUES (1)",
+                "INSERT INTO NO_SUCH_TABLE VALUES (2)"));
+        ds.getPoolProperties().setDefaultAutoCommit(Boolean.FALSE);
+        ds.getPoolProperties().setJdbcInterceptors("ConnectionState");
+        Assertions.assertThrows(SQLException.class, ds::createPool,
+                "a failed initialisation statement must fail the pool start");
+        Assertions.assertEquals(0, adminRowCount(table),
+                "the earlier statement must be rolled back with the failed one");
+        awaitSessions(0);
+    }
+
+    @Test
     void initSQLsReplaceTheValidationQueryAtConnect() throws Exception {
         DataSource ds = poolWithStatements(Collections.singletonList("SET @MULTI = 9"));
         ds.getPoolProperties().setTestOnConnect(true);
