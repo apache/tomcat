@@ -1800,6 +1800,21 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
         } catch (Exception e) {
             log.debug(sm.getString("upgradeHandler.socketCloseFailed"), e);
         }
+        /*
+         * Closing the socket cancels its registration with the poller so an asynchronous write (e.g. sendfile) that was
+         * pending will never be notified. Tell the processors that deferred their clean-up until such a write finished
+         * that it never will.
+         */
+        for (AbstractNonZeroStream stream : streams.values()) {
+            if (stream instanceof Stream) {
+                ((Stream) stream).connectionClosed();
+            }
+        }
+    }
+
+
+    boolean isConnectionClosed() {
+        return connectionState.get() == ConnectionState.CLOSED;
     }
 
 
