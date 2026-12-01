@@ -977,7 +977,7 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
         this.passwordCleared = password == null;
         if (this.dbProperties != null) {
             // A non-null password replaces every spelling of the credential, not only the canonical
-            // lower-case key: an older pass, pwd or PASSWORD entry must not keep authenticating
+            // lower-case key: an older pass, pwd, passwd or PASSWORD entry must not keep authenticating
             // connections with the superseded value.
             removeCredentialDbProperties(password == null);
             if (password != null) {
@@ -989,7 +989,7 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
 
     /**
      * Removes every database property whose key is recognized as a password alias, so clearing the password also
-     * stops a value configured as {@code pass} or {@code pwd} from still authenticating connections. When a new
+     * stops a value configured as {@code pass}, {@code pwd} or {@code passwd} from still authenticating connections. When a new
      * password replaces the old one, the canonical entry is written again after this removal; the warning for a
      * credential the string still names is only wanted when the credential is actually being cleared.
      *
@@ -1532,7 +1532,7 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
      * Masks the credentials embedded in a raw configuration string so that a password typed into the JDBC URL or the
      * connection properties is not printed in cleartext. The pool applies this wherever it logs diagnostics about these
      * strings, so the log and the configuration dump agree on what a masked configuration looks like. Two shapes are
-     * scrubbed: the value of a pair whose key is {@code password}, {@code pass} or {@code pwd}, and the password of a
+     * scrubbed: the value of a pair whose key is {@code password}, {@code pass}, {@code pwd} or {@code passwd}, and the password of a
      * URL {@code user:password@host} or {@code user/password@host} userinfo section. The pass is best effort: secrets
      * carried under another key or in a driver-specific dialect are not recognised.
      *

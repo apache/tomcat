@@ -94,8 +94,8 @@ public class PoolUtilities {
 
     /**
      * Whether {@code key} names a credential, ignoring case and surrounding whitespace. The drivers accept
-     * {@code pass} and {@code pwd} as aliases of {@code password}, so a masked copy has to remove the same spellings
-     * the string maskers treat as credentials.
+     * {@code pass}, {@code pwd} and {@code passwd} as aliases of {@code password}, so a masked copy has to remove the
+     * same spellings the string maskers treat as credentials.
      *
      * @param key the property key to test, possibly {@code null}
      *
@@ -107,7 +107,7 @@ public class PoolUtilities {
         }
         String candidate = key.trim();
         return PROP_PASSWORD.equalsIgnoreCase(candidate) || "pass".equalsIgnoreCase(candidate)
-                || "pwd".equalsIgnoreCase(candidate);
+                || "pwd".equalsIgnoreCase(candidate) || "passwd".equalsIgnoreCase(candidate);
     }
 
     /**
@@ -157,7 +157,7 @@ public class PoolUtilities {
      * does, with every credential entry removed and every credential embedded
      * in a string value masked. A credential entry is one whose key is
      * recognised by {@link #isCredentialKey(String)}: {@code password},
-     * {@code pass} and {@code pwd}, ignoring case and surrounding whitespace.
+     * {@code pass}, {@code pwd} and {@code passwd}, ignoring case and surrounding whitespace.
      * A value can itself carry a credential - a {@code url} property whose
      * value is a URL with a userinfo password, or a value holding a
      * credential pair - so string values are passed through the same masking
