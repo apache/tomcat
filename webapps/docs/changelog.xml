@@ -434,6 +434,12 @@
         Only return an NIO2 channel to the cache of channels for re-use once
         the connection that was using it is idle. (markt)
       </fix>
+      <fix>
+        Avoid a <code>NullPointerException</code> when a non-container thread
+        is still using a request, for example after calling
+        <code>AsyncContext.complete()</code>, as the request is recycled.
+        (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
