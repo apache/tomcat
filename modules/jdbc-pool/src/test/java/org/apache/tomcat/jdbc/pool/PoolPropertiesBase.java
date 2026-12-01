@@ -172,6 +172,11 @@ abstract class PoolPropertiesBase {
     }
 
     @Test
+    void validationQueryTimeoutDefaultsToFiveSeconds() {
+        Assertions.assertEquals(5, new PoolProperties().getValidationQueryTimeout());
+    }
+
+    @Test
     void theMinIdleDefaultIsFixedAtConstruction() {
         PoolProperties properties = new PoolProperties();
         int constructedDefault = properties.getMinIdle();

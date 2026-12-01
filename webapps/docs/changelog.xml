@@ -713,6 +713,11 @@
         statements created through it use the pool's interceptors, and the
         physical session is not discarded. (remm)
       </fix>
+      <fix>
+        Default <code>validationQueryTimeout</code> to 5 seconds so a validation
+        query cannot block the pool cleaner forever. Set the property to
+        <code>0</code> to wait without a timeout. (Fisherman110)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Other">

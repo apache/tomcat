@@ -375,7 +375,7 @@
          <code>java.sql.Statement.setQueryTimeout(seconds)</code> on the statement that executes the <code>validationQuery</code>.
          The pool itself doesn't timeout the query, it is still up to the JDBC driver to enforce query timeouts.
          A value less than or equal to zero will disable this feature.
-         The default value is <code>-1</code>.
+         The default value is <code>5</code>.
       </p>
     </attribute>
 

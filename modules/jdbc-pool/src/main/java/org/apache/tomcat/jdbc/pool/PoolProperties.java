@@ -89,6 +89,11 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
     public static final int DEFAULT_MAX_ACTIVE = 100;
 
     /**
+     * Default validation timeout, in seconds. Zero or a negative value disables it.
+     */
+    public static final int DEFAULT_VALIDATION_QUERY_TIMEOUT = 5;
+
+    /**
      * Counter for tracking the number of pools created.
      */
     protected static final AtomicInteger poolCounter = new AtomicInteger(0);
@@ -127,7 +132,7 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
     /** The SQL query used for validation. */
     private volatile String validationQuery;
     /** The validation query timeout in seconds. */
-    private volatile int validationQueryTimeout = -1;
+    private volatile int validationQueryTimeout = DEFAULT_VALIDATION_QUERY_TIMEOUT;
     /** The fully qualified class name of the validator. */
     private volatile String validatorClassName;
     /** The validator instance. */

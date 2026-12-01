@@ -34,7 +34,7 @@ import org.apache.tomcat.jdbc.JdbcPoolBaseTest;
  * out whatever the PoolCleaner was doing to that connection while the
  * cleaner held its per-connection write lock - with testWhileIdle on, the
  * idle validation itself, whose duration belongs to the database and is
- * unbounded when validationQueryTimeout is unset. The second, immediately
+ * unbounded when validationQueryTimeout is disabled. The second, immediately
  * available idle connection behind the head one was out of reach: classic
  * head-of-line blocking of getConnection() behind the PoolCleaner.
  *

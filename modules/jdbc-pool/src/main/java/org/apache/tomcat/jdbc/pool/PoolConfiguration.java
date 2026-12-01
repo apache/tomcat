@@ -696,7 +696,7 @@ public interface PoolConfiguration {
 
     /**
      * The timeout in seconds before a connection validation queries fail. A value less than or equal to zero will
-     * disable this feature. Defaults to -1.
+     * disable this feature. Defaults to 5.
      *
      * @return the timeout value in seconds
      */
@@ -704,7 +704,7 @@ public interface PoolConfiguration {
 
     /**
      * The timeout in seconds before a connection validation queries fail. A value less than or equal to zero will
-     * disable this feature. Defaults to -1.
+     * disable this feature. Defaults to 5.
      *
      * @param validationQueryTimeout The timeout value
      */
