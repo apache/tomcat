@@ -17,9 +17,11 @@
 package org.apache.tomcat.jdbc.pool.interceptor;
 
 import java.lang.management.ManagementFactory;
+import java.lang.reflect.Field;
 import java.sql.Connection;
 import java.sql.Statement;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -266,5 +268,70 @@ abstract class InterceptorRemovalBeforePoolCloseBase extends JdbcPoolBaseTest {
         } finally {
             ds.close();
         }
+    }
+
+    @Test
+    void chainDefinitionsDoNotGrowWithTheNumberOfConnections() throws Exception {
+        LifecycleRecordingInterceptor.resetCounts();
+        DataSource ds = poolNamed("ChainDefinitionGrowth-" + System.nanoTime(),
+                RECORDING + "(marker=stable)");
+        ds.getPoolProperties().setMaxActive(4);
+        try {
+            ds.createPool();
+            Connection[] connections = new Connection[4];
+            connections[0] = ds.getConnection();
+            int afterFirstConnection = chainDefinitionCount(ds.getPool());
+            for (int i = 1; i < connections.length; i++) {
+                connections[i] = ds.getConnection();
+            }
+            int afterAllConnections = chainDefinitionCount(ds.getPool());
+
+            Assertions.assertEquals(afterFirstConnection, afterAllConnections,
+                    "the chain-definition record must hold one entry per distinct configuration,"
+                            + " not one per pooled connection ever built");
+            for (Connection connection : connections) {
+                connection.close();
+            }
+        } finally {
+            ds.close();
+        }
+    }
+
+    @Test
+    void oneRemovedDefinitionIsClosedOnceForAllItsConnections() throws Exception {
+        LifecycleRecordingInterceptor.resetCounts();
+        DataSource ds = poolNamed("AddedThenRemovedMany-" + System.nanoTime(), "");
+        ds.getPoolProperties().setMaxActive(4);
+        try {
+            ds.createPool();
+            ds.setJdbcInterceptors(RECORDING + "(marker=shared)");
+            Connection[] connections = new Connection[4];
+            for (int i = 0; i < connections.length; i++) {
+                connections[i] = ds.getConnection();
+            }
+            for (Connection connection : connections) {
+                connection.close();
+            }
+            ds.setJdbcInterceptors("");
+            ds.close();
+
+            Assertions.assertEquals(0, LifecycleRecordingInterceptor.starts("shared"),
+                    "the definition was added after the start and must not receive a start");
+            Assertions.assertEquals(1, LifecycleRecordingInterceptor.closes("shared"),
+                    "four connections built from the same removed definition must receive one"
+                            + " poolClosed notification for that configuration, not one per chain");
+        } finally {
+            ds.close();
+        }
+    }
+
+    private static int chainDefinitionCount(ConnectionPool pool) throws Exception {
+        Field field = ConnectionPool.class.getDeclaredField("chainDefinitions");
+        field.setAccessible(true);
+        Object value = field.get(pool);
+        if (value instanceof Map) {
+            return ((Map<?, ?>) value).size();
+        }
+        return ((Set<?>) value).size();
     }
 }
