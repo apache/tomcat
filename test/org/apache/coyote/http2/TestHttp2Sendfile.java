@@ -331,7 +331,7 @@ public class TestHttp2Sendfile extends Http2TestBase {
      */
     @Test
     public void testSendfileCompletedByOtherThreadCleanedUp() throws Exception {
-        doCompletedByOtherThreadTest("/sendfile");
+        doCompletedByOtherThreadTest("/sendfile", true);
     }
 
 
@@ -340,11 +340,22 @@ public class TestHttp2Sendfile extends Http2TestBase {
      */
     @Test
     public void testAsyncSendfileCompletedByOtherThreadCleanedUp() throws Exception {
-        doCompletedByOtherThreadTest("/asyncsendfile");
+        doCompletedByOtherThreadTest("/asyncsendfile", true);
     }
 
 
-    private void doCompletedByOtherThreadTest(String path) throws Exception {
+    /*
+     * As above but the response is completed, and sendfile used, while processing an asynchronous timeout. The request
+     * and response must not be returned to the pool for re-use after a timeout, since application code may still hold
+     * them. That must still be the case when the clean-up is deferred until the sendfile write has finished.
+     */
+    @Test
+    public void testAsyncTimeoutSendfileCompletedByOtherThreadNotPooled() throws Exception {
+        doCompletedByOtherThreadTest("/asynctimeoutsendfile", false);
+    }
+
+
+    private void doCompletedByOtherThreadTest(String path, boolean expectPooled) throws Exception {
         sendfilePath = path;
         // Allow the entire file to be sent without any further window updates from the client
         startAndSendSendfileRequest(Integer.MAX_VALUE - 65535, 30000);
@@ -365,6 +376,18 @@ public class TestHttp2Sendfile extends Http2TestBase {
         }
         Assert.assertTrue("Response not completed", ended);
         Assert.assertEquals("Stream that was not recycled", 0, countNotRecycled(Collections.singletonList(stream)));
+
+        // The pool is last in, first out so the request and response, if they were returned, are next out
+        if (expectPooled) {
+            Assert.assertSame("The request was not returned to the pool", stream.getCoyoteRequest(),
+                    http2Protocol.popRequestAndResponse());
+        } else {
+            Assert.assertNotSame("The request was returned to the pool", stream.getCoyoteRequest(),
+                    http2Protocol.popRequestAndResponse());
+        }
+
+        // Stream 1 (the upgrade request) and stream 3. Each must be counted exactly once.
+        Assert.assertEquals("Each request must be counted once", 2, http2Protocol.getGlobal().getRequestCount());
     }
 
 
@@ -395,7 +418,7 @@ public class TestHttp2Sendfile extends Http2TestBase {
         Assert.assertFalse("The stream was recycled while a sendfile write was pending", stream.isRecycled());
 
         // Read again so that the pending write finishes
-        readUntil("The write did not finish", stream::isRecycled);
+        readUntil("The write did not finish", stream::isRecycleComplete);
         Assert.assertNull("The stream was recycled but not closed", handler.getStream(3));
         // Control for testSendfileWriteTimeoutClosesConnection(). A write that was cancelled, not failed, is returned to
         // the pool. The pool is last in, first out.
@@ -476,6 +499,7 @@ public class TestHttp2Sendfile extends Http2TestBase {
         s.close();
 
         Assert.assertEquals("Stream that was not recycled", 0, countNotRecycled(Collections.singletonList(stream)));
+        Assert.assertEquals("Each request must be counted once", 2, http2Protocol.getGlobal().getRequestCount());
     }
 
 
@@ -500,6 +524,13 @@ public class TestHttp2Sendfile extends Http2TestBase {
         handler.close();
 
         Assert.assertEquals("Stream that was not recycled", 0, countNotRecycled(Collections.singletonList(stream)));
+        // A callback for the write may still be running so the request and response must not be available for re-use
+        // by another stream, possibly on another connection.
+        Assert.assertNotSame("The request was returned to the pool", stream.getCoyoteRequest(),
+                http2Protocol.popRequestAndResponse());
+        // Stream 1 (the upgrade request) and stream 3. The request must be counted even though the clean-up was
+        // triggered by the connection being closed and not by the write finishing.
+        Assert.assertEquals("Each request must be counted once", 2, http2Protocol.getGlobal().getRequestCount());
     }
 
 
@@ -531,6 +562,8 @@ public class TestHttp2Sendfile extends Http2TestBase {
         handler.close();
 
         Assert.assertEquals("Stream that was not recycled", 0, countNotRecycled(Collections.singletonList(stream)));
+        Assert.assertNotSame("The request was returned to the pool", stream.getCoyoteRequest(),
+                http2Protocol.popRequestAndResponse());
     }
 
 
@@ -652,7 +685,7 @@ public class TestHttp2Sendfile extends Http2TestBase {
         sendRst(3, Http2Error.CANCEL.getCode());
 
         // Wait for the server to process the reset
-        readUntil("The reset was not processed", stream::isRecycled);
+        readUntil("The reset was not processed", stream::isRecycleComplete);
 
         // Give the connection just enough window for the response to a new request.
         sendSimpleGetRequest(5);
@@ -699,7 +732,7 @@ public class TestHttp2Sendfile extends Http2TestBase {
 
         // Drain anything already in flight until the stream has been cleaned up. This also allows any pending write to
         // complete.
-        readUntil("The stream was not cleaned up", stream::isRecycled);
+        readUntil("The stream was not cleaned up", stream::isRecycleComplete);
 
         // The stream was cancelled while sendfile was pending. It must still be cleaned up.
         Assert.assertEquals("Stream that was not recycled", 0, countNotRecycled(Collections.singletonList(stream)));
@@ -838,7 +871,7 @@ public class TestHttp2Sendfile extends Http2TestBase {
     private int countNotRecycled(Collection<Stream> streams) throws Exception {
         long end = System.currentTimeMillis() + WAIT_LIMIT;
         int notRecycled;
-        while ((notRecycled = (int) streams.stream().filter(stream -> !stream.isRecycled()).count()) > 0 &&
+        while ((notRecycled = (int) streams.stream().filter(stream -> !stream.isRecycleComplete()).count()) > 0 &&
                 System.currentTimeMillis() < end) {
             Thread.sleep(10);
         }
