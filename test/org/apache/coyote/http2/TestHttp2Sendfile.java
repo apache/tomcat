@@ -413,9 +413,16 @@ public class TestHttp2Sendfile extends Http2TestBase {
         StreamProcessor processor = awaitSendfileStalled(stream);
         sendRst(3, Http2Error.CANCEL.getCode());
 
-        // Once the reset has been processed the clean-up is deferred until the write finishes
-        waitFor("The clean-up was not deferred", processor::isSendfileCleanupDeferred);
-        Assert.assertFalse("The stream was recycled while a sendfile write was pending", stream.isRecycled());
+        /*
+         * The reset is processed in one of two orders, both of which are valid. Usually the event for the reset is
+         * processed while the write is still pending and the clean-up is deferred until the write finishes. If the
+         * write that is in progress completes first it finds that the stream has been reset, abandons the operation and
+         * performs the clean-up itself. In that case there is nothing left to defer.
+         */
+        waitFor("The reset was not processed", () -> processor.isSendfileCleanupDeferred() || stream.isRecycled());
+        if (processor.isSendfileCleanupDeferred()) {
+            Assert.assertFalse("The stream was recycled while a sendfile write was pending", stream.isRecycled());
+        }
 
         // Read again so that the pending write finishes
         readUntil("The write did not finish", stream::isRecycleComplete);
