@@ -17,6 +17,12 @@
 package org.apache.catalina.tribes.group;
 
 import java.io.Serializable;
+import java.net.ConnectException;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -92,6 +98,46 @@ public class GroupChannelTlsTestBase {
         } finally {
             sender.stop(Channel.DEFAULT);
             receiver.stop(Channel.DEFAULT);
+        }
+    }
+
+
+    /*
+     * A secure channel must only accept channel messages over TLS. The plain (clear text) TCP port, and the UDP port,
+     * must not be bound at all otherwise a host without the pre-shared key could send channel messages to them.
+     */
+    @Test
+    public void testClearTextPortsNotBoundWhenSecure() throws Exception {
+        int plainPort;
+        try (ServerSocket probe = new ServerSocket(0, 1, InetAddress.getByName("localhost"))) {
+            plainPort = probe.getLocalPort();
+        }
+        int udpPort;
+        try (DatagramSocket probe = new DatagramSocket(0, InetAddress.getByName("localhost"))) {
+            udpPort = probe.getLocalPort();
+        }
+
+        GroupChannel channel = createChannel(protocol, digest);
+        // Configuring the PSK enables TLS in addition to the clear text ports. Secure disables the clear text ports.
+        channel.setSecure(true);
+        ReceiverBase receiver = (ReceiverBase) channel.getChannelReceiver();
+        receiver.setPort(plainPort);
+        receiver.setUdpPort(udpPort);
+        try {
+            channel.start(Channel.SND_RX_SEQ | Channel.SND_TX_SEQ);
+
+            Assert.assertTrue("The TLS port was not bound", receiver.getBoundSecurePort() > 0);
+            Assert.assertEquals("The clear text TCP port was bound", -1, receiver.getBoundPort());
+            Assert.assertEquals("The UDP port was bound", -1, receiver.getBoundUdpPort());
+
+            // Check with a real connection since that is what a host without the key would use
+            try (Socket socket = new Socket()) {
+                Assert.assertThrows("Connected to the clear text port of a secure channel", ConnectException.class,
+                        () -> socket.connect(new InetSocketAddress(InetAddress.getByName("localhost"), plainPort),
+                                2000));
+            }
+        } finally {
+            channel.stop(Channel.DEFAULT);
         }
     }
 
