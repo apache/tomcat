@@ -467,6 +467,21 @@ class AsyncStateMachine {
     }
 
 
+    /*
+     * For callers that have not checked, under the lock, that asynchronous processing is in progress. If the state is
+     * checked first and asyncError() called afterwards, asynchronous processing may complete in between. asyncError()
+     * treats the resulting DISPATCHED state as error handling having moved the request back into an asynchronous state
+     * and increments the in-progress async count but, for these callers, nothing then completes the request and
+     * decrements the count again.
+     */
+    synchronized boolean asyncErrorIfAsync() {
+        if (!state.isAsync()) {
+            return false;
+        }
+        return asyncError();
+    }
+
+
     synchronized boolean asyncError() {
         Request request = processor.getRequest();
         boolean containerThread = (request != null && request.isRequestThread());
