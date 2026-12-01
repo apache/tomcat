@@ -295,13 +295,7 @@ class AsyncStateMachine {
             updateState(AsyncState.STARTED);
             return SocketState.LONG;
         } else if (state == AsyncState.MUST_COMPLETE || state == AsyncState.COMPLETING) {
-            if (processor.getErrorState().isIoAllowed() && processor.flushBufferedWrite()) {
-                return SocketState.LONG;
-            }
-            asyncCtxt.fireOnComplete();
-            updateState(AsyncState.DISPATCHED);
-            asyncCtxt.decrementInProgressAsyncCount();
-            return SocketState.ASYNC_END;
+            return completeProcessing();
         } else if (state == AsyncState.MUST_DISPATCH) {
             if (!processor.getErrorState().isError()) {
                 updateState(AsyncState.DISPATCHING);
@@ -317,21 +311,9 @@ class AsyncStateMachine {
             // is still allowed (CLOSE_CLEAN) the current response can still be
             // completed before the connection is closed so write any buffered
             // output first.
-            if (processor.getErrorState().isIoAllowed() && processor.flushBufferedWrite()) {
-                return SocketState.LONG;
-            }
-            asyncCtxt.fireOnComplete();
-            updateState(AsyncState.DISPATCHED);
-            asyncCtxt.decrementInProgressAsyncCount();
-            return SocketState.ASYNC_END;
+            return completeProcessing();
         } else if (state == AsyncState.DISPATCHING) {
-            if (processor.getErrorState().isIoAllowed() && processor.flushBufferedWrite()) {
-                return SocketState.LONG;
-            }
-            asyncCtxt.fireOnComplete();
-            updateState(AsyncState.DISPATCHED);
-            asyncCtxt.decrementInProgressAsyncCount();
-            return SocketState.ASYNC_END;
+            return completeProcessing();
         } else if (state == AsyncState.STARTED) {
             // This can occur if an async listener does a dispatch to an async
             // servlet during onTimeout
@@ -383,6 +365,32 @@ class AsyncStateMachine {
                     sm.getString("asyncStateMachine.invalidAsyncState", "asyncComplete()", state));
         }
         return triggerDispatch;
+    }
+
+
+    /*
+     * Completes the processing of a request that is completing or that can no longer be dispatched. Any buffered output
+     * is flushed first. If that output can't be written yet, wait for the write to finish. If the write fails (for
+     * example because the client has reset the stream) the failure must not prevent the request from being completed.
+     * onComplete() still has to be called and the in-progress async count balanced, so complete first and then
+     * re-throw the failure for the caller to handle.
+     */
+    private SocketState completeProcessing() throws IOException {
+        IOException flushFailure = null;
+        try {
+            if (processor.getErrorState().isIoAllowed() && processor.flushBufferedWrite()) {
+                return SocketState.LONG;
+            }
+        } catch (IOException ioe) {
+            flushFailure = ioe;
+        }
+        asyncCtxt.fireOnComplete();
+        updateState(AsyncState.DISPATCHED);
+        asyncCtxt.decrementInProgressAsyncCount();
+        if (flushFailure != null) {
+            throw flushFailure;
+        }
+        return SocketState.ASYNC_END;
     }
 
 
@@ -453,6 +461,21 @@ class AsyncStateMachine {
             throw new IllegalStateException(
                     sm.getString("asyncStateMachine.invalidAsyncState", "asyncDispatched()", state));
         }
+    }
+
+
+    /*
+     * For callers that have not checked, under the lock, that asynchronous processing is in progress. If the state is
+     * checked first and asyncError() called afterwards, asynchronous processing may complete in between. asyncError()
+     * treats the resulting DISPATCHED state as error handling having moved the request back into an asynchronous state
+     * and increments the in-progress async count but, for these callers, nothing then completes the request and
+     * decrements the count again.
+     */
+    synchronized boolean asyncErrorIfAsync() {
+        if (!state.isAsync()) {
+            return false;
+        }
+        return asyncError();
     }
 
 

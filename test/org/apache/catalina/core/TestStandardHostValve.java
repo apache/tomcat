@@ -20,7 +20,10 @@ import java.io.IOException;
 import java.io.PrintWriter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
+import jakarta.servlet.AsyncContext;
 import jakarta.servlet.RequestDispatcher;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.ServletRequestEvent;
@@ -33,9 +36,12 @@ import org.junit.Assert;
 import org.junit.Test;
 
 import org.apache.catalina.Context;
+import org.apache.catalina.Wrapper;
+import org.apache.catalina.connector.Request;
 import org.apache.catalina.connector.Response;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.startup.TomcatBaseTest;
+import org.apache.catalina.valves.ValveBase;
 import org.apache.tomcat.util.buf.ByteChunk;
 import org.apache.tomcat.util.descriptor.web.ErrorPage;
 
@@ -229,6 +235,136 @@ public class TestStandardHostValve extends TomcatBaseTest {
             t = ioe;
         }
         Assert.assertNotNull(t);
+    }
+
+
+    /*
+     * If the response is in error and that error has not yet been reported, an asynchronous dispatch of the request
+     * must be handled as an error. It must not be forwarded to the dispatch target.
+     */
+    @Test
+    public void testAsyncDispatchWithUnreportedError() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        // No file system docBase required
+        Context ctx = getProgrammaticRootContext();
+
+        Wrapper start = Tomcat.addServlet(ctx, "start", new ErrorThenDispatchServlet());
+        start.setAsyncSupported(true);
+        ctx.addServletMapping("/start", "start");
+
+        DispatchTargetServlet target = new DispatchTargetServlet();
+        Tomcat.addServlet(ctx, "target", target);
+        ctx.addServletMapping("/target", "target");
+
+        tomcat.start();
+
+        ByteChunk bc = new ByteChunk();
+        int rc = getUrl("http://localhost:" + getPort() + "/start", bc, null);
+
+        Assert.assertEquals(Response.SC_INTERNAL_SERVER_ERROR, rc);
+        Assert.assertFalse("The dispatch target was invoked for a request in error", target.invoked.get());
+    }
+
+
+    private static class ErrorThenDispatchServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+            AsyncContext ac = req.startAsync();
+            // Puts the response in error. The error has not been reported.
+            resp.sendError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+            ac.dispatch("/target");
+        }
+    }
+
+
+    private static class DispatchTargetServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        private final transient AtomicBoolean invoked = new AtomicBoolean(false);
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+            invoked.set(true);
+            resp.setContentType("text/plain");
+            resp.getWriter().print("TARGET");
+        }
+    }
+
+
+    /*
+     * The error handling for an asynchronous request that times out checks that the error needs to be reported and
+     * then passes the request to the container's pipeline for the error to be reported. If another thread reports
+     * the error between that check and StandardHostValve, the request is still in error and must not be forwarded to
+     * the application. Simulate the other thread with a valve so that the test is deterministic.
+     */
+    @Test
+    public void testErrorReportedByAnotherThreadDuringAsyncErrorHandling() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        // No file system docBase required
+        Context ctx = getProgrammaticRootContext();
+
+        CountingAsyncServlet servlet = new CountingAsyncServlet();
+        Wrapper wrapper = Tomcat.addServlet(ctx, "async", servlet);
+        wrapper.setAsyncSupported(true);
+        ctx.addServletMapping("/async", "async");
+
+        ErrorReportedByOtherThreadValve valve = new ErrorReportedByOtherThreadValve();
+        tomcat.getHost().getPipeline().addValve(valve);
+
+        tomcat.start();
+
+        ByteChunk bc = new ByteChunk();
+        getUrl("http://localhost:" + getPort() + "/async", bc, null);
+
+        Assert.assertTrue("The test did not reach the point where the error is reported by another thread",
+                valve.simulated.get());
+        Assert.assertEquals("The servlet was invoked again for a request in error", 1, servlet.invocations.get());
+    }
+
+
+    private static class CountingAsyncServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        private final transient AtomicInteger invocations = new AtomicInteger(0);
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+            if (invocations.incrementAndGet() == 1) {
+                AsyncContext ac = req.startAsync();
+                // No listener so the container's error handling completes the request when the timeout occurs
+                ac.setTimeout(200);
+                // Puts the response in error. The error has not been reported.
+                resp.sendError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+            }
+        }
+    }
+
+
+    private static class ErrorReportedByOtherThreadValve extends ValveBase {
+
+        private final AtomicBoolean simulated = new AtomicBoolean(false);
+
+        ErrorReportedByOtherThreadValve() {
+            super(true);
+        }
+
+        @Override
+        public void invoke(Request request, Response response) throws IOException, ServletException {
+            if (request.isAsync() && !request.isAsyncDispatching() && response.isErrorReportRequired() &&
+                    simulated.compareAndSet(false, true)) {
+                // This is the container passing an asynchronous request in error to the pipeline so the error can
+                // be reported. Simulate another thread reporting the error first.
+                response.setErrorReported();
+            }
+            getNext().invoke(request, response);
+        }
     }
 
 

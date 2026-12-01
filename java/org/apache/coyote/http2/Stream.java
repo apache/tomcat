@@ -112,6 +112,7 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
 
     private final Object recycledLock = new Object();
     private volatile boolean recycled = false;
+    private volatile boolean recycleComplete = false;
     // The processor handling the request for this stream. Set when the processor is created.
     private volatile StreamProcessor streamProcessor = null;
     // A stream error raised by the connection thread while the processor was still processing the request.
@@ -943,6 +944,41 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
     }
 
 
+    /*
+     * Called once the connection has been closed. Pending asynchronous writes will not be notified.
+     */
+    final void connectionClosed() {
+        StreamProcessor processor = streamProcessor;
+        if (processor != null) {
+            processor.connectionClosed();
+        }
+    }
+
+
+    final boolean isRecycled() {
+        return recycled;
+    }
+
+
+    /*
+     * Package private only so that tests can wait until recycling has finished, including returning the request and
+     * response to the pool if that was allowed, before checking the result. isRecycled() is true as soon as recycling
+     * starts. Not used by production code.
+     */
+    final boolean isRecycleComplete() {
+        return recycleComplete;
+    }
+
+
+    /*
+     * Package private only so that tests can obtain the processor for a stream without using reflection. Not used by
+     * production code.
+     */
+    final StreamProcessor getStreamProcessor() {
+        return streamProcessor;
+    }
+
+
     final void setStreamProcessor(StreamProcessor streamProcessor) {
         this.streamProcessor = streamProcessor;
     }
@@ -1040,12 +1076,16 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
         if (log.isTraceEnabled()) {
             log.trace(sm.getString("stream.recycle.first", getConnectionId(), getIdAsString()));
         }
-        // Notes are not reset when request is recycled but this is a per request note
-        coyoteRequest.setNote(Request.NOTE_BAD_REQUEST, null);
-        coyoteRequest.recycle();
-        coyoteResponse.recycle();
-        if (reuseRequestAndResponse) {
-            handler.getProtocol().pushRequestAndResponse(coyoteRequest);
+        try {
+            // Notes are not reset when request is recycled but this is a per request note
+            coyoteRequest.setNote(Request.NOTE_BAD_REQUEST, null);
+            coyoteRequest.recycle();
+            coyoteResponse.recycle();
+            if (reuseRequestAndResponse) {
+                handler.getProtocol().pushRequestAndResponse(coyoteRequest);
+            }
+        } finally {
+            recycleComplete = true;
         }
     }
 

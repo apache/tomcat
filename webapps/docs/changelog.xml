@@ -325,10 +325,41 @@
         is no longer treated as a request for the file with the same name
         without the trailing <code>/</code>. (remm)
       </fix>
+      <fix>
+        Do not pass an asynchronous request to the application again when the
+        error that the request is in has already been reported, for example
+        when the container's error handling and the application complete the
+        request concurrently. (markt)
+      </fix>
+      <fix>
+        Avoid an <code>IllegalStateException</code> being logged, and the
+        completion of the asynchronous request being skipped, when the
+        application completes an asynchronous request while the container is
+        completing it after an error. (markt)
+      </fix>
+      <fix>
+        Ensure that an application call to
+        <code>AsyncContext.dispatch()</code> that races with the container's
+        handling of an asynchronous error is dispatched to its target rather
+        than being treated as a request in error. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
     <changelog>
+      <fix>
+        Ensure that an HTTP/2 stream, its processor and its request and
+        response are cleaned up and recycled once a response written using
+        asynchronous sendfile has finished, whether the response was
+        completely sent, the stream was reset or the write failed. Previously
+        they were retained until the stream was pruned from the connection.
+        The clean-up is also deferred until a pending sendfile write has
+        finished so that the request and response are not recycled, and
+        possibly re-used for another stream, while the write still uses them.
+        An exception thrown while completing a sendfile write, such as from
+        the code that provides the trailer fields, now closes the connection
+        instead of leaving the stream waiting indefinitely. (remm/markt)
+      </fix>
       <fix>
         Use the <code>certificateChainFile</code> only if the PEM certificate
         file (all TLS implementations) or the PKCS#12 bundle (OpenSSL FFM
@@ -532,6 +563,23 @@
         window was lost, and the connection could stall waiting for a window
         update the client had no reason to send. (markt)
       </fix>
+      <fix>
+        Avoid a <code>NullPointerException</code> when a non-container thread
+        is still using a request, for example after calling
+        <code>AsyncContext.complete()</code>, as the request is recycled.
+        (markt)
+      </fix>
+      <fix>
+        Ensure that <code>AsyncListener.onComplete()</code> is called and that
+        the count of in-progress asynchronous requests is decremented when
+        buffered output cannot be flushed as asynchronous processing completes,
+        for example because the client has reset the HTTP/2 stream. (markt)
+      </fix>
+      <fix>
+        Avoid incrementing the count of in-progress asynchronous requests, which
+        was then never decremented, when an error is reported for a request
+        whose asynchronous processing has just completed. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
@@ -603,6 +651,11 @@
         sender and receiver pipeline, TCP and UDP selection, delivery options,
         configuration and security considerations. Based on pull request
         <pr>1134</pr> by sainadh777. (markt)
+      </docs>
+      <docs>
+        Correct the documentation of the <code>secure</code> and
+        <code>multicast</code> message send options for clusters. Both are
+        implemented. (markt)
       </docs>
       <fix>
         Improve reporting of faulty members when sending of cluster messages
@@ -774,6 +827,12 @@
       <update>
         Update package renamed fork of Commons BCEL to 6.14.1. (markt)
       </update>
+      <add>
+        Improvements to French translations. (remm)
+      </add>
+      <add>
+        Improvements to Japanese translations provided by tak7iji. (markt)
+      </add>
     </changelog>
   </subsection>
 </section>
