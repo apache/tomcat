@@ -1289,8 +1289,7 @@ public class PooledConnection implements PooledConnectionMBean {
             return true;
         } else if (action == VALIDATE_INIT && configuration.isTestOnConnect()) {
             return true;
-        } else if (action == VALIDATE_INIT &&
-                PoolProperties.configuredStatement(configuration.getInitSQL()) != null) {
+        } else if (action == VALIDATE_INIT && PoolProperties.hasInitSQL(configuration)) {
             return true;
         } else {
             return false;
@@ -1317,11 +1316,12 @@ public class PooledConnection implements PooledConnectionMBean {
      * @param validateAction the action used. One of {@link #VALIDATE_BORROW}, {@link #VALIDATE_IDLE},
      *                           {@link #VALIDATE_INIT} or {@link #VALIDATE_RETURN}
      * @param sql            the SQL to be used during validation. If the {@link PoolConfiguration#setInitSQL(String)}
-     *                           has been called with a statement and the action is {@link #VALIDATE_INIT} the init SQL
-     *                           will be used for validation, and a blank argument, like a blank configured statement,
-     *                           reads as no statement. Whether anything runs at all is the action's own configuration
-     *                           that decides: for an action the pool has not enabled, this method returns true without
-     *                           executing the statement or touching the connection.
+     *                           or {@link PoolConfiguration#setInitSQLs(java.util.Collection)} has configured
+     *                           initialization work and the action is {@link #VALIDATE_INIT}, that work is used for
+     *                           validation, and a blank argument, like a blank configured statement, reads as no
+     *                           statement. Whether anything runs at all is the action's own configuration that decides:
+     *                           for an action the pool has not enabled, this method returns true without executing the
+     *                           statement or touching the connection.
      *
      * @return true if the connection was validated successfully. It returns true even if validation was not performed,
      *             such as when {@link PoolConfiguration#setValidationInterval(long)} has been called with a positive
@@ -1337,7 +1337,8 @@ public class PooledConnection implements PooledConnectionMBean {
      *             the one the check itself may have started, or one a previous borrower left open. A read-only check is
      *             ended with a rollback, never with a commit: a pool health check must not commit application work the
      *             application itself never committed. The one exception is the {@link #VALIDATE_INIT} execution of the
-     *             configured {@link PoolConfiguration#getInitSQL() init SQL}: that query is not a check but the pool's
+     *             configured {@link PoolConfiguration#getInitSQL() init SQL} or
+     *             {@link PoolConfiguration#getInitSQLs() init SQL statements}: that work is not a check but the pool's
      *             own initialization of the session it has just established, so its transaction is ended with a commit
      *             and the initialization persists for the connection's lifetime. When the transaction cannot be ended -
      *             by the commit or by the rollback - the session state is unknown, so the validation is reported as
@@ -1424,19 +1425,17 @@ public class PooledConnection implements PooledConnectionMBean {
         // connection's lifetime. The pool only ever runs the init action on a
         // session that connect() established moments ago, so the transaction
         // this execution opens is the pool's own initialization work, and
-        // nothing a borrower could have left behind on it.
-        String initSql = PoolProperties.configuredStatement(configuration.getInitSQL());
-        boolean executingInitSql = validateAction == VALIDATE_INIT && initSql != null;
+        // nothing a borrower could have left behind on it. The statements are
+        // read once, so a live configuration change cannot switch from the
+        // single init SQL to a list (or back) midway through the work.
+        String[] initSQLs = PoolProperties.initStatements(configuration);
+        boolean executingInitSql = validateAction == VALIDATE_INIT && initSQLs.length > 0;
 
-        if (executingInitSql) {
-            query = initSql;
-        }
-
-        if (query == null) {
+        if (!executingInitSql && query == null) {
             query = PoolProperties.configuredStatement(configuration.getValidationQuery());
         }
 
-        if (query == null) {
+        if (!executingInitSql && query == null) {
             boolean transactionTerminated = false;
             int validationQueryTimeout = configuration.getValidationQueryTimeout();
             if (validationQueryTimeout < 0) {
@@ -1518,7 +1517,13 @@ public class PooledConnection implements PooledConnectionMBean {
                 stmt.setQueryTimeout(validationQueryTimeout);
             }
 
-            stmt.execute(query);
+            if (executingInitSql) {
+                for (String initSql : initSQLs) {
+                    stmt.execute(initSql);
+                }
+            } else {
+                stmt.execute(query);
+            }
             stmt.close();
             this.lastValidated = System.currentTimeMillis();
             if (executingInitSql) {

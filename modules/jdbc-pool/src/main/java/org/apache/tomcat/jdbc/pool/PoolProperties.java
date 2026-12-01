@@ -23,6 +23,8 @@ import java.io.Serializable;
 import java.io.StringReader;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -44,8 +46,9 @@ import org.apache.tomcat.jdbc.pool.util.MessageFactory;
 /**
  * Implementation of {@link PoolConfiguration} that holds the configuration properties for a connection pool.
  * <p>
- * The setters that maintain the database properties, the credentials, the validator and the interceptor list publish
- * their changes under this instance's monitor, which is also the monitor {@link #clone()} and serialization take.
+ * The setters that maintain the database properties, the credentials, the validator, the interceptor list and the
+ * initialization statement list publish their changes under this instance's monitor, which is also the monitor
+ * {@link #clone()} and serialization take.
  * Those setters are the snapshot boundary for the state they own. Setters that assign a single plain field do not take
  * the monitor, so a copy taken under it is not a consistent snapshot of those fields against a concurrent write.
  * <p>
@@ -184,6 +187,8 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
     private volatile boolean jmxEnabled = true;
     /** The SQL to execute on connection creation. */
     private volatile String initSQL;
+    /** The ordered SQL statements to execute on connection creation. */
+    private volatile String[] initSQLs;
     /** Whether to validate connections on creation. */
     private volatile boolean testOnConnect = false;
     /** The JDBC interceptors configuration. */
@@ -494,6 +499,16 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
     @Override
     public String getInitSQL() {
         return initSQL;
+    }
+
+
+    @Override
+    public Collection<String> getInitSQLs() {
+        String[] statements = initSQLs;
+        if (statements == null) {
+            return Collections.emptyList();
+        }
+        return Collections.unmodifiableList(Arrays.asList(statements.clone()));
     }
 
 
@@ -1235,6 +1250,70 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
     }
 
 
+    /**
+     * {@inheritDoc}
+     * <p>
+     * The collection is copied and stored in execution order. Null entries and
+     * entries that are blank after {@link #configuredStatement(String)} treats
+     * them are discarded, so an empty result really means no multi-statement
+     * initialization was configured.
+     */
+    @Override
+    public synchronized void setInitSQLs(Collection<String> initSQLs) {
+        if (initSQLs == null) {
+            this.initSQLs = null;
+            return;
+        }
+        ArrayList<String> statements = new ArrayList<>();
+        for (String statement : initSQLs) {
+            String configured = configuredStatement(statement);
+            if (configured != null) {
+                statements.add(configured);
+            }
+        }
+        this.initSQLs = statements.isEmpty() ? null : statements.toArray(new String[0]);
+    }
+
+
+    /**
+     * Returns the statements the pool should execute for connection creation,
+     * preferring the multi-statement list when it carries one and otherwise
+     * falling back to the single {@link #getInitSQL() init SQL}.
+     *
+     * @param configuration the configuration to read
+     *
+     * @return the statements in execution order, never {@code null}
+     */
+    static String[] initStatements(PoolConfiguration configuration) {
+        Collection<String> configured = configuration.getInitSQLs();
+        if (configured != null && !configured.isEmpty()) {
+            ArrayList<String> statements = new ArrayList<>();
+            for (String statement : configured) {
+                String value = configuredStatement(statement);
+                if (value != null) {
+                    statements.add(value);
+                }
+            }
+            return statements.toArray(new String[0]);
+        }
+        String single = configuredStatement(configuration.getInitSQL());
+        return single == null ? new String[0] : new String[] { single };
+    }
+
+
+    /**
+     * Returns whether the configuration has any connection initialization
+     * statements, including the single {@link #getInitSQL() init SQL}.
+     *
+     * @param configuration the configuration to read
+     *
+     * @return {@code true} if at least one statement would be executed
+     */
+    static boolean hasInitSQL(PoolConfiguration configuration) {
+        return initStatements(configuration).length > 0;
+    }
+
+
     @Override
     public void setTestOnConnect(boolean testOnConnect) {
         this.testOnConnect = testOnConnect;
@@ -1275,8 +1354,8 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
      * and {@code jdbcInterceptors} strings pass through credential masking,
      * and a configured live {@code dataSource} object is printed as its class
      * and identity rather than through its own {@code toString()}, and the
-     * {@code initSQL} and {@code validationQuery} statements print as
-     * {@code <sql>} rather than as text SQL syntax can shape around a
+     * {@code initSQL}, {@code initSQLs} and {@code validationQuery} statements
+     * print as {@code <sql>} rather than as text SQL syntax can shape around a
      * credential, so the dump
      * can be logged without carrying a cleartext credential. The
      * masking is best effort in the way {@link #maskCredentials(String)} and
@@ -1375,6 +1454,12 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
                     buf.append("; ");
                     break;
                 }
+            }
+            // initSQLs is programmatic-only and therefore absent from
+            // ALL_PROPERTIES. Report its presence without printing the SQL, as
+            // the single initSQL field above does.
+            if (initSQLs != null && initSQLs.length > 0) {
+                buf.append("initSQLs=<sql>; ");
             }
         } catch (Exception x) {
             // Shouldn't happen
@@ -2703,6 +2788,7 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
             copy.validationInterval = from.validationInterval;
             copy.jmxEnabled = from.jmxEnabled;
             copy.initSQL = from.initSQL;
+            copy.initSQLs = from.initSQLs == null ? null : from.initSQLs.clone();
             copy.testOnConnect = from.testOnConnect;
             copy.jdbcInterceptors = from.jdbcInterceptors;
             copy.fairQueue = from.fairQueue;
@@ -2760,6 +2846,9 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
                 copies[i] = definitions[i] == null ? null : definitions[i].copy();
             }
             clone.interceptors = copies;
+        }
+        if (clone.initSQLs != null) {
+            clone.initSQLs = clone.initSQLs.clone();
         }
         Set<String> keys = clone.connectionPropertyKeys;
         if (keys != null && !keys.isEmpty()) {
