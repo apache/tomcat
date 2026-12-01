@@ -21,7 +21,9 @@ import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.io.Serializable;
 import java.io.StringReader;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -2856,70 +2858,55 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
         // of another generation.
         synchronized (from) {
             PoolProperties copy = new PoolProperties(from.name);
-            copy.dbProperties = from.dbProperties == null ? null : PoolUtilities.clone(from.dbProperties);
-            copy.url = from.url;
-            copy.driverClassName = from.driverClassName;
-            copy.defaultAutoCommit = from.defaultAutoCommit;
-            copy.defaultReadOnly = from.defaultReadOnly;
-            copy.defaultTransactionIsolation = from.defaultTransactionIsolation;
-            copy.defaultCatalog = from.defaultCatalog;
-            copy.connectionProperties = from.connectionProperties;
-            copy.connectionPropertyKeys = from.connectionPropertyKeys == null ? null
-                    : new HashSet<>(from.connectionPropertyKeys);
-            copy.initialSize = from.initialSize;
-            copy.maxActive = from.maxActive;
-            copy.maxIdle = from.maxIdle;
-            copy.minIdle = from.minIdle;
-            copy.maxWait = from.maxWait;
-            copy.validationQuery = from.validationQuery;
-            copy.validationQueryTimeout = from.validationQueryTimeout;
-            copy.validatorClassName = from.validatorClassName;
-            copy.validator = from.validator;
-            copy.testOnBorrow = from.testOnBorrow;
-            copy.testOnReturn = from.testOnReturn;
-            copy.testWhileIdle = from.testWhileIdle;
-            copy.timeBetweenEvictionRunsMillis = from.timeBetweenEvictionRunsMillis;
-            copy.numTestsPerEvictionRun = from.numTestsPerEvictionRun;
-            copy.minEvictableIdleTimeMillis = from.minEvictableIdleTimeMillis;
-            copy.accessToUnderlyingConnectionAllowed = from.accessToUnderlyingConnectionAllowed;
-            copy.removeAbandoned = from.removeAbandoned;
-            copy.removeAbandonedTimeout = from.removeAbandonedTimeout;
-            copy.logAbandoned = from.logAbandoned;
-            copy.password = from.password;
-            copy.passwordCleared = from.passwordCleared;
-            copy.username = from.username;
-            copy.usernameCleared = from.usernameCleared;
-            copy.validationInterval = from.validationInterval;
-            copy.jmxEnabled = from.jmxEnabled;
-            copy.initSQL = from.initSQL;
-            copy.initSQLs = from.initSQLs == null ? null : from.initSQLs.clone();
-            copy.testOnConnect = from.testOnConnect;
-            copy.jdbcInterceptors = from.jdbcInterceptors;
-            copy.fairQueue = from.fairQueue;
-            copy.useEquals = from.useEquals;
-            copy.abandonWhenPercentageFull = from.abandonWhenPercentageFull;
-            copy.maxAge = from.maxAge;
-            copy.useLock = from.useLock;
-            if (from.interceptors != null) {
-                InterceptorDefinition[] copies = new InterceptorDefinition[from.interceptors.length];
-                for (int i = 0; i < from.interceptors.length; i++) {
-                    copies[i] = from.interceptors[i] == null ? null : from.interceptors[i].copy();
-                }
-                copy.interceptors = copies;
-            }
-            copy.suspectTimeout = from.suspectTimeout;
-            copy.dataSource = from.dataSource;
-            copy.dataSourceJNDI = from.dataSourceJNDI;
-            copy.alternateUsernameAllowed = from.alternateUsernameAllowed;
-            copy.commitOnReturn = from.commitOnReturn;
-            copy.rollbackOnReturn = from.rollbackOnReturn;
-            copy.rollbackOnAbandon = from.rollbackOnAbandon;
-            copy.useDisposableConnectionFacade = from.useDisposableConnectionFacade;
-            copy.logValidationErrors = from.logValidationErrors;
-            copy.propagateInterruptState = from.propagateInterruptState;
-            copy.ignoreExceptionOnPreLoad = from.ignoreExceptionOnPreLoad;
-            copy.useStatementFacade = from.useStatementFacade;
+            copyFields(copy, from);
             return copy;
+        }
+    }
+
+
+    /**
+     * Copies every non-static field of the plain configuration into the target. Reflection keeps scalar fields in step
+     * with the class automatically; the mutable collections and arrays need explicit deep copies. The caller holds the
+     * source monitor.
+     *
+     * @param target the plain copy to populate
+     * @param source the configuration to copy
+     */
+    private static void copyFields(PoolProperties target, PoolProperties source) {
+        try {
+            for (Field field : PoolProperties.class.getDeclaredFields()) {
+                if (Modifier.isStatic(field.getModifiers())) {
+                    continue;
+                }
+                field.setAccessible(true);
+                Object value = field.get(source);
+                switch (field.getName()) {
+                    case "dbProperties":
+                        value = value == null ? null : PoolUtilities.clone((Properties) value);
+                        break;
+                    case "connectionPropertyKeys":
+                        value = value == null ? null : new HashSet<>((Set<?>) value);
+                        break;
+                    case "initSQLs":
+                        value = value == null ? null : ((String[]) value).clone();
+                        break;
+                    case "interceptors":
+                        InterceptorDefinition[] definitions = (InterceptorDefinition[]) value;
+                        if (definitions != null) {
+                            InterceptorDefinition[] copies = new InterceptorDefinition[definitions.length];
+                            for (int i = 0; i < definitions.length; i++) {
+                                copies[i] = definitions[i] == null ? null : definitions[i].copy();
+                            }
+                            value = copies;
+                        }
+                        break;
+                    default:
+                        break;
+                }
+                field.set(target, value);
+            }
+        } catch (IllegalAccessException x) {
+            throw new IllegalStateException(MessageFactory.get("poolProperties.snapshotCopyFailed"), x);
         }
     }
 
