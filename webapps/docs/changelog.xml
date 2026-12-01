@@ -453,6 +453,11 @@
         performed is completed, for example because the client has reset the
         HTTP/2 stream. (markt)
       </fix>
+      <fix>
+        Avoid incrementing the count of in-progress asynchronous requests, which
+        was then never decremented, when an error is reported for a request
+        whose asynchronous processing has just completed. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
