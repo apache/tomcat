@@ -97,7 +97,11 @@ public class DataSourceProxy implements PoolConfiguration {
     /**
      * Construct a DataSourceProxy with the given pool configuration.
      *
-     * @param poolProperties The pool configuration properties
+     * @param poolProperties The pool configuration properties, which must be a {@link PoolProperties} implementation
+     *
+     * @throws NullPointerException if the configuration is null
+     * @throws IllegalArgumentException if the configuration is a display-only bean/JMX view, or is not a
+     *                                      {@link PoolProperties} implementation
      */
     public DataSourceProxy(PoolConfiguration poolProperties) {
         if (poolProperties == null) {
@@ -107,6 +111,10 @@ public class DataSourceProxy implements PoolConfiguration {
                 || poolProperties instanceof org.apache.tomcat.jdbc.pool.jmx.ConnectionPool) {
             throw new IllegalArgumentException(
                     MessageFactory.get("poolProperties.displayConfigurationNotAllowed"));
+        }
+        if (!(poolProperties instanceof PoolProperties)) {
+            throw new IllegalArgumentException(MessageFactory.get(
+                    "connectionPool.unsupportedConfiguration", poolProperties.getClass().getName()));
         }
         this.poolProperties = poolProperties;
     }
@@ -644,7 +652,8 @@ public class DataSourceProxy implements PoolConfiguration {
      * @param poolProperties The new pool configuration
      *
      * @throws NullPointerException if the configuration is null
-     * @throws IllegalArgumentException if the configuration is a display-only bean/JMX view
+     * @throws IllegalArgumentException if the configuration is a display-only bean/JMX view, or is not a
+     *                                      {@link PoolProperties} implementation
      * @throws UnsupportedOperationException if the pool is being created, has already been created or this data source
      *                                          has been closed
      */
@@ -656,6 +665,10 @@ public class DataSourceProxy implements PoolConfiguration {
                 || poolProperties instanceof org.apache.tomcat.jdbc.pool.jmx.ConnectionPool) {
             throw new IllegalArgumentException(
                     MessageFactory.get("poolProperties.displayConfigurationNotAllowed"));
+        }
+        if (!(poolProperties instanceof PoolProperties)) {
+            throw new IllegalArgumentException(MessageFactory.get(
+                    "connectionPool.unsupportedConfiguration", poolProperties.getClass().getName()));
         }
         checkPoolNotStarted("poolProperties");
         this.poolProperties = poolProperties;
