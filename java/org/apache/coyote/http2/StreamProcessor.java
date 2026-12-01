@@ -75,6 +75,18 @@ class StreamProcessor extends AbstractProcessor implements NonPipeliningProcesso
      * it is read, without holding processLock, when the connection is closed.
      */
     private volatile boolean sendfileCleanupDeferred = false;
+    /*
+     * Set if an event has decided that the request and response must not be returned to the pool for re-use but the
+     * clean-up, which includes recycling, has been deferred until a sendfile write finishes. Only accessed while
+     * holding processLock.
+     */
+    private boolean sendfileReuseDisallowed = false;
+    /*
+     * True if service() returned SocketState.SENDFILE, which means that nothing has updated the request statistics. In
+     * all other cases the statistics are updated before the clean-up is started (by service() or by the code that
+     * processes an asynchronous dispatch). Only accessed while holding processLock.
+     */
+    private boolean sendfileStatisticsPending = false;
     private SendfileData sendfileData = null;
     private SendfileState sendfileState = null;
 
@@ -167,10 +179,22 @@ class StreamProcessor extends AbstractProcessor implements NonPipeliningProcesso
                          */
                         sendfileCleanupDeferred = true;
                         cleanupDeferred = !handler.isConnectionClosed();
+                        if (!cleanupDeferred) {
+                            /*
+                             * The connection has been closed so the clean-up can't wait for the write. A callback for
+                             * the write may already be running, and still using the request and response, so don't
+                             * allow another stream, possibly on another connection, to obtain them.
+                             */
+                            reuseRequestAndResponse = false;
+                        }
                     }
                     if (sendfileData != null && sendfileData.failed) {
                         // A failed write may not have released everything it used
                         reuseRequestAndResponse = false;
+                    }
+                    if (cleanupDeferred && !reuseRequestAndResponse) {
+                        // Remember the decision (e.g. after a timeout) for when the clean-up is performed
+                        sendfileReuseDisallowed = true;
                     }
 
                     if (state == SocketState.LONG) {
@@ -197,6 +221,12 @@ class StreamProcessor extends AbstractProcessor implements NonPipeliningProcesso
                     reuseRequestAndResponse = false;
                 } finally {
                     if (state == SocketState.CLOSED && !cleanupDeferred) {
+                        if (sendfileStatisticsPending) {
+                            // service() returned SENDFILE and the sendfile operation has not been cleaned up (e.g.
+                            // the connection was closed) so nothing has updated the statistics
+                            sendfileStatisticsPending = false;
+                            request.updateCounters();
+                        }
                         /*
                          * Recycle this processor before the stream is recycled as recycling the stream will add the
                          * request and the response to the pool for re-use (if re-use is enabled) and the request
@@ -603,14 +633,24 @@ class StreamProcessor extends AbstractProcessor implements NonPipeliningProcesso
                 return;
             }
             handler.getProtocol().getHttp11Protocol().removeWaitingProcessor(this);
-            request.updateCounters();
+            if (sendfileStatisticsPending) {
+                sendfileStatisticsPending = false;
+                request.updateCounters();
+            }
             if (stream.equals(handler.getStream(stream.getIdAsInt()))) {
                 // Not closed yet. If it has already been closed (and replaced) only the recycling is left to do.
                 closeStream();
             }
             recycle();
-            // A failed write may not have released everything it used so don't re-use the request and response
-            stream.recycle(getErrorState().isIoAllowed() && !(sendfileData != null && sendfileData.failed));
+            /*
+             * A failed write may not have released everything it used so don't re-use the request and response. Also
+             * respect any earlier decision not to re-use them. If the connection has been closed, don't re-use them
+             * whichever thread performs the clean-up. Whether the write finishes first, or the connection being closed
+             * triggers the clean-up first, depends on the connector and on timing. Not re-using them makes the outcome
+             * the same in both cases.
+             */
+            stream.recycle(getErrorState().isIoAllowed() && !sendfileReuseDisallowed &&
+                    !(sendfileData != null && sendfileData.failed) && !handler.isConnectionClosed());
         } finally {
             processLock.unlock();
         }
@@ -683,6 +723,8 @@ class StreamProcessor extends AbstractProcessor implements NonPipeliningProcesso
                 request.updateCounters();
                 return SocketState.CLOSED;
             }
+            // The statistics are updated when the sendfile operation finishes
+            sendfileStatisticsPending = true;
             return SocketState.SENDFILE;
         } else if (isAsync() && getErrorState().isIoAllowed()) {
             /*
