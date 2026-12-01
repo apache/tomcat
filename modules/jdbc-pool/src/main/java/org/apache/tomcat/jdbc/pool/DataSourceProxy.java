@@ -21,6 +21,7 @@ import java.lang.ref.WeakReference;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
+import java.util.Collection;
 import java.util.Properties;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -687,6 +688,12 @@ public class DataSourceProxy implements PoolConfiguration {
     @Override
     public void setInitSQL(String initSQL) {
         this.poolProperties.setInitSQL(initSQL);
+    }
+
+
+    @Override
+    public void setInitSQLs(Collection<String> initSQLs) {
+        this.poolProperties.setInitSQLs(initSQLs);
     }
 
 
@@ -1371,6 +1378,12 @@ public class DataSourceProxy implements PoolConfiguration {
     @Override
     public String getInitSQL() {
         return getPoolProperties().getInitSQL();
+    }
+
+
+    @Override
+    public Collection<String> getInitSQLs() {
+        return getPoolProperties().getInitSQLs();
     }
 
 

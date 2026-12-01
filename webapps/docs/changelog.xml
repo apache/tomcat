@@ -700,6 +700,14 @@
     <changelog>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
       <add>
+        Allow a connection to be initialized with more than one SQL statement
+        through the new <code>initSQLs</code> collection property. The statements
+        execute in order on every newly established connection, share one
+        transaction when auto commit is off, and are rolled back together if any
+        statement fails. The existing single <code>initSQL</code> attribute
+        remains available. (remm)
+      </add>
+      <add>
         Add a <code>rollbackOnAbandon</code> attribute that rolls back the
         transaction of an abandoned connection before closing it, so a driver
         that commits on close cannot commit work the application left

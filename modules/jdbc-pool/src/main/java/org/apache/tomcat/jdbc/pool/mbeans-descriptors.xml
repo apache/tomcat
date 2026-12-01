@@ -216,6 +216,11 @@
                   type="java.lang.String"
              writeable="false"/>
 
+    <attribute    name="initSQLs"
+           description="The ordered SQL statements executed once per connection, when it is established"
+                  type="java.lang.Object"
+             writeable="false"/>
+
     <attribute    name="testOnConnect"
            description="Validate connection after connection has been established"
                   type="java.lang.Boolean"

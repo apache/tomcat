@@ -20,6 +20,8 @@ import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Properties;
 
 /**
@@ -112,6 +114,9 @@ final class PoolConfigurationView {
             // see the values, not the pool's internal collection.
             if ("getDbProperties".equals(name) && result instanceof Properties) {
                 return PoolUtilities.clone((Properties) result);
+            }
+            if ("getInitSQLs".equals(name) && result instanceof Collection) {
+                return new ArrayList<>((Collection<?>) result);
             }
             if ("getJdbcInterceptorsAsArray".equals(name)
                     && result instanceof PoolProperties.InterceptorDefinition[]) {

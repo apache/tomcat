@@ -39,6 +39,10 @@ class TestConnectionSetup {
     }
 
     @Nested
+    class MultipleInitSql extends MultipleInitSqlBase {
+    }
+
+    @Nested
     class LiveDriverChange extends LiveDriverChangeBase {
     }
 

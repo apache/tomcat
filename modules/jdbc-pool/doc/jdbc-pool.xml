@@ -120,7 +120,8 @@
   <subsection name="Additional features">
     <p>The Tomcat connection pool offers a few additional features over what most other pools let you do:</p>
     <ul>
-      <li><code>initSQL</code> - the ability to run an SQL statement exactly once, when the connection is created</li>
+      <li><code>initSQL</code> / <code>initSQLs</code> - the ability to run one or more SQL statements exactly once,
+          when the connection is created</li>
       <li><code>validationInterval</code> - in addition to running validations on connections, avoid running them too frequently.</li>
       <li><code>jdbcInterceptors</code> - flexible and pluggable interceptors to create any customizations around the pool,
           the query execution and the result set handling. More on this in the advanced section.</li>
@@ -376,9 +377,9 @@
     <attribute name="validationQueryTimeout" required="false">
       <p>(int) The timeout in seconds before a connection validation query fails. This works by calling
          <code>java.sql.Statement.setQueryTimeout(seconds)</code> on the statement that executes the
-         <code>validationQuery</code>, and also on the statement that executes a configured <code>initSQL</code>
-         when the connection is initialized. The pool itself doesn't timeout the query; it is still up to the JDBC
-         driver to enforce query timeouts. Some drivers do not enforce this timeout once the database or network
+         <code>validationQuery</code>, and also on the statement that executes a configured <code>initSQL</code> or
+         <code>initSQLs</code> when the connection is initialized. The pool itself doesn't timeout the query; it is
+         still up to the JDBC driver to enforce query timeouts. Some drivers do not enforce this timeout once the database or network
          stops responding, and a driver-level socket or connect timeout (for example <code>socketTimeout</code> or
          <code>connectTimeout</code>) may be required. A value less than or equal to zero will disable this feature.
          The default value is <code>-1</code>.
@@ -468,6 +469,13 @@
     <attribute name="initSQL" required="false">
       <p>(String) A custom query to be run when a connection is first created.
          The default value is <code>null</code>.</p>
+      <p>The programmatic API also provides
+         <code>setInitSQLs(Collection&lt;String&gt;)</code> for more than one statement. The statements are executed in
+         order on every newly established connection. When the pool runs with auto commit off, they share one
+         transaction that is committed after the last statement succeeds; a failure rolls the whole initialization back
+         and takes the session out of service. A non-empty <code>initSQLs</code> collection takes precedence over
+         <code>initSQL</code>. The collection is not available as a JNDI/XML attribute because XML text cannot carry a
+         collection; the single <code>initSQL</code> attribute remains the declarative route.</p>
     </attribute>
 
     <attribute name="jdbcInterceptors" required="false">
