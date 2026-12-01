@@ -16,6 +16,7 @@
  */
 package org.apache.tomcat.jdbc.pool;
 
+import java.util.Collection;
 import java.util.Properties;
 
 import org.apache.tomcat.jdbc.pool.PoolProperties.InterceptorDefinition;
@@ -764,12 +765,13 @@ public interface PoolConfiguration {
      * per connection, and that is when a new connection is established to the database. If this value is non null, it
      * will replace the validation query during connection creation.
      * <p>
-     * The query runs while the pool is initializing the freshly established session, and the pool terminates the
-     * transaction it executes into by commit, so its effects - a data change or a session setting - persist for the
-     * lifetime of the connection even when the pool runs with auto commit off. A validation query follows the opposite
-     * rule and terminates an open transaction by rollback, so a health check never commits application work. A pool
-     * configured with a custom {@link Validator} does not run this query at all: the validator replaces the
-     * validation itself.
+     * This is the single-statement form. When {@link #getInitSQLs()} returns a non-empty collection, that collection is
+     * used instead and this value is ignored. The query runs while the pool is initializing the freshly established
+     * session, and the pool terminates the transaction it executes into by commit, so its effects - a data change or a
+     * session setting - persist for the lifetime of the connection even when the pool runs with auto commit off. A
+     * validation query follows the opposite rule and terminates an open transaction by rollback, so a health check never
+     * commits application work. A pool configured with a custom {@link Validator} does not run this query at all: the
+     * validator replaces the validation itself.
      *
      * @return the init SQL used to run against the DB or null if not set
      */
@@ -780,16 +782,46 @@ public interface PoolConfiguration {
      * per connection, and that is when a new connection is established to the database. If this value is non null, it
      * will replace the validation query during connection creation.
      * <p>
-     * The query runs while the pool is initializing the freshly established session, and the pool terminates the
-     * transaction it executes into by commit, so its effects - a data change or a session setting - persist for the
-     * lifetime of the connection even when the pool runs with auto commit off. A validation query follows the opposite
-     * rule and terminates an open transaction by rollback, so a health check never commits application work. A pool
-     * configured with a custom {@link Validator} does not run this query at all: the validator replaces the
-     * validation itself.
+     * This is the single-statement form. When {@link #getInitSQLs()} returns a non-empty collection, that collection is
+     * used instead and this value is ignored. The query runs while the pool is initializing the freshly established
+     * session, and the pool terminates the transaction it executes into by commit, so its effects - a data change or a
+     * session setting - persist for the lifetime of the connection even when the pool runs with auto commit off. A
+     * validation query follows the opposite rule and terminates an open transaction by rollback, so a health check never
+     * commits application work. A pool configured with a custom {@link Validator} does not run this query at all: the
+     * validator replaces the validation itself.
      *
      * @param initSQL the init SQL used to run against the DB or null if no query should be executed
      */
     void setInitSQL(String initSQL);
+
+    /**
+     * Returns the custom statements to run when a connection is first created, in order. A non-empty collection takes
+     * precedence over {@link #getInitSQL()}; an empty collection means no multi-statement initialization is configured
+     * and the single {@link #getInitSQL()} value, if any, is used.
+     * <p>
+     * The statements are executed in the order returned, on one session, when the pool creates or re-establishes that
+     * session. When the pool runs with auto commit off, all of the statements run in one transaction that is committed
+     * after the last one succeeds; a failure rolls the whole initialization back and takes the session out of service.
+     * Blank entries are not statements and are ignored.
+     * <p>
+     * This is a programmatic configuration surface. A JNDI/XML attribute cannot carry a collection; the single
+     * {@link #setInitSQL(String)} attribute remains the declarative route.
+     *
+     * @return the initialization statements, possibly empty but never {@code null}
+     */
+    Collection<String> getInitSQLs();
+
+    /**
+     * Sets the custom statements to run when a connection is first created, in order. A non-empty collection takes
+     * precedence over {@link #setInitSQL(String)}; an empty collection or {@code null} clears the multi-statement
+     * configuration and leaves the single init SQL, if set, in effect.
+     * <p>
+     * The collection is copied. Blank entries are ignored, and the remaining statements run in the order supplied,
+     * under the transaction rules described by {@link #getInitSQLs()}.
+     *
+     * @param initSQLs the initialization statements in execution order, or {@code null} to clear them
+     */
+    void setInitSQLs(Collection<String> initSQLs);
 
     /**
      * Returns true if we should run the validation query when connecting to the database for the first time on a
