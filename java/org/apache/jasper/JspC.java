@@ -74,7 +74,6 @@ import org.xml.sax.SAXException;
  * <pre>
  *   &lt;taskdef classname="org.apache.jasper.JspC" name="jasper" &gt;
  *      &lt;classpath&gt;
- *          &lt;pathelement location="${java.home}/../lib/tools.jar"/&gt;
  *          &lt;fileset dir="${ENV.CATALINA_HOME}/lib"&gt;
  *              &lt;include name="*.jar"/&gt;
  *          &lt;/fileset&gt;

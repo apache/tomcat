@@ -100,8 +100,8 @@ Ant&apos;s
 task. If the value is not set, then the default Eclipse JDT Java compiler will
 be used instead of using Ant. There is no default value. If this attribute is
 set then <code>setenv.[sh|bat]</code> should be used to add
-<code>ant.jar</code>, <code>ant-launcher.jar</code> and <code>tools.jar</code>
-to the <code>CLASSPATH</code> environment variable.</li>
+<code>ant.jar</code> and <code>ant-launcher.jar</code> to the
+<code>CLASSPATH</code> environment variable.</li>
 
 <li><strong>compilerSourceVM</strong> - What JDK version are the source files
 compatible with? (Default value: <code>11</code>)</li>
