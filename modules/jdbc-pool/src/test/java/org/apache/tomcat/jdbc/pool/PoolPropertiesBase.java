@@ -451,7 +451,7 @@ abstract class PoolPropertiesBase {
     @Test
     void settingNewCredentialsReplacesEveryCredentialAlias() {
         PoolProperties properties = new PoolProperties();
-        properties.setConnectionProperties("keep=yes;pass=old;PWD=older;PASSWORD=oldest;USER=bob;user=old");
+        properties.setConnectionProperties("keep=yes;pass=old;passwd=older2;PWD=older;PASSWORD=oldest;USER=bob;user=old");
 
         properties.setPassword("newpassword");
         properties.setUsername("alice");
@@ -460,6 +460,8 @@ abstract class PoolPropertiesBase {
                 "the canonical password entry must hold the new value");
         Assertions.assertNull(properties.getDbProperties().getProperty("pass"),
                 "an older pass alias must not keep authenticating connections");
+        Assertions.assertNull(properties.getDbProperties().getProperty("passwd"),
+                "an older passwd alias must not keep authenticating connections");
         Assertions.assertNull(properties.getDbProperties().getProperty("PWD"),
                 "a case-variant pwd alias must not keep authenticating connections");
         Assertions.assertNull(properties.getDbProperties().getProperty("PASSWORD"),
@@ -543,7 +545,7 @@ abstract class PoolPropertiesBase {
     @Test
     void clearingThePasswordAlsoStripsCredentialAliases() {
         PoolProperties properties = new PoolProperties();
-        properties.setConnectionProperties("pass=one;pwd=two;password=three;user=u");
+        properties.setConnectionProperties("pass=one;pwd=two;passwd=two-and-a-half;password=three;user=u");
 
         properties.setPassword(null);
 
@@ -553,9 +555,12 @@ abstract class PoolPropertiesBase {
                 "the pass alias must not keep authenticating connections");
         Assertions.assertNull(properties.getDbProperties().getProperty("pwd"),
                 "the pwd alias must not keep authenticating connections");
+        Assertions.assertNull(properties.getDbProperties().getProperty("passwd"),
+                "the passwd alias must not keep authenticating connections");
         Assertions.assertEquals("u", properties.getDbProperties().getProperty("user"),
                 "non-credential entries must be left alone");
-        Assertions.assertEquals("pass=one;pwd=two;password=three;user=u", properties.getConnectionProperties(),
+        Assertions.assertEquals("pass=one;pwd=two;passwd=two-and-a-half;password=three;user=u",
+                properties.getConnectionProperties(),
                 "the configured string is not rewritten by a credential clear");
     }
 
@@ -564,6 +569,7 @@ abstract class PoolPropertiesBase {
         Properties defaults = new Properties();
         defaults.setProperty("pass", "one");
         defaults.setProperty("pwd", "two");
+        defaults.setProperty("passwd", "two-and-a-half");
         defaults.setProperty(PoolUtilities.PROP_PASSWORD, "three");
         PoolProperties properties = new PoolProperties();
         properties.setDbProperties(new Properties(defaults));
@@ -574,6 +580,8 @@ abstract class PoolPropertiesBase {
                 "a defaults-supplied pass alias must be cleared");
         Assertions.assertNull(properties.getDbProperties().getProperty("pwd"),
                 "a defaults-supplied pwd alias must be cleared");
+        Assertions.assertNull(properties.getDbProperties().getProperty("passwd"),
+                "a defaults-supplied passwd alias must be cleared");
         Assertions.assertNull(properties.getDbProperties().getProperty(PoolUtilities.PROP_PASSWORD),
                 "a defaults-supplied password must be cleared");
         Assertions.assertNull(PoolUtilities.clone(properties.getDbProperties()).getProperty("pass"),
@@ -897,6 +905,14 @@ abstract class PoolPropertiesBase {
             Assertions.assertFalse(masked.contains("secret"),
                     "the credential value must not leak, was: " + masked);
         }
+    }
+
+    @Test
+    void maskCredentialsRecognisesThePasswdAlias() {
+        Assertions.assertEquals("passwd=********", PoolProperties.maskCredentials("passwd=secret"),
+                "the passwd spelling must be masked like the other credential aliases");
+        Assertions.assertEquals("PASSWD=********;foo=bar", PoolProperties.maskCredentials("PASSWD=secret;foo=bar"),
+                "the passwd spelling must be recognised ignoring case and followed by the next pair");
     }
 
     @Test
