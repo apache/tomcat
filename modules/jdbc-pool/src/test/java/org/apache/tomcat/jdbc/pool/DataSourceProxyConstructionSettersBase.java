@@ -27,19 +27,15 @@ import org.junit.jupiter.api.Test;
 import org.apache.tomcat.jdbc.JdbcPoolBaseTest;
 
 /**
- * The start-time properties ({@code poolProperties}, {@code fairQueue},
- * {@code jmxEnabled} and {@code ignoreExceptionOnPreLoad}) decide what the pool
- * constructor builds, from which configuration it builds it, and how the
- * published pool is validated. A write that lands while the constructor is
- * already running can no longer change any of those decisions, so it must be
- * rejected. Accepting it leaves the data source reporting a configuration that
- * the pool was not built from - in particular a replacement configuration whose
- * credential writes never reach the connections the pool creates.
- * <p>
- * {@code initialSize} is deliberately not in that group: the pre-load count is
- * bounded where the array that consumes it is allocated, so a write racing the
- * construction changes only the reported configuration and cannot make the
- * creation die on the value. The existing lifecycle test covers that tolerance.
+ * The start-time properties ({@code poolProperties}, {@code initialSize},
+ * {@code fairQueue}, {@code jmxEnabled} and {@code ignoreExceptionOnPreLoad})
+ * decide what the pool constructor builds, from which configuration it builds
+ * it, and how the published pool is validated. A write that lands while the
+ * constructor is already running can no longer change any of those decisions,
+ * so it must be rejected. Accepting it leaves the data source reporting a
+ * configuration that the pool was not built from - in particular a replacement
+ * configuration whose credential writes never reach the connections the pool
+ * creates.
  */
 abstract class DataSourceProxyConstructionSettersBase extends JdbcPoolBaseTest {
 
@@ -120,6 +116,9 @@ abstract class DataSourceProxyConstructionSettersBase extends JdbcPoolBaseTest {
             Assertions.assertThrows(UnsupportedOperationException.class,
                     () -> ds.setIgnoreExceptionOnPreLoad(true),
                     "the pre-load policy is already running, so ignoreExceptionOnPreLoad must not be changed during construction");
+            Assertions.assertThrows(UnsupportedOperationException.class,
+                    () -> ds.setInitialSize(-1),
+                    "the pre-load count must not change while the pool is being constructed");
 
             Assertions.assertSame(props, ds.getPoolProperties(),
                     "the data source must keep the configuration the pool is being built from");
