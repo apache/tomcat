@@ -571,6 +571,9 @@
       <update>
         Update package renamed fork of Commons BCEL to 6.14.1. (markt)
       </update>
+      <add>
+        Improvements to French translations. (remm)
+      </add>
     </changelog>
   </subsection>
 </section>
