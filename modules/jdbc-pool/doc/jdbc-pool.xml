@@ -426,8 +426,8 @@
       <p>(boolean) Flag to remove abandoned connections if they exceed the <code>removeAbandonedTimeout</code>.
          If set to true a connection is considered abandoned and eligible for removal if it has been in use
          longer than the <code>removeAbandonedTimeout</code> Setting this to <code>true</code> can recover db connections from
-         applications that fail to close a connection. See also <code>logAbandoned</code>
-         The default value is <code>false</code>.</p>
+         applications that fail to close a connection. See also <code>logAbandoned</code> and
+         <code>rollbackOnAbandon</code>. The default value is <code>false</code>.</p>
     </attribute>
 
     <attribute name="removeAbandonedTimeout" required="false">
@@ -600,6 +600,14 @@
     <attribute name="commitOnReturn" required="false">
       <p>(boolean) If <code>autoCommit==false</code> then the pool can complete the transaction by calling commit on the connection as it is returned to the pool
           If <code>rollbackOnReturn==true</code> then this attribute is ignored.
+          Default value is <code>false</code>.<br/>
+      </p>
+    </attribute>
+    <attribute name="rollbackOnAbandon" required="false">
+      <p>(boolean) If <code>autoCommit==false</code> then the pool can terminate the transaction by calling rollback
+          on the connection as it is abandoned. The rollback runs before the physical connection is closed, so a
+          driver that commits on close, such as Oracle, cannot commit work the application left uncommitted. This is
+          independent of <code>rollbackOnReturn</code>, which only applies when a connection is returned to the pool.
           Default value is <code>false</code>.<br/>
       </p>
     </attribute>

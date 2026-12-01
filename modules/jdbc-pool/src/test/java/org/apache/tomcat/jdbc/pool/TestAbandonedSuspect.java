@@ -46,4 +46,8 @@ class TestAbandonedSuspect {
     class ForcedShutdownDoesNotAbandon extends ForcedShutdownDoesNotAbandonBase {
     }
 
+    @Nested
+    class RollbackOnAbandon extends RollbackOnAbandonBase {
+    }
+
 }

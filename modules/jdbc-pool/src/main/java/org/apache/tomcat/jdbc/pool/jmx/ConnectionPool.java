@@ -1258,6 +1258,16 @@ public class ConnectionPool extends NotificationBroadcasterSupport implements Co
         return getPoolProperties().getRollbackOnReturn();
     }
 
+    @Override
+    public void setRollbackOnAbandon(boolean rollbackOnAbandon) {
+        getPoolProperties().setRollbackOnAbandon(rollbackOnAbandon);
+    }
+
+    @Override
+    public boolean getRollbackOnAbandon() {
+        return getPoolProperties().getRollbackOnAbandon();
+    }
+
     /**
      * {@inheritDoc}
      *

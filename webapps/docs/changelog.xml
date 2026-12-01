@@ -699,6 +699,12 @@
   <subsection name="jdbc-pool">
     <changelog>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
+      <add>
+        Add a <code>rollbackOnAbandon</code> attribute that rolls back the
+        transaction of an abandoned connection before closing it, so a driver
+        that commits on close cannot commit work the application left
+        uncommitted. (remm)
+      </add>
       <update>
         Introduce an immutable configuration snapshot and a single validated
         apply path for live pool reconfiguration. Connection establishment and
