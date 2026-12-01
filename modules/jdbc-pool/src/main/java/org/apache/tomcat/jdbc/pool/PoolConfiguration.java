@@ -207,22 +207,24 @@ public interface PoolConfiguration {
     void setDefaultCatalog(String defaultCatalog);
 
     /**
-     * If non null, during connection creation the method {@link java.sql.Connection#setReadOnly(boolean)} will be
-     * called with the set value. When the {@link org.apache.tomcat.jdbc.pool.interceptor.ConnectionState} interceptor
-     * is configured, it applies this setting on every borrow rather than at connection creation, and re-applies it
-     * whenever a borrower has changed it.
+     * Returns the default read-only state configured for connections created by this pool. When the
+     * {@link org.apache.tomcat.jdbc.pool.interceptor.ConnectionState} interceptor is configured, it applies this
+     * setting on every borrow rather than at connection creation, and re-applies it whenever a borrower has changed
+     * it.
      *
-     * @return null if not set and accepting the driver default otherwise the read only value
+     * @return the configured default read-only value, or {@code null} when the pool does not configure one and the
+     *             driver default applies
      */
     Boolean isDefaultReadOnly();
 
     /**
-     * If non null, during connection creation the method {@link java.sql.Connection#setReadOnly(boolean)} will be
-     * called with the set value. When the {@link org.apache.tomcat.jdbc.pool.interceptor.ConnectionState} interceptor
-     * is configured, it applies this setting on every borrow rather than at connection creation, and re-applies it
-     * whenever a borrower has changed it.
+     * Returns the default read-only state configured for connections created by this pool. When the
+     * {@link org.apache.tomcat.jdbc.pool.interceptor.ConnectionState} interceptor is configured, it applies this
+     * setting on every borrow rather than at connection creation, and re-applies it whenever a borrower has changed
+     * it.
      *
-     * @return null if not set and accepting the driver default otherwise the read only value
+     * @return the configured default read-only value, or {@code null} when the pool does not configure one and the
+     *             driver default applies
      */
     Boolean getDefaultReadOnly();
 
@@ -804,6 +806,9 @@ public interface PoolConfiguration {
      * after the last one succeeds; a failure rolls the whole initialization back and takes the session out of service.
      * Blank entries are not statements and are ignored.
      * <p>
+     * A configured custom {@link Validator} replaces the statement-based validation, so while one is set these
+     * statements are not executed. See {@link Validator#validate(java.sql.Connection, int)} for the validation contract.
+     * <p>
      * This is a programmatic configuration surface. A JNDI/XML attribute cannot carry a collection; the single
      * {@link #setInitSQL(String)} attribute remains the declarative route.
      *
@@ -817,7 +822,8 @@ public interface PoolConfiguration {
      * configuration and leaves the single init SQL, if set, in effect.
      * <p>
      * The collection is copied. Blank entries are ignored, and the remaining statements run in the order supplied,
-     * under the transaction rules described by {@link #getInitSQLs()}.
+     * under the transaction rules described by {@link #getInitSQLs()}. A configured custom {@link Validator}
+     * suppresses the statements, as {@link #getInitSQLs()} describes.
      *
      * @param initSQLs the initialization statements in execution order, or {@code null} to clear them
      */
@@ -835,7 +841,8 @@ public interface PoolConfiguration {
      * Set to true if we should run the validation query when connecting to the database for the first time on a
      * connection. Normally this is always set to false, unless one wants to use the validationQuery as an init query.
      * Setting an {@link #setInitSQL(String)} will override this setting, as the init SQL will be used instead of the
-     * validation query
+     * validation query. A configured custom {@link Validator} replaces both the validation query and the init SQL,
+     * as {@link Validator#validate(java.sql.Connection, int)} describes.
      *
      * @param testOnConnect set to true if we should run the validation query upon connect
      */
