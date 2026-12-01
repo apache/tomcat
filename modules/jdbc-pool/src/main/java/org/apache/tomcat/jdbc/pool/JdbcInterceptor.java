@@ -19,8 +19,11 @@ package org.apache.tomcat.jdbc.pool;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.util.Map;
+import java.util.function.Predicate;
 
+import org.apache.juli.logging.Log;
 import org.apache.tomcat.jdbc.pool.PoolProperties.InterceptorProperty;
+import org.apache.tomcat.jdbc.pool.util.MessageFactory;
 
 /**
  * Abstract class that is to be extended for implementations of interceptors. When an operation is called on the
@@ -249,6 +252,66 @@ public abstract class JdbcInterceptor implements InvocationHandler {
             setUseEquals(p.getValueAsBoolean(isUseEquals()));
         }
     }
+
+    /**
+     * Warns about every configured property name the predicate does not recognize. The value is deliberately not
+     * logged: an unknown property may have been meant to carry a credential.
+     *
+     * @param properties the configured properties
+     * @param known      the predicate that recognizes a property name
+     * @param log        the interceptor's logger
+     * @param messageKey the message key naming the interceptor
+     */
+    protected static void warnUnknownProperties(Map<String, InterceptorProperty> properties,
+            Predicate<String> known, Log log, String messageKey) {
+        for (Map.Entry<String, InterceptorProperty> entry : properties.entrySet()) {
+            if (!known.test(entry.getKey())) {
+                log.warn(MessageFactory.get(messageKey, entry.getKey()));
+            }
+        }
+    }
+
+
+    /**
+     * Warns when a boolean property was supplied with a value the property parser does not recognize. The parser keeps
+     * the current value silently, which hides a configuration typo. The supplied value is not logged because it may be
+     * a credential.
+     *
+     * @param log     the interceptor's logger
+     * @param name    the property name
+     * @param property the supplied property
+     * @param current the value that will be kept
+     */
+    protected static void warnInvalidBoolean(Log log, String name, InterceptorProperty property, boolean current) {
+        String value = property.getValue();
+        if (value != null && !"true".equalsIgnoreCase(value.trim())
+                && !"false".equalsIgnoreCase(value.trim())) {
+            log.warn(MessageFactory.get("interceptor.invalidBooleanProperty", name, Boolean.valueOf(current)));
+        }
+    }
+
+
+    /**
+     * Warns when an integer property was supplied with a value the property parser cannot read. The parser keeps the
+     * current value silently, which hides a configuration typo. The supplied value is not logged because it may be a
+     * credential.
+     *
+     * @param log     the interceptor's logger
+     * @param name    the property name
+     * @param property the supplied property
+     * @param current the value that will be kept
+     */
+    protected static void warnInvalidInteger(Log log, String name, InterceptorProperty property, int current) {
+        String value = property.getValue();
+        if (value != null) {
+            try {
+                Integer.parseInt(value.trim());
+            } catch (NumberFormatException x) {
+                log.warn(MessageFactory.get("interceptor.invalidIntegerProperty", name, Integer.valueOf(current)));
+            }
+        }
+    }
+
 
     /**
      * True if the compare method uses the Object.equals(Object) method, false if comparison is done on a reference

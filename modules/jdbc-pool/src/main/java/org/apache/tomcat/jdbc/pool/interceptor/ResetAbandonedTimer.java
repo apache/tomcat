@@ -93,13 +93,8 @@ public class ResetAbandonedTimer extends AbstractQueryReport implements ResetAba
     @Override
     public void setProperties(Map<String, InterceptorProperty> properties) {
         super.setProperties(properties);
-        for (Map.Entry<String, InterceptorProperty> entry : properties.entrySet()) {
-            if (!"useEquals".equals(entry.getKey())) {
-                // The value is not logged: an unknown property may have been
-                // meant to carry a credential.
-                log.warn(MessageFactory.get("resetAbandonedTimer.unknownProperty", entry.getKey()));
-            }
-        }
+        warnUnknownProperties(properties, name -> "useEquals".equals(name), log,
+                "resetAbandonedTimer.unknownProperty");
     }
 
     @Override
