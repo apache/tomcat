@@ -337,6 +337,12 @@
         application completes an asynchronous request while the container is
         completing it after an error. (markt)
       </fix>
+      <fix>
+        Ensure that an application call to
+        <code>AsyncContext.dispatch()</code> that races with the container's
+        handling of an asynchronous error is dispatched to its target rather
+        than being treated as a request in error. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
