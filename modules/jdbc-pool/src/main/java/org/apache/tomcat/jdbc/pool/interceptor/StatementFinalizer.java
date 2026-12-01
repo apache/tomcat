@@ -197,22 +197,11 @@ public class StatementFinalizer extends AbstractCreateStatementInterceptor {
     @Override
     public void setProperties(Map<String, PoolProperties.InterceptorProperty> properties) {
         super.setProperties(properties);
-        for (Map.Entry<String, PoolProperties.InterceptorProperty> entry : properties.entrySet()) {
-            if (!isKnownProperty(entry.getKey())) {
-                // The value is not logged: an unknown property may have been
-                // meant to carry a credential.
-                log.warn(MessageFactory.get("statementFinalizer.unknownProperty", entry.getKey()));
-            }
-        }
+        warnUnknownProperties(properties, this::isKnownProperty, log, "statementFinalizer.unknownProperty");
 
         PoolProperties.InterceptorProperty logProperty = properties.get("trace");
         if (null != logProperty) {
-            String value = logProperty.getValue();
-            if (value != null && !"true".equals(value) && !"false".equals(value)) {
-                // The supplied value is not logged: it may be a credential.
-                log.warn(MessageFactory.get("interceptor.invalidBooleanProperty", "trace",
-                        Boolean.valueOf(logCreationStack)));
-            }
+            warnInvalidBoolean(log, "trace", logProperty, logCreationStack);
             logCreationStack = logProperty.getValueAsBoolean(logCreationStack);
         }
     }

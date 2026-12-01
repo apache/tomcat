@@ -444,6 +444,26 @@ public class PooledConnection implements PooledConnectionMBean {
     }
 
     /**
+     * Returns a credential staged in the attribute map, or stores and returns the configured value when the attribute
+     * is absent. A present entry is authoritative even when its value is null; only the absence of the key falls back
+     * to the configuration.
+     *
+     * @param key            the attribute key
+     * @param configuredValue the configuration value to stage when the attribute is absent
+     *
+     * @return the staged or configured credential
+     */
+    private String attributeOrConfiguredCredential(String key, String configuredValue) {
+        Map<Object, Object> attributes = getAttributes();
+        if (attributes.containsKey(key)) {
+            return (String) attributes.get(key);
+        }
+        attributes.put(key, configuredValue);
+        return configuredValue;
+    }
+
+
+    /**
      * Connects using the configured DataSource.
      *
      * @throws SQLException if unable to obtain a connection from the DataSource
@@ -468,18 +488,8 @@ public class PooledConnection implements PooledConnectionMBean {
         // snapshot is immutable, so the same block only makes the read atomic
         // for a custom configuration.
         synchronized (configuration) {
-            if (getAttributes().containsKey(PROP_USER)) {
-                usr = (String) getAttributes().get(PROP_USER);
-            } else {
-                usr = configuration.getUsername();
-                getAttributes().put(PROP_USER, usr);
-            }
-            if (getAttributes().containsKey(PROP_PASSWORD)) {
-                pwd = (String) getAttributes().get(PROP_PASSWORD);
-            } else {
-                pwd = configuration.getPassword();
-                getAttributes().put(PROP_PASSWORD, pwd);
-            }
+            usr = attributeOrConfiguredCredential(PROP_USER, configuration.getUsername());
+            pwd = attributeOrConfiguredCredential(PROP_PASSWORD, configuration.getPassword());
         }
         Object dataSource = configuration.getDataSource();
         if (dataSource instanceof javax.sql.XADataSource) {
@@ -718,18 +728,8 @@ public class PooledConnection implements PooledConnectionMBean {
             } else {
                 properties = PoolUtilities.clone(dbProperties);
             }
-            if (getAttributes().containsKey(PROP_USER)) {
-                usr = (String) getAttributes().get(PROP_USER);
-            } else {
-                usr = configuration.getUsername();
-                getAttributes().put(PROP_USER, usr);
-            }
-            if (getAttributes().containsKey(PROP_PASSWORD)) {
-                pwd = (String) getAttributes().get(PROP_PASSWORD);
-            } else {
-                pwd = configuration.getPassword();
-                getAttributes().put(PROP_PASSWORD, pwd);
-            }
+            usr = attributeOrConfiguredCredential(PROP_USER, configuration.getUsername());
+            pwd = attributeOrConfiguredCredential(PROP_PASSWORD, configuration.getPassword());
         }
         // The overlay is the credential setters' every-spelling rule at the
         // last boundary: while a credential field is set its value replaces

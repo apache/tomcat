@@ -176,26 +176,20 @@ public class StatementCache extends StatementDecoratorInterceptor implements Sta
     @Override
     public void setProperties(Map<String, InterceptorProperty> properties) {
         super.setProperties(properties);
-        for (Map.Entry<String, InterceptorProperty> entry : properties.entrySet()) {
-            if (!isKnownProperty(entry.getKey())) {
-                // The value is not logged: an unknown property may have been
-                // meant to carry a credential.
-                log.warn(MessageFactory.get("statementCache.unknownProperty", entry.getKey()));
-            }
-        }
+        warnUnknownProperties(properties, this::isKnownProperty, log, "statementCache.unknownProperty");
         InterceptorProperty p = properties.get("prepared");
         if (p != null) {
-            warnInvalidBoolean("prepared", p, cachePrepared);
+            warnInvalidBoolean(log, "prepared", p, cachePrepared);
             cachePrepared = p.getValueAsBoolean(cachePrepared);
         }
         p = properties.get("callable");
         if (p != null) {
-            warnInvalidBoolean("callable", p, cacheCallable);
+            warnInvalidBoolean(log, "callable", p, cacheCallable);
             cacheCallable = p.getValueAsBoolean(cacheCallable);
         }
         p = properties.get("max");
         if (p != null) {
-            warnInvalidInteger("max", p, maxCacheSize);
+            warnInvalidInteger(log, "max", p, maxCacheSize);
             maxCacheSize = p.getValueAsInt(maxCacheSize);
         }
         if (cachePrepared && cacheCallable) {
@@ -221,45 +215,6 @@ public class StatementCache extends StatementDecoratorInterceptor implements Sta
     protected boolean isKnownProperty(String name) {
         return "prepared".equals(name) || "callable".equals(name) || "max".equals(name)
                 || "useEquals".equals(name);
-    }
-
-    /**
-     * Warns when a boolean property was supplied with a value the property parser does not recognise. The parser keeps
-     * the current value silently, which hides a configuration typo. The supplied value is not logged because it may be
-     * a credential.
-     *
-     * @param name  the property name
-     * @param property the supplied property
-     * @param current the value that will be kept
-     */
-    private void warnInvalidBoolean(String name, InterceptorProperty property, boolean current) {
-        String value = property.getValue();
-        if (value != null && !"true".equalsIgnoreCase(value.trim())
-                && !"false".equalsIgnoreCase(value.trim())) {
-            log.warn(MessageFactory.get("interceptor.invalidBooleanProperty", name,
-                    Boolean.valueOf(current)));
-        }
-    }
-
-    /**
-     * Warns when an integer property was supplied with a value the property parser cannot read. The parser keeps the
-     * current value silently, which hides a configuration typo. The supplied value is not logged because it may be a
-     * credential.
-     *
-     * @param name  the property name
-     * @param property the supplied property
-     * @param current the value that will be kept
-     */
-    private void warnInvalidInteger(String name, InterceptorProperty property, int current) {
-        String value = property.getValue();
-        if (value != null) {
-            try {
-                Integer.parseInt(value.trim());
-            } catch (NumberFormatException x) {
-                log.warn(MessageFactory.get("interceptor.invalidIntegerProperty", name,
-                        Integer.valueOf(current)));
-            }
-        }
     }
 
     private static final Map<ConnectionPool, AtomicInteger> cacheSizeMap =

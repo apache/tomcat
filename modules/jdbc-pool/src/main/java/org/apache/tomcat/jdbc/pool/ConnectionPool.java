@@ -2050,6 +2050,35 @@ public class ConnectionPool {
     }
 
     /**
+     * Stamps and publishes a connection for the hand-off to a borrower. The timestamp is taken at the hand-off, not at
+     * the borrow loop's entry, so the abandoned check does not count time a borrower spent waiting for the connection.
+     * An offer failure is only a tracing limitation and does not fail the hand-off. If the pool closed between the
+     * offer and the check, the offer is retracted and the method returns {@code false}; the caller must retire the
+     * connection.
+     *
+     * @param con the connection being handed off
+     *
+     * @return {@code true} when the connection was published, {@code false} when it was retracted because the pool
+     *             closed
+     */
+    private boolean publishBorrowedConnection(PooledConnection con) {
+        con.setTimestamp(System.currentTimeMillis());
+        if (poolProperties.isLogAbandoned()) {
+            con.setStackTraceElements(getThreadDumpElements());
+        }
+        if (!busy.offer(con)) {
+            log.debug("Connection doesn't fit into busy array, connection will not be traceable.");
+            return true;
+        }
+        if (isClosed()) {
+            busy.remove(con);
+            return false;
+        }
+        return true;
+    }
+
+
+    /**
      * Creates a JDBC connection and tries to connect to the database.
      *
      * @param notUsed  Not used; retained for API compatibility
@@ -2099,26 +2128,9 @@ public class ConnectionPool {
                 throw new SQLException(MessageFactory.get("connectionPool.poolClosed"));
             }
             if (con.validate(PooledConnection.VALIDATE_INIT)) {
-                // Stamped with the moment of the hand-off, not with the
-                // borrow loop's entry: checkAbandoned() measures the checkout
-                // age from this timestamp, and a connection created at the
-                // end of a long wait must not be born already past the
-                // abandon timeout.
-                con.setTimestamp(System.currentTimeMillis());
-                if (poolProperties.isLogAbandoned()) {
-                    con.setStackTraceElements(getThreadDumpElements());
-                }
-                if (!busy.offer(con)) {
-                    log.debug("Connection doesn't fit into busy array, connection will not be traceable.");
-                } else if (isClosed()) {
-                    // The closed check above and this publish are not one
-                    // atomic step: a forced close may already have drained
-                    // busy, and this entry would sit there unseen while the
-                    // borrower is handed a connection from a dead pool.
-                    // Retract the publish and fail the borrow the way the
-                    // check does; the error path below disconnects the
-                    // session, or finds the drain already disconnected it.
-                    busy.remove(con);
+                // Stamp and publish at the hand-off; the error path below
+                // retires a connection whose publish raced the closure.
+                if (!publishBorrowedConnection(con)) {
                     throw new SQLException(MessageFactory.get("connectionPool.poolClosed"));
                 }
                 return con;
@@ -2191,29 +2203,11 @@ public class ConnectionPool {
 
             if (!forceReconnect) {
                 if ((!con.isDiscarded()) && con.validate(PooledConnection.VALIDATE_BORROW)) {
-                    // Stamp the checkout with this hand-off moment, not the
-                    // borrow loop's entry: the abandoned check measures the
-                    // time since here, and a borrower that queued longer
-                    // than the abandon timeout must not be born abandoned.
-                    con.setTimestamp(System.currentTimeMillis());
-                    if (poolProperties.isLogAbandoned()) {
-                        con.setStackTraceElements(getThreadDumpElements());
-                    }
-                    if (!busy.offer(con)) {
-                        log.debug("Connection doesn't fit into busy array, connection will not be traceable.");
-                    } else if (isClosed()) {
-                        // The close this path races had already drained busy
-                        // once when this offer landed, and - unlike the
-                        // returning thread, which reclaims what it offered
-                        // too late - this publish would hand the session to
-                        // the borrower over a pool that has shut down: the
-                        // return that handed this connection over lets it go
-                        // precisely because it trusts the taker to see to the
-                        // connection's closure. Retract the publish and
-                        // retire the connection; the borrow loop's own closed
-                        // re-check turns this into the failure a closed pool
-                        // owes the borrower.
-                        busy.remove(con);
+                    if (!publishBorrowedConnection(con)) {
+                        // The publish raced the closure: retract and retire,
+                        // and let the borrow loop's own closed re-check turn
+                        // this into the failure a closed pool owes the
+                        // borrower.
                         release(con);
                         setToNull = true;
                         return null;
@@ -2260,22 +2254,10 @@ public class ConnectionPool {
                 int validationMode = isInitNewConnections() ? PooledConnection.VALIDATE_INIT
                         : PooledConnection.VALIDATE_BORROW;
                 if (con.validate(validationMode)) {
-                    // Same hand-off stamping as the validate-pass branch
-                    // above: the abandoned check measures the time since this
-                    // moment, not since the borrow loop's entry.
-                    con.setTimestamp(System.currentTimeMillis());
-                    if (poolProperties.isLogAbandoned()) {
-                        con.setStackTraceElements(getThreadDumpElements());
-                    }
-                    if (!busy.offer(con)) {
-                        log.debug("Connection doesn't fit into busy array, connection will not be traceable.");
-                    } else if (isClosed()) {
-                        // Same closed-versus-publish race as in the
-                        // validate-pass branch above: retract the offer and
-                        // retire the connection, and let the borrow loop's
-                        // own closed re-check turn this into the failure a
-                        // closed pool owes the borrower.
-                        busy.remove(con);
+                    if (!publishBorrowedConnection(con)) {
+                        // Same closed-versus-publish race as the validate-pass
+                        // branch: retract and retire, and let the borrow
+                        // loop's own closed re-check report the closure.
                         release(con);
                         setToNull = true;
                         return null;
