@@ -884,6 +884,22 @@ abstract class PoolPropertiesBase {
     }
 
     @Test
+    void maskCredentialsRecognisesEscapedCredentialKeys() {
+        String[][] cases = {
+                { "\\u0070assword=secret", "\\u0070assword=********" },
+                { "pa\\u0073sword=secret", "pa\\u0073sword=********" },
+                { "p\\assword=secret", "p\\assword=********" },
+                { "\\u0070assword=secret;foo=bar", "\\u0070assword=********;foo=bar" } };
+        for (String[] testCase : cases) {
+            String masked = PoolProperties.maskCredentials(testCase[0]);
+            Assertions.assertEquals(testCase[1], masked,
+                    "the escaped key must be recognised as a credential spelling");
+            Assertions.assertFalse(masked.contains("secret"),
+                    "the credential value must not leak, was: " + masked);
+        }
+    }
+
+    @Test
     void toStringWithholdsSQLStatementText() {
         PoolProperties properties = new PoolProperties();
         properties.setInitSQL("SET PASSWORD = 'sql-secret-init'");
