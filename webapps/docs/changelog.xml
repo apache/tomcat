@@ -221,6 +221,12 @@
         is no longer treated as a request for the file with the same name
         without the trailing <code>/</code>. (remm)
       </fix>
+      <fix>
+        Do not pass an asynchronous request to the application again when the
+        error that the request is in has already been reported, for example
+        when the container's error handling and the application complete the
+        request concurrently. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
