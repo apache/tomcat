@@ -1510,6 +1510,20 @@ public class PooledConnection implements PooledConnectionMBean {
         boolean transactionTerminated = false;
         Statement stmt = null;
         try {
+            if (executingInitSql && hasConnectionStateInterceptor()) {
+                // A ConnectionState interceptor deliberately defers the
+                // configured defaults to the borrow-time reset, but the init
+                // SQL runs before the first borrow. Apply the configured
+                // auto-commit state here as well, so the statements share one
+                // transaction and the commit/rollback below has a transaction
+                // to terminate even when the interceptor owns the defaults.
+                // Without the interceptor the connect path has already applied
+                // the value, and an extra driver round trip is not wanted.
+                Boolean defaultAutoCommit = configuration.getDefaultAutoCommit();
+                if (defaultAutoCommit != null) {
+                    connection.setAutoCommit(defaultAutoCommit.booleanValue());
+                }
+            }
             stmt = connection.createStatement();
 
             int validationQueryTimeout = configuration.getValidationQueryTimeout();
