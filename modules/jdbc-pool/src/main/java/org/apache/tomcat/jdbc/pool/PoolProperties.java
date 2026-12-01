@@ -2579,7 +2579,8 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
 
 
     /**
-     * Parses a property string into a Properties object.
+     * Parses a property string into a Properties object. Pairs are separated by semicolons; a semicolon that is part
+     * of a value may be escaped as {@code \;}, and the escape is preserved for the {@link Properties} reader.
      *
      * @param propText the property string with semicolon-separated key=value pairs
      * @param props    the Properties object to populate, or null to create a new one
@@ -2597,7 +2598,7 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
                 // charset, silently corrupting any non-ASCII value on a
                 // UTF-8-default JVM. A Reader carries the exact characters, so no
                 // charset conversion takes place at all.
-                props.load(new StringReader(propText.replace(';', '\n')));
+                props.load(new StringReader(separateConnectionProperties(propText)));
             } catch (IOException ioe) {
                 throw new IllegalArgumentException(MessageFactory.get(
                         "poolProperties.invalidConnectionProperties", ioe.getMessage()), ioe);
@@ -2610,6 +2611,33 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
             }
         }
         return props;
+    }
+
+
+    /**
+     * Replaces the semicolons that separate the pairs of a connection-properties string with new lines, leaving an
+     * escaped semicolon ({@code \;}) intact for the {@link Properties} reader to decode. A semicolon is escaped when
+     * an odd number of backslashes immediately precede it, so the literal backslashes of a value such as {@code \\;}
+     * still let the semicolon separate the next pair.
+     *
+     * @param propText the connection-properties string, not {@code null}
+     *
+     * @return the string with unescaped semicolons turned into line breaks
+     */
+    private static String separateConnectionProperties(String propText) {
+        StringBuilder separated = new StringBuilder(propText.length());
+        boolean escaped = false;
+        for (int i = 0; i < propText.length(); i++) {
+            char c = propText.charAt(i);
+            if (c == '\\') {
+                escaped = !escaped;
+                separated.append(c);
+            } else {
+                separated.append(c == ';' && !escaped ? '\n' : c);
+                escaped = false;
+            }
+        }
+        return separated.toString();
     }
 
     @Override

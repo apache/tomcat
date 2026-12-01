@@ -1368,6 +1368,34 @@ abstract class PoolPropertiesBase {
     }
 
     @Test
+    void escapedSemicolonInConnectionPropertiesIsALiteralValue() {
+        PoolProperties properties = new PoolProperties();
+        properties.setConnectionProperties("password=se\\;cret;foo=bar");
+        Assertions.assertEquals("se;cret", properties.getDbProperties().getProperty("password"),
+                "an escaped semicolon must stay part of the value");
+        Assertions.assertEquals("bar", properties.getDbProperties().getProperty("foo"),
+                "the pair after the escaped semicolon must still parse");
+
+        properties.setConnectionProperties("password=se\\\\;foo=bar");
+        Assertions.assertEquals("se\\", properties.getDbProperties().getProperty("password"),
+                "two backslashes leave a literal backslash and let the semicolon separate");
+        Assertions.assertEquals("bar", properties.getDbProperties().getProperty("foo"),
+                "the pair after the unescaped semicolon must parse");
+
+        properties.setConnectionProperties("password=se\\\\\\;cret;foo=bar");
+        Assertions.assertEquals("se\\;cret", properties.getDbProperties().getProperty("password"),
+                "three backslashes leave a literal backslash and an escaped semicolon");
+        Assertions.assertEquals("bar", properties.getDbProperties().getProperty("foo"),
+                "the pair after the escaped semicolon must still parse");
+
+        Properties parsed = PoolProperties.getProperties("password=se\\;cret;foo=bar", null);
+        Assertions.assertEquals("se;cret", parsed.getProperty("password"),
+                "the static parser must preserve the escaped semicolon too");
+        Assertions.assertEquals("bar", parsed.getProperty("foo"),
+                "the static parser must still split the following pair");
+    }
+
+    @Test
     void toStringMasksAnInterceptorPropertyInAnUnclosedPropertyList() {
         // The parse delivers nothing from a definition whose parenthesis
         // never closes, but a pair typed inside it was typed as a credential;
