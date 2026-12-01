@@ -623,6 +623,11 @@
         configuration and security considerations. Based on pull request
         <pr>1134</pr> by sainadh777. (markt)
       </docs>
+      <docs>
+        Correct the documentation of the <code>secure</code> and
+        <code>multicast</code> message send options for clusters. Both are
+        implemented. (markt)
+      </docs>
       <fix>
         Improve reporting of faulty members when sending of cluster messages
         fails. (markt)

@@ -160,11 +160,22 @@
               processed by the receiving node in a different order to the order
               in which they were sent.</dd>
           <dt><code>secure</code> or <code>16</code></dt>
-          <dd>Not implemented. Has no effect if used.</dd>
+          <dd>The message will be sent using TLS. Both <code>pskIdentity</code>
+              and <code>pskKey</code> must be configured on the channel and the
+              message is not sent if TLS is unavailable. This option can not be
+              used with <code>udp</code> or <code>multicast</code>. If the
+              <code>secure</code> attribute of the channel is <code>true</code>,
+              this option is added to every message.</dd>
           <dt><code>udp</code> or <code>32</code></dt>
           <dd>The message will be sent using UDP instead of TCP.</dd>
           <dt><code>multicast</code> or <code>64</code></dt>
-          <dd>Not implemented. Messages will not be sent if used.</dd>
+          <dd>The message will be sent as a UDP datagram to the multicast
+              address used by the membership service rather than to each member
+              individually. Delivery is not guaranteed and the message is
+              neither authenticated nor encrypted. This option can not be used
+              with <code>secure</code> and a channel with the
+              <code>secure</code> attribute set to <code>true</code> does not
+              accept messages sent this way.</dd>
         </dl>
         <p>The default value is <code>6</code> (<code>use_ack</code> with
         <code>sync</code>).</p>
