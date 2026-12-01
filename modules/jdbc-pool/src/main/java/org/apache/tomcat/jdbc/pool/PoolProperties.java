@@ -1571,7 +1571,8 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
             while (keyEnd < segmentEnd && !isCredentialValueSeparator(scrubbed.charAt(keyEnd))) {
                 keyEnd++;
             }
-            if (keyEnd < segmentEnd && isCredentialKey(scrubbed.substring(keyStart, keyEnd))) {
+            if (keyEnd < segmentEnd
+                    && isCredentialKey(decodePropertyEscapes(scrubbed.substring(keyStart, keyEnd)))) {
                 // Keep the pair's key and the separator, hide the value.
                 int valueEnd = segmentEnd;
                 if (afterPairBoundary) {
@@ -1615,6 +1616,64 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
             }
         }
         return result.toString();
+    }
+
+
+    /**
+     * Decodes the escape sequences a {@link Properties} reader applies to a key, so a key written as
+     * {@code \u0070assword} or {@code p\assword} is recognised as the credential spelling it represents. Malformed
+     * escapes are left as they are; this is a comparison helper and must not reject a diagnostic string.
+     *
+     * @param value the raw key text
+     *
+     * @return the text with its property escape sequences decoded
+     */
+    private static String decodePropertyEscapes(String value) {
+        StringBuilder decoded = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c != '\\' || i + 1 >= value.length()) {
+                decoded.append(c);
+                continue;
+            }
+            char escaped = value.charAt(i + 1);
+            if (escaped == 'u' && i + 5 < value.length()) {
+                int codePoint = 0;
+                boolean valid = true;
+                for (int j = i + 2; j <= i + 5; j++) {
+                    int digit = Character.digit(value.charAt(j), 16);
+                    if (digit < 0) {
+                        valid = false;
+                        break;
+                    }
+                    codePoint = codePoint * 16 + digit;
+                }
+                if (valid) {
+                    decoded.append((char) codePoint);
+                    i += 5;
+                    continue;
+                }
+            }
+            switch (escaped) {
+                case 't':
+                    decoded.append('\t');
+                    break;
+                case 'n':
+                    decoded.append('\n');
+                    break;
+                case 'r':
+                    decoded.append('\r');
+                    break;
+                case 'f':
+                    decoded.append('\f');
+                    break;
+                default:
+                    decoded.append(escaped);
+                    break;
+            }
+            i++;
+        }
+        return decoded.toString();
     }
 
 
