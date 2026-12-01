@@ -403,9 +403,10 @@ public class DataSourceFactory implements ObjectFactory {
         // with defaults. Names the JNDI container itself uses to build the
         // reference are not pool properties and stay unmentioned. The set is
         // read from ALL_PROPERTIES at lookup time rather than snapshotted at
-        // class-initialisation: the array is protected so a subclass can
-        // extend it, and a snapshot would leave the loop reading one list
-        // while this sweep judged against another.
+        // class-initialisation, so a subclass that customizes the protected
+        // array before the lookup is reflected in this sweep. The array is
+        // final and fixed-length, so a subclass cannot append a new name; the
+        // base array is the complete supported set.
         Set<String> knownPropertyNames = new HashSet<>(Arrays.asList(ALL_PROPERTIES));
         Enumeration<RefAddr> addresses = ref.getAll();
         while (addresses.hasMoreElements()) {
