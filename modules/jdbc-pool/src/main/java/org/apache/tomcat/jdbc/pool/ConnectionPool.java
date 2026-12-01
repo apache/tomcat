@@ -28,6 +28,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.ConcurrentModificationException;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
@@ -175,17 +176,21 @@ public class ConnectionPool {
     private volatile PoolProperties.InterceptorDefinition[] startedInterceptors;
 
     /**
-     * The interceptor definitions a connection chain of this pool was actually built from. The close pairs with
+     * The configurations a connection chain of this pool was actually built from. The close pairs with
      * {@link #startedInterceptors} and with the definitions the {@code jdbcInterceptors} property lists at close
      * time, but neither of those covers a definition the property gained after the start and lost again before the
      * close: it never saw the start to be recorded there, and by the close it is gone from the list the close reads
      * - yet a chain was built from it, and what a borrow through that chain registered under the pool's name (the
      * statistics and, for the reporting interceptors, the published MBean) is only ever taken down by a close.
-     * Recording the definitions at chain construction is what lets the close find that third set. Entries are the
-     * small configuration objects the property parses, one per definition per reconfiguration of a live pool; a
-     * restarted pool is a new instance pairing over its own generation.
+     * Recording the configurations at chain construction is what lets the close find that third set.
+     * <p>
+     * An entry is a configuration key, not one definition object per chain: the live configuration view deep-copies
+     * the parsed definitions for every chain, so storing the objects themselves would retain one copy - and its cached
+     * interceptor class - for every pooled connection ever built. The key holds only the class name and the property
+     * values, deduplicates equal configurations, and is turned back into a definition when the close needs to deliver
+     * the notification. A restarted pool is a new instance pairing over its own generation.
      */
-    private final Set<PoolProperties.InterceptorDefinition> chainDefinitions =
+    private final Set<ChainDefinitionKey> chainDefinitions =
             ConcurrentHashMap.newKeySet();
 
     /**
@@ -603,10 +608,10 @@ public class ConnectionPool {
                 throw sx;
             }
             for (int i = proxies.length - 1; i >= 0; i--) {
-                // Record what this chain was built from: the definitions the
+                // Record what this chain was built from: the configurations the
                 // close has to pair with are the ones a chain ran, not only
-                // the ones the property lists when the pool comes down
-                chainDefinitions.add(proxies[i]);
+                // the ones the property lists when the pool comes down.
+                chainDefinitions.add(new ChainDefinitionKey(proxies[i]));
                 try {
                     JdbcInterceptor interceptor = proxies[i].getInterceptorClass().getConstructor().newInstance();
                     interceptor.setProperties(proxies[i].getProperties());
@@ -908,9 +913,10 @@ public class ConnectionPool {
             // the start list (a chain can be built while initialization is
             // still running), so a close during initialization must release
             // them too.
-            for (PoolProperties.InterceptorDefinition chainDefinition : chainDefinitions) {
-                if (!isToldAlready(chainDefinition, toldStarted) && !isToldAlready(chainDefinition, proxies)) {
-                    informInterceptorOfPoolClosure(chainDefinition);
+            for (ChainDefinitionKey chainDefinition : chainDefinitions) {
+                PoolProperties.InterceptorDefinition definition = chainDefinition.toDefinition();
+                if (!isToldAlready(definition, toldStarted) && !isToldAlready(definition, proxies)) {
+                    informInterceptorOfPoolClosure(definition);
                 }
             }
         }
@@ -1047,6 +1053,54 @@ public class ConnectionPool {
             }
         }
         return true;
+    }
+
+
+    /**
+     * The immutable configuration identity of one interceptor definition in a chain: its class name and its property
+     * names and values. The close reconstructs a definition from this key when it delivers the notification, so the
+     * set of chain configurations does not retain the definition objects - or their cached classes - for every pooled
+     * connection that was ever built.
+     */
+    private static final class ChainDefinitionKey {
+
+        private final String className;
+        private final Map<String, String> properties;
+
+        ChainDefinitionKey(PoolProperties.InterceptorDefinition definition) {
+            className = definition.getClassName();
+            Map<String, String> copy = new HashMap<>();
+            for (Map.Entry<String, PoolProperties.InterceptorProperty> entry :
+                    definition.getProperties().entrySet()) {
+                copy.put(entry.getKey(), entry.getValue().getValue());
+            }
+            properties = Collections.unmodifiableMap(copy);
+        }
+
+        PoolProperties.InterceptorDefinition toDefinition() {
+            PoolProperties.InterceptorDefinition definition = new PoolProperties.InterceptorDefinition(className);
+            for (Map.Entry<String, String> entry : properties.entrySet()) {
+                definition.addProperty(entry.getKey(), entry.getValue());
+            }
+            return definition;
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(className, properties);
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            if (other == this) {
+                return true;
+            }
+            if (!(other instanceof ChainDefinitionKey)) {
+                return false;
+            }
+            ChainDefinitionKey key = (ChainDefinitionKey) other;
+            return Objects.equals(className, key.className) && properties.equals(key.properties);
+        }
     }
 
 
