@@ -880,18 +880,21 @@ public class ConnectionPool {
         // not register state that this close has already been delivered past.
         // The same monitor serializes the start callbacks, so an external close
         // waits for a running callback and no new start can slip in afterwards.
-        boolean closingDuringInit = initializing;
-        PoolProperties.InterceptorDefinition[] started = startedInterceptors;
-        int startedLimit = started == null ? 0
-                : (closingDuringInit ? Math.min(startedInterceptorCount, started.length) : started.length);
-        // The definitions actually told during a close that interrupted the
-        // start are only the prefix of startedInterceptors, not the complete
-        // parsed array: later entries have not run and must not suppress the
-        // notification of a chain definition that happened to use the same
-        // configuration.
-        PoolProperties.InterceptorDefinition[] toldStarted = closingDuringInit && started != null
-                ? Arrays.copyOf(started, startedLimit) : started;
+        // Read the start state under the monitor as well: taking the count
+        // outside it can observe the value from before the callback the close
+        // then waits for, leaving that callback's definition unnotified.
         synchronized (interceptorStartLock) {
+            boolean closingDuringInit = initializing;
+            PoolProperties.InterceptorDefinition[] started = startedInterceptors;
+            int startedLimit = started == null ? 0
+                    : (closingDuringInit ? Math.min(startedInterceptorCount, started.length) : started.length);
+            // The definitions actually told during a close that interrupted the
+            // start are only the prefix of startedInterceptors, not the complete
+            // parsed array: later entries have not run and must not suppress the
+            // notification of a chain definition that happened to use the same
+            // configuration.
+            PoolProperties.InterceptorDefinition[] toldStarted = closingDuringInit && started != null
+                    ? Arrays.copyOf(started, startedLimit) : started;
             // No NPE. If started is null, startedLimit will be zero.
             for (int i = 0; i < startedLimit; i++) {
                 informInterceptorOfPoolClosure(started[i]);
