@@ -75,6 +75,36 @@ public class TestAbstractProcessorAsyncError {
     }
 
 
+    /*
+     * Error handling on the container thread has already decided that the request is to be completed (MUST_COMPLETE)
+     * when another thread reports an error. The completion must not be discarded else the container thread, which is
+     * about to post-process the request, no longer sees it as completing and nothing completes the request.
+     */
+    @Test
+    public void testErrorWhenCompletionAlreadyDecided() {
+        TestProcessor processor = new TestProcessor();
+        TestAsyncContextCallback asyncCtxt = new TestAsyncContextCallback();
+
+        processor.action(ActionCode.ASYNC_START, asyncCtxt);
+        // Error handling (on the container thread) while the request is starting, then it is completed
+        processor.action(ActionCode.ASYNC_ERROR, null);
+        processor.action(ActionCode.ASYNC_COMPLETE, null);
+        Assert.assertTrue(processor.asyncStateMachine.isCompleting());
+        processor.events.clear();
+
+        // Another thread reports an error
+        processor.setErrorState(ErrorState.CLOSE_NOW, null);
+
+        Assert.assertTrue("The completion must not be discarded", processor.asyncStateMachine.isCompleting());
+        Assert.assertEquals("No error event should be generated", List.of(), processor.events);
+
+        // The container thread post-processes the request
+        processor.action(ActionCode.ASYNC_POST_PROCESS, null);
+        Assert.assertEquals("onComplete() must be fired", 1, asyncCtxt.completes.get());
+        Assert.assertEquals("The in-progress async count must be decremented", 1, asyncCtxt.decrements.get());
+    }
+
+
     private static class TestProcessor extends Http11Processor {
 
         private final List<SocketEvent> events = new ArrayList<>();
@@ -108,9 +138,11 @@ public class TestAbstractProcessorAsyncError {
         private final AtomicInteger increments = new AtomicInteger();
         private final AtomicInteger decrements = new AtomicInteger();
 
+        private final AtomicInteger completes = new AtomicInteger();
+
         @Override
         public void fireOnComplete() {
-            // NO-OP
+            completes.incrementAndGet();
         }
 
         @Override

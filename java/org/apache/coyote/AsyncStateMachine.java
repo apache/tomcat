@@ -492,6 +492,13 @@ class AsyncStateMachine {
 
         clearNonBlockingListeners();
         if (state == AsyncState.STARTING) {
+            /*
+             * Record that the error has been processed, as for the other states, so that a second error reported by
+             * another thread is ignored. Otherwise the second error replaces the state that error handling has moved
+             * to (for example MUST_COMPLETE) with ERROR. The container thread that is handling the first error then no
+             * longer sees the request as completing, so it does not post-process it, and nothing else does.
+             */
+            hasProcessedError = true;
             updateState(AsyncState.MUST_ERROR);
         } else {
             if (hasProcessedError) {

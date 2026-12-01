@@ -465,6 +465,13 @@
         was then never decremented, when an error is reported for a request
         whose asynchronous processing has just completed. (markt)
       </fix>
+      <fix>
+        Avoid an asynchronous request not being completed, and the count of
+        in-progress asynchronous requests not being decremented, when a second
+        error is reported by another thread while the container is handling an
+        error that occurred as the request started asynchronous processing.
+        (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
