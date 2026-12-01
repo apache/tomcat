@@ -278,6 +278,12 @@
                     is="false"
              writeable="false"/>
 
+    <attribute    name="rollbackOnAbandon"
+           description="If autoCommit==false then the pool can terminate the transaction by calling rollback on an abandoned connection before closing it"
+                  type="java.lang.Boolean"
+                    is="false"
+             writeable="false"/>
+
     <attribute    name="alternateUsernameAllowed"
            description="If true, getConnection(username,password) is allowed"
                   type="java.lang.Boolean"

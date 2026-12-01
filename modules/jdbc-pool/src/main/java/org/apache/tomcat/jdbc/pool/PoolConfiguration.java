@@ -534,7 +534,7 @@ public interface PoolConfiguration {
      * connection is considered abandoned and eligible for removal if it has been in use longer than the
      * {@link #getRemoveAbandonedTimeout()} and the condition for {@link #getAbandonWhenPercentageFull()} is met.
      * Setting this to true can recover db connections from applications that fail to close a connection. See also
-     * {@link #isLogAbandoned()} The default value is false.
+     * {@link #isLogAbandoned()} and {@link #setRollbackOnAbandon(boolean)}. The default value is false.
      *
      * @param removeAbandoned set to true if abandoned connections can be closed and expelled out of the pool
      */
@@ -1093,6 +1093,31 @@ public interface PoolConfiguration {
      * @return {@code true} if the pool should rollback when a connection is returned to it
      */
     boolean getRollbackOnReturn();
+
+    /**
+     * Set to true if you want the connection pool to roll back any pending transaction when a connection is
+     * abandoned. The default value is false. The rollback runs before the physical connection is closed, so a driver
+     * that commits on close - Oracle is the usual example - cannot commit work the application left uncommitted. This
+     * is independent of {@link #setRollbackOnReturn(boolean)}: that option applies only when a connection is returned
+     * to the pool, not when the pool takes an abandoned connection out of service.
+     * <p>
+     * The rollback is only performed when the abandoned connection is actually in a transaction, inferred from
+     * {@link java.sql.Connection#getAutoCommit()} returning false; a transaction a driver or raw SQL leaves open while
+     * auto-commit is true is outside this handling. A rollback failure is logged and the connection is still closed,
+     * because an abandoned session cannot be returned to the pool.
+     *
+     * @param rollbackOnAbandon set to true if the pool should call {@link java.sql.Connection#rollback()} before
+     *                              closing an abandoned connection. Default is false
+     */
+    void setRollbackOnAbandon(boolean rollbackOnAbandon);
+
+    /**
+     * Returns whether the pool rolls back any pending transaction when a connection is abandoned. See
+     * {@link PoolConfiguration#setRollbackOnAbandon(boolean)} for details.
+     *
+     * @return {@code true} if the pool should rollback before closing an abandoned connection
+     */
+    boolean getRollbackOnAbandon();
 
     /**
      * Stores the value of the deprecated {@code useDisposableConnectionFacade} property. The pool always wraps the

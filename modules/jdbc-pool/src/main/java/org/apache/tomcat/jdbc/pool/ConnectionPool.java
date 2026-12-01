@@ -1570,8 +1570,9 @@ public class ConnectionPool {
     }
 
     /**
-     * thread safe way to abandon a connection signals a connection to be abandoned. this will disconnect the
-     * connection, and log the stack trace if logAbandoned=true
+     * Thread safe way to abandon a connection signals a connection to be abandoned. When rollbackOnAbandon is
+     * configured, its transaction is rolled back before the connection is disconnected; the stack trace is logged if
+     * logAbandoned=true.
      *
      * @param con PooledConnection
      */
@@ -1589,11 +1590,39 @@ public class ConnectionPool {
             if (jmx != null) {
                 jmx.notify(org.apache.tomcat.jdbc.pool.jmx.ConnectionPool.NOTIFY_ABANDON, trace);
             }
+            if (poolProperties.getRollbackOnAbandon()) {
+                rollbackAbandoned(con);
+            }
             // Release the connection
             removeAbandonedCount.incrementAndGet();
             release(con);
         } finally {
             con.unlock();
+        }
+    }
+
+    /**
+     * Rolls back the transaction of an abandoned connection before it is closed. A connection that is not in a
+     * transaction, or whose session has already been disconnected, is left untouched. A rollback failure is logged and
+     * does not stop the abandonment: the session is still taken out of service, because it cannot be returned to the
+     * pool.
+     *
+     * @param con the abandoned connection
+     */
+    private void rollbackAbandoned(PooledConnection con) {
+        Connection connection = con.getConnection();
+        if (connection == null) {
+            return;
+        }
+        try {
+            if (!connection.getAutoCommit()) {
+                connection.rollback();
+                con.clearTransactionDirty();
+            }
+        } catch (Throwable x) {
+            ExceptionUtils.handleThrowable(x);
+            log.warn(MessageFactory.get("connectionPool.unableToRollbackAbandonedConnection"),
+                    PoolUtilities.maskCredentials(x));
         }
     }
 

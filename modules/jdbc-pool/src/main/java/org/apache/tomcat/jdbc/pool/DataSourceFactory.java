@@ -207,6 +207,9 @@ public class DataSourceFactory implements ObjectFactory {
     /** The {@code rollbackOnReturn} property name. */
     protected static final String PROP_ROLLBACKONRETURN = "rollbackOnReturn";
 
+    /** The {@code rollbackOnAbandon} property name. */
+    protected static final String PROP_ROLLBACKONABANDON = "rollbackOnAbandon";
+
     /**
      * Property name for useDisposableConnectionFacade. The property is deprecated and has no effect; the disposable
      * connection facade is always used.
@@ -253,7 +256,8 @@ public class DataSourceFactory implements ObjectFactory {
             PROP_INITSQL, PROP_INTERCEPTORS, PROP_JMX_ENABLED, PROP_FAIR_QUEUE, PROP_USE_EQUALS, OBJECT_NAME,
             PROP_ABANDONWHENPERCENTAGEFULL, PROP_MAXAGE, PROP_USE_LOCK, PROP_DATASOURCE, PROP_DATASOURCE_JNDI,
             PROP_SUSPECT_TIMEOUT, PROP_ALTERNATE_USERNAME_ALLOWED, PROP_COMMITONRETURN, PROP_ROLLBACKONRETURN,
-            PROP_USEDISPOSABLECONNECTIONFACADE, PROP_LOGVALIDATIONERRORS, PROP_PROPAGATEINTERRUPTSTATE,
+            PROP_ROLLBACKONABANDON, PROP_USEDISPOSABLECONNECTIONFACADE, PROP_LOGVALIDATIONERRORS,
+            PROP_PROPAGATEINTERRUPTSTATE,
             PROP_IGNOREEXCEPTIONONPRELOAD, PROP_USESTATEMENTFACADE };
 
     /**
@@ -936,6 +940,14 @@ public class DataSourceFactory implements ObjectFactory {
             Boolean b = parseBoolean(PROP_ROLLBACKONRETURN, value);
             if (b != null) {
                 poolProperties.setRollbackOnReturn(b.booleanValue());
+            }
+        }
+
+        value = properties.getProperty(PROP_ROLLBACKONABANDON);
+        if (value != null) {
+            Boolean b = parseBoolean(PROP_ROLLBACKONABANDON, value);
+            if (b != null) {
+                poolProperties.setRollbackOnAbandon(b.booleanValue());
             }
         }
 
