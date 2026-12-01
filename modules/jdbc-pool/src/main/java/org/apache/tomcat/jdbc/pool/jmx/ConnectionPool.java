@@ -16,6 +16,7 @@
 package org.apache.tomcat.jdbc.pool.jmx;
 
 import java.lang.ref.WeakReference;
+import java.util.Collection;
 import java.util.Properties;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -582,6 +583,11 @@ public class ConnectionPool extends NotificationBroadcasterSupport implements Co
         return getPoolProperties().getInitSQL();
     }
 
+    @Override
+    public Collection<String> getInitSQLs() {
+        return getPoolProperties().getInitSQLs();
+    }
+
     /**
      * Returns the interceptor configuration with any credential its definitions carry masked out, so that a read of
      * this attribute does not hand back in cleartext the password {@link #getPassword()} exists to withhold - the
@@ -935,6 +941,12 @@ public class ConnectionPool extends NotificationBroadcasterSupport implements Co
     public void setInitSQL(String initSQL) {
         getPoolProperties().setInitSQL(initSQL);
 
+    }
+
+
+    @Override
+    public void setInitSQLs(Collection<String> initSQLs) {
+        getPoolProperties().setInitSQLs(initSQLs);
     }
 
 

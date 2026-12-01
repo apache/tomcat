@@ -2307,8 +2307,7 @@ public class ConnectionPool {
         // would send a freshly re-established session down the init-check
         // path - which an unset statement makes a check that runs nothing -
         // instead of the borrow check the configuration did ask for.
-        return poolProperties.isTestOnConnect() ||
-                PoolProperties.configuredStatement(poolProperties.getInitSQL()) != null;
+        return poolProperties.isTestOnConnect() || PoolProperties.hasInitSQL(poolProperties);
     }
 
     /**
