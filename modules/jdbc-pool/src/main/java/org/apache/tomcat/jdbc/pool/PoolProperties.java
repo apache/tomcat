@@ -212,6 +212,8 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
     private volatile boolean commitOnReturn = false;
     /** Whether to rollback on connection return. */
     private volatile boolean rollbackOnReturn = false;
+    /** Whether to rollback an abandoned connection before closing it. */
+    private volatile boolean rollbackOnAbandon = false;
     /**
      * Whether to use a disposable connection facade.
      *
@@ -2556,6 +2558,16 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
         return this.rollbackOnReturn;
     }
 
+    @Override
+    public void setRollbackOnAbandon(boolean rollbackOnAbandon) {
+        this.rollbackOnAbandon = rollbackOnAbandon;
+    }
+
+    @Override
+    public boolean getRollbackOnAbandon() {
+        return this.rollbackOnAbandon;
+    }
+
     /**
      * {@inheritDoc}
      *
@@ -2711,6 +2723,7 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
             copy.alternateUsernameAllowed = from.alternateUsernameAllowed;
             copy.commitOnReturn = from.commitOnReturn;
             copy.rollbackOnReturn = from.rollbackOnReturn;
+            copy.rollbackOnAbandon = from.rollbackOnAbandon;
             copy.useDisposableConnectionFacade = from.useDisposableConnectionFacade;
             copy.logValidationErrors = from.logValidationErrors;
             copy.propagateInterruptState = from.propagateInterruptState;
