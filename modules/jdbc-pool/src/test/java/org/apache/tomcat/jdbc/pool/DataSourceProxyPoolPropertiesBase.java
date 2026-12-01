@@ -16,6 +16,9 @@
  */
 package org.apache.tomcat.jdbc.pool;
 
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
+
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
@@ -86,6 +89,38 @@ abstract class DataSourceProxyPoolPropertiesBase extends JdbcPoolBaseTest {
         Assertions.assertTrue(constructorFailure.getMessage().contains("display-only"));
         Assertions.assertTrue(setterFailure.getMessage().contains("display-only"));
         Assertions.assertTrue(poolFailure.getMessage().contains("display-only"));
+    }
+
+    @Test
+    void replacingTheConfigurationWithACustomImplementationIsRejectedBeforeValidation() {
+        PoolProperties base = replacementProperties();
+        base.setMaxActive(2);
+        base.setInitialSize(1000);
+        PoolConfiguration custom = (PoolConfiguration) Proxy.newProxyInstance(
+                PoolConfiguration.class.getClassLoader(), new Class<?>[] { PoolConfiguration.class },
+                (proxy, method, args) -> {
+                    try {
+                        return method.invoke(base, args);
+                    } catch (InvocationTargetException x) {
+                        throw x.getCause();
+                    }
+                });
+
+        IllegalArgumentException constructorFailure = Assertions.assertThrows(IllegalArgumentException.class,
+                () -> new DataSourceProxy(custom));
+        IllegalArgumentException setterFailure = Assertions.assertThrows(IllegalArgumentException.class,
+                () -> new DataSourceProxy().setPoolProperties(custom));
+        IllegalArgumentException poolFailure = Assertions.assertThrows(IllegalArgumentException.class,
+                () -> new ConnectionPool(custom));
+
+        Assertions.assertTrue(constructorFailure.getMessage().contains("cannot be snapshotted"),
+                "the constructor must reject a configuration that cannot be snapshotted");
+        Assertions.assertTrue(setterFailure.getMessage().contains("cannot be snapshotted"),
+                "the setter must reject a configuration that cannot be snapshotted");
+        Assertions.assertTrue(poolFailure.getMessage().contains("cannot be snapshotted"),
+                "the pool constructor must reject a configuration that cannot be snapshotted");
+        Assertions.assertEquals(1000, base.getInitialSize(),
+                "the rejected configuration must not have been modified by validation");
     }
 
     @Test
