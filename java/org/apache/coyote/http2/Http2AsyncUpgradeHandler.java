@@ -34,6 +34,7 @@ import javax.servlet.http.WebConnection;
 import org.apache.coyote.Adapter;
 import org.apache.coyote.ProtocolException;
 import org.apache.coyote.Request;
+import org.apache.tomcat.util.ExceptionUtils;
 import org.apache.tomcat.util.http.MimeHeaders;
 import org.apache.tomcat.util.net.SendfileState;
 import org.apache.tomcat.util.net.SocketWrapperBase;
@@ -407,6 +408,16 @@ public class Http2AsyncUpgradeHandler extends Http2UpgradeHandler {
         releaseConnectionAllocation(unused);
     }
 
+    /*
+     * The sendfile operation has finished, one way or another. Nothing will use the request, the response or the stream
+     * for the operation after this point so the processor can complete any clean-up it has had to defer.
+     */
+    private void sendfileFinished(SendfileData sendfile) {
+        sendfile.complete = true;
+        sendfile.processor.sendfileComplete();
+    }
+
+
     /**
      * Completion handler for asynchronous sendfile operations.
      */
@@ -419,6 +430,21 @@ public class Http2AsyncUpgradeHandler extends Http2UpgradeHandler {
 
         @Override
         public void completed(Long nBytes, SendfileData sendfile) {
+            try {
+                doCompleted(nBytes, sendfile);
+            } catch (Throwable t) {
+                ExceptionUtils.handleThrowable(t);
+                /*
+                 * An exception that escapes (e.g. a RuntimeException thrown by application code when the trailer fields
+                 * are written) would leave the operation neither completed nor failed. Nothing else would end it, so
+                 * the response would never be finished and the stream never cleaned up. Treat it as a failed write.
+                 */
+                failed(t, sendfile);
+            }
+        }
+
+
+        private void doCompleted(Long nBytes, SendfileData sendfile) {
             CompletionState completionState = null;
             long bytesWritten = nBytes.longValue() - 9;
 
@@ -433,7 +459,9 @@ public class Http2AsyncUpgradeHandler extends Http2UpgradeHandler {
                         sendfile.stream.getOutputBuffer().end();
                     } catch (IOException ioe) {
                         failed(ioe, sendfile);
+                        return;
                     }
+                    sendfileFinished(sendfile);
                     return;
                 }
                 sendfile.streamReservation -= (int) bytesWritten;
@@ -455,8 +483,9 @@ public class Http2AsyncUpgradeHandler extends Http2UpgradeHandler {
                         failed(ioe, sendfile);
                     } else {
                         // The stream has been cancelled (reset by the client or timed out). That is a stream level
-                        // failure that does not affect the connection.
+                        // failure that does not affect the connection. Nothing more will be written.
                         releaseReservation(sendfile);
+                        sendfileFinished(sendfile);
                     }
                     return;
                 }
@@ -505,6 +534,7 @@ public class Http2AsyncUpgradeHandler extends Http2UpgradeHandler {
                 } else {
                     // The stream has been reset. Nothing more will be written so return the unused reservation.
                     releaseReservation(sendfile);
+                    sendfileFinished(sendfile);
                     return;
                 }
                 // Update bytesWritten for start of next loop iteration
@@ -514,6 +544,8 @@ public class Http2AsyncUpgradeHandler extends Http2UpgradeHandler {
 
         @Override
         public void failed(Throwable t, SendfileData sendfile) {
+            // Set first. Closing the connection triggers events that clean up the stream.
+            sendfile.failed = true;
             applicationErrorCompletion.failed(t, null);
             /*
              * Sendfile writes are asynchronous. The application thread has already returned so no other thread will
@@ -522,6 +554,7 @@ public class Http2AsyncUpgradeHandler extends Http2UpgradeHandler {
              * slot and file descriptor.
              */
             close();
+            sendfileFinished(sendfile);
         }
     }
 

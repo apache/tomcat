@@ -953,6 +953,31 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
     }
 
 
+    /*
+     * Called once the connection has been closed. Pending asynchronous writes will not be notified.
+     */
+    final void connectionClosed() {
+        StreamProcessor processor = streamProcessor;
+        if (processor != null) {
+            processor.connectionClosed();
+        }
+    }
+
+
+    final boolean isRecycled() {
+        return recycled;
+    }
+
+
+    /*
+     * Package private only so that tests can obtain the processor for a stream without using reflection. Not used by
+     * production code.
+     */
+    final StreamProcessor getStreamProcessor() {
+        return streamProcessor;
+    }
+
+
     final void setStreamProcessor(StreamProcessor streamProcessor) {
         this.streamProcessor = streamProcessor;
     }

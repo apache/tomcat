@@ -232,6 +232,19 @@
   <subsection name="Coyote">
     <changelog>
       <fix>
+        Ensure that an HTTP/2 stream, its processor and its request and
+        response are cleaned up and recycled once a response written using
+        asynchronous sendfile has finished, whether the response was
+        completely sent, the stream was reset or the write failed. Previously
+        they were retained until the stream was pruned from the connection.
+        The clean-up is also deferred until a pending sendfile write has
+        finished so that the request and response are not recycled, and
+        possibly re-used for another stream, while the write still uses them.
+        An exception thrown while completing a sendfile write, such as from
+        the code that provides the trailer fields, now closes the connection
+        instead of leaving the stream waiting indefinitely. (remm/markt)
+      </fix>
+      <fix>
         Improve the handling of operations on an NIO2 socket that is being
         closed. (markt)
       </fix>

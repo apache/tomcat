@@ -22,6 +22,14 @@ import java.nio.file.Path;
 class SendfileData {
     Path path;
     Stream stream;
+    // The processor that owns this sendfile operation. It performs the stream clean-up when the write completes.
+    StreamProcessor processor;
+    // Set once the sendfile operation has finished: the final write completed and END_STREAM was sent, or the
+    // operation was abandoned (the stream was reset or a write failed)
+    volatile boolean complete;
+    // Set if a write failed. The write may not have released everything it used so the request and response must not be
+    // re-used.
+    volatile boolean failed;
     // Note: a mapped buffer is a special construct with an underlying file
     // that doesn't need to be closed
     MappedByteBuffer mappedBuffer;
