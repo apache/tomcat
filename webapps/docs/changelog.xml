@@ -557,6 +557,12 @@
         window was lost, and the connection could stall waiting for a window
         update the client had no reason to send. (markt)
       </fix>
+      <fix>
+        Avoid a <code>NullPointerException</code> when a non-container thread
+        is still using a request, for example after calling
+        <code>AsyncContext.complete()</code>, as the request is recycled.
+        (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
