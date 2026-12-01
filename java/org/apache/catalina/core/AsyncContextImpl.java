@@ -641,6 +641,13 @@ public class AsyncContextImpl implements AsyncContext, AsyncContextCallback {
                     if (result.get()) {
                         throw ise;
                     }
+                    if (request.isAsyncDispatching()) {
+                        /*
+                         * The application called dispatch(). As above, clear the error state on the response else
+                         * the dispatch will trigger error page handling.
+                         */
+                        request.getResponse().resetError();
+                    }
                 }
             }
         } else if (request.isAsyncDispatching()) {
