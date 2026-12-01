@@ -28,7 +28,8 @@ import org.apache.tomcat.jdbc.pool.PoolProperties.InterceptorProperty;
 /**
  * The statement cache and the statement finalizer read their boolean and integer properties with parsers that keep
  * the current value for an unrecognized value. Without a report such a typo is silent; every configuration mistake in
- * these interceptors must leave a warning naming the property and the value that was kept.
+ * these interceptors must leave a warning naming the property, and for an invalid value the value that was kept,
+ * without repeating the supplied value because it may be a credential.
  */
 abstract class InterceptorPropertyWarningsBase {
 
@@ -42,14 +43,26 @@ abstract class InterceptorPropertyWarningsBase {
 
 
 
-        void assertWarned(String property, String value) {
+        void assertWarnedKeeping(String property, String kept, String rejected) {
             for (LogRecord record : records.toArray(new LogRecord[0])) {
                 String message = record.getMessage();
-                if (message != null && message.contains("[" + property + "]") && message.contains(value)) {
+                if (message != null && message.contains("[" + property + "]") && message.contains("[" + kept + "]")
+                        && !message.contains(rejected)) {
                     return;
                 }
             }
-            Assertions.fail("no warning named the [" + property + "] property and its value [" + value +
+            Assertions.fail("no warning named the [" + property + "] property, kept [" + kept +
+                    "] and withheld [" + rejected + "]; records: " + records);
+        }
+
+        void assertWarnedWithoutValue(String property, String rejected) {
+            for (LogRecord record : records.toArray(new LogRecord[0])) {
+                String message = record.getMessage();
+                if (message != null && message.contains("[" + property + "]") && !message.contains(rejected)) {
+                    return;
+                }
+            }
+            Assertions.fail("no warning named the [" + property + "] property and withheld [" + rejected +
                     "]; records: " + records);
         }
 
@@ -70,9 +83,9 @@ abstract class InterceptorPropertyWarningsBase {
             StatementCache cache = new StatementCache();
             cache.setProperties(properties("prepared", "yes", "callable", "1", "max", "many"));
 
-            log.assertWarned("prepared", "yes");
-            log.assertWarned("callable", "1");
-            log.assertWarned("max", "many");
+            log.assertWarnedKeeping("prepared", "true", "yes");
+            log.assertWarnedKeeping("callable", "false", "1");
+            log.assertWarnedKeeping("max", "50", "many");
         }
     }
 
@@ -82,7 +95,7 @@ abstract class InterceptorPropertyWarningsBase {
             StatementFinalizer finalizer = new StatementFinalizer();
             finalizer.setProperties(properties("trace", "perhaps"));
 
-            log.assertWarned("trace", "perhaps");
+            log.assertWarnedKeeping("trace", "false", "perhaps");
         }
     }
 
@@ -92,7 +105,7 @@ abstract class InterceptorPropertyWarningsBase {
             StatementCache cache = new StatementCache();
             cache.setProperties(properties("cachePrepared", "true"));
 
-            log.assertWarned("cachePrepared", "true");
+            log.assertWarnedWithoutValue("cachePrepared", "true");
         }
     }
 
@@ -102,7 +115,7 @@ abstract class InterceptorPropertyWarningsBase {
             StatementFinalizer finalizer = new StatementFinalizer();
             finalizer.setProperties(properties("cacheStatements", "true"));
 
-            log.assertWarned("cacheStatements", "true");
+            log.assertWarnedWithoutValue("cacheStatements", "true");
         }
     }
 
@@ -112,7 +125,17 @@ abstract class InterceptorPropertyWarningsBase {
             ResetAbandonedTimer timer = new ResetAbandonedTimer();
             timer.setProperties(properties("resetOnRead", "true"));
 
-            log.assertWarned("resetOnRead", "true");
+            log.assertWarnedWithoutValue("resetOnRead", "true");
+        }
+    }
+
+    @Test
+    void aCredentialShapedPropertyValueIsNotWrittenToTheWarning() {
+        try (LogCapture log = new LogCapture()) {
+            StatementCache cache = new StatementCache();
+            cache.setProperties(properties("password", "Sup3rSecret"));
+
+            log.assertWarnedWithoutValue("password", "Sup3rSecret");
         }
     }
 }
