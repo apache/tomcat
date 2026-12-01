@@ -558,6 +558,12 @@
         Revert pull request <pr>677</pr> which added request hints from JDBC
         4.3, causing statement cache issues on many databases. (remm)
       </add>
+      <add>
+        Add a <code>rollbackOnAbandon</code> attribute that rolls back the
+        transaction of an abandoned connection before closing it, so a driver
+        that commits on close cannot commit work the application left
+        uncommitted. (remm)
+      </add>
       <update>
         Introduce an immutable configuration snapshot and a single validated
         apply path for live pool reconfiguration. Connection establishment and
