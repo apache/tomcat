@@ -123,9 +123,12 @@ final class StandardHostValve extends ValveBase {
             // Ask this Context to process this request. Requests that are
             // already in error must have been routed here to check for
             // application defined error pages so DO NOT forward them to the
-            // application for processing.
+            // application for processing. If the error has already been
+            // reported (possibly by another thread) the request is still in
+            // error, so only forward it to the application if it is an async
+            // dispatch.
             try {
-                if (!response.isErrorReportRequired()) {
+                if (!response.isErrorReportRequired() && (!response.isError() || request.isAsyncDispatching())) {
                     context.getPipeline().getFirst().invoke(request, response);
                 }
             } catch (Throwable t) {
