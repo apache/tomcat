@@ -178,8 +178,9 @@ public class StatementCache extends StatementDecoratorInterceptor implements Sta
         super.setProperties(properties);
         for (Map.Entry<String, InterceptorProperty> entry : properties.entrySet()) {
             if (!isKnownProperty(entry.getKey())) {
-                log.warn(MessageFactory.get("statementCache.unknownProperty", entry.getKey(),
-                        entry.getValue().getValue()));
+                // The value is not logged: an unknown property may have been
+                // meant to carry a credential.
+                log.warn(MessageFactory.get("statementCache.unknownProperty", entry.getKey()));
             }
         }
         InterceptorProperty p = properties.get("prepared");
@@ -224,7 +225,8 @@ public class StatementCache extends StatementDecoratorInterceptor implements Sta
 
     /**
      * Warns when a boolean property was supplied with a value the property parser does not recognise. The parser keeps
-     * the current value silently, which hides a configuration typo.
+     * the current value silently, which hides a configuration typo. The supplied value is not logged because it may be
+     * a credential.
      *
      * @param name  the property name
      * @param property the supplied property
@@ -234,14 +236,15 @@ public class StatementCache extends StatementDecoratorInterceptor implements Sta
         String value = property.getValue();
         if (value != null && !"true".equalsIgnoreCase(value.trim())
                 && !"false".equalsIgnoreCase(value.trim())) {
-            log.warn(MessageFactory.get("interceptor.invalidBooleanProperty", name, value,
+            log.warn(MessageFactory.get("interceptor.invalidBooleanProperty", name,
                     Boolean.valueOf(current)));
         }
     }
 
     /**
      * Warns when an integer property was supplied with a value the property parser cannot read. The parser keeps the
-     * current value silently, which hides a configuration typo.
+     * current value silently, which hides a configuration typo. The supplied value is not logged because it may be a
+     * credential.
      *
      * @param name  the property name
      * @param property the supplied property
@@ -253,7 +256,7 @@ public class StatementCache extends StatementDecoratorInterceptor implements Sta
             try {
                 Integer.parseInt(value.trim());
             } catch (NumberFormatException x) {
-                log.warn(MessageFactory.get("interceptor.invalidIntegerProperty", name, value,
+                log.warn(MessageFactory.get("interceptor.invalidIntegerProperty", name,
                         Integer.valueOf(current)));
             }
         }
