@@ -121,13 +121,20 @@ public class Utils {
 
 
     /*
-     * Common formatting to convert a String value for storage as a value in a property file. Values that contain
-     * line-breaks need the line-break in the value to be replaced with the correct representation of a line-break in a
-     * property file. Leading space needs to be escaped with a '\' and horizontal tabs need to be converted to "\t".
-     * Backslashes are passed through unchanged.
+     * Common formatting to convert a String value for storage as a value in a property file. Backslashes need to be
+     * escaped with a '\' else they are read as the start of an escape sequence when the file is loaded. For example, a
+     * value that contains a backslash followed by 'u' and four characters that are not hex digits could not be loaded
+     * at all, and a backslash followed by 'n' would be read as a line-break. Values that contain line-breaks need the
+     * line-break in the value to be replaced with the correct representation of a line-break in a property file.
+     * Leading space needs to be escaped with a '\' and horizontal tabs need to be converted to "\t".
      */
     static String formatValueCommon(String in) {
-        String result = in.replace("\n", "\\n\\\n");
+        // Escape the backslashes that are part of the value. This must be done before the replacements below, which add
+        // backslashes that are part of the file syntax (\n, \t and the escape for a leading space) and must not be
+        // escaped.
+        String result = in.replace("\\", "\\\\");
+
+        result = result.replace("\n", "\\n\\\n");
         if (result.endsWith("\\n\\\n")) {
             result = result.substring(0, result.length() - 2);
         }
