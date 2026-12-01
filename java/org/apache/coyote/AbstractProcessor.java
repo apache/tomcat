@@ -142,10 +142,8 @@ public abstract class AbstractProcessor extends AbstractProcessorLight implement
         if (t != null) {
             request.setAttribute(RequestDispatcher.ERROR_EXCEPTION, t);
         }
-        if (blockIo && isAsync()) {
-            if (asyncStateMachine.asyncError()) {
-                processSocketEvent(SocketEvent.ERROR, true);
-            }
+        if (blockIo && asyncStateMachine.asyncErrorIfAsync()) {
+            processSocketEvent(SocketEvent.ERROR, true);
         }
     }
 
