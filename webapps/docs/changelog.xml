@@ -440,6 +440,13 @@
         <code>AsyncContext.complete()</code>, as the request is recycled.
         (markt)
       </fix>
+      <fix>
+        Ensure that <code>AsyncListener.onComplete()</code> is called and that
+        the count of in-progress asynchronous requests is decremented when
+        buffered output cannot be flushed as a dispatch that can no longer be
+        performed is completed, for example because the client has reset the
+        HTTP/2 stream. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">

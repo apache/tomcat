@@ -318,12 +318,25 @@ class AsyncStateMachine {
             // is still allowed (CLOSE_CLEAN) the current response can still be
             // completed before the connection is closed so write any buffered
             // output first.
-            if (processor.getErrorState().isIoAllowed() && processor.flushBufferedWrite()) {
-                return SocketState.LONG;
+            /*
+             * If the write fails (for example because the client has reset the stream) the failure must not prevent
+             * the request from being completed. onComplete() still has to be called and the in-progress async count
+             * balanced, so complete first and then re-throw the failure for the caller to handle.
+             */
+            IOException flushFailure = null;
+            try {
+                if (processor.getErrorState().isIoAllowed() && processor.flushBufferedWrite()) {
+                    return SocketState.LONG;
+                }
+            } catch (IOException ioe) {
+                flushFailure = ioe;
             }
             asyncCtxt.fireOnComplete();
             updateState(AsyncState.DISPATCHED);
             asyncCtxt.decrementInProgressAsyncCount();
+            if (flushFailure != null) {
+                throw flushFailure;
+            }
             return SocketState.ASYNC_END;
         } else if (state == AsyncState.DISPATCHING) {
             asyncCtxt.fireOnComplete();
