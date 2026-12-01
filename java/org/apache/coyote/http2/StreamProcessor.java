@@ -65,6 +65,16 @@ class StreamProcessor extends AbstractProcessor implements NonPipeliningProcesso
     private final Stream stream;
     // True while this processor is registered as a waiting processor. Only modified while holding processLock.
     private volatile boolean waiting = false;
+    /*
+     * True while the superclass is processing an event (service(), dispatch(), asyncDispatch() etc.), during which the
+     * adapter is using the request and response. Used to detect a sendfile write that completes in-line.
+     */
+    private volatile boolean processing = false;
+    /*
+     * True once the clean-up of the stream has been deferred until an asynchronous sendfile write finishes. Volatile as
+     * it is read, without holding processLock, when the connection is closed.
+     */
+    private volatile boolean sendfileCleanupDeferred = false;
     private SendfileData sendfileData = null;
     private SendfileState sendfileState = null;
 
@@ -111,6 +121,7 @@ class StreamProcessor extends AbstractProcessor implements NonPipeliningProcesso
                 }
                 SocketState state = SocketState.CLOSED;
                 boolean reuseRequestAndResponse = false;
+                boolean cleanupDeferred = false;
                 try {
                     if (event == SocketEvent.ERROR) {
                         /*
@@ -123,7 +134,12 @@ class StreamProcessor extends AbstractProcessor implements NonPipeliningProcesso
                             request.setAttribute(RequestDispatcher.ERROR_EXCEPTION, streamError);
                         }
                     }
-                    state = process(socketWrapper, event);
+                    processing = true;
+                    try {
+                        state = process(socketWrapper, event);
+                    } finally {
+                        processing = false;
+                    }
                     /*
                      * The request and response may only be returned to the pool for re-use if the stream ended cleanly.
                      * If the stream ended with either a timeout or an error that prevents further I/O (e.g. an
@@ -135,6 +151,27 @@ class StreamProcessor extends AbstractProcessor implements NonPipeliningProcesso
                     if (SocketEvent.TIMEOUT != event) {
                         reuseRequestAndResponse = getErrorState().isIoAllowed();
                     }
+                    /*
+                     * If an asynchronous sendfile write is still in progress, the response has not been written and the
+                     * write still uses the request, the response and the stream. They can't be closed (that could send a
+                     * reset before the response has been written) or recycled (that could return the request and
+                     * response to the pool for re-use) until the write has finished. The clean-up is performed then.
+                     * See sendfileComplete(). Decide once, here, as the write may finish while this method is running.
+                     */
+                    if (state == SocketState.CLOSED && isSendfileInProgress()) {
+                        /*
+                         * Record the deferral first, then check if the connection has been closed. Closing the
+                         * connection sets its state first, then looks for deferred clean-ups. At least one of the two
+                         * sees the other. If the connection is closed, the write won't be notified so there is nothing
+                         * to wait for.
+                         */
+                        sendfileCleanupDeferred = true;
+                        cleanupDeferred = !handler.isConnectionClosed();
+                    }
+                    if (sendfileData != null && sendfileData.failed) {
+                        // A failed write may not have released everything it used
+                        reuseRequestAndResponse = false;
+                    }
 
                     if (state == SocketState.LONG) {
                         waiting = true;
@@ -144,44 +181,8 @@ class StreamProcessor extends AbstractProcessor implements NonPipeliningProcesso
                     } else if (state == SocketState.CLOSED) {
                         waiting = false;
                         handler.getProtocol().getHttp11Protocol().removeWaitingProcessor(this);
-                        if (!stream.isInputFinished() && getErrorState().isIoAllowed() && stream.canReset()) {
-                            // The request has been processed but the request body has not been
-                            // fully read. This typically occurs when Tomcat rejects an upload
-                            // of some form (e.g. PUT or POST). Need to tell the client not to
-                            // send any more data on this stream (reset). If the stream can no
-                            // longer be reset (e.g. a reset has already been sent) there is
-                            // nothing to send. The final else block performs the clean-up.
-                            StreamException se =
-                                    new StreamException(sm.getString("streamProcessor.cancel", stream.getConnectionId(),
-                                            stream.getIdAsString()), Http2Error.NO_ERROR, stream.getIdAsInt());
-                            stream.close(se);
-                        } else if (!getErrorState().isConnectionIoAllowed()) {
-                            ConnectionException ce = new ConnectionException(
-                                    sm.getString("streamProcessor.error.connection", stream.getConnectionId(),
-                                            stream.getIdAsString()),
-                                    Http2Error.INTERNAL_ERROR);
-                            stream.close(ce);
-                        } else if (!getErrorState().isIoAllowed()) {
-                            StreamException se = stream.getResetException();
-                            if (se == null && stream.canReset()) {
-                                se = new StreamException(
-                                        sm.getString("streamProcessor.error.stream", stream.getConnectionId(),
-                                                stream.getIdAsString()),
-                                        Http2Error.INTERNAL_ERROR, stream.getIdAsInt());
-                            }
-                            /*
-                             * If the stream is already closed (e.g. the client has already reset it), se will be null
-                             * and there is no need to send a reset in response. Still need to call close to perform the necessary clean-up.
-                             */
-                            stream.close(se);
-                        } else {
-                            if (!stream.isActive()) {
-                                /*
-                                 * Still need to call close to perform the necessary clean-up but no need to send reset
-                                 * since the stream is not active so pass null.
-                                 */
-                                stream.close(null);
-                            }
+                        if (!cleanupDeferred) {
+                            closeStream();
                         }
                     }
                 } catch (Exception e) {
@@ -195,7 +196,7 @@ class StreamProcessor extends AbstractProcessor implements NonPipeliningProcesso
                     state = SocketState.CLOSED;
                     reuseRequestAndResponse = false;
                 } finally {
-                    if (state == SocketState.CLOSED) {
+                    if (state == SocketState.CLOSED && !cleanupDeferred) {
                         /*
                          * Recycle this processor before the stream is recycled as recycling the stream will add the
                          * request and the response to the pool for re-use (if re-use is enabled) and the request
@@ -239,6 +240,7 @@ class StreamProcessor extends AbstractProcessor implements NonPipeliningProcesso
                             .longValue();
             sendfileData.left = sendfileData.end - sendfileData.pos;
             sendfileData.stream = stream;
+            sendfileData.processor = this;
         }
     }
 
@@ -481,6 +483,145 @@ class StreamProcessor extends AbstractProcessor implements NonPipeliningProcesso
     }
 
 
+    /*
+     * Closes the stream once the request has been processed and the response written. This sends any reset that is
+     * required and performs the stream clean-up. The caller must hold processLock and is responsible for recycling the
+     * processor and the stream afterwards.
+     */
+    private void closeStream() {
+        if (!stream.isInputFinished() && getErrorState().isIoAllowed() && stream.canReset()) {
+            // The request has been processed but the request body has not been
+            // fully read. This typically occurs when Tomcat rejects an upload
+            // of some form (e.g. PUT or POST). Need to tell the client not to
+            // send any more data on this stream (reset). If the stream can no
+            // longer be reset (e.g. a reset has already been sent) there is
+            // nothing to send. The final else block performs the clean-up.
+            StreamException se =
+                    new StreamException(sm.getString("streamProcessor.cancel", stream.getConnectionId(),
+                            stream.getIdAsString()), Http2Error.NO_ERROR, stream.getIdAsInt());
+            stream.close(se);
+        } else if (!getErrorState().isConnectionIoAllowed()) {
+            ConnectionException ce = new ConnectionException(
+                    sm.getString("streamProcessor.error.connection", stream.getConnectionId(),
+                            stream.getIdAsString()),
+                    Http2Error.INTERNAL_ERROR);
+            stream.close(ce);
+        } else if (!getErrorState().isIoAllowed()) {
+            StreamException se = stream.getResetException();
+            if (se == null && stream.canReset()) {
+                se = new StreamException(
+                        sm.getString("streamProcessor.error.stream", stream.getConnectionId(),
+                                stream.getIdAsString()),
+                        Http2Error.INTERNAL_ERROR, stream.getIdAsInt());
+            }
+            /*
+             * If the stream is already closed (e.g. the client has already reset it), se will be null
+             * and there is no need to send a reset in response. Still need to call close to perform the necessary clean-up.
+             */
+            stream.close(se);
+        } else {
+            if (!stream.isActive()) {
+                /*
+                 * Still need to call close to perform the necessary clean-up but no need to send reset
+                 * since the stream is not active so pass null.
+                 */
+                stream.close(null);
+            }
+        }
+    }
+
+
+    /*
+     * True if an asynchronous sendfile write has been started and has not yet finished. While this is true the write
+     * uses the request, the response and the stream.
+     */
+    private boolean isSendfileInProgress() {
+        return sendfileState == SendfileState.PENDING && sendfileData != null && !sendfileData.complete;
+    }
+
+
+    /*
+     * Package private only so that tests can wait for this state rather than sleep and hope that it has been reached.
+     * Not used by production code.
+     *
+     * Returns true if an asynchronous sendfile write has been started, has not finished and processing of the event
+     * that started it has finished. In that state the write is pending with the poller (or on the thread that is
+     * completing it). The lock is only tried, not waited for: if it is held, an event is being processed and this
+     * state has not been reached (or is about to change).
+     */
+    boolean isSendfilePending() {
+        if (!processLock.tryLock()) {
+            return false;
+        }
+        try {
+            return isSendfileInProgress();
+        } finally {
+            processLock.unlock();
+        }
+    }
+
+
+    /*
+     * Package private only so that tests can wait for this state rather than sleep and hope that it has been reached.
+     * Not used by production code.
+     *
+     * Returns true if the clean-up of the stream has been deferred until a pending asynchronous sendfile write
+     * finishes.
+     */
+    boolean isSendfileCleanupDeferred() {
+        return sendfileCleanupDeferred;
+    }
+
+
+    /*
+     * Called once the connection has been closed. Closing the socket cancels its registration with the poller so a
+     * sendfile write that is pending is never notified. If the clean-up of this stream was deferred until it finished,
+     * trigger it now. This is an event, processed on a container thread, since this method may be called while the
+     * connection holds locks that a thread processing a stream may need.
+     */
+    final void connectionClosed() {
+        if (sendfileCleanupDeferred && !stream.isRecycled()) {
+            processSocketEvent(SocketEvent.ERROR, true);
+        }
+    }
+
+
+    /*
+     * Called when an asynchronous sendfile operation has finished, either because the last write has completed and
+     * END_STREAM has been written or because the operation was abandoned (the stream was reset or a write failed).
+     * Nothing will use the request, response or stream for the operation after this call.
+     *
+     * When sendfile is pending service() returns SocketState.SENDFILE, which means the clean-up that follows
+     * SocketState.CLOSED is not performed. It is performed here instead. The same applies if an event closed the stream
+     * while the operation was in progress since that clean-up is deferred until now.
+     */
+    final void sendfileComplete() {
+        processLock.lock();
+        try {
+            if (processing) {
+                // The operation finished in-line. process() will perform the clean-up once the event has been
+                // processed.
+                return;
+            }
+            if (stream.isRecycled()) {
+                // Already cleaned up
+                return;
+            }
+            handler.getProtocol().getHttp11Protocol().removeWaitingProcessor(this);
+            request.updateCounters();
+            if (stream.equals(handler.getStream(stream.getIdAsInt()))) {
+                // Not closed yet. If it has already been closed (and replaced) only the recycling is left to do.
+                closeStream();
+            }
+            recycle();
+            // A failed write may not have released everything it used so don't re-use the request and response
+            stream.recycle(getErrorState().isIoAllowed() && !(sendfileData != null && sendfileData.failed));
+        } finally {
+            processLock.unlock();
+        }
+    }
+
+
     @Override
     public final void recycle() {
         // StreamProcessor instances are not re-used.
@@ -542,6 +683,11 @@ class StreamProcessor extends AbstractProcessor implements NonPipeliningProcesso
         }
 
         if (sendfileState == SendfileState.PENDING) {
+            if (sendfileData != null && sendfileData.complete) {
+                // The sendfile completed in-line. The stream needs the normal CLOSED clean-up.
+                request.updateCounters();
+                return SocketState.CLOSED;
+            }
             return SocketState.SENDFILE;
         } else if (isAsync() && getErrorState().isIoAllowed()) {
             /*
