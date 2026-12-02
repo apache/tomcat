@@ -174,7 +174,9 @@ public class TestHttp2Section_5_1 extends Http2TestBase {
         // Then try sending some data (which should fail)
         sendData(3, new byte[] {});
 
-        handleGoAwayResponse(3, Http2Error.STREAM_CLOSED);
+        // The reset also fails the servlet's read of the request body. If the servlet then writes to the stream, the
+        // GOAWAY may be preceded by a RST_STREAM for the stream so skip any.
+        handleGoAwayResponse(3, Http2Error.STREAM_CLOSED, true);
     }
 
 
