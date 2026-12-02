@@ -594,6 +594,12 @@
         error that occurred as the request started asynchronous processing.
         (markt)
       </fix>
+      <fix>
+        <bug>70390</bug>: When an HTTP/2 client resets a stream with a
+        compressed response, only close that stream. Previously, writing the
+        end of the compressed response to the reset stream closed the whole
+        connection. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
