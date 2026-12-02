@@ -517,7 +517,7 @@ public class Nio2Endpoint extends AbstractJsseEndpoint<Nio2Channel,AsynchronousS
 
         private final SynchronizedStack<Nio2Channel> nioChannels;
 
-        private SendfileData sendfileData = null;
+        private volatile SendfileData sendfileData = null;
 
         private final CompletionHandler<Integer,ByteBuffer> readCompletionHandler;
         private boolean readInterest = false; // Guarded by readCompletionHandler
@@ -1011,6 +1011,13 @@ public class Nio2Endpoint extends AbstractJsseEndpoint<Nio2Channel,AsynchronousS
          * channel.
          */
         private boolean isIdle() {
+            /*
+             * An asynchronous sendfile operation does not hold the read or write permit or the socket wrapper lock but
+             * its completion handler uses the channel, and the buffers it owns, until the operation has finished.
+             */
+            if (sendfileData != null) {
+                return false;
+            }
             boolean readFree = readPending.tryAcquire();
             boolean writeFree = false;
             boolean lockFree = false;
