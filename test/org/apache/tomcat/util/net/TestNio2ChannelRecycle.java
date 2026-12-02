@@ -45,6 +45,8 @@ public class TestNio2ChannelRecycle extends TomcatBaseTest {
     public void startConnector() throws Exception {
         Tomcat tomcat = getTomcatInstance();
         Assume.assumeTrue("NIO2 only", tomcat.getConnector().getProtocolHandler() instanceof Http11Nio2Protocol);
+        // The pool is disabled by default if the heap is small so enable it explicitly
+        Assert.assertTrue(tomcat.getConnector().setProperty("socket.bufferPool", "100"));
         tomcat.start();
 
         Method getEndpoint = AbstractProtocol.class.getDeclaredMethod("getEndpoint");
