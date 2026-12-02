@@ -472,6 +472,11 @@
         error that occurred as the request started asynchronous processing.
         (markt)
       </fix>
+      <fix>
+        Do not return the channel of an NIO2 connection to the pool for re-use
+        if the connection is closed while an asynchronous sendfile operation on
+        it has not finished. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
