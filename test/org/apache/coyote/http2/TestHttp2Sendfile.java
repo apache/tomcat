@@ -531,10 +531,18 @@ public class TestHttp2Sendfile extends Http2TestBase {
         handler.close();
 
         Assert.assertEquals("Stream that was not recycled", 0, countNotRecycled(Collections.singletonList(stream)));
-        // A callback for the write may still be running so the request and response must not be available for re-use
-        // by another stream, possibly on another connection.
-        Assert.assertNotSame("The request was returned to the pool", stream.getCoyoteRequest(),
-                http2Protocol.popRequestAndResponse());
+        /*
+         * Closing the connection resets the stream. If the write that is in progress completes, and finds that the stream
+         * has been reset, before the clean-up is performed, it has finished with the request and response so they may
+         * be returned to the pool. Otherwise a callback for the write may still be running so the request and response
+         * must not be available for re-use by another stream, possibly on another connection. Either is valid but they
+         * must not be returned to the pool more than once.
+         */
+        org.apache.coyote.Request request = stream.getCoyoteRequest();
+        if (request == http2Protocol.popRequestAndResponse()) {
+            Assert.assertNotSame("The request was returned to the pool more than once", request,
+                    http2Protocol.popRequestAndResponse());
+        }
         // Stream 1 (the upgrade request) and stream 3. The request must be counted even though the clean-up was
         // triggered by the connection being closed and not by the write finishing.
         Assert.assertEquals("Each request must be counted once", 2, http2Protocol.getGlobal().getRequestCount());
