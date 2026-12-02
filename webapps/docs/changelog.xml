@@ -348,6 +348,13 @@
   <subsection name="Coyote">
     <changelog>
       <fix>
+        Fix a race condition in HTTP/2 that could leave a stream waiting for an
+        execution slot indefinitely if a slot was released between the check
+        that no slot was available and the stream being added to the queue.
+        This only affected connections where the limit on the number of
+        streams that may be executing at the same time was reached. (markt)
+      </fix>
+      <fix>
         Ensure that an HTTP/2 stream, its processor and its request and
         response are cleaned up and recycled once a response written using
         asynchronous sendfile has finished, whether the response was
