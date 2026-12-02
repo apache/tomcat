@@ -632,6 +632,9 @@ NOTE: Cobertura is licensed under GPL v2 with parts of it being under
           # RHEL/Fedora
           sudo dnf install httpd
 
+          # SLES/openSUSE
+          sudo zypper install apache2
+
       On macOS, httpd is included with the system or can be installed via
       Homebrew:
 
