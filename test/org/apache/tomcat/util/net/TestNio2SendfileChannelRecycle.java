@@ -64,6 +64,8 @@ public class TestNio2SendfileChannelRecycle extends TomcatBaseTest {
         Context ctx = getProgrammaticRootContext();
         Tomcat.addServlet(ctx, "sendfile", new SendfileServlet(file));
         ctx.addServletMappingDecoded("/sendfile", "sendfile");
+        // The pool is disabled by default if the heap is small so enable it explicitly
+        Assert.assertTrue(tomcat.getConnector().setProperty("socket.bufferPool", "100"));
         tomcat.start();
 
         Method getEndpoint = AbstractProtocol.class.getDeclaredMethod("getEndpoint");
