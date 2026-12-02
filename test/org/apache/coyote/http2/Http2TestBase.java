@@ -1027,8 +1027,23 @@ public abstract class Http2TestBase extends TomcatBaseTest {
 
 
     void handleGoAwayResponse(int lastStream, Http2Error expectedError) throws Http2Exception, IOException {
+        handleGoAwayResponse(lastStream, expectedError, false);
+    }
+
+
+    /*
+     * skipStreamResets should be true if the test can't control whether the server sends a RST_STREAM frame before the
+     * GOAWAY frame. For example, if the servlet is still processing a stream that the test has reset, the servlet may
+     * write to it. RST_STREAM frames are skipped until the first frame that is not a RST_STREAM frame.
+     */
+    void handleGoAwayResponse(int lastStream, Http2Error expectedError, boolean skipStreamResets)
+            throws Http2Exception, IOException {
         try {
             parser.readFrame();
+            while (skipStreamResets && output.getTrace().matches("(?s)^\\d+-RST-.*")) {
+                output.clearTrace();
+                parser.readFrame();
+            }
 
             Assert.assertTrue(output.getTrace(),
                     output.getTrace().startsWith("0-Goaway-[" + lastStream + "]-[" + expectedError.getCode() + "]-["));
