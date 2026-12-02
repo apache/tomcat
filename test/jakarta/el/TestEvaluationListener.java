@@ -129,4 +129,187 @@ public class TestEvaluationListener extends ELBaseTest {
         List<String> after = listener.getAfterEvaluationExpressions();
         Assert.assertEquals(0, after.size());
     }
+
+
+    /*
+     * Instances of ValueExpression created via ExpressionFactory.createValueExpression(Object, Class) do not notify
+     * the listener. Using one as a variable in another expression results in a single notification for the expression
+     * that was evaluated.
+     */
+    @Test
+    public void testInstanceVariableGetValue() {
+        VariableFixture f = new VariableFixture();
+
+        ValueExpression ve = f.factory.createValueExpression(f.context, "${bean.name}", String.class);
+        Assert.assertEquals(0, f.listener.getBeforeEvaluationExpressions().size());
+
+        Assert.assertEquals("test", ve.getValue(f.context));
+
+        f.assertEvaluatedOnce("${bean.name}");
+    }
+
+
+    @Test
+    public void testInstanceVariableSetValue() {
+        VariableFixture f = new VariableFixture();
+
+        ValueExpression ve = f.factory.createValueExpression(f.context, "${bean.name}", String.class);
+        ve.setValue(f.context, "updated");
+
+        Assert.assertEquals("updated", f.bean.getName());
+        f.assertEvaluatedOnce("${bean.name}");
+    }
+
+
+    @Test
+    public void testInstanceVariableInvoke() {
+        VariableFixture f = new VariableFixture();
+
+        MethodExpression me = f.factory.createMethodExpression(f.context, "${bean.setName}", null,
+                new Class<?>[] { String.class });
+        me.invoke(f.context, new Object[] { "invoked" });
+
+        Assert.assertEquals("invoked", f.bean.getName());
+        f.assertEvaluatedOnce("${bean.setName}");
+    }
+
+
+    @Test
+    public void testInstanceValueExpressionDoesNotNotify() {
+        VariableFixture f = new VariableFixture();
+        ValueExpression ve = f.factory.createValueExpression(f.bean, TesterBean.class);
+
+        Assert.assertSame(f.bean, ve.getValue(f.context));
+        Assert.assertEquals(TesterBean.class, ve.getExpectedType());
+        Assert.assertTrue(ve.isReadOnly(f.context));
+        ve.getType(f.context);
+        ve.getValueReference(f.context);
+        ve.getExpressionString();
+        ve.isLiteralText();
+        ve.toString();
+        try {
+            ve.setValue(f.context, f.bean);
+            Assert.fail("Expected PropertyNotWritableException");
+        } catch (PropertyNotWritableException e) {
+            // Expected
+        }
+
+        Assert.assertEquals(0, f.listener.getBeforeEvaluationExpressions().size());
+        Assert.assertEquals(0, f.listener.getAfterEvaluationExpressions().size());
+    }
+
+
+    /*
+     * A variable that is a ValueExpression created from a String is a normal expression so it notifies the listener
+     * in addition to the expression that references it.
+     */
+    @Test
+    public void testStringVariableNotifiesTwice() {
+        ExpressionFactory factory = ELManager.getExpressionFactory();
+        ELContext context = new ELManager().getELContext();
+        TesterEvaluationListener listener = new TesterEvaluationListener();
+        context.addEvaluationListener(listener);
+
+        context.getVariableMapper().setVariable("answer",
+                factory.createValueExpression(context, "${1 + 2}", Long.class));
+        ValueExpression ve = factory.createValueExpression(context, "${answer * 2}", Long.class);
+
+        Assert.assertEquals(Long.valueOf(6), ve.getValue(context));
+
+        Assert.assertEquals(List.of("${answer * 2}", "${1 + 2}"), listener.getBeforeEvaluationExpressions());
+        Assert.assertEquals(List.of("${1 + 2}", "${answer * 2}"), listener.getAfterEvaluationExpressions());
+    }
+
+
+    /*
+     * Methods other than ValueExpression.getValue(), ValueExpression.setValue() and MethodExpression.invoke() do not
+     * notify the listener.
+     */
+    @Test
+    public void testValueExpressionOtherMethodsDoNotNotify() {
+        VariableFixture f = new VariableFixture();
+        ValueExpression ve = f.factory.createValueExpression(f.context, "${bean.name}", String.class);
+
+        Assert.assertEquals(String.class, ve.getExpectedType());
+        Assert.assertEquals("${bean.name}", ve.getExpressionString());
+        Assert.assertFalse(ve.isLiteralText());
+        Assert.assertFalse(ve.isReadOnly(f.context));
+        Assert.assertEquals(String.class, ve.getType(f.context));
+        Assert.assertNotNull(ve.getValueReference(f.context));
+        ve.equals(ve);
+        ve.hashCode();
+        ve.toString();
+
+        Assert.assertEquals(0, f.listener.getBeforeEvaluationExpressions().size());
+        Assert.assertEquals(0, f.listener.getAfterEvaluationExpressions().size());
+    }
+
+
+    @Test
+    public void testMethodExpressionOtherMethodsDoNotNotify() {
+        VariableFixture f = new VariableFixture();
+        MethodExpression me = f.factory.createMethodExpression(f.context, "${bean.setName}", null,
+                new Class<?>[] { String.class });
+        MethodExpression meWithParameters = f.factory.createMethodExpression(f.context, "${bean.getName()}",
+                String.class, new Class<?>[0]);
+
+        Assert.assertEquals("${bean.setName}", me.getExpressionString());
+        Assert.assertFalse(me.isLiteralText());
+        Assert.assertFalse(me.isParametersProvided());
+        Assert.assertNotNull(me.getMethodInfo(f.context));
+        Assert.assertTrue(meWithParameters.isParametersProvided());
+        Assert.assertNotNull(meWithParameters.getMethodInfo(f.context));
+        Assert.assertNotNull(meWithParameters.getMethodReference(f.context));
+        me.hashCode();
+        me.toString();
+
+        Assert.assertEquals(0, f.listener.getBeforeEvaluationExpressions().size());
+        Assert.assertEquals(0, f.listener.getAfterEvaluationExpressions().size());
+    }
+
+
+    @Test
+    public void testLiteralMethodExpression() {
+        ExpressionFactory factory = ELManager.getExpressionFactory();
+        ELContext context = new ELManager().getELContext();
+        TesterEvaluationListener listener = new TesterEvaluationListener();
+        context.addEvaluationListener(listener);
+
+        String expression = "plain text";
+        MethodExpression me = factory.createMethodExpression(context, expression, String.class, new Class<?>[0]);
+
+        Assert.assertTrue(me.isLiteralText());
+        Assert.assertNotNull(me.getMethodInfo(context));
+        Assert.assertNotNull(me.getMethodReference(context));
+        me.toString();
+        Assert.assertEquals(0, listener.getBeforeEvaluationExpressions().size());
+        Assert.assertEquals(0, listener.getAfterEvaluationExpressions().size());
+
+        Assert.assertEquals(expression, me.invoke(context, null));
+
+        Assert.assertEquals(List.of(expression), listener.getBeforeEvaluationExpressions());
+        Assert.assertEquals(List.of(expression), listener.getAfterEvaluationExpressions());
+    }
+
+
+    /*
+     * Registers a TesterBean as the variable "bean" using ExpressionFactory.createValueExpression(Object, Class) and
+     * adds a listener.
+     */
+    private static class VariableFixture {
+        final ExpressionFactory factory = ELManager.getExpressionFactory();
+        final ELContext context = new ELManager().getELContext();
+        final TesterBean bean = new TesterBean("test");
+        final TesterEvaluationListener listener = new TesterEvaluationListener();
+
+        VariableFixture() {
+            context.getVariableMapper().setVariable("bean", factory.createValueExpression(bean, TesterBean.class));
+            context.addEvaluationListener(listener);
+        }
+
+        void assertEvaluatedOnce(String expression) {
+            Assert.assertEquals(List.of(expression), listener.getBeforeEvaluationExpressions());
+            Assert.assertEquals(List.of(expression), listener.getAfterEvaluationExpressions());
+        }
+    }
 }
