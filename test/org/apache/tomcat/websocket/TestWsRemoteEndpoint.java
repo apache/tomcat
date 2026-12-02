@@ -281,11 +281,17 @@ public class TestWsRemoteEndpoint extends WebSocketBaseTest {
         };
 
         WebSocketContainer wsContainer = ContainerProvider.getWebSocketContainer();
-        wsContainer.connectToServer(endpoint, Builder.create().build(),
+        Session session = wsContainer.connectToServer(endpoint, Builder.create().build(),
                 new URI("ws://localhost:" + getPort() + LargeMessageEndpoint.PATH));
 
-        Assert.assertTrue(latch.await(30, TimeUnit.SECONDS));
-        Assert.assertEquals(LargeMessageEndpoint.SIZE, received.get());
+        try {
+            Assert.assertTrue(latch.await(30, TimeUnit.SECONDS));
+            Assert.assertEquals(LargeMessageEndpoint.SIZE, received.get());
+        } finally {
+            // Do not leave the client session open. It keeps the client container registered with the background
+            // process manager which the base class checks has stopped.
+            session.close();
+        }
     }
 
 
