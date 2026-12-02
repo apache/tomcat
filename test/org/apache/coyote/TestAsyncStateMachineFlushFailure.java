@@ -26,8 +26,9 @@ import org.apache.coyote.http11.Http11NioProtocol;
 import org.apache.coyote.http11.Http11Processor;
 
 /**
- * Tests that a failure to flush buffered output when asynchronous processing completes, for example because the client
- * has reset the stream, does not prevent the request from being completed.
+ * Tests that a failure to flush buffered output when asynchronous processing completes, or when a dispatch that can no
+ * longer be performed is completed, for example because the client has reset the stream, does not prevent the request
+ * from being completed.
  */
 public class TestAsyncStateMachineFlushFailure {
 
@@ -39,6 +40,48 @@ public class TestAsyncStateMachineFlushFailure {
         processor.action(ActionCode.ASYNC_START, asyncCtxt);
         processor.action(ActionCode.ASYNC_POST_PROCESS, null);
         processor.action(ActionCode.ASYNC_COMPLETE, null);
+
+        // Flushing the buffered output fails
+        processor.action(ActionCode.ASYNC_POST_PROCESS, null);
+
+        Assert.assertEquals("The flush should have been attempted", 1, processor.flushAttempts.get());
+        Assert.assertEquals("onComplete() must still be fired", 1, asyncCtxt.completes.get());
+        Assert.assertEquals("The in-progress async count must still be decremented", 1, asyncCtxt.decrements.get());
+        Assert.assertTrue("The failure must still be handled", processor.getErrorState().isError());
+    }
+
+
+    @Test
+    public void testFlushFailureWhenDispatchCannotBePerformed() {
+        TestProcessor processor = new TestProcessor();
+        TestAsyncContextCallback asyncCtxt = new TestAsyncContextCallback();
+
+        processor.action(ActionCode.ASYNC_START, asyncCtxt);
+        // A dispatch requested on the container thread while the request is starting
+        processor.getRequest().setRequestThread();
+        processor.action(ActionCode.ASYNC_DISPATCH, null);
+        // The connection will be closed but the response can still be completed
+        processor.setErrorState(ErrorState.CLOSE_CLEAN, null);
+
+        // Flushing the buffered output fails
+        processor.action(ActionCode.ASYNC_POST_PROCESS, null);
+
+        Assert.assertEquals("The flush should have been attempted", 1, processor.flushAttempts.get());
+        Assert.assertEquals("onComplete() must still be fired", 1, asyncCtxt.completes.get());
+        Assert.assertEquals("The in-progress async count must still be decremented", 1, asyncCtxt.decrements.get());
+        Assert.assertTrue("The failure must still be handled", processor.getErrorState().isError());
+    }
+
+
+    @Test
+    public void testFlushFailureWhenDispatching() {
+        TestProcessor processor = new TestProcessor();
+        TestAsyncContextCallback asyncCtxt = new TestAsyncContextCallback();
+
+        processor.action(ActionCode.ASYNC_START, asyncCtxt);
+        processor.action(ActionCode.ASYNC_POST_PROCESS, null);
+        // A dispatch requested from a non-container thread
+        processor.action(ActionCode.ASYNC_DISPATCH, null);
 
         // Flushing the buffered output fails
         processor.action(ActionCode.ASYNC_POST_PROCESS, null);
