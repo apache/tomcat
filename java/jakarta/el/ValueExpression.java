@@ -16,6 +16,8 @@
  */
 package jakarta.el;
 
+import java.util.Objects;
+
 /**
  * Represents a parsed EL expression that can be evaluated to produce a value.
  * <p>
@@ -113,8 +115,7 @@ public abstract class ValueExpression extends Expression {
      */
     public ValueReference getValueReference(ELContext context) {
         // Expected to be over-ridden by implementation
-        context.notifyBeforeEvaluation(getExpressionString());
-        context.notifyAfterEvaluation(getExpressionString());
+        Objects.requireNonNull(context);
         return null;
     }
 }

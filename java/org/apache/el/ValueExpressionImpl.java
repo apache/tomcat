@@ -156,10 +156,7 @@ public final class ValueExpressionImpl extends ValueExpression implements Extern
     @Override
     public Class<?> getType(ELContext context) throws PropertyNotFoundException, ELException {
         EvaluationContext ctx = new EvaluationContext(context, this.fnMapper, this.varMapper);
-        context.notifyBeforeEvaluation(getExpressionString());
-        Class<?> result = this.getNode().getType(ctx);
-        context.notifyAfterEvaluation(getExpressionString());
-        return result;
+        return this.getNode().getType(ctx);
     }
 
     @SuppressWarnings("unchecked")
@@ -192,10 +189,7 @@ public final class ValueExpressionImpl extends ValueExpression implements Extern
     @Override
     public boolean isReadOnly(ELContext context) throws PropertyNotFoundException, ELException {
         EvaluationContext ctx = new EvaluationContext(context, this.fnMapper, this.varMapper);
-        context.notifyBeforeEvaluation(getExpressionString());
-        boolean result = this.getNode().isReadOnly(ctx);
-        context.notifyAfterEvaluation(getExpressionString());
-        return result;
+        return this.getNode().isReadOnly(ctx);
     }
 
     @Override
@@ -234,9 +228,6 @@ public final class ValueExpressionImpl extends ValueExpression implements Extern
     @Override
     public ValueReference getValueReference(ELContext context) {
         EvaluationContext ctx = new EvaluationContext(context, this.fnMapper, this.varMapper);
-        context.notifyBeforeEvaluation(getExpressionString());
-        ValueReference result = this.getNode().getValueReference(ctx);
-        context.notifyAfterEvaluation(getExpressionString());
-        return result;
+        return this.getNode().getValueReference(ctx);
     }
 }

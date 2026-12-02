@@ -69,16 +69,9 @@ public class MethodExpressionLiteral extends MethodExpression implements Externa
 
     @Override
     public MethodInfo getMethodInfo(ELContext context) throws ELException {
-        context.notifyBeforeEvaluation(getExpressionString());
-        MethodInfo result = getMethodInfoInternal();
-        context.notifyAfterEvaluation(getExpressionString());
-        return result;
-    }
-
-
-    private MethodInfo getMethodInfoInternal() throws ELException {
         return new MethodInfo(this.expr, this.expectedType, this.paramTypes);
     }
+
 
     @Override
     public Object invoke(ELContext context, Object[] params) throws ELException {
@@ -99,11 +92,7 @@ public class MethodExpressionLiteral extends MethodExpression implements Externa
         if (context == null) {
             throw new NullPointerException(MessageFactory.get("error.context.null"));
         }
-        context.notifyBeforeEvaluation(getExpressionString());
-        MethodReference result =
-                new MethodReference(null, getMethodInfoInternal(), EMPTY_ANNOTATION_ARRAY, EMPTY_OBJECT_ARRAY);
-        context.notifyAfterEvaluation(getExpressionString());
-        return result;
+        return new MethodReference(null, getMethodInfo(context), EMPTY_ANNOTATION_ARRAY, EMPTY_OBJECT_ARRAY);
     }
 
     @Override

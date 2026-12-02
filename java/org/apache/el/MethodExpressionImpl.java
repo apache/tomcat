@@ -188,10 +188,7 @@ public final class MethodExpressionImpl extends MethodExpression implements Exte
             throws PropertyNotFoundException, MethodNotFoundException, ELException {
         Node n = this.getNode();
         EvaluationContext ctx = new EvaluationContext(context, this.fnMapper, this.varMapper);
-        ctx.notifyBeforeEvaluation(getExpressionString());
-        MethodInfo result = n.getMethodInfo(ctx, this.paramTypes);
-        ctx.notifyAfterEvaluation(getExpressionString());
-        return result;
+        return n.getMethodInfo(ctx, this.paramTypes);
     }
 
     private Node getNode() throws ELException {
@@ -290,9 +287,6 @@ public final class MethodExpressionImpl extends MethodExpression implements Exte
     @Override
     public MethodReference getMethodReference(ELContext context) {
         EvaluationContext ctx = new EvaluationContext(context, this.fnMapper, this.varMapper);
-        ctx.notifyBeforeEvaluation(getExpressionString());
-        MethodReference methodReference = this.getNode().getMethodReference(ctx);
-        ctx.notifyAfterEvaluation(getExpressionString());
-        return methodReference;
+        return this.getNode().getMethodReference(ctx);
     }
 }

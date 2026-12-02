@@ -16,6 +16,8 @@
  */
 package jakarta.el;
 
+import java.util.Objects;
+
 /**
  * Represents a compiled EL method expression. A MethodExpression is the result of compiling an EL expression
  * that resolves to a method, and can be invoked at a later time with a given set of parameters.
@@ -91,8 +93,7 @@ public abstract class MethodExpression extends Expression {
      */
     public MethodReference getMethodReference(ELContext context) {
         // Expected to be over-ridden by implementation
-        context.notifyBeforeEvaluation(getExpressionString());
-        context.notifyAfterEvaluation(getExpressionString());
+        Objects.requireNonNull(context);
         return null;
     }
 }

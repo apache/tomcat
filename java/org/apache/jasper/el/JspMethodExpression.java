@@ -63,11 +63,8 @@ public final class JspMethodExpression extends MethodExpression implements Exter
     @Override
     public MethodInfo getMethodInfo(ELContext context)
             throws NullPointerException, PropertyNotFoundException, MethodNotFoundException, ELException {
-        context.notifyBeforeEvaluation(getExpressionString());
         try {
-            MethodInfo result = this.target.getMethodInfo(context);
-            context.notifyAfterEvaluation(getExpressionString());
-            return result;
+            return this.target.getMethodInfo(context);
         } catch (MethodNotFoundException e) {
             if (e instanceof JspMethodNotFoundException) {
                 throw e;
@@ -89,11 +86,8 @@ public final class JspMethodExpression extends MethodExpression implements Exter
     @Override
     public Object invoke(ELContext context, Object[] params)
             throws NullPointerException, PropertyNotFoundException, MethodNotFoundException, ELException {
-        context.notifyBeforeEvaluation(getExpressionString());
         try {
-            Object result = this.target.invoke(context, params);
-            context.notifyAfterEvaluation(getExpressionString());
-            return result;
+            return this.target.invoke(context, params);
         } catch (MethodNotFoundException e) {
             if (e instanceof JspMethodNotFoundException) {
                 throw e;
@@ -114,11 +108,8 @@ public final class JspMethodExpression extends MethodExpression implements Exter
 
     @Override
     public MethodReference getMethodReference(ELContext context) {
-        context.notifyBeforeEvaluation(getExpressionString());
         try {
-            MethodReference result = this.target.getMethodReference(context);
-            context.notifyAfterEvaluation(getExpressionString());
-            return result;
+            return this.target.getMethodReference(context);
         } catch (MethodNotFoundException e) {
             if (e instanceof JspMethodNotFoundException) {
                 throw e;
