@@ -104,6 +104,31 @@ public class TestNio2ChannelRecycle extends TomcatBaseTest {
     }
 
 
+    /*
+     * A read that fails does not release the read permit as the socket wrapper is about to be closed. The read has
+     * finished with the channel so, once the wrapper has been closed, the channel can be re-used.
+     */
+    @Test
+    public void testRecycledAfterReadFailure() throws Exception {
+        try (Socket socket = new Socket("localhost", getPort())) {
+            awaitWrapper();
+            // Reset the connection when it is closed rather than closing it cleanly. The read that is waiting for the
+            // request fails.
+            socket.setSoLinger(true, 0);
+        }
+
+        long end = System.currentTimeMillis() + 10000;
+        Nio2Channel channel = null;
+        while (channel == null && System.currentTimeMillis() < end) {
+            channel = endpoint.getNioChannels().pop();
+            if (channel == null) {
+                Thread.sleep(50);
+            }
+        }
+        Assert.assertNotNull("The channel was not recycled after the read failed", channel);
+    }
+
+
     private Nio2Endpoint.Nio2SocketWrapper awaitWrapper() throws Exception {
         long end = System.currentTimeMillis() + 10000;
         while (endpoint.connections.isEmpty() && System.currentTimeMillis() < end) {
