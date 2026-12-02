@@ -63,11 +63,9 @@ public class MethodExpressionLiteral extends MethodExpression implements Externa
 
     @Override
     public MethodInfo getMethodInfo(ELContext context) throws ELException {
-        context.notifyBeforeEvaluation(getExpressionString());
-        MethodInfo result = new MethodInfo(this.expr, this.expectedType, this.paramTypes);
-        context.notifyAfterEvaluation(getExpressionString());
-        return result;
+        return new MethodInfo(this.expr, this.expectedType, this.paramTypes);
     }
+
 
     @Override
     public Object invoke(ELContext context, Object[] params) throws ELException {

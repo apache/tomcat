@@ -16,6 +16,17 @@
  */
 package javax.el;
 
+import java.util.Objects;
+
+/**
+ * Represents a parsed EL expression that can be evaluated to produce a value.
+ * <p>
+ * A value expression is created by parsing an EL expression string and can be
+ * evaluated multiple times in different contexts. It supports reading values,
+ * writing values, and introspecting the expression's type and mutability.
+ *
+ * @since EL 2.1
+ */
 public abstract class ValueExpression extends Expression {
 
     private static final long serialVersionUID = 8577809572381654673L;
@@ -79,8 +90,7 @@ public abstract class ValueExpression extends Expression {
      */
     public ValueReference getValueReference(ELContext context) {
         // Expected to be over-ridden by implementation
-        context.notifyBeforeEvaluation(getExpressionString());
-        context.notifyAfterEvaluation(getExpressionString());
+        Objects.requireNonNull(context);
         return null;
     }
 }
