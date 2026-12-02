@@ -421,7 +421,7 @@ public class TestHttp2Sendfile extends Http2TestBase {
          */
         waitFor("The reset was not processed", () -> processor.isSendfileCleanupDeferred() || stream.isRecycled());
         if (processor.isSendfileCleanupDeferred()) {
-            Assert.assertFalse("The stream was recycled while a sendfile write was pending", stream.isRecycled());
+            assertNotRecycledWhileWritePending(stream, processor);
         }
 
         // Read again so that the pending write finishes
@@ -463,7 +463,7 @@ public class TestHttp2Sendfile extends Http2TestBase {
         // The write is still pending so the stream must still be open, active and not recycled
         Assert.assertTrue(stream.isActive());
         Assert.assertTrue(processor.isSendfileCleanupDeferred());
-        Assert.assertFalse("The stream was recycled while a sendfile write was pending", stream.isRecycled());
+        assertNotRecycledWhileWritePending(stream, processor);
         Assert.assertSame("The stream was closed while a sendfile write was pending", stream, handler.getStream(3));
 
         // Read the whole response. The stream must not be reset before it has been written.
@@ -578,10 +578,23 @@ public class TestHttp2Sendfile extends Http2TestBase {
          */
         waitFor("The reset was not processed", () -> processor.isSendfileCleanupDeferred() || stream.isRecycled());
         if (processor.isSendfileCleanupDeferred()) {
-            Assert.assertFalse("The stream was recycled while a sendfile write was pending", stream.isRecycled());
+            assertNotRecycledWhileWritePending(stream, processor);
         }
 
         closeConnectionAndCheckCleanUp(stream);
+    }
+
+
+    /*
+     * Once the write has finished the stream may be recycled at any time, so a stream that is seen to be recycled is
+     * only a failure if the write is still pending afterwards. The write can only go from pending to finished so, if it
+     * is pending after the stream was seen to be recycled, it was pending when the stream was recycled.
+     */
+    private void assertNotRecycledWhileWritePending(Stream stream, StreamProcessor processor) {
+        if (stream.isRecycled()) {
+            Assert.assertFalse("The stream was recycled while a sendfile write was pending",
+                    processor.isSendfilePending());
+        }
     }
 
 
