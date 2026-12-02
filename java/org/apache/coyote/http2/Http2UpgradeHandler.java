@@ -434,11 +434,13 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
         if (streamConcurrency == null) {
             socketWrapper.execute(streamRunnable);
         } else {
-            if (getStreamConcurrency() < protocol.getMaxConcurrentStreamExecution()) {
-                increaseStreamConcurrency();
+            if (tryIncreaseStreamConcurrency()) {
                 socketWrapper.execute(streamRunnable);
             } else {
                 queueStreamRunnable(streamRunnable);
+                // An execution slot may have been released after the check above but before the runnable was queued.
+                // If so, nothing else would run the queued runnable until another slot was released.
+                executeQueuedStreams();
             }
         }
     }
@@ -774,16 +776,20 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
     }
 
 
-    private int increaseStreamConcurrency() {
-        return streamConcurrency.incrementAndGet();
+    private boolean tryIncreaseStreamConcurrency() {
+        int max = protocol.getMaxConcurrentStreamExecution();
+        int current;
+        do {
+            current = streamConcurrency.get();
+            if (current >= max) {
+                return false;
+            }
+        } while (!streamConcurrency.compareAndSet(current, current + 1));
+        return true;
     }
 
     private int decreaseStreamConcurrency() {
         return streamConcurrency.decrementAndGet();
-    }
-
-    private int getStreamConcurrency() {
-        return streamConcurrency.get();
     }
 
     void executeQueuedStream() {
@@ -791,11 +797,24 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
             return;
         }
         decreaseStreamConcurrency();
-        if (getStreamConcurrency() < protocol.getMaxConcurrentStreamExecution()) {
+        executeQueuedStreams();
+    }
+
+
+    /*
+     * Runs queued streams while there are execution slots available. Every release of a slot and every addition to the
+     * queue is followed by a call to this method. A slot is claimed before the queue is polled and the queue is checked
+     * again after a slot is returned so that, whatever the interleaving of those threads, a queued runnable is never
+     * left in the queue while a slot is free.
+     */
+    private void executeQueuedStreams() {
+        while (!queuedRunnable.isEmpty() && tryIncreaseStreamConcurrency()) {
             StreamRunnable streamRunnable = queuedRunnable.poll();
-            if (streamRunnable != null) {
+            if (streamRunnable == null) {
+                // Another thread took the runnable. Return the slot and check the queue again.
+                decreaseStreamConcurrency();
+            } else {
                 removeFromQueueIndex(streamRunnable);
-                increaseStreamConcurrency();
                 socketWrapper.execute(streamRunnable);
             }
         }
