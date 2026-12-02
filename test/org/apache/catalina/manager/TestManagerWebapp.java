@@ -32,6 +32,7 @@ import org.junit.Test;
 
 import static org.apache.catalina.startup.SimpleHttpClient.CRLF;
 import org.apache.catalina.Context;
+import org.apache.catalina.Host;
 import org.apache.catalina.Lifecycle;
 import org.apache.catalina.LifecycleEvent;
 import org.apache.catalina.LifecycleListener;
@@ -280,6 +281,9 @@ public class TestManagerWebapp extends TomcatBaseTest {
         // Add host config otherwise there's no JMX deployer bean
         HostConfig hostConfig = new HostConfig();
         ctx.getParent().addLifecycleListener(hostConfig);
+        // Saving the configuration modifies the deployed context.xml. Do not let the background process notice that
+        // and redeploy the web application part way through the test.
+        ((Host) ctx.getParent()).setAutoDeploy(false);
 
         tomcat.start();
 
