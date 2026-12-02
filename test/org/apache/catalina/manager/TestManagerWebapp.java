@@ -137,9 +137,11 @@ public class TestManagerWebapp extends TomcatBaseTest {
         Assert.assertEquals(HttpServletResponse.SC_OK, client.getStatusCode());
         Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("MiB"));
 
+        // HTTP/1.0 so the response is not chunked. The client does not remove the chunk framing and it could
+        // split the string that is searched for.
         // @formatter:off
         client.setRequest(new String[] {
-                "GET /manager/jmxproxy HTTP/1.1" + CRLF +
+                "GET /manager/jmxproxy HTTP/1.0" + CRLF +
                 "Host: localhost" + CRLF +
                 "Authorization: " + basicHeader + CRLF +
                 "Connection: Close" + CRLF +
