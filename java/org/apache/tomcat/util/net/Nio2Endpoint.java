@@ -511,6 +511,12 @@ public class Nio2Endpoint extends AbstractNetworkChannelEndpoint<Nio2Channel,Asy
 
         private volatile SendfileData sendfileData = null;
 
+        /*
+         * Set when a read fails. The read permit is not released in that case, as the socket wrapper is about to be
+         * closed, but nothing uses the channel for the read once it has failed.
+         */
+        private volatile boolean readFailed = false;
+
         private final CompletionHandler<Integer,ByteBuffer> readCompletionHandler;
         private boolean readInterest = false; // Guarded by readCompletionHandler
         private boolean readNotify = false;
@@ -645,6 +651,7 @@ public class Nio2Endpoint extends AbstractNetworkChannelEndpoint<Nio2Channel,Asy
                         ioe = new IOException(exc);
                     }
                     setError(ioe);
+                    readFailed = true;
                     if (exc instanceof AsynchronousCloseException) {
                         // Release here since there will be no
                         // notify/dispatch to do the release.
@@ -1007,7 +1014,9 @@ public class Nio2Endpoint extends AbstractNetworkChannelEndpoint<Nio2Channel,Asy
             if (sendfileData != null) {
                 return false;
             }
-            boolean readFree = readPending.tryAcquire();
+            boolean readAcquired = readPending.tryAcquire();
+            // A read that has failed has finished with the channel although its permit is never released
+            boolean readFree = readAcquired || readFailed;
             boolean writeFree = false;
             boolean lockFree = false;
             try {
@@ -1024,7 +1033,7 @@ public class Nio2Endpoint extends AbstractNetworkChannelEndpoint<Nio2Channel,Asy
                 if (writeFree) {
                     writePending.release();
                 }
-                if (readFree) {
+                if (readAcquired) {
                     readPending.release();
                 }
             }

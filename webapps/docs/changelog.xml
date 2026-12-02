@@ -476,6 +476,13 @@
         if the connection is closed while an asynchronous sendfile operation on
         it has not finished. (markt)
       </fix>
+      <fix>
+        Return the channel of an NIO2 connection to the pool for re-use when
+        the connection is closed after a read has failed, for example because
+        the connection was reset. Previously, the channel was not re-used. This
+        restores the re-use of channels for HTTP/1.1 connections that end in
+        this way. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
