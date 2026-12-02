@@ -17,6 +17,7 @@
 package jakarta.el;
 
 import java.io.Serial;
+import java.util.Objects;
 
 /**
  * Represents a compiled EL method expression. A MethodExpression is the result of compiling an EL expression
@@ -94,8 +95,7 @@ public abstract class MethodExpression extends Expression {
      */
     public MethodReference getMethodReference(ELContext context) {
         // Expected to be over-ridden by implementation
-        context.notifyBeforeEvaluation(getExpressionString());
-        context.notifyAfterEvaluation(getExpressionString());
+        Objects.requireNonNull(context);
         return null;
     }
 }

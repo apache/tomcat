@@ -598,6 +598,19 @@
   </subsection>
   <subsection name="Jasper">
     <changelog>
+      <fix>
+        Ensure that the <code>EvaluationListener</code> is only notified when
+        <code>ValueExpression.getValue()</code>,
+        <code>ValueExpression.setValue()</code> or
+        <code>MethodExpression.invoke()</code> is called and that it is
+        notified once only for each evaluation. Previously, other methods such
+        as <code>ValueExpression.getType()</code> also triggered notifications,
+        expressions created with
+        <code>ExpressionFactory.createValueExpression(Object, Class)</code>
+        triggered additional notifications when used as a variable in another
+        expression and expressions evaluated in JSPs triggered duplicate
+        notifications. (markt)
+      </fix>
       <add>
         Add support for the new Elvis (<code>:?</code>) and Null coalescing
         (<code>??</code>) operators in Jakarta Expression language. (markt)
