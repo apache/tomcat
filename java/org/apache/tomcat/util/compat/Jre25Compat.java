@@ -41,7 +41,7 @@ public class Jre25Compat extends Jre22Compat {
         // java.lang.IO is the only new class in Java 25 that was not present in Java 24.
         Class<?> c1 = null;
         try {
-            c1 = Class.forName("java.textlang.IO");
+            c1 = Class.forName("java.lang.IO");
         } catch (ClassNotFoundException e) {
             // Must be pre-Java 25
             if (log.isDebugEnabled()) {
