@@ -251,6 +251,12 @@
         Remove support for HTTP 0.9. (markt)
       </update>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
+      <fix>
+        When an HTTP/2 connection is closing gracefully, ignore DATA and
+        RST_STREAM frames for a new stream received after the final GOAWAY
+        rather than closing the connection, which aborted the streams still in
+        progress. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">

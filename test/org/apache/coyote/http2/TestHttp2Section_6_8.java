@@ -144,6 +144,60 @@ public class TestHttp2Section_6_8 extends Http2TestBase {
 
 
     @Test
+    public void testGoawayIgnoreNewStreamsWithBody() throws Exception {
+        setPingAckDelayMillis(PING_ACK_DELAY_MS);
+
+        http2Connect();
+
+        http2Protocol.setMaxConcurrentStreams(200);
+
+        Thread.sleep(PING_ACK_DELAY_MS + TIMING_MARGIN_MS);
+
+        getTomcatInstance().getConnector().pause();
+
+        // Go away
+        parser.readFrame();
+        Assert.assertEquals("0-Goaway-[2147483647]-[0]-[null]", output.getTrace());
+        output.clearTrace();
+
+        // Should be processed
+        sendSimpleGetRequest(3);
+        parser.readFrame();
+        parser.readFrame();
+        Assert.assertEquals(getSimpleResponseTrace(3), output.getTrace());
+        output.clearTrace();
+
+        Thread.sleep(PING_ACK_DELAY_MS + TIMING_MARGIN_MS);
+
+        // Should be ignored, including the request body
+        byte[] headersFrameHeader = new byte[9];
+        ByteBuffer headersPayload = ByteBuffer.allocate(128);
+        byte[] dataFrameHeader = new byte[9];
+        ByteBuffer dataPayload = ByteBuffer.allocate(256);
+        buildPostRequest(headersFrameHeader, headersPayload, false, dataFrameHeader, dataPayload, null, 5);
+        writeFrame(headersFrameHeader, headersPayload);
+        writeFrame(dataFrameHeader, dataPayload);
+
+        // Final go away
+        parser.readFrame();
+        Assert.assertEquals("0-Goaway-[3]-[0]-[null]", output.getTrace());
+        output.clearTrace();
+
+        // The ignored DATA and RST_STREAM frames must not close the connection
+        sendRst(5, Http2Error.CANCEL.getCode());
+        sendPing();
+        String trace = "";
+        for (int i = 0; i < 5 && !trace.contains("Ping-Ack"); i++) {
+            parser.readFrame();
+            trace += output.getTrace();
+            output.clearTrace();
+        }
+        Assert.assertFalse(trace, trace.contains("Goaway"));
+        Assert.assertTrue(trace, trace.contains("0-Ping-Ack"));
+    }
+
+
+    @Test
     public void testGoawayFrameNonZeroStream() throws Exception {
         // HTTP2 upgrade
         http2Connect();
