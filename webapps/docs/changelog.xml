@@ -112,7 +112,7 @@
     <changelog>
       <scode>
         This release contains all of the changes up to and including those in
-        Apache Tomcat 11.0.29 plus the additional changes listed below. (markt)
+        Apache Tomcat 11.0.30 plus the additional changes listed below. (markt)
       </scode>
       <update>
         The minimum Java version has been updated to Java 21. (markt)
@@ -221,152 +221,10 @@
         interface must implement this method. (markt)
       </fix>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
-      <fix>
-        Accept one or more space characters between the authentication scheme
-        and the credentials in a <code>Basic</code> <code>Authorization</code>
-        header field, as allowed by RFC 9110, section 11.4. Previously exactly
-        one space was required. Pull request <pr>1148</pr> provided by Arturo
-        Bernal. (markt)
-      </fix>
-      <fix>
-        Stricter parsing of the digest authentication header. Pull request
-        <pr>1109</pr> provided by Arturo Bernal. (markt)
-      </fix>
-      <scode>
-        Refactor Tomcat's internal <code>IntrospectionUtils</code> to use
-        <code>ClassValue</code> to cache the result of calling
-        <code>Class.getMethods()</code>. (markt)
-      </scode>
-      <fix>
-        Expand the user name normalisation options available in the
-        <code>LockOutRealm</code>. (markt)
-      </fix>
-      <fix>
-        Harden the <code>RequestFilterValve</code>. If
-        <code>invalidAuthenticationWhenDeny</code> is configured and allows a
-        request through to be authenticated but the authenticator that processes
-        the request does not support preemptive authentication, then the request
-        is denied. (markt)
-      </fix>
-      <fix>
-        Make handling of <code>allowSpecialPaths</code> within the WebDAV
-        servlet consistent for all WebDAV methods. (markt)
-      </fix>
-      <fix>
-        When the rewrite valve reaches the limit on the number of rounds
-        triggered by the <code>[N]</code> (next) flag, reject the request with a
-        500 response rather than processing it using a URL that the remaining
-        rewrite rules have not been applied to. (markt)
-      </fix>
-      <update>
-        Allow <code>HttpServletRequest.upgrade()</code> to be called after
-        <code>startAsync()</code> provided it is called before
-        <code>AsyncContext.complete()</code> or
-        <code>AsyncContext.dispatch()</code> and before an asynchronous error
-        has occurred. The upgrade takes place when the
-        asynchronous processing completes, regardless of whether keep-alive is
-        enabled for the request. (markt)
-      </update>
-      <fix>
-        Ensure that <code>HttpServletRequest.upgrade()</code> can only be called
-        once per request. A second call previously created a second
-        <code>HttpUpgradeHandler</code> instance that was never destroyed.
-        (markt)
-      </fix>
-      <fix>
-        Ensure that the <code>HttpUpgradeHandler</code> instance created by
-        <code>HttpServletRequest.upgrade()</code> is destroyed if the upgrade
-        fails because the protocol in use, such as AJP or HTTP/2, does not
-        support HTTP upgrade. (markt)
-      </fix>
-      <fix>
-        Fix <code>AsyncContext.dispatch()</code> when the request URI contains
-        <code>..</code> segments that return to the context path, such as
-        <code>/examples/../examples/async</code>. The context path derived from
-        the request URI now includes those segments so that the remainder of
-        the URI remains within the context. The context path, decoded as per the
-        connector settings, is removed before the remaining path is processed as
-        per the context decoding settings. Also ensure that a failed
-        asynchronous dispatch does not modify the request attributes. (markt)
-      </fix>
-      <fix>
-        If <code>AsyncContext.dispatch()</code> is unable to dispatch the
-        request, for example because of a bug, and it is not called by the
-        container thread processing the request then treat the failure as an
-        error. Fire <code>AsyncListener.onError()</code>, generate the error
-        response and complete the request. (markt)
-      </fix>
-      <fix>
-        Ensure that the web application's class loader and naming context are
-        bound when <code>AsyncListener.onError()</code> is called for a failed
-        asynchronous dispatch. (markt)
-      </fix>
-      <fix>
-        Limit the number of distinct properties that a WebDAV
-        <code>PROPFIND</code> request may request to 100. The limit is
-        configurable using the new <code>maxPropfindProperties</code>
-        <code>init-param</code>. Properties that are requested more than once
-        are ignored. The namespace of a requested property that is not found is
-        now declared once on the root element of the response rather than being
-        repeated for every property of every resource. (markt)
-      </fix>
-      <fix>
-        When <code>JNDIRealm</code> uses <code>userPattern</code> and the
-        pattern allows the user name to form the start of the distinguished
-        name (DN), reject a user name that results in a DN that starts with a
-        URL scheme such as <code>ldap://</code>. JNDI treats such a DN as a URL
-        and connects to the host named in the URL using the credentials of the
-        realm. (markt)
-      </fix>
-      <fix>
-        When the WebDAV servlet processes a request for a path that ends with
-        <code>/</code>, only remove the trailing <code>/</code> if the path
-        identifies an existing collection. A path that ends with <code>/</code>
-        is no longer treated as a request for the file with the same name
-        without the trailing <code>/</code>. (remm)
-      </fix>
-      <fix>
-        Do not pass an asynchronous request to the application again when the
-        error that the request is in has already been reported, for example
-        when the container's error handling and the application complete the
-        request concurrently. (markt)
-      </fix>
-      <fix>
-        Avoid an <code>IllegalStateException</code> being logged, and the
-        completion of the asynchronous request being skipped, when the
-        application completes an asynchronous request while the container is
-        completing it after an error. (markt)
-      </fix>
-      <fix>
-        Ensure that an application call to
-        <code>AsyncContext.dispatch()</code> that races with the container's
-        handling of an asynchronous error is dispatched to its target rather
-        than being treated as a request in error. (markt)
-      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
     <changelog>
-      <fix>
-        Fix a race condition in HTTP/2 that could leave a stream waiting for an
-        execution slot indefinitely if a slot was released between the check
-        that no slot was available and the stream being added to the queue.
-        This only affected connections where the limit on the number of
-        streams that may be executing at the same time was reached. (markt)
-      </fix>
-      <fix>
-        Ensure that an HTTP/2 stream, its processor and its request and
-        response are cleaned up and recycled once a response written using
-        asynchronous sendfile has finished, whether the response was
-        completely sent, the stream was reset or the write failed. Previously
-        they were retained until the stream was pruned from the connection.
-        The clean-up is also deferred until a pending sendfile write has
-        finished so that the request and response are not recycled, and
-        possibly re-used for another stream, while the write still uses them.
-        An exception thrown while completing a sendfile write, such as from
-        the code that provides the trailer fields, now closes the connection
-        instead of leaving the stream waiting indefinitely. (remm/markt)
-      </fix>
       <fix>
         Use the <code>certificateChainFile</code> only if the PEM certificate
         file (all TLS implementations) or the PKCS#12 bundle (OpenSSL FFM
@@ -393,224 +251,10 @@
         Remove support for HTTP 0.9. (markt)
       </update>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
-      <fix>
-        Ensure that a change to the socket wrapped by a socket wrapper is
-        visible to all threads. (markt)
-      </fix>
-      <fix>
-        <bug>70287</bug>: Restore the keep-alive timeout after a sendfile write.
-        Patch provided by Artur Shellunts. (markt)
-      </fix>
-      <fix>
-        <bug>70288</bug>: Fix bug that could cause request body truncation with
-        HTTP/2. Based on a patch by Alberto Limón. (markt)
-      </fix>
-      <fix>
-        <bug>70296</bug>: Update the <code>StringCache</code> to report access
-        counts and hit counts as <code>long</code> rather than <code>int</code>.
-        (markt)
-      </fix>
-      <fix>
-        Receiving an HTTP/2 <code>DATA</code> frame on a stream that has already
-        been reset is now treated as a connection error as per RFC 9113, section
-        5.1. Pull request <pr>1129</pr> provided by Arturo Bernal. (markt)
-      </fix>
-      <fix>
-        Treat a change to <code>SETTINGS_INITIAL_WINDOW_SIZE</code> that causes
-        any flow control window to exceed the maximum size as an HTTP/2
-        connection error as required by RFC 9113, section 6.9.2. Pull request
-        <pr>1131</pr> provided by Arturo Bernal. (markt)
-      </fix>
-      <fix>
-        Ignore empty list elements when parsing the HTTP Upgrade header. Pull
-        request <pr>1143</pr> provided by Arturo Bernal. (markt)
-      </fix>
-      <fix>
-        When parsing HTTP headers, treat the name of the weight parameter (e.g.
-        in the <code>Accept-Language</code> header) as case insensitive. Pull
-        request <pr>1144</pr> provided by Arturo Bernal. (markt)
-      </fix>
-      <fix>
-        Respond with a 414 (URI Too Long) status rather than a 400 (Bad Request)
-        status when the request target is too long to fit in the buffer used to
-        read the request line, as required by RFC 9112, section 3. Pull request
-        <pr>1147</pr> provided by Arturo Bernal. (markt)
-      </fix>
-      <fix>
-        Do not send a 103 (Early Hints) response to an HTTP/1.0 client as a
-        server must not send a 1xx response to an HTTP/1.0 client. (RFC 9110,
-        section 15.2). Pull request <pr>1149</pr> provided by Arturo Bernal.
-        (markt)
-      </fix>
-      <fix>
-        Skip empty elements when parsing entity tag lists. Pull request
-        <pr>1150</pr> provided by Arturo Bernal. (markt)
-      </fix>
-      <fix>
-        Ensure that the <code>Last-Modified</code> header, if present, does not
-        represent a date in the future. Pull request <pr>1152</pr> provided by
-        Arturo Bernal. (markt)
-      </fix>
-      <fix>
-        Add <code>connection</code>, <code>upgrade</code>, <code>host</code>,
-        <code>te</code> and <code>www-authenticate</code> to the list of headers
-        that Tomcat blocks from being sent as an HTTP trailer header.
-        (remm/markt)
-      </fix>
-      <fix>
-        Accept an unknown complete length in the <code>Content-Range</code>.
-        header. Pull request <pr>1107</pr> provided by Arturo Bernal. (markt)
-      </fix>
-      <fix>
-        Add HTTP/2 response header filtering similar to that provided for
-        HTTP/1.1. Pull request <pr>1154</pr> provided by Arturo Bernal. (markt)
-      </fix>
-      <fix>
-        <bug>70311</bug>: Fix an infinite loop in
-        <code>SecureNioChannel.read(ByteBuffer)</code> when the TLS engine
-        returns <code>BUFFER_OVERFLOW</code> without consuming any input and
-        the destination buffer cannot be expanded. The read now fails with an
-        <code>IOException</code>. Pull request <pr>1157</pr> provided by
-        Pranav N V. (markt)
-      </fix>
-      <fix>
-        When using HTTP/2 with asynchronous IO, close the connection if a
-        sendfile write fails or times out. (markt)
-      </fix>
-      <fix>
-        When using HTTP/2 with asynchronous IO, return the unused part of the
-        connection flow control window reserved for a sendfile response if the
-        stream is reset before the response is complete.  (markt)
-      </fix>
-      <fix>
-        When an HTTP/1.x request is received with an invalid request line, the
-        client protocol version is unknown. Default to HTTP/1.1 for the error
-        response. (markt)
-      </fix>
-      <fix>
-        Refactor the strict SNI check for consistency. (markt)
-      </fix>
-      <fix>
-        When using HTTP/2, do not send a second reset for a stream that has
-        already been reset when the request finishes processing with the
-        request body not fully read. (markt)
-      </fix>
-      <fix>
-        When using HTTP/2, ensure that the resources associated with a request
-        that is in asynchronous mode are released if the connection thread
-        raises a stream error for that stream. (markt)
-      </fix>
-      <fix>
-        When using HTTP/2 with asynchronous IO, apply the configured read and
-        write timeouts while waiting for the client to send the HTTP/2
-        connection preface. (markt)
-      </fix>
-      <fix>
-        Ensure that the non-blocking write buffer is empty before sending an AJP
-        get body chunk message or flush message so that the messages cannot be
-        written part way through a response body message. (markt)
-      </fix>
-      <fix>
-        Fix the AJP connector so that it closes the connection, rather than
-        reading further messages, once a request has ended in error.
-        Previously, a body packet that had not been read could be processed as
-        the start of a new AJP request. (markt)
-      </fix>
-      <fix>
-        Fix the parsing of chunk header lines so that a CR that has been consumed
-        is always followed by an LF. (markt)
-      </fix>
-      <fix>
-        Fix a HTTP/2 request that is in asynchronous mode when it enters an error
-        state that still permits I/O, such as when
-        <code>swallowAbortedUploads</code> is <code>false</code> and a form POST
-        declares a body larger than <code>maxPostSize</code>. The request and
-        response were recycled, and returned to the pool for re-use, while the
-        application still owned them. The stream is now closed once asynchronous
-        processing ends. (markt)
-      </fix>
-      <fix>
-        Do not add a <code>Connection: close</code> header to an HTTP
-        <code>101</code> (switching protocols) response when keep-alive has been
-        disabled for the request. The header contradicted the
-        <code>Connection: upgrade</code> header required by the protocol being
-        switched to and could cause the client to reject the upgrade. (markt)
-      </fix>
-      <fix>
-        Ensure that the <code>HttpUpgradeHandler</code> instance is destroyed,
-        and that the processor that handled the HTTP request is not released
-        twice, if a failure occurs after the HTTP request has been processed but
-        before the upgrade processor has taken ownership of the handler. (markt)
-      </fix>
-      <fix>
-        Ensure that an exception thrown by
-        <code>HttpUpgradeHandler.destroy()</code> does not prevent the
-        connection and its processor from being cleaned up. Also ensure that
-        <code>destroy()</code> is only called if <code>init()</code> was called
-        for the handler. (markt)
-      </fix>
-      <fix>
-        Improve performance of String based URI normalization. (markt)
-      </fix>
-      <fix>
-        Ensure that, when a client resets an HTTP/2 stream, the error
-        notification for the request is only dispatched once, even if the reset
-        is processed more than once. (markt)
-      </fix>
-      <fix>
-        Remove an HTTP/2 stream that is waiting for an execution slot from the
-        queue of streams waiting to be processed when the stream is reset or
-        closed due to an error. A stream that has been reset but still has work
-        waiting to be processed continues to count towards the limit on the
-        number of concurrent streams until that work has been processed. (markt)
-      </fix>
-      <fix>
-        Return the HTTP/2 connection flow control window reserved for a stream
-        that is reset before the reserved data is written. Previously that
-        window was lost, and the connection could stall waiting for a window
-        update the client had no reason to send. (markt)
-      </fix>
-      <fix>
-        Avoid a <code>NullPointerException</code> when a non-container thread
-        is still using a request, for example after calling
-        <code>AsyncContext.complete()</code>, as the request is recycled.
-        (markt)
-      </fix>
-      <fix>
-        Ensure that <code>AsyncListener.onComplete()</code> is called and that
-        the count of in-progress asynchronous requests is decremented when
-        buffered output cannot be flushed as asynchronous processing completes,
-        for example because the client has reset the HTTP/2 stream. (markt)
-      </fix>
-      <fix>
-        Avoid incrementing the count of in-progress asynchronous requests, which
-        was then never decremented, when an error is reported for a request
-        whose asynchronous processing has just completed. (markt)
-      </fix>
-      <fix>
-        Avoid an asynchronous request not being completed, and the count of
-        in-progress asynchronous requests not being decremented, when a second
-        error is reported by another thread while the container is handling an
-        error that occurred as the request started asynchronous processing.
-        (markt)
-      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
     <changelog>
-      <fix>
-        Ensure that the <code>EvaluationListener</code> is only notified when
-        <code>ValueExpression.getValue()</code>,
-        <code>ValueExpression.setValue()</code> or
-        <code>MethodExpression.invoke()</code> is called and that it is
-        notified once only for each evaluation. Previously, other methods such
-        as <code>ValueExpression.getType()</code> also triggered notifications,
-        expressions created with
-        <code>ExpressionFactory.createValueExpression(Object, Class)</code>
-        triggered additional notifications when used as a variable in another
-        expression and expressions evaluated in JSPs triggered duplicate
-        notifications. (markt)
-      </fix>
       <add>
         Add support for the new Elvis (<code>:?</code>) and Null coalescing
         (<code>??</code>) operators in Jakarta Expression language. (markt)
@@ -646,66 +290,15 @@
         (markt)
       </add>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
-      <fix>
-        Improve search of existing methods when defining functions using an
-        <code>ELProcressor</code>. (markt)
-      </fix>
-      <fix>
-        <bug>70297</bug>: Avoid duplicate evaluation of a single vararg argument
-        when calling an EL function. Pull request <pr>1130</pr> by Mykola
-        Pavluchynskyi. (markt)
-      </fix>
-      <fix>
-        <bug>70241</bug>: Cache the public methods used to resolve EL method
-        calls. Pull request <pr>1155</pr> provided by Arturo Bernal. (markt)
-      </fix>
-      <fix>
-        Remove the loop variable after the ForEach and ForTokens tag plugins.
-        Pull request <pr>1158</pr> provided by Arturo Bernal. (markt)
-      </fix>
-      <fix>
-        Align evaluation of expressions with section 1.6 of the expression
-        language specification when <code>expr-a</code> is a literal
-        <code>null</code>. (markt)
-      </fix>
     </changelog>
   </subsection>
   <subsection name="Cluster">
     <changelog>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
-      <docs>
-        Expand the Tribes transport documentation to describe the current NIO
-        sender and receiver pipeline, TCP and UDP selection, delivery options,
-        configuration and security considerations. Based on pull request
-        <pr>1134</pr> by sainadh777. (markt)
-      </docs>
-      <docs>
-        Correct the documentation of the <code>secure</code> and
-        <code>multicast</code> message send options for clusters. Both are
-        implemented. (markt)
-      </docs>
-      <fix>
-        Improve reporting of faulty members when sending of cluster messages
-        fails. (markt)
-      </fix>
-      <fix>
-        Increase visibility of TLS errors when receiving cluster messages.
-        (markt)
-      </fix>
-      <fix>
-        When a Tribes channel is configured as secure, do not accept channel
-        messages received as clear text multicast datagrams on the membership
-        port. A secure channel cannot send such messages. (markt)
-      </fix>
     </changelog>
   </subsection>
   <subsection name="WebSocket">
     <changelog>
-      <fix>
-        Avoid using stack proportional to the message size when a large
-        WebSocket message is written in blocking mode with batching enabled.
-        (markt)
-      </fix>
       <update>
         Update Tomcat's WebSocket support to version 2.3 of the Jakarta
         WebSocket API. (markt)
@@ -733,13 +326,6 @@
         <code>Writer</code> and <code>OutputStream</code>. (markt)
       </fix>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
-      <fix>
-        Fix the handling of compressed WebSocket messages for which there is no
-        message handler when the <code>permessage-deflate</code> extension is
-        used with context takeover. Such messages are now decompressed and
-        discarded so that later messages are decompressed using the correct
-        window. (markt)
-      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">
@@ -754,66 +340,20 @@
         Tapestry attributes, used for locale session sorting. (remm)
       </update>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
-      <add>
-        Document the ordering requirements for the
-        <strong>SemaphoreValve</strong> and the <strong>PersistentValve</strong>
-        when used with the <strong>RewriteValve</strong>. (markt)
-      </add>
     </changelog>
   </subsection>
   <subsection name="Tribes">
     <changelog>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
-      <docs>
-        Add documentation for multicast, static and cloud membership in Apache
-        Tribes, including failure detection, security and troubleshooting
-        guidance. Based on pull request <pr>153</pr> by sainadh777. (markt)
-      </docs>
-      <fix>
-        When using TLS-PSK with TLS 1.3 ensure that a node does not accept a
-        connection from a peer that presents a certificate rather than the PSK.
-        (markt)
-      </fix>
     </changelog>
   </subsection>
   <subsection name="jdbc-pool">
     <changelog>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
-      <add>
-        Allow a connection to be initialized with more than one SQL statement
-        through the new <code>initSQLs</code> collection property. The statements
-        execute in order on every newly established connection, share one
-        transaction when auto commit is off, and are rolled back together if any
-        statement fails. The existing single <code>initSQL</code> attribute
-        remains available. (remm)
-      </add>
-      <add>
-        Add a <code>rollbackOnAbandon</code> attribute that rolls back the
-        transaction of an abandoned connection before closing it, so a driver
-        that commits on close cannot commit work the application left
-        uncommitted. (remm)
-      </add>
-      <update>
-        Introduce an immutable configuration snapshot and a single validated
-        apply path for live pool reconfiguration. Connection establishment and
-        credential handling read the snapshot atomically, while the data source
-        and JMX surfaces continue to expose the live configuration with
-        start-time properties fixed when the pool is created. (remm)
-      </update>
-      <fix>
-        <code>PooledConnection</code>/<code>XAConnection</code>: Answer
-        <code>getConnection()</code> with the pooled logical handle instead of
-        the raw driver session, so closing it returns the connection to the pool,
-        statements created through it use the pool's interceptors, and the
-        physical session is not discarded. (remm)
-      </fix>
     </changelog>
   </subsection>
   <subsection name="Other">
     <changelog>
-      <update>
-        Update the OWB module to Apache OpenWebBeans 4.1.1. (remm)
-      </update>
       <update>
         Remove the <code>modules/cxf</code> optional module and the JAX-RS
         support it provided. (remm)
@@ -833,33 +373,6 @@
         report when the build is run with code coverage enabled. (dsoumis)
       </add>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
-      <fix>
-        Configure appropriate line endings for <code>*.bat</code> and
-        <code>*.sh</code> files in <code>build/output</code> when building
-        Tomcat locally. Refactoring line-ending management in build.xml to
-        reduce repeated line-ending changes. (markt)
-      </fix>
-      <update>
-        Update UnboundID to 7.0.6. (markt)
-      </update>
-      <update>
-        Update SpotBugs to 4.10.5. (markt)
-      </update>
-      <update>
-        Update bnd to 7.5.0. (markt)
-      </update>
-      <update>
-        Update Bouncy Castle to 1.87. (markt)
-      </update>
-      <update>
-        Update package renamed fork of Commons BCEL to 6.14.1. (markt)
-      </update>
-      <add>
-        Improvements to French translations. (remm)
-      </add>
-      <add>
-        Improvements to Japanese translations provided by tak7iji. (markt)
-      </add>
     </changelog>
   </subsection>
 </section>
