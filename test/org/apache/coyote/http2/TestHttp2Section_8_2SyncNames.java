@@ -18,12 +18,17 @@ package org.apache.coyote.http2;
 
 import java.util.Collection;
 
+import org.junit.runner.RunWith;
 import org.junit.runners.Parameterized;
 
-public class TestHttp2Section_8_2_40To7F extends Http2Section_8_2BaseTest {
+/**
+ * Unit tests for Section 8.2 of <a href="https://tools.ietf.org/html/rfc7540">RFC 7540</a>: field names.
+ */
+@RunWith(Parameterized.class)
+public class TestHttp2Section_8_2SyncNames extends Http2Section_8_2BaseTest {
 
     @Parameterized.Parameters(name = "{index}: {0} {1} {2} {3} {4}")
     public static Collection<Object[]> parameters() {
-        return parameters(0x40, 0x80);
+        return parameters(false, true);
     }
 }
