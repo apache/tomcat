@@ -31,6 +31,9 @@
       <param name="sourcefile" value="${maven-resolver-ant-tasks.loc}"/>
       <param name="destfile" value="${maven-resolver-ant-tasks.jar}"/>
       <param name="destdir" value="${maven-resolver-ant-tasks.home}"/>
+      <param name="checksum.enabled" value="${maven-resolver-ant-tasks.checksum.enabled}"/>
+      <param name="checksum.algorithm" value="${maven-resolver-ant-tasks.checksum.algorithm}"/>
+      <param name="checksum.value" value="${maven-resolver-ant-tasks.checksum.value}"/>
     </antcall>
 
     <taskdef resource="org/apache/maven/resolver/ant/antlib.xml"
@@ -588,12 +591,134 @@
     <available file="${destfile}" property="exist"/>
   </target>
 
+  <macrodef name="verifyChecksum">
+    <attribute name="file" />
+    <attribute name="name" default="@{file}"/>
+    <attribute name="enabled" />
+    <attribute name="algorithm" />
+    <attribute name="value" />
+    <sequential>
+      <local name="name" />
+      <basename property="name" file="@{name}" />
+      <sequential if:true="@{enabled}">
+        <local name="check.md5" />
+        <local name="check.sha1" />
+        <local name="check.sha256" />
+        <local name="check.sha384" />
+        <local name="check.sha512" />
+        <local name="value.md5" />
+        <local name="value.sha1" />
+        <local name="value.sha256" />
+        <local name="value.sha384" />
+        <local name="value.sha512" />
+        <local name="check.success" />
+        <condition property="check.md5">
+          <or>
+            <equals arg1="@{algorithm}" arg2="MD5" />
+            <equals arg1="@{algorithm}" arg2="MD5|SHA-1" />
+          </or>
+        </condition>
+        <condition property="check.sha1">
+          <or>
+            <equals arg1="@{algorithm}" arg2="SHA-1" />
+            <equals arg1="@{algorithm}" arg2="MD5|SHA-1" />
+          </or>
+        </condition>
+        <condition property="check.sha256">
+          <equals arg1="@{algorithm}" arg2="SHA-256" />
+        </condition>
+        <condition property="check.sha384">
+          <equals arg1="@{algorithm}" arg2="SHA-384" />
+        </condition>
+        <condition property="check.sha512">
+          <equals arg1="@{algorithm}" arg2="SHA-512" />
+        </condition>
+        <!-- Check that any checksum algorithm is selected -->
+        <fail message="Unknown algorithm: @{algorithm}">
+          <condition>
+            <not>
+              <or>
+                <equals arg1="${check.md5}" arg2="true" />
+                <equals arg1="${check.sha1}" arg2="true" />
+                <equals arg1="${check.sha256}" arg2="true" />
+                <equals arg1="${check.sha384}" arg2="true" />
+                <equals arg1="${check.sha512}" arg2="true" />
+              </or>
+            </not>
+          </condition>
+        </fail>
+        <!-- Calculate requested checksums -->
+        <checksum file="@{file}" if:true="${check.md5}" property="value.md5" algorithm="MD5" />
+        <checksum file="@{file}" if:true="${check.sha1}" property="value.sha1" algorithm="SHA-1" />
+        <checksum file="@{file}" if:true="${check.sha256}" property="value.sha256" algorithm="SHA-256" />
+        <checksum file="@{file}" if:true="${check.sha384}" property="value.sha384" algorithm="SHA-384" />
+        <checksum file="@{file}" if:true="${check.sha512}" property="value.sha512" algorithm="SHA-512" />
+        <!-- Check actual checksum value -->
+        <condition property="check.success">
+          <or>
+            <and>
+              <equals arg1="@{algorithm}" arg2="MD5" />
+              <equals arg1="@{value}" arg2="${value.md5}" />
+            </and>
+            <and>
+              <equals arg1="@{algorithm}" arg2="SHA-1" />
+              <equals arg1="@{value}" arg2="${value.sha1}" />
+            </and>
+            <and>
+              <equals arg1="@{algorithm}" arg2="MD5|SHA-1" />
+              <equals arg1="@{value}" arg2="${value.md5}|${value.sha1}" />
+            </and>
+            <and>
+              <equals arg1="@{algorithm}" arg2="SHA-256" />
+              <equals arg1="@{value}" arg2="${value.sha256}" />
+            </and>
+            <and>
+              <equals arg1="@{algorithm}" arg2="SHA-384" />
+              <equals arg1="@{value}" arg2="${value.sha384}" />
+            </and>
+            <and>
+              <equals arg1="@{algorithm}" arg2="SHA-512" />
+              <equals arg1="@{value}" arg2="${value.sha512}" />
+            </and>
+          </or>
+        </condition>
+        <!-- Fail or display a success message -->
+        <sequential unless:true="${check.success}">
+          <!-- Generate checksums for an error message -->
+          <checksum file="@{file}" unless:set="value.md5" property="value.md5" algorithm="MD5" />
+          <checksum file="@{file}" unless:set="value.sha1" property="value.sha1" algorithm="SHA-1" />
+          <checksum file="@{file}" unless:set="value.sha256" property="value.sha256" algorithm="SHA-256" />
+          <checksum file="@{file}" unless:set="value.sha384" property="value.sha384" algorithm="SHA-384" />
+          <checksum file="@{file}" unless:set="value.sha512" property="value.sha512" algorithm="SHA-512" />
+          <fail>
+  Checksum check failure for ${name} (@{file}).
+  Algorithm: @{algorithm}
+  Expected value: @{value}
+  Actual values:
+  SHA-512: ${value.sha512}
+  SHA-384: ${value.sha384}
+  SHA-256: ${value.sha256}
+  SHA-1: ${value.sha1}
+  MD5: ${value.md5}
+          </fail>
+        </sequential>
+        <echo level="info" message="Checksum check for ${name}, algorithm @{algorithm}: OK" />
+      </sequential>
+      <echo unless:true="@{enabled}" message="WARNING: Checksum verification is disabled for ${name}"/>
+    </sequential>
+  </macrodef>
+
   <target name="downloadfile" unless="exist" depends="testexist,setproxy">
     <!-- Download the file -->
     <local name="temp.file"/>
     <mkdir dir="${base.path}"/>
     <tempfile property="temp.file" destdir="${base.path}" prefix="download-" suffix=".tmp"/>
     <get src="${sourcefile}" httpusecaches="${trydownload.httpusecaches}" dest="${temp.file}"/>
+    <verifyChecksum
+      enabled="${checksum.enabled}"
+      algorithm="${checksum.algorithm}" value="${checksum.value}"
+      file="${temp.file}" name="${destfile}" />
+
     <mkdir dir="${destdir}"/>
     <move file="${temp.file}" tofile="${destfile}"/>
   </target>
