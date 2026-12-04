@@ -17,6 +17,7 @@
 package org.apache.catalina.connector;
 
 import java.io.IOException;
+import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -38,11 +39,14 @@ import org.apache.catalina.Context;
 import org.apache.catalina.startup.SimpleHttpClient;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.startup.TomcatBaseTest;
+import org.apache.catalina.startup.TomcatLifecycle;
+import org.apache.catalina.startup.TomcatScope;
 
 /*
  * Tests for the canonicalization clarifications in Servlet 6.0
  */
 @RunWith(Parameterized.class)
+@TomcatLifecycle(TomcatScope.PER_CLASS)
 public class TestCoyoteAdapterCanonicalization extends TomcatBaseTest {
 
     @Parameterized.Parameters(name = "{index}: requestURI[{0}]")
@@ -162,7 +166,14 @@ public class TestCoyoteAdapterCanonicalization extends TomcatBaseTest {
     }
 
 
-    private void doTestCanonicalization(boolean specCompliant, boolean expectBadRequest) throws Exception {
+    /*
+     * The only server side difference between the two tests is whether suspicious URIs are rejected, which is a
+     * connector setting. A second connector on the same host means every test can share one Tomcat instance.
+     */
+    private static Connector specificationConnector;
+
+    @Override
+    protected void configureCommon() throws Exception {
         Tomcat tomcat = getTomcatInstance();
         // ROOT web application so context path is ""
         Context root = tomcat.addContext("", TEMP_DIR);
@@ -172,14 +183,23 @@ public class TestCoyoteAdapterCanonicalization extends TomcatBaseTest {
         // URI.
         root.addServletMapping("/", "EchoServletPath");
 
-        if (specCompliant) {
-            // Enabled options for stricter checking
-            tomcat.getConnector().setRejectSuspiciousURIs(true);
-        }
+        // Enabled options for stricter checking
+        Connector connector = new Connector(tomcat.getConnector().getProtocolHandlerClassName());
+        Assert.assertTrue(connector.setProperty("address", InetAddress.getByName("localhost").getHostAddress()));
+        connector.setPort(0);
+        connector.setThrowOnFailure(true);
+        Assert.assertTrue(connector.setProperty("connectionTimeout", "3000"));
+        connector.setRejectSuspiciousURIs(true);
+        tomcat.getService().addConnector(connector);
+        specificationConnector = connector;
+    }
 
-        tomcat.start();
 
-        Client client = new Client(tomcat.getConnector().getLocalPort(), canonicalizedURI);
+    private void doTestCanonicalization(boolean specCompliant, boolean expectBadRequest) throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        Connector connector = specCompliant ? specificationConnector : tomcat.getConnector();
+
+        Client client = new Client(connector.getLocalPort(), canonicalizedURI);
         // @formatter:off
         client.setRequest(new String[] {
                 "GET " + requestURI + " HTTP/1.1" + CRLF +
@@ -204,7 +224,7 @@ public class TestCoyoteAdapterCanonicalization extends TomcatBaseTest {
     }
 
 
-    public class EchoServletPath extends HttpServlet {
+    public static class EchoServletPath extends HttpServlet {
 
         private static final long serialVersionUID = 1L;
 
