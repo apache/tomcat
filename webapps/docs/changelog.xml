@@ -107,7 +107,9 @@
   They eventually become mixed with the numbered issues (i.e., numbered
   issues do not "pop up" wrt. others).
 -->
-<section name="Tomcat 10.1.63 (schultz)" rtext="in development">
+<section name="Tomcat 10.1.64 (schultz)" rtext="in development">
+</section>
+<section name="Tomcat 10.1.63 (schultz)" rtext="release in progress">
   <subsection name="Catalina">
     <changelog>
       <fix>
@@ -660,7 +662,7 @@
     </changelog>
   </subsection>
 </section>
-<section name="Tomcat 10.1.62 (schultz)" rtext="release in progress">
+<section name="Tomcat 10.1.62 (schultz)" rtext="2026-11-16">
   <subsection name="General">
     <changelog>
       <scode>
