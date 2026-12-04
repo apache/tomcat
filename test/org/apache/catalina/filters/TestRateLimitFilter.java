@@ -16,9 +16,13 @@
  */
 package org.apache.catalina.filters;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import javax.servlet.FilterChain;
 import javax.servlet.http.HttpServletResponse;
 
+import org.junit.After;
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -31,6 +35,16 @@ import org.apache.tomcat.util.descriptor.web.FilterDef;
 import org.apache.tomcat.util.descriptor.web.FilterMap;
 
 public class TestRateLimitFilter extends TomcatBaseTest {
+
+    private final List<TestClient> clients = new ArrayList<>();
+
+    @After
+    public void stopClients() {
+        // Clients are daemon threads that would otherwise keep running into subsequent tests
+        for (TestClient client : clients) {
+            client.shutdown();
+        }
+    }
 
     private void testRateLimitWith4Clients(boolean exposeHeaders, boolean enforce) throws Exception {
 
@@ -63,6 +77,11 @@ public class TestRateLimitFilter extends TomcatBaseTest {
 
         TestClient tc3 = new TestClient(rateLimitFilter, filterChain, "10.20.20.20", 200, 20);
         TestClient tc4 = new TestClient(rateLimitFilter, filterChain, "10.20.20.40", 200, 40);
+
+        clients.add(tc1);
+        clients.add(tc2);
+        clients.add(tc3);
+        clients.add(tc4);
 
         // Sleep for up to 10s for clients to complete
         int count = 0;
