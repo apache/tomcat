@@ -18,6 +18,7 @@ package org.apache.catalina.servlets;
 
 
 import java.io.File;
+import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
@@ -30,11 +31,16 @@ import org.junit.runners.Parameterized.Parameter;
 
 import static org.apache.catalina.startup.SimpleHttpClient.CRLF;
 import org.apache.catalina.Wrapper;
+import org.apache.catalina.startup.ExpandWar;
 import org.apache.catalina.startup.SimpleHttpClient;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.startup.TomcatBaseTest;
+import org.apache.catalina.startup.TomcatLifecycle;
+import org.apache.catalina.startup.TomcatScope;
+import org.apache.catalina.webresources.StandardRoot;
 import org.apache.tomcat.util.scan.StandardJarScanner;
 
+@TomcatLifecycle(TomcatScope.PER_CLASS)
 public abstract class ServletOptionsBaseTest extends TomcatBaseTest {
 
     protected static final String COLLECTION_NAME = "collection";
@@ -58,6 +64,59 @@ public abstract class ServletOptionsBaseTest extends TomcatBaseTest {
 
 
     /*
+     * The server side configuration depends only on listings, readonly and trace. The parameters are generated so that
+     * tests with the same values are consecutive so there is one Tomcat instance for each combination rather than one
+     * for each test.
+     */
+    @Override
+    protected Object getSharedTomcatKey() {
+        return Arrays.asList(Boolean.valueOf(listings), Boolean.valueOf(readonly), Boolean.valueOf(trace));
+    }
+
+
+    private static File docBase;
+
+
+    /*
+     * Some of the methods tested (PUT, DELETE, MKCOL, COPY, MOVE) change the doc base so restore it before each test.
+     */
+    @Override
+    public void setUp() throws Exception {
+        super.setUp();
+
+        for (File child : docBase.listFiles()) {
+            ExpandWar.delete(child);
+        }
+        Assert.assertTrue(new File(docBase, COLLECTION_NAME).mkdirs());
+        Assert.assertTrue(new File(docBase, FILE_NAME).createNewFile());
+    }
+
+
+    @Override
+    protected void configureCommon() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        tomcat.getConnector().setAllowTrace(trace);
+
+        // A new doc base for each instance. It is removed with the temporary directory at the end of the class.
+        docBase = Files.createTempDirectory(getTemporaryDirectory().toPath(), "webdav").toFile();
+
+        // app dir is relative to server home
+        org.apache.catalina.Context ctx = tomcat.addWebapp(null, "/webdav", docBase.getAbsolutePath());
+        // The doc base is reset before each test so make sure the changes are visible immediately
+        StandardRoot resources = new StandardRoot(ctx);
+        resources.setCachingAllowed(false);
+        ctx.setResources(resources);
+        Wrapper w = Tomcat.addServlet(ctx, "servlet", createServlet());
+        w.addInitParameter("listings", Boolean.toString(listings));
+        w.addInitParameter("readonly", Boolean.toString(readonly));
+        w.addInitParameter("allowPostAsGet", "true");
+        ctx.addServletMapping("/*", "servlet");
+        // Disable class path scanning - it slows the tests down by almost an order of magnitude
+        ((StandardJarScanner) ctx.getJarScanner()).setScanClassPath(false);
+    }
+
+
+    /*
      * Check that methods returned by OPTIONS are consistent with the return
      * http status code.
      * Method not present in options response -> 405 expected
@@ -65,33 +124,6 @@ public abstract class ServletOptionsBaseTest extends TomcatBaseTest {
      */
     @Test
     public void testOptions() throws Exception {
-        Tomcat tomcat = getTomcatInstance();
-
-        tomcat.getConnector().setAllowTrace(trace);
-
-        File docBase = new File(getTemporaryDirectory(), "webdav");
-        File collection = new File(docBase, COLLECTION_NAME);
-        Assert.assertTrue(collection.mkdirs());
-        File file = new File(docBase, FILE_NAME);
-        Assert.assertTrue(file.createNewFile());
-
-        addDeleteOnTearDown(docBase);
-
-        // app dir is relative to server home
-        org.apache.catalina.Context ctx =
-            tomcat.addWebapp(null, "/webdav", docBase.getAbsolutePath());
-
-        Wrapper w = Tomcat.addServlet(ctx, "servlet", createServlet());
-        w.addInitParameter("listings", Boolean.toString(listings));
-        w.addInitParameter("readonly", Boolean.toString(readonly));
-
-        ctx.addServletMapping("/*", "servlet");
-
-        // Disable class path scanning - it slows the tests down by almost an order of magnitude
-        ((StandardJarScanner) ctx.getJarScanner()).setScanClassPath(false);
-
-        tomcat.start();
-
         OptionsHttpClient client = new OptionsHttpClient();
         client.setPort(getPort());
         // @formatter:off
