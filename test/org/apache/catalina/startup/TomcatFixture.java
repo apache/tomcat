@@ -24,7 +24,9 @@ import org.junit.Assert;
 
 import org.apache.catalina.Container;
 import org.apache.catalina.Context;
+import org.apache.catalina.Host;
 import org.apache.catalina.LifecycleException;
+import org.apache.catalina.LifecycleListener;
 import org.apache.catalina.LifecycleState;
 import org.apache.catalina.Manager;
 import org.apache.catalina.Server;
@@ -35,6 +37,7 @@ import org.apache.catalina.session.StandardManager;
 import org.apache.catalina.valves.AccessLogValve;
 import org.apache.juli.logging.Log;
 import org.apache.juli.logging.LogFactory;
+import org.apache.tomcat.util.scan.StandardJarScanner;
 
 /**
  * Creates, starts and disposes of the {@link Tomcat} instances used by {@link TomcatBaseTest} and holds the single
@@ -216,6 +219,19 @@ final class TomcatFixture {
 
 
     private static class TomcatWithFastSessionIDs extends Tomcat {
+
+        @Override
+        public Context addWebapp(Host host, String contextPath, String docBase, LifecycleListener config) {
+            Context ctx = super.addWebapp(host, contextPath, docBase, config);
+            /*
+             * Scanning the class path for TLDs and web fragments adds seconds to every web application start and few
+             * tests need it. Tests that do can re-enable it with
+             * ((StandardJarScanner) ctx.getJarScanner()).setScanClassPath(true).
+             */
+            ((StandardJarScanner) ctx.getJarScanner()).setScanClassPath(false);
+            return ctx;
+        }
+
 
         @Override
         public void start() throws LifecycleException {
