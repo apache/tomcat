@@ -29,6 +29,8 @@ public abstract class TesterRateLimitClientBase extends Thread {
 
     int requests;
 
+    private volatile boolean stopped;
+
     int[] results;
     volatile String[] rlpHeader;
     volatile String[] rlHeader;
@@ -49,7 +51,7 @@ public abstract class TesterRateLimitClientBase extends Thread {
     public void run() {
         long start = System.nanoTime();
         try {
-            for (int i = 0; i < requests; i++) {
+            for (int i = 0; i < requests && !stopped; i++) {
                 MockHttpServletRequest request = new MockHttpServletRequest();
                 request.setRemoteAddr(ip);
                 TesterResponse response = new TesterResponseWithStatus();
@@ -63,9 +65,21 @@ public abstract class TesterRateLimitClientBase extends Thread {
 
                 waitForNextRequest(start, i);
             }
+        } catch (InterruptedException ie) {
+            // Expected if the client is stopped while waiting for the next request
         } catch (Exception ex) {
             ex.printStackTrace();
         }
+    }
+
+
+    /**
+     * Stop this client so it does not continue to make requests (and generate log messages) after the test that
+     * created it has completed.
+     */
+    void shutdown() {
+        stopped = true;
+        interrupt();
     }
 
 
