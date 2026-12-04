@@ -75,6 +75,8 @@ execute.test.apr=true
 test.haltonfailure=false
 # Activate AccessLog during testing
 test.accesslog=false
+# Run tests that share a Tomcat instance per class with a new instance per test instead
+test.forcePerTest=false
 # Display the tests output on the console
 test.verbose=true
 # Suppress JUnit console output (useful for parallel testing)
