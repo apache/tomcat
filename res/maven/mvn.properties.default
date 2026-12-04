@@ -63,3 +63,6 @@ maven-resolver-ant-tasks.version=1.6.1
 maven-resolver-ant-tasks.home=${base.path}/maven-resolver-ant-tasks-${maven-resolver-ant-tasks.version}
 maven-resolver-ant-tasks.loc=https://repo1.maven.org/maven2/org/apache/maven/resolver/maven-resolver-ant-tasks/${maven-resolver-ant-tasks.version}/maven-resolver-ant-tasks-${maven-resolver-ant-tasks.version}-uber.jar
 maven-resolver-ant-tasks.jar=${maven-resolver-ant-tasks.home}/maven-resolver-ant-tasks-${maven-resolver-ant-tasks.version}-uber.jar
+maven-resolver-ant-tasks.checksum.enabled=true
+maven-resolver-ant-tasks.checksum.algorithm=MD5|SHA-1
+maven-resolver-ant-tasks.checksum.value=21c22c1d0c409ac5076e5b9b7e590394|11864d6b51f4ba1901502765777f99bba10cd3b8
