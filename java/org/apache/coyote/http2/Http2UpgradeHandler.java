@@ -2431,8 +2431,11 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
             // Check for small increments which are inefficient
             if (average < overheadThreshold) {
                 // For Streams, client might only release the minimum so check
-                // against current demand
-                if (increment < stream.getConnectionAllocationRequested()) {
+                // against current demand. If the stream is blocked waiting for
+                // stream flow control window (rather than connection flow
+                // control window) there is no connection allocation requested
+                // so check for that case as well.
+                if (increment < stream.getConnectionAllocationRequested() || stream.getWindowSize() < 1) {
                     // The smaller the increment, the larger the overhead
                     increaseOverheadCount(FrameType.WINDOW_UPDATE, overheadThreshold / average);
                 }
