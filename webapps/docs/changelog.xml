@@ -221,6 +221,14 @@
         interface must implement this method. (markt)
       </fix>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
+      <add>
+        Prevent a partial PUT to the <code>DefaultServlet</code> from creating
+        a much larger file than the data sent. The complete length in the
+        <code>Content-Range</code> header is no longer used to extend the file
+        and, by default, the start of the range may not be beyond the current
+        end of the resource. The new <code>partialPutMaxGap</code> initialisation
+        parameter allows a gap to be permitted. (markt)
+      </add>
     </changelog>
   </subsection>
   <subsection name="Coyote">

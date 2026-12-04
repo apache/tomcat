@@ -195,8 +195,12 @@ public class TestDefaultServletPut extends TomcatBaseTest {
 
 
     @Override
-    public void tearDown() {
-        ExpandWar.deleteDir(tempDocBase, false);
+    public void tearDown() throws Exception {
+        try {
+            ExpandWar.deleteDir(tempDocBase, false);
+        } finally {
+            super.tearDown();
+        }
     }
 
 
