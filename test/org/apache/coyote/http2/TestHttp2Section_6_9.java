@@ -253,6 +253,51 @@ public class TestHttp2Section_6_9 extends Http2TestBase {
     }
 
 
+    /*
+     * A stream that is blocked waiting for stream flow control window (rather than connection flow control window)
+     * has no connection allocation requested. Small WINDOW_UPDATE frames for such a stream must still count towards
+     * the overhead limit.
+     */
+    @Test
+    public void testSmallStreamWindowUpdatesWhenStreamBlocked() throws Exception {
+        http2Connect();
+
+        // Stream flow control window of zero for new streams. Connection window is unaffected.
+        sendSettings(0, false, new SettingValue(4, 0));
+        parser.readFrame();
+        Assert.assertEquals("0-Settings-Ack\n", output.getTrace());
+        output.clearTrace();
+
+        // The response body is blocked waiting for stream window
+        sendSimpleGetRequest(3);
+
+        // Release a single byte of stream window. This is below the overhead threshold. The overhead check uses an
+        // average over two frames and the initial value of that average is above the threshold so the first update is
+        // not counted.
+        sendWindowUpdate(3, 1);
+
+        // Wait for the single byte to be written so the stream is blocked again before the next update
+        do {
+            output.clearTrace();
+            parser.readFrame();
+        } while (!output.getTrace().contains("3-Body-1\n"));
+
+        // This update is counted
+        sendWindowUpdate(3, 1);
+
+        // Skip any headers / body frames until the connection is closed due to overhead
+        boolean goaway = false;
+        for (int i = 0; i < 10 && !goaway; i++) {
+            output.clearTrace();
+            parser.readFrame();
+            goaway = output.getTrace().startsWith("0-Goaway-");
+        }
+        Assert.assertTrue(output.getTrace(), goaway);
+        Assert.assertTrue(output.getTrace(), output.getTrace().startsWith(
+                "0-Goaway-[3]-[" + Http2Error.ENHANCE_YOUR_CALM.getCode() + "]-["));
+    }
+
+
     @Test
     public void testWindowSizeTooLargeViaSettings() throws Exception {
         http2Connect();
