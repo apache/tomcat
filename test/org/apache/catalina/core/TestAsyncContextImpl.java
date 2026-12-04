@@ -2610,6 +2610,11 @@ public class TestAsyncContextImpl extends TomcatBaseTest {
 
         // The async timeout is 10s
         Assert.assertTrue("Request waited for the async timeout: " + elapsed + "ms", elapsed < 5000);
+        /*
+         * The container thread completes the request before dispatch() throws to the caller so the client can receive
+         * the response before the caller has recorded the exception. Wait for the caller to finish.
+         */
+        Assert.assertTrue("The caller must finish", servlet.callerDone.await(5, TimeUnit.SECONDS));
         Assert.assertTrue("The caller must be told about the failure", servlet.callerException.get() instanceof
                 UnsupportedOperationException);
         /*
@@ -2781,6 +2786,7 @@ public class TestAsyncContextImpl extends TomcatBaseTest {
         private final transient AtomicReference<Throwable> listenerThrowable = new AtomicReference<>();
         private final transient AtomicReference<Throwable> secondListenerException = new AtomicReference<>();
         private final transient CountDownLatch completed = new CountDownLatch(1);
+        private final transient CountDownLatch callerDone = new CountDownLatch(1);
 
         AsyncDispatchNoArgFailureServlet(boolean containerThread) {
             this.containerThread = containerThread;
@@ -2878,6 +2884,8 @@ public class TestAsyncContextImpl extends TomcatBaseTest {
                         ac.dispatch();
                     } catch (RuntimeException e) {
                         callerException.set(e);
+                    } finally {
+                        callerDone.countDown();
                     }
                 }).start();
             }
