@@ -43,27 +43,27 @@ import org.apache.catalina.Wrapper;
 import org.apache.catalina.servlets.DefaultServlet.BomConfig;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.startup.TomcatBaseTest;
+import org.apache.catalina.startup.TomcatLifecycle;
+import org.apache.catalina.startup.TomcatScope;
 import org.apache.tomcat.util.buf.B2CConverter;
 import org.apache.tomcat.util.buf.ByteChunk;
 import org.apache.tomcat.util.http.parser.MediaType;
 
 /*
- * Note: This test is split using two base classes. This is because, as a single
- *       test, it takes so long to run it dominates the time taken to run the
- *       tests when running tests using multiple threads. For example, on a
- *       system with 12 cores, the tests take ~5 minutes per connector with this
- *       test as a single test and ~3.5 minutes per connector with this test
- *       split in two.
+ * Note: This test is split using two base classes so that the three BOM configurations can run in parallel. All
+ *       the tests in a class share a single Tomcat instance, see configureCommon().
  */
 @RunWith(Parameterized.class)
+@TomcatLifecycle(TomcatScope.PER_CLASS)
 public abstract class DefaultServletEncodingBaseTest extends TomcatBaseTest {
+
+    private static final String[] ENCODINGS = new String[] { "utf-8", "ibm850", "cp1252", "iso-8859-1" };
 
     @Parameterized.Parameters(name = "{index}: contextEnc[{0}], fileEnc[{1}], target[{2}]," +
             " useInclude[{3}], outputEnc[{4}], callSetCharacterEnc[{5}], useWriter[{6}]")
     public static Collection<Object[]> parameters() {
 
-        String[] encodings = new String[] {
-                "utf-8", "ibm850", "cp1252", "iso-8859-1" };
+        String[] encodings = ENCODINGS;
 
         String[] targetFiles = new String[] {
                 "cp1252", "ibm850", "iso-8859-1", "utf-8-bom", "utf-8" };
@@ -175,39 +175,54 @@ public abstract class DefaultServletEncodingBaseTest extends TomcatBaseTest {
     protected abstract BomConfig getUseBom();
 
 
+    private static String getContextPath(String contextResponseEncoding, String fileEncoding) {
+        return "/ctx-" + contextResponseEncoding + "_file-" + fileEncoding;
+    }
+
+
+    /*
+     * The configuration of the server side depends only on the context response encoding and the file encoding so
+     * there is one context for each combination. The remaining parameters are passed to the include servlet as
+     * request parameters. This allows all the tests to share a single Tomcat instance.
+     */
+    @Override
+    protected void configureCommon() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        File appDir = new File("test/webapp");
+
+        for (String contextEncoding : ENCODINGS) {
+            for (String fileEnc : ENCODINGS) {
+                Context ctxt = tomcat.addContext(getContextPath(contextEncoding, fileEnc), appDir.getAbsolutePath());
+                ctxt.setResponseCharacterEncoding(contextEncoding);
+                Wrapper defaultServlet = Tomcat.addServlet(ctxt, "default", DefaultServlet.class.getName());
+                defaultServlet.addInitParameter("fileEncoding", fileEnc);
+                defaultServlet.addInitParameter("useBomIfPresent", getUseBom().configurationValue);
+                ctxt.addServletMapping("/", "default");
+
+                Tomcat.addServlet(ctxt, "include", new EncodingServlet());
+                ctxt.addServletMapping("/include", "include");
+            }
+        }
+    }
+
+
     @Test
     public void testEncoding() throws Exception {
 
+        String contextPath = getContextPath(contextResponseEncoding, fileEncoding);
         boolean expectedPass = getExpected(fileEncoding, getUseBom(), targetFile, outputEncoding,
                 callSetCharacterEncoding, useWriter);
-
-        Tomcat tomcat = getTomcatInstance();
-
-        File appDir = new File("test/webapp");
-        Context ctxt = tomcat.addContext("", appDir.getAbsolutePath());
-        ctxt.setResponseCharacterEncoding(contextResponseEncoding);
-        Wrapper defaultServlet = Tomcat.addServlet(ctxt, "default", DefaultServlet.class.getName());
-        defaultServlet.addInitParameter("fileEncoding", fileEncoding);
-        defaultServlet.addInitParameter("useBomIfPresent", getUseBom().configurationValue);
-
-        ctxt.addServletMapping("/", "default");
-
-        if (useInclude) {
-            Tomcat.addServlet(ctxt, "include", new EncodingServlet(
-                    outputEncoding, callSetCharacterEncoding, targetFile, useWriter));
-            ctxt.addServletMapping("/include", "include");
-        }
-
-        tomcat.start();
 
         final ByteChunk res = new ByteChunk();
         Map<String,List<String>> headers = new HashMap<>();
 
         String target;
         if (useInclude) {
-            target = "http://localhost:" + getPort() + "/include";
+            target = "http://localhost:" + getPort() + contextPath + "/include?outputEncoding=" + outputEncoding +
+                    "&callSetCharacterEncoding=" + callSetCharacterEncoding + "&includeTarget=" + targetFile +
+                    "&useWriter=" + useWriter;
         } else {
-            target = "http://localhost:" + getPort() + "/bug49nnn/bug49464-" + targetFile + ".txt";
+            target = "http://localhost:" + getPort() + contextPath + "/bug49nnn/bug49464-" + targetFile + ".txt";
         }
         int rc = getUrl(target, res, headers);
 
@@ -253,22 +268,14 @@ public abstract class DefaultServletEncodingBaseTest extends TomcatBaseTest {
 
         private static final long serialVersionUID = 1L;
 
-        private final String outputEncoding;
-        private final boolean callSetCharacterEncoding;
-        private final String includeTarget;
-        private final boolean useWriter;
-
-        EncodingServlet(String outputEncoding, boolean callSetCharacterEncoding,
-                String includeTarget, boolean useWriter) {
-            this.outputEncoding = outputEncoding;
-            this.callSetCharacterEncoding = callSetCharacterEncoding;
-            this.includeTarget = includeTarget;
-            this.useWriter = useWriter;
-        }
-
         @Override
         protected void doGet(HttpServletRequest req, HttpServletResponse resp)
                 throws ServletException, IOException {
+            String outputEncoding = req.getParameter("outputEncoding");
+            boolean callSetCharacterEncoding = Boolean.parseBoolean(req.getParameter("callSetCharacterEncoding"));
+            String includeTarget = req.getParameter("includeTarget");
+            boolean useWriter = Boolean.parseBoolean(req.getParameter("useWriter"));
+
             resp.setContentType("text/plain");
             if (callSetCharacterEncoding) {
                 resp.setCharacterEncoding(outputEncoding);
