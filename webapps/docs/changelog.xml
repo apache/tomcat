@@ -108,6 +108,18 @@
   issues do not "pop up" wrt. others).
 -->
 <section name="Tomcat 11.0.31 (markt)" rtext="in development">
+  <subsection name="Catalina">
+    <changelog>
+      <fix>
+        Prevent a partial PUT to the <code>DefaultServlet</code> from creating
+        a much larger file than the data sent. The complete length in the
+        <code>Content-Range</code> header is no longer used to extend the file
+        and, by default, the start of the range may not be beyond the current
+        end of the resource. The new <code>partialPutMaxGap</code> initialisation
+        parameter allows a gap to be permitted. (markt)
+      </fix>
+    </changelog>
+  </subsection>
 </section>
 <section name="Tomcat 11.0.30 (markt)" rtext="release in progress">
   <subsection name="Catalina">
