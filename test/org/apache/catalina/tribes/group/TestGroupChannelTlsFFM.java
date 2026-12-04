@@ -32,10 +32,12 @@ public class TestGroupChannelTlsFFM extends GroupChannelTlsTestBase {
     @Before
     public void setup() throws Exception {
         Assume.assumeTrue("FFM support is compiled with Java 25+", JreCompat.isJre25Available());
+        boolean initFailed = false;
         try {
             openSSLLibraryInit();
         } catch (Throwable t) {
             ExceptionUtils.handleThrowable(t);
+            initFailed = true;
             // Ignore
         }
         try {
@@ -43,7 +45,7 @@ public class TestGroupChannelTlsFFM extends GroupChannelTlsTestBase {
             Assume.assumeTrue("TLS-PSK support requires OpenSSL", OpenSSLStatus.isAvailable());
             Assume.assumeTrue("TLS-PSK support requires OpenSSL 3", OpenSSLStatus.isOpenSSL3());
         } finally {
-            if (!explicit || !OpenSSLStatus.isOpenSSL3()) {
+            if (!initFailed && (!explicit || !OpenSSLStatus.isOpenSSL3())) {
                 // If not explicit, leave OpenSSL-FFM uninitialized so Tribes performs initialization.
                 // Clean-up if not OpenSSL 3
                 openSSLLibraryDestroy();
