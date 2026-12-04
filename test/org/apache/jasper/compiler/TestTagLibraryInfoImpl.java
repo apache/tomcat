@@ -106,6 +106,8 @@ public class TestTagLibraryInfoImpl extends TomcatBaseTest {
         Context ctx = tomcat.addWebapp(null, "/test", appDir.getAbsolutePath());
 
         StandardJarScanner scanner = (StandardJarScanner) ctx.getJarScanner();
+        // The TLD is in a JAR on the class path so the class path must be scanned
+        scanner.setScanClassPath(true);
         StandardJarScanFilter filter = (StandardJarScanFilter) scanner.getJarScanFilter();
         filter.setTldSkip(filter.getTldSkip() + ",testclasses");
         filter.setPluggabilitySkip(filter.getPluggabilitySkip() + ",testclasses");
