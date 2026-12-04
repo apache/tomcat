@@ -301,6 +301,12 @@ public class DefaultServlet extends HttpServlet {
     private boolean allowPartialPut = true;
 
     /**
+     * The maximum number of bytes by which the start of a partial PUT may be beyond the current end of the target
+     * resource. A value of zero means that a partial PUT may not leave a gap.
+     */
+    private long partialPutMaxGap = 0;
+
+    /**
      * Use strong etags whenever possible.
      */
     private boolean useStrongETags = false;
@@ -430,6 +436,10 @@ public class DefaultServlet extends HttpServlet {
 
         if (getServletConfig().getInitParameter("allowPartialPut") != null) {
             allowPartialPut = Boolean.parseBoolean(getServletConfig().getInitParameter("allowPartialPut"));
+        }
+
+        if (getServletConfig().getInitParameter("partialPutMaxGap") != null) {
+            partialPutMaxGap = Math.max(0, Long.parseLong(getServletConfig().getInitParameter("partialPutMaxGap")));
         }
 
         if (getServletConfig().getInitParameter("useStrongETags") != null) {
@@ -707,6 +717,13 @@ public class DefaultServlet extends HttpServlet {
             if (range == IGNORE) {
                 resourceInputStream = req.getInputStream();
             } else {
+                long currentLength = resource.isFile() ? resource.getContentLength() : 0;
+                if (range.start - currentLength > partialPutMaxGap) {
+                    resp.sendError(HttpServletResponse.SC_BAD_REQUEST, sm.getString(
+                            "defaultServlet.partialPutGapTooLarge", String.valueOf(range.start),
+                            String.valueOf(currentLength), String.valueOf(partialPutMaxGap)));
+                    return;
+                }
                 tempContentFile = executePartialPut(req, range, path);
                 if (tempContentFile != null) {
                     resourceInputStream = new FileInputStream(tempContentFile);
@@ -782,10 +799,11 @@ public class DefaultServlet extends HttpServlet {
                 }
             }
 
-            if (range.length != -1) {
-                randAccessContentFile.setLength(range.length);
-            }
-
+            /*
+             * The complete length in the Content-Range header is deliberately not used to extend the file. It is
+             * client controlled and extending the file to it would allow a small request to create a very large file.
+             * The file only grows by the data received (plus any gap permitted by partialPutMaxGap).
+             */
             // Append data in request input stream to contentFile
             randAccessContentFile.seek(range.start);
             long received = 0;

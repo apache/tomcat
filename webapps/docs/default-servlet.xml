@@ -216,6 +216,17 @@ Tomcat.</p>
         with a Content-Range header field is a bad request, RFC 9110
         (which obsoletes RFC 7231) now allows partial PUT. [true]
   </property>
+  <property name="partialPutMaxGap">
+        The maximum number of bytes by which the start of a partial PUT (a PUT
+        request with a Content-Range header) may be beyond the current end of
+        the target resource. If the start of the range is further beyond the end
+        of the resource than this, the request is rejected with a 400 response.
+        The default of zero means that a partial PUT must start at or before the
+        current end of the resource, so the resource can only grow by the data
+        sent in the request. Increase this value only if clients need to upload
+        parts of a resource out of order; any gap is filled with zero bytes that
+        are written to disk. [0]
+  </property>
   <property name="allowPostAsGet">
         Controls whether a direct request (i.e. not a forward or an include) for
         a static resource using the POST method will be processed as if the GET
