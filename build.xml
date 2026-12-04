@@ -2262,6 +2262,26 @@
 
     <sequential>
       <mkdir dir="${test.reports}" />
+      <!-- The tests to run. Used twice below, see the comment before the first batchtest -->
+      <patternset id="tests.selected">
+        <!-- Exclude helper classes -->
+        <exclude name="**/Tester*.java" />
+        <!-- Exclude old tribes tests (slow/flaky, excluded since 2011, unless explicitly requested via tribes profile) -->
+        <exclude name="org/apache/catalina/tribes/test/**" unless="test.includeTribes" />
+        <!-- Exclude the OpenSSL tests unless OpenSSL is available -->
+        <exclude name="org/apache/tomcat/util/net/openssl/ciphers/**" unless="${test.openssl.exists}" />
+        <!-- Exclude performance tests. E.g. on systems with slow/inconsistent timing -->
+        <exclude name="**/*Performance.java" if="${test.excludePerformance}" />
+        <!-- Exclude tests that Gump can't compile (unless explicitly requested via buildutil profile) -->
+        <exclude name="org/apache/tomcat/buildutil/**" unless="test.includeBuildutil" />
+        <!-- Exclude integration tests requiring external binaries (unless explicitly requested via integration profile) -->
+        <exclude name="**/integration/**" unless="test.includeIntegration" />
+        <!-- Exclude tests that require large heaps -->
+        <exclude name="**/*LargeHeap.java" unless="${test.includeLargeHeap}" />
+        <!-- Exclude the SecurityManager tests, they are run separately -->
+        <exclude name="**/*SecurityManager.java" />
+      </patternset>
+
       <jacoco:coverage
           enabled="${test.coverage}"
           destfile="${coverage.datafile}"
@@ -2315,28 +2335,23 @@
           <test todir="${test.reports}" name="${test.entry}" methods="${test.entry.methods}"
                 if="test.entry.methods"
                 />
+          <!--
+            Ant starts the tests in the order they are listed, taking each in turn as a thread becomes free. Start
+            the classes listed in test/slow-first.txt first (one Ant include pattern per line, no comments). They spend most of their time waiting so, started last, they
+            form a tail where most threads are idle. This changes the order only, not which tests are run.
+          -->
           <batchtest todir="${test.reports}" unless="test.entry">
-            <!-- Include all by default -->
-            <fileset dir="test" includes="${test.name}" excludes="${test.exclude}">
-              <!-- Exclude helper classes -->
-              <exclude name="**/Tester*.java" />
-              <!-- Exclude old tribes tests (slow/flaky, excluded since 2011, unless explicitly requested via tribes profile) -->
-              <exclude name="org/apache/catalina/tribes/test/**" unless="test.includeTribes" />
-              <!-- Exclude the OpenSSL tests unless OpenSSL is available -->
-              <exclude name="org/apache/tomcat/util/net/openssl/ciphers/**" unless="${test.openssl.exists}" />
-              <!-- Exclude performance tests. E.g. on systems with slow/inconsistent timing -->
-              <exclude name="**/*Performance.java" if="${test.excludePerformance}" />
-              <!-- Exclude tests that Gump can't compile (unless explicitly requested via buildutil profile) -->
-              <exclude name="org/apache/tomcat/buildutil/**" unless="test.includeBuildutil" />
-              <!-- Exclude integration tests requiring external binaries (unless explicitly requested via integration profile) -->
-              <exclude name="**/integration/**" unless="test.includeIntegration" />
-              <!-- Exclude tests that require large heaps -->
-              <exclude name="**/*LargeHeap.java" unless="${test.includeLargeHeap}" />
-              <!--
-                Avoid running tests which require the SecurityManager with other
-                tests. See below for more details.
-              -->
-              <exclude name="**/*SecurityManager.java" />
+            <intersect>
+              <fileset dir="test" includes="${test.name}" excludes="${test.exclude}">
+                <patternset refid="tests.selected"/>
+              </fileset>
+              <fileset dir="test" includesfile="test/slow-first.txt"/>
+            </intersect>
+          </batchtest>
+          <batchtest todir="${test.reports}" unless="test.entry">
+            <fileset dir="test" includes="${test.name}" excludes="${test.exclude}"
+                     excludesfile="test/slow-first.txt">
+              <patternset refid="tests.selected"/>
             </fileset>
           </batchtest>
           <!--
