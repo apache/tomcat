@@ -33,6 +33,7 @@ import org.apache.catalina.LifecycleState;
 import org.apache.catalina.core.StandardContext;
 import org.apache.catalina.core.StandardHost;
 import org.apache.catalina.util.ContextName;
+import org.apache.tomcat.util.scan.StandardJarScanner;
 
 public class HostConfigAutomaticDeploymentBaseTest extends TomcatBaseTest {
 
@@ -81,7 +82,15 @@ public class HostConfigAutomaticDeploymentBaseTest extends TomcatBaseTest {
         tomcat.getEngine().setBackgroundProcessorDelay(-1);
 
         // Enable deployer
-        tomcat.getHost().addLifecycleListener(new HostConfig());
+        HostConfig hostConfig = new HostConfig();
+        tomcat.getHost().addLifecycleListener(hostConfig);
+
+        /*
+         * None of the test applications need the class path scanned for TLDs and web fragments. Scanning it adds
+         * seconds to every deployment.
+         */
+        ((StandardHost) tomcat.getHost()).setContextClass(NoClassPathScanContext.class.getName());
+        hostConfig.setContextClass(NoClassPathScanContext.class.getName());
 
         // Disable deployment on start up
         tomcat.getHost().setDeployOnStartup(false);
@@ -89,6 +98,13 @@ public class HostConfigAutomaticDeploymentBaseTest extends TomcatBaseTest {
         // Clean-up after test
         addDeleteOnTearDown(new File(tomcat.basedir, "/conf"));
         addDeleteOnTearDown(external);
+    }
+
+
+    public static class NoClassPathScanContext extends StandardContext {
+        public NoClassPathScanContext() {
+            ((StandardJarScanner) getJarScanner()).setScanClassPath(false);
+        }
     }
 
 
