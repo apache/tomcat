@@ -16,6 +16,7 @@
  */
 package org.apache.tomcat.util.net.ocsp;
 
+import java.io.IOException;
 import java.net.BindException;
 import java.net.SocketException;
 import java.util.ArrayList;
@@ -140,6 +141,16 @@ public class TestOcspSoftFailTryLater extends OcspBaseTest {
             }
             if (!handshakeFailureExpected) {
                 Assert.fail("Handshake failed when not expected to do so.");
+            }
+        } catch (IOException e) {
+            /*
+             * With TLS 1.3 the client can consider the handshake complete before the server rejects the client
+             * certificate. If the server then closes the connection while the client is writing the request,
+             * HttpURLConnection retries once and then reports the failure as a plain IOException ("Error writing to
+             * server") with no cause rather than as one of the exceptions above.
+             */
+            if (!handshakeFailureExpected) {
+                throw e;
             }
         }
     }
