@@ -39,12 +39,15 @@ import org.junit.runners.Parameterized.Parameters;
 
 import org.apache.catalina.Context;
 import org.apache.catalina.startup.Tomcat;
+import org.apache.catalina.startup.TomcatLifecycle;
+import org.apache.catalina.startup.TomcatScope;
 import org.apache.tomcat.util.buf.HexUtils;
 
 /*
  * See https://bz.apache.org/bugzilla/show_bug.cgi?id=60482
  */
 @RunWith(Parameterized.class)
+@TomcatLifecycle(TomcatScope.PER_CLASS)
 public class TestStreamQueryString extends Http2TestBase {
 
     @Parameters
@@ -70,24 +73,14 @@ public class TestStreamQueryString extends Http2TestBase {
     public void testQueryString() throws Exception {
         String queryValue = "xxx" + queryValueToTest + "xxx";
 
-        enableHttp2();
-
-        Tomcat tomcat = getTomcatInstance();
-
-        Context ctxt = getProgrammaticRootContext();
-        Tomcat.addServlet(ctxt, "query", new Query(queryValue));
-        ctxt.addServletMapping("/query", "query");
-
-        tomcat.start();
-
         openClientConnection();
         doHttpUpgrade(queryValue);
         sendClientPreface();
         validateHttp2InitialResponse();
 
         byte[] frameHeader = new byte[9];
-        ByteBuffer headersPayload = ByteBuffer.allocate(128);
-        buildGetRequest(frameHeader, headersPayload, null, 3, "/query?" + Query.PARAM_NAME + "=" + queryValue);
+        ByteBuffer headersPayload = ByteBuffer.allocate(256);
+        buildGetRequest(frameHeader, headersPayload, null, 3, getQueryPath(queryValue));
         writeFrame(frameHeader, headersPayload);
 
         readSimpleGetResponse();
@@ -101,8 +94,32 @@ public class TestStreamQueryString extends Http2TestBase {
     }
 
 
+    /*
+     * The same servlet is used for every test so the value it expects is passed as a second parameter. It is
+     * hex encoded so that it is not affected by the encoding of the value being tested.
+     */
+    private static String getQueryPath(String queryValue) {
+        String expected;
+        try {
+            expected = HexUtils.toHexString(URLDecoder.decode(queryValue, "UTF-8").getBytes(StandardCharsets.UTF_8));
+        } catch (UnsupportedEncodingException e) {
+            // Can't happen with UTF-8
+            throw new IllegalStateException(e);
+        }
+        return "/query?" + Query.PARAM_NAME + "=" + queryValue + "&" + Query.EXPECTED_NAME + "=" + expected;
+    }
+
+
+    @Override
+    protected void configureWebApplication() {
+        Context ctxt = getProgrammaticRootContext();
+        Tomcat.addServlet(ctxt, "query", new Query());
+        ctxt.addServletMapping("/query", "query");
+    }
+
+
     protected void doHttpUpgrade(String queryValue) throws IOException {
-        byte[] upgradeRequest = ("GET /query?" + Query.PARAM_NAME + "=" + queryValue + " HTTP/1.1\r\n" +
+        byte[] upgradeRequest = ("GET " + getQueryPath(queryValue) + " HTTP/1.1\r\n" +
                 "Host: localhost:" + getPort() + "\r\n" + "Connection: " + DEFAULT_CONNECTION_HEADER_VALUE + "\r\n" +
                 "Upgrade: h2c\r\n" + EMPTY_HTTP2_SETTINGS_HEADER + "\r\n").getBytes(StandardCharsets.ISO_8859_1);
         os.write(upgradeRequest);
@@ -142,19 +159,7 @@ public class TestStreamQueryString extends Http2TestBase {
         private static final long serialVersionUID = 1L;
 
         private static final String PARAM_NAME = "param";
-
-        private final String expectedValue;
-
-        Query(String expectedValue) {
-            String decoded;
-            try {
-                decoded = URLDecoder.decode(expectedValue, "UTF-8");
-            } catch (UnsupportedEncodingException e) {
-                // Can't happen with UTF-8
-                decoded = null;
-            }
-            this.expectedValue = decoded;
-        }
+        private static final String EXPECTED_NAME = "expected";
 
         @Override
         protected void doGet(HttpServletRequest request, HttpServletResponse response)
@@ -162,6 +167,9 @@ public class TestStreamQueryString extends Http2TestBase {
 
             response.setContentType("text/plain");
             response.setCharacterEncoding("UTF-8");
+
+            String expectedValue = new String(HexUtils.fromHexString(request.getParameter(EXPECTED_NAME)),
+                    StandardCharsets.UTF_8);
 
             if (expectedValue.equals(request.getParameter(PARAM_NAME))) {
                 response.getWriter().write("OK");
