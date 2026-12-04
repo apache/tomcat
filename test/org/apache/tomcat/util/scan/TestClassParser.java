@@ -25,6 +25,7 @@ import java.lang.annotation.Target;
 import org.junit.Assert;
 import org.junit.Test;
 
+import org.apache.catalina.Context;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.startup.TomcatBaseTest;
 
@@ -49,7 +50,9 @@ public class TestClassParser extends TomcatBaseTest {
     public void testAnnotations() throws Exception {
         Tomcat tomcat = getTomcatInstance();
         File appDir = new File("test/webapp-sci");
-        tomcat.addWebapp("", appDir.getAbsolutePath());
+        Context ctx = tomcat.addWebapp("", appDir.getAbsolutePath());
+        // This test looks for annotated classes on the class path
+        ((StandardJarScanner) ctx.getJarScanner()).setScanClassPath(true);
         tomcat.start();
         Assert.assertTrue(FooSCI.classSet.size() == 2);
         Assert.assertTrue(FooSCI.classSet.contains(OnClass.class));
