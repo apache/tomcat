@@ -18,7 +18,8 @@ package org.apache.catalina.servlets;
 
 import java.io.File;
 import java.nio.file.Files;
-import java.nio.file.StandardOpenOption;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -40,6 +41,9 @@ import org.apache.catalina.Wrapper;
 import org.apache.catalina.startup.SimpleHttpClient;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.startup.TomcatBaseTest;
+import org.apache.catalina.startup.TomcatLifecycle;
+import org.apache.catalina.startup.TomcatScope;
+import org.apache.catalina.webresources.StandardRoot;
 import org.apache.tomcat.util.buf.ByteChunk;
 import org.apache.tomcat.util.http.FastHttpDateFormat;
 
@@ -47,6 +51,7 @@ import org.apache.tomcat.util.http.FastHttpDateFormat;
  * This test case is used to verify RFC 9110 Section 13. Conditional Requests.
  */
 @RunWith(Parameterized.class)
+@TomcatLifecycle(TomcatScope.PER_CLASS)
 public class TestDefaultServletRfc9110Section13 extends TomcatBaseTest {
 
     @Parameter(0)
@@ -555,43 +560,56 @@ public class TestDefaultServletRfc9110Section13 extends TomcatBaseTest {
         genDatePrecondition(lastModified, ifRangeDatePrecondition, "If-Range", requestHeaders);
     }
 
-    private File tempDocBase = null;
+    /*
+     * The only server side configuration that varies is useStrongETags so there is one Tomcat instance for each of
+     * its values. The parameters are ordered so that tests with the same value are consecutive. The PUT and DELETE
+     * tasks change the files in the doc base so setUp() restores them before every test and caching is disabled so
+     * the restored state is always visible.
+     */
+    private static File docBase;
 
     @Override
-    public void setUp() throws Exception {
-        super.setUp();
-        tempDocBase = Files.createTempDirectory(getTemporaryDirectory().toPath(), "conditional").toFile();
-        long lastModified = FastHttpDateFormat.parseDate("Fri, 06 Dec 2024 00:00:00 GMT");
-        Files.write((new File(tempDocBase.getAbsolutePath(), "index.html")).toPath(), "<html><body>Index</body></html>".getBytes(),
-                StandardOpenOption.CREATE);
-        (new File(tempDocBase.getAbsolutePath(), "index.html")).setLastModified(lastModified);
-
-        if (task.m.equals(HTTP_METHOD.PUT)) {
-            Files.write((new File(tempDocBase.getAbsolutePath(), "put_exist.txt")).toPath(), "put_exist_v0".getBytes(),
-                    StandardOpenOption.CREATE);
-            (new File(tempDocBase.getAbsolutePath(), "put_exist.txt")).setLastModified(lastModified);
-        }
-
-        if (task.m.equals(HTTP_METHOD.DELETE)) {
-            Files.write((new File(tempDocBase.getAbsolutePath(), "delete_exist.txt")).toPath(), "delete_exist_v0".getBytes(),
-                    StandardOpenOption.CREATE);
-            (new File(tempDocBase.getAbsolutePath(), "delete_exist.txt")).setLastModified(lastModified);
-        }
+    protected Object getSharedTomcatKey() {
+        return Boolean.valueOf(useStrongETags);
     }
 
-    @Test
-    public void testPreconditions() throws Exception {
+    @Override
+    protected void configureCommon() throws Exception {
         Tomcat tomcat = getTomcatInstance();
-        Context ctxt = tomcat.addContext("", tempDocBase.getAbsolutePath());
+
+        docBase = Files.createTempDirectory(getTemporaryDirectory().toPath(), "conditional").toFile();
+        Context ctxt = tomcat.addContext("", docBase.getAbsolutePath());
+        StandardRoot resources = new StandardRoot(ctxt);
+        resources.setCachingAllowed(false);
+        ctxt.setResources(resources);
 
         Wrapper w = Tomcat.addServlet(ctxt, "default", DefaultServlet.class.getName());
         w.addInitParameter("readonly", "false");
         w.addInitParameter("allowPartialPut", "true");
         w.addInitParameter("useStrongETags", Boolean.toString(useStrongETags));
         ctxt.addServletMapping("/", "default");
+    }
 
-        tomcat.start();
+    @Override
+    public void setUp() throws Exception {
+        super.setUp();
 
+        long lastModified = FastHttpDateFormat.parseDate("Fri, 06 Dec 2024 00:00:00 GMT");
+        writeFile("index.html", "<html><body>Index</body></html>", lastModified);
+        writeFile("put_exist.txt", "put_exist_v0", lastModified);
+        writeFile("delete_exist.txt", "delete_exist_v0", lastModified);
+        Files.deleteIfExists(Paths.get(docBase.getAbsolutePath(), "put_new.txt"));
+        Files.deleteIfExists(Paths.get(docBase.getAbsolutePath(), "delete_404.txt"));
+    }
+
+    private static void writeFile(String name, String content, long lastModified) throws Exception {
+        Path path = Paths.get(docBase.getAbsolutePath(), name);
+        Files.write(path, content.getBytes());
+        path.toFile().setLastModified(lastModified);
+    }
+
+    @Test
+    public void testPreconditions() throws Exception {
         Assert.assertNotNull(task);
 
         Map<String,List<String>> requestHeaders = new HashMap<>();
