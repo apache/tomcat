@@ -24,7 +24,6 @@ import java.io.OutputStream;
 import java.io.PrintWriter;
 import java.io.Serial;
 import java.net.HttpURLConnection;
-import java.net.InetAddress;
 import java.net.URI;
 import java.net.URL;
 import java.nio.file.FileVisitResult;
@@ -55,8 +54,12 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 
 import org.junit.After;
+import org.junit.AfterClass;
 import org.junit.Assert;
 import org.junit.Before;
+import org.junit.Rule;
+import org.junit.rules.TestWatcher;
+import org.junit.runner.Description;
 
 import org.apache.catalina.Container;
 import org.apache.catalina.ContainerEvent;
@@ -66,17 +69,10 @@ import org.apache.catalina.Lifecycle;
 import org.apache.catalina.LifecycleEvent;
 import org.apache.catalina.LifecycleException;
 import org.apache.catalina.LifecycleListener;
-import org.apache.catalina.LifecycleState;
-import org.apache.catalina.Manager;
-import org.apache.catalina.Server;
-import org.apache.catalina.Service;
 import org.apache.catalina.Session;
 import org.apache.catalina.WebResourceRoot;
-import org.apache.catalina.connector.Connector;
-import org.apache.catalina.session.ManagerBase;
 import org.apache.catalina.session.StandardManager;
 import org.apache.catalina.util.IOTools;
-import org.apache.catalina.valves.AccessLogValve;
 import org.apache.catalina.webresources.StandardRoot;
 import org.apache.coyote.http11.Http11NioProtocol;
 import org.apache.tomcat.util.buf.ByteChunk;
@@ -101,6 +97,24 @@ public abstract class TomcatBaseTest extends LoggingBaseTest {
 
     private Tomcat tomcat;
     private boolean accessLogEnabled = false;
+    private TomcatScope scope = TomcatScope.PER_TEST_CUSTOM;
+
+    /**
+     * Determines the {@link TomcatScope} for each test before any {@code @Before} method runs and marks a shared
+     * Tomcat instance as unusable if a test fails.
+     */
+    @Rule
+    public final TestWatcher tomcatLifecycleWatcher = new TestWatcher() {
+        @Override
+        protected void starting(Description description) {
+            scope = resolveScope(description);
+        }
+
+        @Override
+        protected void failed(Throwable e, Description description) {
+            TomcatFixture.markSharedDirty();
+        }
+    };
 
     /**
      * Make the Tomcat instance available to sub-classes.
@@ -181,51 +195,112 @@ public abstract class TomcatBaseTest extends LoggingBaseTest {
     public void setUp() throws Exception {
         super.setUp();
 
-        // Trigger loading of catalina.properties
-        CatalinaProperties.getProperty("foo");
-
-        File appBase = new File(getTemporaryDirectory(), "webapps");
-        if (!appBase.exists() && !appBase.mkdir()) {
-            Assert.fail("Unable to create appBase for test");
-        }
-
-        tomcat = new TomcatWithFastSessionIDs();
-
-        String protocol = getProtocol();
-        Connector connector = new Connector(protocol);
-        // Listen only on localhost
-        Assert.assertTrue(connector.setProperty("address", InetAddress.getByName("localhost").getHostAddress()));
-        // Use random free port
-        connector.setPort(0);
-        // By default, a connector failure means a failed test
-        connector.setThrowOnFailure(true);
-        // Mainly set to reduce timeouts during async tests
-        Assert.assertTrue(connector.setProperty("connectionTimeout", "3000"));
-        tomcat.getService().addConnector(connector);
-        tomcat.setConnector(connector);
-
-        File catalinaBase = getTemporaryDirectory();
-        tomcat.setBaseDir(catalinaBase.getAbsolutePath());
-        tomcat.getHost().setAppBase(appBase.getAbsolutePath());
-
         accessLogEnabled = Boolean.getBoolean("tomcat.test.accesslog");
-        if (accessLogEnabled) {
-            String accessLogDirectory = System
-                    .getProperty("tomcat.test.reports");
-            if (accessLogDirectory == null) {
-                accessLogDirectory = new File(getBuildDirectory(), "logs")
-                        .toString();
-            }
-            AccessLogValve alv = new AccessLogValve();
-            alv.setDirectory(accessLogDirectory);
-            alv.setPattern("%h %l %u %t \"%r\" %s %b %I %D");
-            tomcat.getHost().getPipeline().addValve(alv);
-        }
 
-        // Cannot delete the whole tempDir, because logs are there,
-        // but delete known subdirectories of it.
+        switch (scope) {
+            case PER_CLASS:
+                acquireSharedTomcat();
+                break;
+            case PER_TEST_COMMON:
+                tomcat = createPerTestTomcat();
+                configureCommon();
+                TomcatFixture.start(tomcat);
+                break;
+            case PER_TEST_CUSTOM:
+            default:
+                tomcat = createPerTestTomcat();
+                break;
+        }
+    }
+
+    /**
+     * Configure the Tomcat instance returned by {@link #getTomcatInstance()}. Called, before the instance is started,
+     * once for each test when the scope is {@link TomcatScope#PER_TEST_COMMON} and once per shared instance when it is
+     * {@link TomcatScope#PER_CLASS}. It is never called for {@link TomcatScope#PER_TEST_CUSTOM}.
+     * <p>
+     * The instance is started after this method returns unless it has already been started. Anything configured here
+     * must not depend on state that differs between tests in the class, except through
+     * {@link #getSharedTomcatKey()}.
+     *
+     * @throws Exception If the configuration fails
+     */
+    protected void configureCommon() throws Exception {
+        throw new IllegalStateException(getClass().getName() + " uses scope [" + scope +
+                "] but does not override configureCommon()");
+    }
+
+    /**
+     * For {@link TomcatScope#PER_CLASS}, identifies the server side configuration this test needs. A shared instance
+     * is reused for as long as consecutive tests return equal keys. Parameterised tests whose parameters affect the
+     * server (e.g. a connector property) must include those parameters here. The default is a single instance for the
+     * whole class.
+     *
+     * @return The key, which may be {@code null}
+     */
+    protected Object getSharedTomcatKey() {
+        return null;
+    }
+
+    /**
+     * @return The scope in use for the current test
+     */
+    protected final TomcatScope getTomcatScope() {
+        return scope;
+    }
+
+    private static TomcatScope resolveScope(Description description) {
+        TomcatLifecycle lifecycle = description.getAnnotation(TomcatLifecycle.class);
+        if (lifecycle == null && description.getTestClass() != null) {
+            // @Inherited so this includes any super classes
+            lifecycle = description.getTestClass().getAnnotation(TomcatLifecycle.class);
+        }
+        TomcatScope result = lifecycle == null ? TomcatScope.PER_TEST_CUSTOM : lifecycle.value();
+        if (result == TomcatScope.PER_CLASS && Boolean.getBoolean("tomcat.test.forcePerTest")) {
+            result = TomcatScope.PER_TEST_COMMON;
+        }
+        return result;
+    }
+
+    private Tomcat createPerTestTomcat() throws Exception {
+        /*
+         * A PER_CLASS class with a test that overrides the scope must not have two instances running at once. They
+         * share a JMX domain (the second would replace and then unregister the MBeans of the first) and the same
+         * catalina.base. Discard the shared instance. The next shared test builds a new one.
+         */
+        TomcatFixture.discardShared();
+
+        Tomcat result = TomcatFixture.create(getProtocol(), accessLogEnabled);
+
+        // Cannot delete the whole tempDir, because logs are there, but delete known subdirectories of it.
+        File catalinaBase = getTemporaryDirectory();
         addDeleteOnTearDown(new File(catalinaBase, "webapps"));
         addDeleteOnTearDown(new File(catalinaBase, "work"));
+        return result;
+    }
+
+    private void acquireSharedTomcat() throws Exception {
+        Object key = getSharedTomcatKey();
+        if (TomcatFixture.isSharedUsable(key)) {
+            tomcat = TomcatFixture.getShared();
+            return;
+        }
+
+        TomcatFixture.discardShared();
+        Tomcat created = TomcatFixture.create(getProtocol(), accessLogEnabled);
+        // The configuration hook uses getTomcatInstance()
+        tomcat = created;
+        try {
+            configureCommon();
+            TomcatFixture.start(created);
+        } catch (Throwable t) {
+            try {
+                TomcatFixture.stopAndDestroy(created);
+            } catch (Exception e) {
+                t.addSuppressed(e);
+            }
+            throw t;
+        }
+        TomcatFixture.setShared(created, key);
     }
 
     protected String getProtocol() {
@@ -244,19 +319,24 @@ public abstract class TomcatBaseTest extends LoggingBaseTest {
     @Override
     public void tearDown() throws Exception {
         try {
-            // Some tests may call tomcat.destroy(), some tests may just call
-            // tomcat.stop(), some not call either method. Make sure that stop()
-            // & destroy() are called as necessary.
-            if (tomcat.server != null
-                    && tomcat.server.getState() != LifecycleState.DESTROYED) {
-                if (tomcat.server.getState() != LifecycleState.STOPPED) {
-                    tomcat.stop();
-                }
-                tomcat.destroy();
+            // A shared instance outlives the test. It is disposed of by tearDownSharedTomcat().
+            if (scope != TomcatScope.PER_CLASS && tomcat != null) {
+                TomcatFixture.stopAndDestroy(tomcat);
             }
         } finally {
             super.tearDown();
         }
+    }
+
+    /**
+     * Runs before {@link LoggingBaseTest#tearDownPerTestClass()} (sub-class methods run first) so the shared instance
+     * is gone before the temporary directory is removed.
+     *
+     * @throws Exception If the shared instance cannot be disposed of
+     */
+    @AfterClass
+    public static void tearDownSharedTomcat() throws Exception {
+        TomcatFixture.discardShared();
     }
 
     /**
@@ -866,33 +946,6 @@ public abstract class TomcatBaseTest extends LoggingBaseTest {
         // More than one header value is an error
         throw new IllegalStateException("Found multiple headers for [" + header + "]");
     }
-
-    private static class TomcatWithFastSessionIDs extends Tomcat {
-
-        @Override
-        public void start() throws LifecycleException {
-            // Use fast, insecure session ID generation for all tests
-            Server server = getServer();
-            for (Service service : server.findServices()) {
-                Container e = service.getContainer();
-                for (Container h : e.findChildren()) {
-                    for (Container c : h.findChildren()) {
-                        Manager m = ((Context) c).getManager();
-                        if (m == null) {
-                            m = new StandardManager();
-                            ((Context) c).setManager(m);
-                        }
-                        if (m instanceof ManagerBase) {
-                            ((ManagerBase) m).setSecureRandomClass(
-                                    "org.apache.catalina.startup.FastNonSecureRandom");
-                        }
-                    }
-                }
-            }
-            super.start();
-        }
-    }
-
 
     public static void recursiveCopy(final Path src, final Path dest)
             throws IOException {
