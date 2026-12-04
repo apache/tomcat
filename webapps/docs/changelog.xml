@@ -118,6 +118,12 @@
         end of the resource. The new <code>partialPutMaxGap</code> initialisation
         parameter allows a gap to be permitted. (markt)
       </fix>
+      <fix>
+        When the <code>NonLoginAuthenticator</code> associates an existing
+        session with a <code>Principal</code> inherited from single sign-on,
+        change the session ID if
+        <code>changeSessionIdOnAuthentication</code> is enabled. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">

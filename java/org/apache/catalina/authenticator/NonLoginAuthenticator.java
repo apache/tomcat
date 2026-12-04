@@ -17,9 +17,11 @@
 package org.apache.catalina.authenticator;
 
 import java.io.IOException;
+import java.security.Principal;
 
 import jakarta.servlet.http.HttpServletResponse;
 
+import org.apache.catalina.Session;
 import org.apache.catalina.connector.Request;
 
 /**
@@ -80,11 +82,30 @@ public final class NonLoginAuthenticator extends AuthenticatorBase {
 
         // Don't try and use SSO to authenticate since there is no auth
         // configured for this web application
+
+        // Checking for cached authentication may create a session so note now whether the client provided the ID of a
+        // session that already exists.
+        boolean sessionExists = request.isRequestedSessionIdValid();
+
         if (checkForCachedAuthentication(request, response, true)) {
             // Save the inherited Principal in this session so it can remain
             // authenticated until it expires.
             if (cache) {
-                request.getSessionInternal(true).setPrincipal(request.getPrincipal());
+                Session session = request.getSessionInternal(true);
+                Principal principal = request.getPrincipal();
+                /*
+                 * If an existing session is about to be associated with a Principal it did not previously have, change
+                 * the session ID to prevent session fixation, as is done for all other authenticators in register().
+                 */
+                if (sessionExists && getChangeSessionIdOnAuthentication() && principal != null &&
+                        !principal.equals(session.getPrincipal())) {
+                    String newSessionId = changeSessionID(request, session);
+                    // If the current session ID is being tracked, update it.
+                    if (session.getNote(Constants.SESSION_ID_NOTE) != null) {
+                        session.setNote(Constants.SESSION_ID_NOTE, newSessionId);
+                    }
+                }
+                session.setPrincipal(principal);
             }
             return true;
         }
