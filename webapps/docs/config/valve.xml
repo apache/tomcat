@@ -882,7 +882,7 @@
     but for all clients in network 10. only to port 8443:</p>
     <source><![CDATA[<Valve className="org.apache.catalina.valves.RemoteCIDRValve"
    addConnectorPort="true"
-   allow="127.0.0.1;\d*|::1;\d*|10.0.0.0/8;8443"/>]]></source>
+   allow="127.0.0.1;\d*,::1;\d*,10.0.0.0/8;8443"/>]]></source>
   </subsection>
 
   <subsection name="Example 3" anchor="Remote_CIDR_Valve/Example_port_auth">
