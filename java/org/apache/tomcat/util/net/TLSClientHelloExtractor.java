@@ -34,7 +34,8 @@ import org.apache.tomcat.util.net.openssl.ciphers.SignatureScheme;
 import org.apache.tomcat.util.res.StringManager;
 
 /**
- * This class extracts the SNI host name and ALPN protocols from a TLS client-hello message.
+ * This class extracts the SNI host name, ALPN protocols, supported versions, supported groups and signature schemes
+ * from a TLS client-hello message.
  */
 public class TLSClientHelloExtractor {
 
@@ -159,10 +160,8 @@ public class TLSClientHelloExtractor {
 
             // Extension length
             skipBytes(netInBuffer, 2);
-            // Read the extensions until we run out of data or find the data
-            // we need
-            while (netInBuffer.hasRemaining() && (sniValue == null || clientRequestedApplicationProtocols.isEmpty() ||
-                    clientRequestedProtocols.isEmpty())) {
+            // Read all the extensions as they may arrive in any order
+            while (netInBuffer.hasRemaining()) {
                 // Extension type is two byte
                 char extensionType = netInBuffer.getChar();
                 // Extension size is another two bytes
