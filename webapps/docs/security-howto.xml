@@ -692,6 +692,20 @@
     authenticating over SSL and continuing to use SSL until the session
     ends.</p>
 
+    <p>If TLS is terminated by a reverse proxy and Tomcat receives the requests
+    over plain HTTP, Tomcat may not know that the original request was secure
+    and, if so, will create the session cookie without the <code>Secure</code>
+    attribute. This is the case when the
+    <a href="config/filter.html#Remote_IP_Filter">Remote IP Filter</a> is used
+    to identify secure requests since it does not change the connector's view
+    of the request. Set the secure attribute of the session cookie explicitly
+    (e.g. via
+    <code>&lt;session-config&gt;&lt;cookie-config&gt;&lt;secure&gt;true</code>
+    in <code>web.xml</code>), use the
+    <a href="config/valve.html#Remote_IP_Valve">Remote IP Valve</a> or set the
+    <code>secure</code> attribute of the <code>Connector</code> and consider
+    using HSTS to ensure browsers only use HTTPS.</p>
+
     <p>Tomcat's implementation of the Servlet API's file upload support may use
     the directory defined by the <code>java.io.tmpdir</code> system property
     (<code>$CATALINA_BASE/temp</code> by default) to store temporary files. This
