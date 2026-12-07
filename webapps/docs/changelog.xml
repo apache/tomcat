@@ -271,6 +271,12 @@
         increments in the HTTP/2 overhead calculation. (markt)
       </fix>
       <fix>
+        <bug>70390</bug>: When an HTTP/2 client resets a stream with a
+        compressed response, only close that stream. Previously, writing the
+        end of the compressed response to the reset stream closed the whole
+        connection. (abernal)
+      </fix>
+      <fix>
         <bug>70392</bug>: Read all the extensions of a TLS client hello, so the
         supported groups and signature algorithms are not ignored when they
         follow the SNI, ALPN and supported versions extensions. (abernal)
