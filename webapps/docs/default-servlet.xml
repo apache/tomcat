@@ -216,6 +216,16 @@ Tomcat.</p>
         with a Content-Range header field is a bad request, RFC 9110
         (which obsoletes RFC 7231) now allows partial PUT. [true]
   </property>
+  <property name="maxRanges">
+        The maximum number of ranges that may be requested in the Range header
+        of a single request. Requests that specify more ranges than this are
+        rejected with a 416 response. Each range may require the resource to be
+        read from the start, which is expensive if the resource is stored in a
+        compressed archive such as a WAR file that has not been unpacked, so
+        allowing a large number of ranges can allow a small request to cause a
+        large amount of processing. A negative value means that there is no
+        limit. [32]
+  </property>
   <property name="partialPutMaxGap">
         The maximum number of bytes by which the start of a partial PUT (a PUT
         request with a Content-Range header) may be beyond the current end of
