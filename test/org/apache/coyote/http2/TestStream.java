@@ -43,7 +43,9 @@ import org.junit.Assert;
 import org.junit.Test;
 
 import org.apache.catalina.Context;
+import org.apache.catalina.connector.Response;
 import org.apache.catalina.startup.Tomcat;
+import org.apache.catalina.valves.ValveBase;
 import org.apache.coyote.ActionCode;
 import org.apache.coyote.AsyncContextCallback;
 import org.apache.tomcat.util.http.Method;
@@ -517,6 +519,103 @@ public class TestStream extends Http2TestBase {
             }
             response.setHeader("x-cookie-headers", Collections.list(request.getHeaders("cookie")).toString());
             response.setHeader("x-cookie-trailer", String.valueOf(request.getTrailerFields().get("cookie")));
+        }
+    }
+
+
+    /*
+     * https://bz.apache.org/bugzilla/show_bug.cgi?id=70366
+     *
+     * The valve removes content-length, as RemoteIpValve may modify headers, while the body is still being received.
+     */
+    @Test
+    public void testContentLengthIndependentOfHeaderChanges() throws Exception {
+
+        enableHttp2();
+
+        Tomcat tomcat = getTomcatInstance();
+
+        CountDownLatch headerRemoved = new CountDownLatch(1);
+        Context ctxt = getProgrammaticRootContext();
+        ctxt.getPipeline().addValve(new ValveBase() {
+            @Override
+            public void invoke(org.apache.catalina.connector.Request request, Response response)
+                    throws IOException, ServletException {
+                request.getCoyoteRequest().getMimeHeaders().removeHeader("content-length");
+                headerRemoved.countDown();
+                getNext().invoke(request, response);
+            }
+        });
+        Tomcat.addServlet(ctxt, "simple", new SimpleServlet());
+        ctxt.addServletMapping("/simple", "simple");
+        Tomcat.addServlet(ctxt, "readBody", new ReadBody());
+        ctxt.addServletMapping("/readBody", "readBody");
+
+        tomcat.start();
+
+        openClientConnection();
+        doHttpUpgrade();
+        sendClientPreface();
+        validateHttp2InitialResponse();
+
+        byte[] headersFrameHeader = new byte[9];
+        ByteBuffer headersPayload = ByteBuffer.allocate(128);
+        MimeHeaders headers = new MimeHeaders();
+        headers.addValue(":method").setString(Method.POST);
+        headers.addValue(":scheme").setString("http");
+        headers.addValue(":path").setString("/readBody");
+        headers.addValue(":authority").setString("localhost:" + getPort());
+        headers.addValue("content-length").setLong(128);
+        hpackEncoder.encode(headers, headersPayload);
+        headersPayload.flip();
+        ByteUtil.setThreeBytes(headersFrameHeader, 0, headersPayload.limit());
+        headersFrameHeader[3] = FrameType.HEADERS.getIdByte();
+        // Flags. end of headers (0x04)
+        headersFrameHeader[4] = 0x04;
+        ByteUtil.set31Bits(headersFrameHeader, 5, 3);
+        writeFrame(headersFrameHeader, headersPayload);
+
+        Assert.assertTrue(headerRemoved.await(10, TimeUnit.SECONDS));
+
+        // More data than the declared content length
+        byte[] dataFrameHeader = new byte[9];
+        ByteBuffer dataPayload = ByteBuffer.allocate(256);
+        while (dataPayload.hasRemaining()) {
+            dataPayload.put((byte) 'x');
+        }
+        dataPayload.flip();
+        ByteUtil.setThreeBytes(dataFrameHeader, 0, dataPayload.limit());
+        // Flags. end of stream (0x01)
+        dataFrameHeader[4] = 0x01;
+        ByteUtil.set31Bits(dataFrameHeader, 5, 3);
+        writeFrame(dataFrameHeader, dataPayload);
+
+        // Expect a reset due to a protocol error. Window updates and other frames may be seen first.
+        do {
+            parser.readFrame();
+        } while (!output.getTrace().contains("3-RST-") && !output.getTrace().contains("3-EndOfStream"));
+        String trace = output.getTrace();
+        Assert.assertTrue(trace, trace.contains("3-RST-[1]"));
+    }
+
+
+    private static final class ReadBody extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected void doPost(HttpServletRequest request, HttpServletResponse response)
+                throws ServletException, IOException {
+            InputStream is = request.getInputStream();
+            byte[] buf = new byte[1024];
+            int total = 0;
+            int read;
+            while ((read = is.read(buf)) != -1) {
+                total += read;
+            }
+            response.setContentType("text/plain");
+            response.setCharacterEncoding("UTF-8");
+            response.getWriter().write(Integer.toString(total));
         }
     }
 

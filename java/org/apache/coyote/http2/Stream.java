@@ -70,6 +70,8 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
     private static final int HEADER_STATE_REGULAR = 2;
     private static final int HEADER_STATE_TRAILER = 3;
 
+    private static final long CONTENT_LENGTH_UNRESOLVED = -2;
+
     private static final MimeHeaders ACK_HEADERS;
 
     private static final Integer HTTP_UPGRADE_STREAM = Integer.valueOf(1);
@@ -90,6 +92,8 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
     }
 
     private volatile long contentLengthReceived = 0;
+    // Resolved on the connection thread as the container thread may modify the request headers
+    private volatile long requestContentLength = CONTENT_LENGTH_UNRESOLVED;
 
     private final Http2UpgradeHandler handler;
     private final WindowAllocationManager allocationManager = new WindowAllocationManager(this);
@@ -685,6 +689,9 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
         if (cookieHeader != null) {
             coyoteRequest.getMimeHeaders().addValue("cookie").setString(cookieHeader.toString());
         }
+
+        // Must be resolved before the stream is passed to a container thread
+        requestContentLength = getContentLengthLong();
         return true;
     }
 
@@ -826,7 +833,11 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
         inputBuffer.notifyEof();
     }
 
-    final long getContentLengthLong() throws Http2Exception {
+    final long getContentLengthLong() throws StreamException {
+        long contentLength = requestContentLength;
+        if (contentLength != CONTENT_LENGTH_UNRESOLVED) {
+            return contentLength;
+        }
         try {
             return coyoteRequest.getContentLengthLong();
         } catch (Exception e) {
