@@ -157,6 +157,12 @@ source (.txt, .xml)
 * Java source: { at end of line, 4 space indents
 * XML source: 2 space indents
 
+## Tests
+
+All major new functionality MUST include tests added to the automated test
+suite (`test/`). Bug fixes SHOULD include a regression test. See
+[BUILDING.txt](BUILDING.txt) section 7 for how to run the suite.
+
 ## Changelog Entries
 
 Every code change that affects functionality, behavior, or user-visible features should have a corresponding entry in `webapps/docs/changelog.xml`.
