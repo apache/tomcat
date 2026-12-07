@@ -530,6 +530,22 @@
       <p>By default, the realms do not implement any form of account lock-out.
       This means that brute force attacks can be successful. To prevent a brute
       force attack, the chosen realm should be wrapped in a LockOutRealm.</p>
+
+      <p>When a login attempt uses a user name that does not exist, the realm
+      performs work equivalent to checking a password so that the time taken to
+      reject the attempt does not reveal that the user name is unknown. This
+      work uses the <code>iterations</code> attribute of the configured
+      <a href="config/credentialhandler.html">CredentialHandler</a>, whereas
+      checking the password of a known user uses the iteration count recorded in
+      the stored credential. If stored credentials were generated with a
+      significantly higher iteration count than the CredentialHandler is
+      configured with (the default for a
+      <code>MessageDigestCredentialHandler</code> is 1), an attacker may be able
+      to identify valid user names by measuring the time taken to reject login
+      attempts. Set the <code>iterations</code> attribute of the
+      CredentialHandler to the iteration count used when generating the stored
+      credentials. Wrapping the realm in a LockOutRealm does not prevent this
+      as each attempt can use a different user name.</p>
     </subsection>
 
     <subsection name="Manager">
