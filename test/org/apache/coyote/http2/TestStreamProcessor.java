@@ -551,6 +551,99 @@ public class TestStreamProcessor extends Http2TestBase {
     }
 
 
+    /*
+     * A client reset of a stream with a compressed response must not close the connection.
+     */
+    @Test
+    public void testCompressionStreamReset() throws Exception {
+        enableHttp2();
+
+        Tomcat tomcat = getTomcatInstance();
+
+        Context ctxt = getProgrammaticRootContext();
+        Tomcat.addServlet(ctxt, "simple", new SimpleServlet());
+        ctxt.addServletMapping("/simple", "simple");
+        CompressionResetServlet servlet = new CompressionResetServlet();
+        Tomcat.addServlet(ctxt, "compressionReset", servlet);
+        ctxt.addServletMapping("/compressionReset", "compressionReset");
+
+        http2Protocol.setCompression("on");
+
+        tomcat.start();
+
+        openClientConnection();
+        doHttpUpgrade();
+        sendClientPreface();
+        validateHttp2InitialResponse();
+
+        byte[] frameHeader = new byte[9];
+        ByteBuffer headersPayload = ByteBuffer.allocate(128);
+
+        List<Header> headers = new ArrayList<>(5);
+        headers.add(new Header(":method", Method.GET));
+        headers.add(new Header(":scheme", "http"));
+        headers.add(new Header(":path", "/compressionReset"));
+        headers.add(new Header(":authority", "localhost:" + getPort()));
+        headers.add(new Header("accept-encoding", "gzip"));
+
+        buildGetRequest(frameHeader, headersPayload, null, headers, 3);
+        writeFrame(frameHeader, headersPayload);
+
+        Assert.assertTrue(servlet.started.await(10, TimeUnit.SECONDS));
+
+        // The ping ack means the reset has been processed
+        sendRst(3, Http2Error.CANCEL.getCode());
+        sendPing();
+        parser.readFrame();
+        Assert.assertEquals("0-Ping-Ack-[0,0,0,0,0,0,0,0]\n", output.getTrace());
+        output.clearTrace();
+
+        servlet.release.countDown();
+        Assert.assertTrue(servlet.done.await(10, TimeUnit.SECONDS));
+
+        // The connection must still work. Ignore any RST_STREAM for stream 3.
+        sendSimpleGetRequest(5);
+        int frames = 0;
+        while (!output.getTrace().contains("5-EndOfStream") && frames++ < 10) {
+            parser.readFrame();
+        }
+        String trace = output.getTrace().replaceAll("3-RST-\\[\\d+\\]\n", "");
+        Assert.assertEquals(getSimpleResponseTrace(5), trace);
+    }
+
+
+    private static class CompressionResetServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        private final transient CountDownLatch started = new CountDownLatch(1);
+        private final transient CountDownLatch release = new CountDownLatch(1);
+        private final transient CountDownLatch done = new CountDownLatch(1);
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+            try {
+                started.countDown();
+                try {
+                    release.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    throw new ServletException(e);
+                }
+                resp.setContentType("text/plain");
+                resp.setCharacterEncoding("UTF-8");
+                try {
+                    resp.getWriter().print("Compressed response");
+                    resp.flushBuffer();
+                } catch (IOException ignore) {
+                    // Expected as the client has reset the stream
+                }
+            } finally {
+                done.countDown();
+            }
+        }
+    }
+
+
     private static class CompressionServlet extends HttpServlet {
 
         private static final long serialVersionUID = 1L;
