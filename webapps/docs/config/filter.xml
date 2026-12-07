@@ -1367,6 +1367,20 @@ FINE: Request "/docs/config/manager.html" with response status "200"
     <code>requestAttributesEnabled</code> attribute of
     <code>AccessLogValve</code>.</p>
 
+    <p><strong>Note:</strong> This filter changes the values returned by the
+    request object that is passed to the rest of the filter chain and to the
+    web application. It does not change the connector's view of the request.
+    Container functionality that uses the connector's view of the request, such
+    as setting the <code>Secure</code> attribute on the session cookie, is not
+    affected by this filter. If TLS is terminated by a proxy and the connector
+    is not configured as secure, session cookies will be created without the
+    <code>Secure</code> attribute unless the secure attribute of the session
+    cookie is set explicitly (e.g. via
+    <code>&lt;session-config&gt;&lt;cookie-config&gt;&lt;secure&gt;true</code>
+    in <code>web.xml</code>) or the
+    <a href="valve.html#Remote_IP_Valve">Remote IP Valve</a>, which does change
+    the connector's view of the request, is used instead of this filter.</p>
+
     <p>The names of request attributes that are set by this filter
     and can be used by access logging are the following:</p>
 

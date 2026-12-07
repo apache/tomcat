@@ -229,6 +229,13 @@
         end of the resource. The new <code>partialPutMaxGap</code> initialisation
         parameter allows a gap to be permitted. (markt)
       </add>
+      <docs>
+        Document that the Remote IP Filter does not change the connector's view
+        of the request and therefore session cookies created for requests
+        identified as secure by the filter will not have the
+        <code>Secure</code> attribute unless it is set explicitly or the Remote
+        IP Valve is used instead. (markt)
+      </docs>
       <fix>
         When the <code>NonLoginAuthenticator</code> associates an existing
         session with a <code>Principal</code> inherited from single sign-on,
