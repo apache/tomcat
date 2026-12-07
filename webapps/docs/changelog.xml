@@ -314,6 +314,13 @@
         than resetting the stream again for each one, which could result in the
         connection being closed. (abernal)
       </fix>
+      <fix>
+        When using HTTP/2, do not process request trailer fields as request
+        headers. Previously, the merged <code>cookie</code> request header was
+        added a second time when trailer fields were received, and an allowed
+        <code>cookie</code> trailer field was merged into the request
+        <code>cookie</code> header. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
