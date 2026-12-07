@@ -133,6 +133,11 @@
         that is waiting for stream flow control window, include small
         increments in the HTTP/2 overhead calculation. (markt)
       </fix>
+      <fix>
+        <bug>70392</bug>: Read all the extensions of a TLS client hello, so the
+        supported groups and signature algorithms are not ignored when they
+        follow the SNI, ALPN and supported versions extensions. (abernal)
+      </fix>
     </changelog>
   </subsection>
 </section>
