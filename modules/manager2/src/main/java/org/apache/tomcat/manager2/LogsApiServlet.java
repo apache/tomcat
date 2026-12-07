@@ -98,12 +98,6 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
             .compile("^(catalina|localhost|manager|host-manager)(\\.\\d{4}-\\d{2}-\\d{2})?\\.(log|out|err)$");
 
     /**
-     * Access log file names: the files written by the access log valve ({@code [host]_access_log.date.suffix} by
-     * default).
-     */
-    private static final Pattern ACCESS_LOG_NAME = Pattern.compile(".*access_log.*\\.(txt|log)$");
-
-    /**
      * A file name that may be used in the {@code name} request parameter.
      */
     private static final Pattern SAFE_NAME = Pattern.compile("[A-Za-z0-9._-]+");
@@ -703,7 +697,17 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
      * access logs.
      */
     private static boolean isLogName(String name, boolean access) {
-        return (access ? ACCESS_LOG_NAME : SERVER_LOG_NAME).matcher(name).matches();
+        return access ? isAccessLogName(name) : SERVER_LOG_NAME.matcher(name).matches();
+    }
+
+
+    /**
+     * Whether a file name is one that the access log valve writes ({@code [host]_access_log.date.suffix} by default).
+     * The name is looked at with plain text checks: the regular expression they replace ({@code .*access_log.*} and
+     * a suffix) took time that grew with the square of the length of a name that repeats "access_log".
+     */
+    private static boolean isAccessLogName(String name) {
+        return name.contains("access_log") && (name.endsWith(".txt") || name.endsWith(".log"));
     }
 
 
