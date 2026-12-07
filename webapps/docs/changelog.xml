@@ -236,6 +236,13 @@
         <code>Secure</code> attribute unless it is set explicitly or the Remote
         IP Valve is used instead. (markt)
       </docs>
+      <docs>
+        Document that a request saved by FORM authentication is associated with
+        the session rather than the user and that, if URL rewriting is enabled,
+        it may be replayed for a different user who logs in using that session.
+        Recommend restricting session tracking to cookies and note the effect
+        of <code>authenticationSessionTimeout</code>. (markt)
+      </docs>
       <fix>
         When the <code>NonLoginAuthenticator</code> associates an existing
         session with a <code>Principal</code> inherited from single sign-on,

@@ -679,6 +679,28 @@
     <code>secure</code> attribute of the <code>Connector</code> and consider
     using HSTS to ensure browsers only use HTTPS.</p>
 
+    <p>When FORM authentication is used, the original request is saved in the
+    user's session and is replayed once the user has logged in. The saved
+    request is associated with the session, not with the user, and Tomcat has
+    no way to know who created it. If URL rewriting is enabled for session
+    tracking, an attacker may be able to start a session by making a request to
+    a protected resource, causing a request of the attacker's choosing to be
+    saved, and then persuade a user who does not already have a session cookie
+    for the application to log in using that session by sending them a link
+    that includes the session ID. Tomcat changes the session ID on
+    authentication so the attacker cannot use the session after the user has
+    logged in, but the saved request will be replayed with the user's identity
+    and permissions once the login completes. To prevent this, restrict session
+    tracking to cookies, e.g. by configuring
+    <code>&lt;session-config&gt;&lt;tracking-mode&gt;COOKIE</code> in
+    <code>web.xml</code>, unless URL rewriting is required. The
+    <code>authenticationSessionTimeout</code> attribute of the
+    <a href="config/valve.html#Form_Authenticator_Valve">Form Authenticator
+    Valve</a> limits how long a session created to hold a saved request will
+    remain valid if it is not accessed, which reduces the time available to the
+    attacker. The default is 120 seconds and it should not be set to a larger
+    value than is needed for users to complete the login process.</p>
+
     <p>Tomcat's implementation of the Servlet API's file upload support may use
     the directory defined by the <code>java.io.tmpdir</code> system property
     (<code>$CATALINA_BASE/temp</code> by default) to store temporary files. This
