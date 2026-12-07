@@ -118,6 +118,13 @@
         end of the resource. The new <code>partialPutMaxGap</code> initialisation
         parameter allows a gap to be permitted. (markt)
       </fix>
+      <fix>
+        Limit the number of ranges that the <code>DefaultServlet</code> will
+        process in a single request to reduce the processing a small request can
+        trigger for resources stored in compressed archives. The limit defaults
+        to 32 and is configured using the new <code>maxRanges</code>
+        initialisation parameter. (markt)
+      </fix>
       <docs>
         Document that the Remote IP Filter does not change the connector's view
         of the request and therefore session cookies created for requests

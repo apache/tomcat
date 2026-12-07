@@ -299,6 +299,12 @@ public class DefaultServlet extends HttpServlet {
     private boolean allowPartialPut = true;
 
     /**
+     * The maximum number of ranges that may be requested in a single Range header. A negative value means there is no
+     * limit.
+     */
+    private int maxRanges = 32;
+
+    /**
      * The maximum number of bytes by which the start of a partial PUT may be beyond the current end of the target
      * resource. A value of zero means that a partial PUT may not leave a gap.
      */
@@ -434,6 +440,10 @@ public class DefaultServlet extends HttpServlet {
 
         if (getServletConfig().getInitParameter("allowPartialPut") != null) {
             allowPartialPut = Boolean.parseBoolean(getServletConfig().getInitParameter("allowPartialPut"));
+        }
+
+        if (getServletConfig().getInitParameter("maxRanges") != null) {
+            maxRanges = Integer.parseInt(getServletConfig().getInitParameter("maxRanges"));
         }
 
         if (getServletConfig().getInitParameter("partialPutMaxGap") != null) {
@@ -1022,13 +1032,15 @@ public class DefaultServlet extends HttpServlet {
 
         // Serve a precompressed version of the file if present
         boolean usingPrecompressedVersion = false;
+        String precompressedEncoding = null;
         if (compressionFormats.length > 0 && !included && resource.isFile() && !pathEndsWithCompressedExtension(path)) {
             List<PrecompressedResource> precompressedResources = getAvailablePrecompressedResources(path);
             if (!precompressedResources.isEmpty()) {
                 ResponseUtil.addVaryFieldName(response, "accept-encoding");
                 PrecompressedResource bestResource = getBestPrecompressedResource(request, precompressedResources);
                 if (bestResource != null) {
-                    response.addHeader("Content-Encoding", bestResource.format.encoding);
+                    // The header is set once it is known that the precompressed resource will be served
+                    precompressedEncoding = bestResource.format.encoding;
                     resource = bestResource.resource;
                     usingPrecompressedVersion = true;
                 }
@@ -1059,10 +1071,13 @@ public class DefaultServlet extends HttpServlet {
                     response.setHeader("Accept-Ranges", "bytes");
                 }
 
-                // Parse range specifier
-                ranges = parseRange(request, response, resource);
-                if (ranges == null) {
-                    return;
+                // Parse range specifier. A Range header on the request that triggered an include applies to the
+                // including resource, not to the included resource, so it is ignored for includes.
+                if (!included) {
+                    ranges = parseRange(request, response, resource);
+                    if (ranges == null) {
+                        return;
+                    }
                 }
 
                 // ETag header
@@ -1079,6 +1094,12 @@ public class DefaultServlet extends HttpServlet {
             if (contentLength == 0L) {
                 serveContent = false;
             }
+        }
+
+        if (precompressedEncoding != null) {
+            // Set after the Range header has been processed so that Content-Encoding is not present on any error
+            // response that is generated as a result of processing the Range header
+            response.addHeader("Content-Encoding", precompressedEncoding);
         }
 
         ServletOutputStream ostream = null;
@@ -1726,6 +1747,17 @@ public class DefaultServlet extends HttpServlet {
         if (!ranges.getUnits().equals("bytes")) {
             // RFC7233#3.1 Servers must ignore range units they don't understand
             return FULL;
+        }
+
+        /*
+         * Each range may require the resource to be read from the start (e.g. when it is stored in a compressed archive)
+         * so the number of ranges processed needs to be limited. See RFC 9110, section 14.2 which permits the server to
+         * reject a request with many ranges.
+         */
+        if (maxRanges >= 0 && ranges.getEntries().size() > maxRanges) {
+            response.addHeader("Content-Range", "bytes */" + fileLength);
+            response.sendError(HttpServletResponse.SC_REQUESTED_RANGE_NOT_SATISFIABLE);
+            return null;
         }
 
         if (!validate(ranges, fileLength)) {

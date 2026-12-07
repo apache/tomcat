@@ -168,6 +168,8 @@ public class TestDefaultServletRangeRequests extends TomcatBaseTest {
         Context ctxt = tomcat.addContext("", appDir.getAbsolutePath());
 
         Wrapper wrapper = Tomcat.addServlet(ctxt, "default", DefaultServlet.class.getName());
+        // The test with lots of small ranges is testing the performance of range validation
+        wrapper.addInitParameter("maxRanges", "-1");
         if (ifRangeHeader != null && ifRangeHeader.startsWith("\"")) {
             wrapper.addInitParameter("useStrongETags", "true");
         }
