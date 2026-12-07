@@ -1,3 +1,7 @@
+[<img src="https://tomcat.apache.org/res/images/tomcat.png" align="right" alt="Apache Tomcat" />](https://tomcat.apache.org)
+
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17680/badge)](https://www.bestpractices.dev/projects/17680)
+
 ## Welcome to Apache Tomcat!
 
 ### What Is It?
