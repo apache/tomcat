@@ -132,6 +132,12 @@
         Recommend restricting session tracking to cookies and note the effect
         of <code>authenticationSessionTimeout</code>. (markt)
       </docs>
+      <docs>
+        Document that the <code>iterations</code> attribute of a credential
+        handler should match the iteration count of the stored credentials to
+        avoid login timing differences that could reveal whether a user name
+        exists. (markt)
+      </docs>
       <fix>
         When the <code>NonLoginAuthenticator</code> associates an existing
         session with a <code>Principal</code> inherited from single sign-on,
