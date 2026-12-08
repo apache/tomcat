@@ -90,7 +90,7 @@ public class TestTomcatLifecycle extends TomcatBaseTest {
             Assert.assertEquals(sharedRuns + perTestCommonRuns, configuredInstances.size());
         } else {
             Assert.assertEquals(sharedInstances.size() + perTestCommonRuns, configuredInstances.size());
-            Assert.assertEquals(sharedRuns > 0, !sharedInstances.isEmpty());
+            Assert.assertEquals(Boolean.valueOf(sharedRuns > 0), Boolean.valueOf(!sharedInstances.isEmpty()));
             if (sharedRuns == SHARED_TESTS) {
                 Assert.assertEquals(SHARED_INSTANCES, sharedInstances.size());
             }
