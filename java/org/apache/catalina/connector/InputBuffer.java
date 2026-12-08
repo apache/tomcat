@@ -453,27 +453,35 @@ public class InputBuffer extends Reader implements ByteChunk.ByteInputChannel, A
 
         boolean eof = false;
 
-        if (bb.remaining() <= 0) {
-            int nRead = realReadBytes();
-            if (nRead < 0) {
-                eof = true;
+        do {
+            if (bb.remaining() <= 0) {
+                int nRead = realReadBytes();
+                if (nRead < 0) {
+                    eof = true;
+                }
             }
-        }
 
-        if (markPos == -1) {
-            clear(cb);
-        } else {
-            // Make sure there's enough space in the worst case
-            makeSpace(bb.remaining());
-            if ((cb.capacity() - cb.limit()) == 0 && bb.remaining() != 0) {
-                // We went over the limit
+            if (markPos == -1) {
                 clear(cb);
-                markPos = -1;
+            } else {
+                // Make sure there's enough space in the worst case
+                makeSpace(bb.remaining());
+                if ((cb.capacity() - cb.limit()) == 0 && bb.remaining() != 0) {
+                    // We went over the limit
+                    clear(cb);
+                    markPos = -1;
+                }
             }
-        }
 
-        state = CHAR_STATE;
-        conv.convert(bb, cb, this, eof);
+            state = CHAR_STATE;
+            conv.convert(bb, cb, this, eof);
+            /*
+             * The converter may consume all the available bytes to complete a partial multi-byte character without
+             * producing any characters. In blocking mode, keep reading until at least one character is available or the
+             * end of the input is reached. In non-blocking mode, return the zero result and let the caller decide how
+             * to handle it.
+             */
+        } while (cb.remaining() == 0 && !eof && isBlocking());
 
         if (cb.remaining() == 0 && eof) {
             return -1;
@@ -489,6 +497,10 @@ public class InputBuffer extends Reader implements ByteChunk.ByteInputChannel, A
 
         if (checkCharBufferEof()) {
             return -1;
+        }
+        if (cb.remaining() == 0) {
+            // Non-blocking and no character is available
+            throw new IllegalStateException(sm.getString("inputBuffer.read.nonBlocking"));
         }
         return cb.get();
     }
@@ -511,6 +523,10 @@ public class InputBuffer extends Reader implements ByteChunk.ByteInputChannel, A
 
         if (checkCharBufferEof()) {
             return -1;
+        }
+        if (cb.remaining() == 0) {
+            // Non-blocking and no character is available
+            throw new IllegalStateException(sm.getString("inputBuffer.read.nonBlocking"));
         }
         int n = Math.min(len, cb.remaining());
         cb.get(cbuf, off, n);
@@ -536,6 +552,9 @@ public class InputBuffer extends Reader implements ByteChunk.ByteInputChannel, A
                 cb.position(cb.limit());
                 int nb = realReadChars();
                 if (nb < 0) {
+                    break;
+                } else if (nb == 0) {
+                    // Non-blocking and no character is available. Avoid a busy loop.
                     break;
                 }
             }
