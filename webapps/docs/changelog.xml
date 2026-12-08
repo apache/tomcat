@@ -500,6 +500,10 @@
       </update>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
       <fix>
+        <bug>70403</bug>: Ensure that control characters in AJP response header
+        values are always replaced with spaces. (abernal)
+      </fix>
+      <fix>
         When using HTTP/2, a blocking read of the request body now fails if the
         stream has been reset because of a malformed request, rather than ending
         as if the body was complete. (abernal)

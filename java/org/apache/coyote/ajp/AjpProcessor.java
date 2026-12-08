@@ -1002,7 +1002,7 @@ public class AjpProcessor extends AbstractProcessor {
                         // The header name is encoded as a 2 byte integer
                         headerSize = 2;
                     } else {
-                        hN.toBytes();
+                        AjpMessage.toBytes(hN);
                         // 2 byte length, data, terminating \0
                         headerSize = hN.getByteChunk().getLength() + 3;
                     }
@@ -1011,7 +1011,7 @@ public class AjpProcessor extends AbstractProcessor {
                         // A null value is encoded as a 0 length string
                         headerSize += 3;
                     } else {
-                        hV.toBytes();
+                        AjpMessage.toBytes(hV);
                         // 2 byte length, data, terminating \0
                         headerSize += hV.getByteChunk().getLength() + 3;
                     }
