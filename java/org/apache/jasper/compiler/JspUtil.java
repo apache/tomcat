@@ -898,6 +898,29 @@ public class JspUtil {
     }
 
     /**
+     * Test whether the argument can be used as a Java identifier. The name must be a valid Java identifier and must not
+     * be a Java keyword or one of the literals {@code true}, {@code false} or {@code null}.
+     *
+     * @param name The name to test
+     *
+     * @return <code>true</code> if the name can be used as a Java identifier
+     */
+    public static boolean isJavaIdentifier(String name) {
+        if (name == null || name.isEmpty() || !Character.isJavaIdentifierStart(name.codePointAt(0))) {
+            return false;
+        }
+        for (int i = Character.charCount(name.codePointAt(0)); i < name.length();) {
+            int codePoint = name.codePointAt(i);
+            if (!Character.isJavaIdentifierPart(codePoint) || Character.isIdentifierIgnorable(codePoint)) {
+                return false;
+            }
+            i += Character.charCount(codePoint);
+        }
+        return !isJavaKeyword(name) && !"true".equals(name) && !"false".equals(name) && !"null".equals(name);
+    }
+
+
+    /**
      * Test whether the argument is a Java keyword.
      *
      * @param key The name

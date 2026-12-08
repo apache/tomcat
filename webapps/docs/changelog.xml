@@ -443,6 +443,10 @@
         declaration when the content type of the page does not specify one.
         (markt)
       </fix>
+      <fix>
+        Validate that the <code>id</code> attribute of <code>jsp:useBean</code>
+        is a valid Java identifier when the JSP is translated. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Cluster">
