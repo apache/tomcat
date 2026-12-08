@@ -183,9 +183,9 @@ class Generator {
         if (end > -1) {
             charset = charset.substring(0, end);
         }
-        charset = charset.trim();
+        charset = JreCompat.getInstance().strip(charset);
         if (charset.length() > 1 && charset.startsWith("\"") && charset.endsWith("\"")) {
-            charset = charset.substring(1, charset.length() - 1).trim();
+            charset = JreCompat.getInstance().strip(charset.substring(1, charset.length() - 1));
         }
         if (charset.isEmpty()) {
             return defaultCharset;
