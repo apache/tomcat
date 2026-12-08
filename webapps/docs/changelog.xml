@@ -392,6 +392,17 @@
         for the response. As for HTTP/1.1, any data beyond the content length is
         discarded. (abernal)
       </fix>
+      <fix>
+        When selecting a certificate for a TLS 1.3 handshake using the signature
+        schemes offered by the client, check that the key of the certificate is
+        able to use the scheme and not just that the key is of the same type.
+        Previously, a client that offered an ECDSA scheme for a curve other than
+        that of the EC certificate, such as <code>ecdsa_secp384r1_sha384</code>
+        for a P-256 certificate, could be given that certificate rather than a
+        certificate that it could use and the handshake would fail. The checks
+        cover the curve of EC and EdDSA keys, the type of RSA key and the size
+        of RSA keys for the hash used by the scheme. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
