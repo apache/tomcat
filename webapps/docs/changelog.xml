@@ -216,6 +216,12 @@
         while unread data remains on the socket, which could consume CPU and
         exhaust the connector's executor threads. (remm)
       </fix>
+      <fix>
+        When replaying a saved request body for FORM authentication over
+        HTTP/2, make the replayed body available to the application. Previously
+        the body could be silently discarded because the replayed data was not
+        placed in the input buffer in the expected state. (remm)
+      </fix>
     </changelog>
   </subsection>
 </section>
