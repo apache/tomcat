@@ -22,6 +22,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
@@ -32,9 +33,31 @@ import org.junit.Test;
 
 import org.apache.catalina.Context;
 import org.apache.catalina.startup.Tomcat;
+import org.apache.coyote.Adapter;
+import org.apache.coyote.Request;
+import org.apache.coyote.http11.upgrade.InternalHttpUpgradeHandler;
 import org.apache.tomcat.util.http.Method;
+import org.apache.tomcat.util.net.SocketWrapperBase;
 
 public class TestRfc9218 extends Http2TestBase {
+
+    private volatile Http2UpgradeHandler handler;
+
+
+    @Override
+    protected Http2Protocol createHttp2Protocol() {
+        return new UpgradableHttp2Protocol() {
+            @Override
+            public InternalHttpUpgradeHandler getInternalUpgradeHandler(SocketWrapperBase<?> socketWrapper,
+                    Adapter adapter, Request coyoteRequest) {
+                InternalHttpUpgradeHandler result =
+                        super.getInternalUpgradeHandler(socketWrapper, adapter, coyoteRequest);
+                handler = (Http2UpgradeHandler) result;
+                return result;
+            }
+        };
+    }
+
 
     @Test
     public void testBackLogRoundingRemainderAllocated() throws Exception {
@@ -483,6 +506,27 @@ public class TestRfc9218 extends Http2TestBase {
         output.clearTrace();
 
         // At this point 17, 19 and 21 are all blocked because the connection window is zero.
+
+        /*
+         * The headers are written before the stream asks for connection window. Wait until all three streams are in
+         * the back log so that the allocation of any window made available is decided by their priorities and not by
+         * which stream happened to get there first.
+         */
+        awaitBackLogged(17, 19, 21);
+    }
+
+
+    private void awaitBackLogged(int... streamIds) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        for (int streamId : streamIds) {
+            Stream stream;
+            // A stream that is in the back log has requested an allocation of the connection window
+            while ((stream = handler.getStream(streamId)) == null || stream.getConnectionAllocationRequested() == 0) {
+                Assert.assertTrue("Stream " + streamId + " was not added to the back log",
+                        System.nanoTime() < deadline);
+                Thread.sleep(10);
+            }
+        }
     }
 
     private void sendInvalidPriorityUpdate(int streamId) throws IOException {
