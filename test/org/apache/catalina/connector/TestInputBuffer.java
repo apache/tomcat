@@ -96,7 +96,7 @@ public class TestInputBuffer extends TomcatBaseTest {
         // First two bytes of a four byte UTF-8 character
         byte[] partialCharacter = new byte[] { (byte) 0xF0, (byte) 0x9F };
         AtomicInteger reads = new AtomicInteger();
-        InputBuffer inputBuffer = new InputBuffer(8, coyoteRequest) {
+        try (InputBuffer inputBuffer = new InputBuffer(8, coyoteRequest) {
             @Override
             boolean isBlocking() {
                 return false;
@@ -110,19 +110,19 @@ public class TestInputBuffer extends TomcatBaseTest {
                 }
                 return 0;
             }
-        };
-
-        /*
-         * The available bytes are not enough to complete a character. In non-blocking mode, a read with no character
-         * available must fail with IllegalStateException rather than BufferUnderflowException. The second read also
-         * exercises the converter's handling of a zero-byte read while completing a leftover character.
-         */
-        for (int i = 0; i < 2; i++) {
-            try {
-                inputBuffer.read();
-                Assert.fail("Expected IllegalStateException");
-            } catch (IllegalStateException expected) {
-                // Expected
+        }) {
+            /*
+             * The available bytes are not enough to complete a character. In non-blocking mode, a read with no character
+             * available must fail with IllegalStateException rather than BufferUnderflowException. The second read also
+             * exercises the converter's handling of a zero-byte read while completing a leftover character.
+             */
+            for (int i = 0; i < 2; i++) {
+                try {
+                    inputBuffer.read();
+                    Assert.fail("Expected IllegalStateException");
+                } catch (IllegalStateException expected) {
+                    // Expected
+                }
             }
         }
     }
