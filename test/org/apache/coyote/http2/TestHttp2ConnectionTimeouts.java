@@ -19,6 +19,7 @@ package org.apache.coyote.http2;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.SocketTimeoutException;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 
 import javax.net.ssl.SSLParameters;
@@ -153,6 +154,45 @@ public class TestHttp2ConnectionTimeouts extends Http2TestBase {
         sslSocket.setSSLParameters(parameters);
         sslSocket.startHandshake();
         Assert.assertEquals("h2", sslSocket.getApplicationProtocol());
+
+        assertServerClosesConnection();
+    }
+
+
+    /*
+     * The client sends a complete HEADERS frame followed by only part of a DATA frame and then closes the connection.
+     * The server must notice the failed read and close the connection. The failure is reported asynchronously after
+     * part of the DATA frame has already been read inline, which previously left the connection open indefinitely.
+     */
+    @Test
+    public void testClientDisconnectDuringPartialFrame() throws Exception {
+        http2Connect();
+        s.setSoTimeout(10000);
+
+        byte[] headersFrameHeader = new byte[9];
+        ByteBuffer headersPayload = ByteBuffer.allocate(128);
+        byte[] dataFrameHeader = new byte[9];
+        ByteBuffer dataPayload = ByteBuffer.allocate(128);
+        buildPostRequest(headersFrameHeader, headersPayload, false, null, -1, "/empty", dataFrameHeader, dataPayload,
+                null, true, 3);
+
+        // Write the HEADERS frame and the partial DATA frame in a single flush so that the server reads them together.
+        byte[] headersFrame = new byte[headersFrameHeader.length + headersPayload.limit()];
+        System.arraycopy(headersFrameHeader, 0, headersFrame, 0, headersFrameHeader.length);
+        System.arraycopy(headersPayload.array(), 0, headersFrame, headersFrameHeader.length, headersPayload.limit());
+        byte[] dataFrame = new byte[dataFrameHeader.length + dataPayload.limit() / 2];
+        System.arraycopy(dataFrameHeader, 0, dataFrame, 0, dataFrameHeader.length);
+        System.arraycopy(dataPayload.array(), 0, dataFrame, dataFrameHeader.length, dataPayload.limit() / 2);
+
+        os.write(headersFrame);
+        os.write(dataFrame);
+        os.flush();
+
+        // Give the server time to read the partial frame inline and then wait for the rest of the data.
+        Thread.sleep(200);
+
+        // Closing the output side triggers the asynchronous read failure.
+        s.shutdownOutput();
 
         assertServerClosesConnection();
     }
