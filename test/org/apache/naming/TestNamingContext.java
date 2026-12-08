@@ -20,6 +20,7 @@ import java.util.Hashtable;
 
 import javax.naming.Context;
 import javax.naming.NamingException;
+import javax.naming.OperationNotSupportedException;
 
 import org.junit.After;
 import org.junit.Assert;
@@ -202,6 +203,42 @@ public class TestNamingContext extends TomcatBaseTest {
         Assert.assertEquals(DATA,  obj);
         obj = doLookup(webappInitial, MODULE_ENV + "/" + LOCAL_NAME);
         Assert.assertEquals(DATA,  obj);
+    }
+
+
+    @Test
+    public void testCloseReadOnlyContext() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        tomcat.enableNaming();
+
+        org.apache.catalina.Context ctx = getProgrammaticRootContext();
+
+        ContextEnvironment ce = new ContextEnvironment();
+        ce.setName(LOCAL_NAME);
+        ce.setValue(DATA);
+        ce.setType(DATA.getClass().getName());
+        ctx.getNamingResources().addEnvironment(ce);
+
+        tomcat.start();
+
+        // Equivalent to: Context initContext = new InitialContext();
+        Context webappInitial = ContextBindings.getContext(ctx);
+
+        // java:comp/env is read-only once the web application has started
+        Context compEnv = (Context) webappInitial.lookup(COMP_ENV);
+
+        // Closing does not modify the environment, so it must not fail on a read-only context
+        for (int i = 0; i < 3; i++) {
+            compEnv.close();
+        }
+
+        // The environment is unchanged
+        Assert.assertEquals(DATA, compEnv.lookup(LOCAL_NAME));
+        Assert.assertEquals(DATA, doLookup(webappInitial, COMP_ENV + "/" + LOCAL_NAME));
+
+        // Writes are still rejected
+        Assert.assertThrows(OperationNotSupportedException.class, () -> compEnv.bind("other", DATA));
+        Assert.assertThrows(OperationNotSupportedException.class, () -> compEnv.unbind(LOCAL_NAME));
     }
 
 
