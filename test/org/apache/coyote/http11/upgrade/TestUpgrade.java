@@ -32,6 +32,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
@@ -258,6 +259,49 @@ public class TestUpgrade extends TomcatBaseTest {
             }
         }
     }
+
+    @Test
+    public void testBlockingUpgradeWithoutReadListenerDoesNotTriggerRepeatedReads() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        CountingEndpoint endpoint = new CountingEndpoint();
+        Connector connector = new Connector(new Http11NioProtocol(endpoint));
+        connector.setPort(0);
+        connector.setThrowOnFailure(true);
+        Assert.assertTrue(connector.setProperty("address", "localhost"));
+        tomcat.getService().removeConnector(tomcat.getConnector());
+        tomcat.setConnector(connector);
+        Context context = getProgrammaticRootContext();
+        Tomcat.addServlet(context, "upgrade", new UpgradeServlet(NoClose.class));
+        context.addServletMapping("/", "upgrade");
+        tomcat.start();
+
+        try (Socket socket = new Socket("localhost", getPort())) {
+            socket.setSoTimeout(5000);
+            socket.getOutputStream().write(
+                    "GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: test\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+            BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream(),
+                    StandardCharsets.US_ASCII));
+            Assert.assertTrue(reader.readLine().contains("101"));
+            while (!reader.readLine().isEmpty()) {
+                // Skip response headers
+            }
+
+            // Send data that the blocking handler never reads.
+            endpoint.readDispatches.set(0);
+            socket.getOutputStream().write("0123456789".getBytes(StandardCharsets.US_ASCII));
+            socket.getOutputStream().flush();
+
+            /*
+             * Without a ReadListener, the application is responsible for all
+             * reads. The container must not keep dispatching OPEN_READ events
+             * while the data remains unread.
+             */
+            Thread.sleep(300);
+            int count = endpoint.readDispatches.get();
+            Assert.assertTrue("Read polling continued while data was unread: " + count, count < 10);
+        }
+    }
+
 
     @Test
     public void testNoCallbacksAfterError() throws Exception {
@@ -994,11 +1038,15 @@ public class TestUpgrade extends TomcatBaseTest {
     public static class CountingEndpoint extends NioEndpoint {
         private volatile boolean inputFinished;
         private final CountDownLatch repeatedReads = new CountDownLatch(2);
+        private final AtomicInteger readDispatches = new AtomicInteger();
 
         @Override
         public boolean processSocket(SocketWrapperBase<NioChannel> socket, SocketEvent event, boolean dispatch) {
-            if (inputFinished && event == SocketEvent.OPEN_READ) {
-                repeatedReads.countDown();
+            if (event == SocketEvent.OPEN_READ) {
+                readDispatches.incrementAndGet();
+                if (inputFinished) {
+                    repeatedReads.countDown();
+                }
             }
             return super.processSocket(socket, event, dispatch);
         }

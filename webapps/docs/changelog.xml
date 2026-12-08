@@ -328,6 +328,13 @@
         <code>cookie</code> trailer field was merged into the request
         <code>cookie</code> header. (abernal)
       </fix>
+      <fix>
+        Do not re-register read interest for an upgraded connection using
+        blocking IO when no <code>ReadListener</code> has been registered. This
+        avoids an endless stream of no-op <code>OPEN_READ</code> dispatches
+        while unread data remains on the socket, which could consume CPU and
+        exhaust the connector's executor threads. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
