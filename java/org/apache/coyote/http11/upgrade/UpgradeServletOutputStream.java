@@ -230,7 +230,11 @@ public class UpgradeServletOutputStream extends ServletOutputStream {
             return;
         }
         closed = true;
-        flushInternal(listener == null, false);
+        try {
+            flushInternal(listener == null, false);
+        } finally {
+            processor.streamClosed();
+        }
     }
 
 
