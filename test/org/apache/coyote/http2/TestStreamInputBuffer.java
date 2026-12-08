@@ -17,10 +17,20 @@
 package org.apache.coyote.http2;
 
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
 
 import org.junit.Assert;
 import org.junit.Test;
+
+import org.apache.coyote.ActionCode;
+import org.apache.tomcat.util.buf.ByteChunk;
+import org.apache.tomcat.util.net.ApplicationBufferHandler;
+import org.apache.tomcat.util.net.SocketWrapperBase;
+import org.easymock.EasyMock;
 
 public class TestStreamInputBuffer {
 
@@ -103,5 +113,107 @@ public class TestStreamInputBuffer {
 
         Assert.assertEquals("Data arrived during the check so the stream should be ready for read", Boolean.TRUE,
                 result.get());
+    }
+
+
+    @Test
+    public void testReplayedBodyIsReadable() throws Exception {
+        byte[] saved = "replayed body".getBytes(StandardCharsets.UTF_8);
+        readReplayedBody(saved, 0);
+    }
+
+
+    @Test
+    public void testReplayedBodyWithOffsetIsReadable() throws Exception {
+        byte[] saved = "xxreplayed body".getBytes(StandardCharsets.UTF_8);
+        readReplayedBody(saved, 2);
+    }
+
+
+    @Test
+    public void testReplayedBodyContentLength() throws Exception {
+        byte[] saved = "xxreplayed body".getBytes(StandardCharsets.UTF_8);
+        int start = 2;
+
+        SocketWrapperBase<?> socket = EasyMock.createNiceMock(SocketWrapperBase.class);
+        EasyMock.expect(socket.getLock()).andStubReturn(new ReentrantLock());
+        EasyMock.replay(socket);
+
+        Http2UpgradeHandler handler = new Http2UpgradeHandler(new Http2Protocol(), null, null);
+        handler.setSocketWrapper(socket);
+        Stream stream = new Stream(Integer.valueOf(3), handler);
+        stream.state.receivedStartOfHeaders();
+        StreamProcessor processor = new StreamProcessor(handler, stream, null, socket);
+
+        // The request that was redirected to the login page had no body
+        stream.getCoyoteRequest().setContentLength(0);
+
+        ByteChunk body = new ByteChunk();
+        body.append(saved, 0, saved.length);
+        body.setStart(start);
+        processor.action(ActionCode.REQ_SET_BODY_REPLAY, body);
+
+        Assert.assertEquals(saved.length - start, stream.getCoyoteRequest().getContentLengthLong());
+    }
+
+
+    private static void readReplayedBody(byte[] saved, int start) throws Exception {
+        SocketWrapperBase<?> socket = EasyMock.createNiceMock(SocketWrapperBase.class);
+        // Window updates are written while holding the socket lock so count the lock acquisitions
+        AtomicInteger lockCount = new AtomicInteger();
+        EasyMock.expect(socket.getLock()).andStubReturn(new ReentrantLock() {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            public void lock() {
+                lockCount.incrementAndGet();
+                super.lock();
+            }
+        });
+        EasyMock.replay(socket);
+
+        Http2UpgradeHandler handler = new Http2UpgradeHandler(new Http2Protocol(), null, null);
+        handler.setSocketWrapper(socket);
+        Stream stream = new Stream(Integer.valueOf(3), handler);
+        stream.state.receivedStartOfHeaders();
+
+        int expectedLength = saved.length - start;
+        stream.getCoyoteRequest().setContentLength(expectedLength);
+        stream.receivedData(expectedLength);
+
+        ByteChunk body = new ByteChunk();
+        body.append(saved, 0, saved.length);
+        body.setStart(start);
+        stream.getInputBuffer().insertReplayedBody(body);
+        stream.receivedEndOfStream();
+
+        AtomicReference<ByteBuffer> result = new AtomicReference<>();
+        ApplicationBufferHandler holder = new ApplicationBufferHandler() {
+            @Override
+            public void expand(int newSize) {
+                // NO-OP
+            }
+
+            @Override
+            public void setByteBuffer(ByteBuffer buffer) {
+                result.set(buffer);
+            }
+
+            @Override
+            public ByteBuffer getByteBuffer() {
+                return result.get();
+            }
+        };
+        lockCount.set(0);
+        int read = stream.getInputBuffer().doRead(holder);
+        Assert.assertEquals(expectedLength, read);
+        // The client was credited for these bytes when they were first read. No window update should be sent.
+        Assert.assertEquals("Window update sent for replayed body", 0, lockCount.get());
+        ByteBuffer resultBuffer = result.get();
+        Assert.assertNotNull(resultBuffer);
+        byte[] actual = new byte[read];
+        resultBuffer.get(actual);
+        Assert.assertArrayEquals(Arrays.copyOfRange(saved, start, saved.length), actual);
+        Assert.assertTrue(stream.getInputBuffer().isRequestBodyFullyRead());
     }
 }
