@@ -148,6 +148,20 @@ class Generator {
     }
 
     /**
+     * Escape text that is derived from the JSP source, a TLD or a tag file so it can be safely written to a Java line
+     * comment. Line terminators and backslashes (which javac would otherwise process as Unicode escapes before
+     * identifying comments and line terminators) are escaped so the text cannot end the comment.
+     *
+     * @param o The object to convert to a String and escape. May be {@code null}.
+     *
+     * @return the escaped text
+     */
+    static String escapeComment(Object o) {
+        return escape(String.valueOf(o));
+    }
+
+
+    /**
      * Extract the character set from a content type.
      *
      * @param contentType    The content type. May be {@code null}.
@@ -2114,7 +2128,7 @@ class Generator {
             Class<?> tagHandlerClass = handlerInfo.getTagHandlerClass();
 
             out.printin("//  ");
-            out.println(n.getQName());
+            out.println(escapeComment(n.getQName()));
             n.setBeginJavaLine(out.getJavaLine());
 
             // Declare AT_BEGIN scripting variables
@@ -2376,7 +2390,7 @@ class Generator {
 
             n.setBeginJavaLine(out.getJavaLine());
             out.printin("//  ");
-            out.println(n.getQName());
+            out.println(escapeComment(n.getQName()));
 
             // Declare AT_BEGIN scripting variables
             declareScriptingVars(n, VariableInfo.AT_BEGIN);
@@ -2938,8 +2952,8 @@ class Generator {
                 String attrValue = evaluateAttribute(handlerInfo, attrs[i], n, tagHandlerVar);
 
                 Mark m = n.getStart();
-                out.printil("// " + m.getFile() + "(" + m.getLineNumber() + "," + m.getColumnNumber() + ") " +
-                        attrs[i].getTagAttributeInfo());
+                out.printil("// " + escapeComment(m.getFile()) + "(" + m.getLineNumber() + "," + m.getColumnNumber() +
+                        ") " + escapeComment(attrs[i].getTagAttributeInfo()));
                 if (attrs[i].isDynamic()) {
                     out.printin(tagHandlerVar);
                     out.print(".");
@@ -3185,17 +3199,17 @@ class Generator {
             out.printil("        throws java.lang.Throwable {");
             out.pushIndent();
             // Generated body of method
-            out.printil("//  " + n.getQName());
+            out.printil("//  " + escapeComment(n.getQName()));
 
             JspAttribute varAttribute = jspAttributes.get("var");
             Mark m = n.getStart();
-            out.printil("// " + m.getFile() + "(" + m.getLineNumber() + "," + m.getColumnNumber() + ") " +
-                    varAttribute.getTagAttributeInfo());
+            out.printil("// " + escapeComment(m.getFile()) + "(" + m.getLineNumber() + "," + m.getColumnNumber() +
+                    ") " + escapeComment(varAttribute.getTagAttributeInfo()));
 
             JspAttribute valueAttribute = jspAttributes.get("value");
             m = n.getStart();
-            out.printil("// " + m.getFile() + "(" + m.getLineNumber() + "," + m.getColumnNumber() + ") " +
-                    valueAttribute.getTagAttributeInfo());
+            out.printil("// " + escapeComment(m.getFile()) + "(" + m.getLineNumber() + "," + m.getColumnNumber() +
+                    ") " + escapeComment(valueAttribute.getTagAttributeInfo()));
 
             String varValue = varAttribute.getValue();
 

@@ -458,6 +458,11 @@
         Validate that the <code>id</code> attribute of <code>jsp:useBean</code>
         is a valid Java identifier when the JSP is translated. (markt)
       </fix>
+      <fix>
+        Escape line terminators and backslashes in the text taken from JSP
+        source files, TLDs and tag files that is written to comments in the
+        generated Java source. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Cluster">
