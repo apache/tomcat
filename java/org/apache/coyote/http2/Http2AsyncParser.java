@@ -342,9 +342,14 @@ class Http2AsyncParser extends Http2Parser {
             if (log.isDebugEnabled()) {
                 log.debug(sm.getString("http2Parser.error", connectionId, Integer.valueOf(streamId), frameType), e);
             }
-            if (state == null || state == CompletionState.DONE) {
-                upgradeHandler.upgradeDispatch(SocketEvent.ERROR);
-            }
+            /*
+             * Always dispatch the error. If the last read chunk was processed inline, this failure may still be
+             * asynchronous: after some inline progress the read operation can return PENDING and the thread that called
+             * readFrame() is then no longer present to observe the error stored in the parser. In that case the
+             * connection would never be closed. A re-entrant dispatch for a genuinely inline failure is harmless as
+             * close() is idempotent.
+             */
+            upgradeHandler.upgradeDispatch(SocketEvent.ERROR);
         }
 
     }

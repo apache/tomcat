@@ -348,6 +348,13 @@
         the body could be silently discarded because the replayed data was not
         placed in the input buffer in the expected state. (remm)
       </fix>
+      <fix>
+        When using asynchronous HTTP/2 processing, ensure that a failed read is
+        always dispatched to the connection so that it is closed. If part of a
+        frame had already been read inline before a later asynchronous read
+        failure, the error was ignored and the connection could remain open
+        indefinitely. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
