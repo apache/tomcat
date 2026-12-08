@@ -30,6 +30,7 @@ public class TestGeneratorEscaping extends TomcatBaseTest {
 
     private static final String PROPERTY_SET_PROPERTY = "jasper.test.injected.setproperty";
     private static final String PROPERTY_DOCTYPE = "jasper.test.injected.doctype";
+    private static final String PROPERTY_COMMENT = "jasper.test.injected.comment";
 
     @Test
     public void testSetPropertyAttributesEscaped() throws Exception {
@@ -64,6 +65,36 @@ public class TestGeneratorEscaping extends TomcatBaseTest {
         } finally {
             System.clearProperty(PROPERTY_DOCTYPE);
         }
+    }
+
+
+    @Test
+    public void testTagAttributeInfoInCommentEscaped() throws Exception {
+        System.clearProperty(PROPERTY_COMMENT);
+        try {
+            getTomcatInstanceTestWebapp(false, true);
+
+            ByteChunk res = new ByteChunk();
+            int rc = getUrl("http://localhost:" + getPort() + "/test/jsp/generator/comment-injection.jsp", res, null);
+
+            Assert.assertEquals(res.toString(), 200, rc);
+            Assert.assertTrue(res.toString(), res.toString().contains("OK"));
+            Assert.assertNull(System.getProperty(PROPERTY_COMMENT));
+        } finally {
+            System.clearProperty(PROPERTY_COMMENT);
+        }
+    }
+
+
+    @Test
+    public void testEscapeComment() {
+        Assert.assertEquals("a b", Generator.escapeComment("a b"));
+        Assert.assertEquals("null", Generator.escapeComment(null));
+        // Line terminators must not survive
+        Assert.assertEquals("a\\nb\\rc", Generator.escapeComment("a\nb\rc"));
+        // Backslashes are doubled so a Unicode escape for a line terminator is not processed by javac
+        Assert.assertEquals("a\\\\u000ab", Generator.escapeComment("a\\u000ab"));
+        Assert.assertEquals("\\\\\\\\u000a", Generator.escapeComment("\\\\u000a"));
     }
 
 
