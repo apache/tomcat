@@ -236,6 +236,11 @@
         failure, the error was ignored and the connection could remain open
         indefinitely. (remm)
       </fix>
+      <fix>
+        When using HTTP/2, do not send more data than the content length set
+        for the response. As for HTTP/1.1, any data beyond the content length is
+        discarded. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Tribes">
