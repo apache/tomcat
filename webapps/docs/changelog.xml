@@ -271,6 +271,22 @@
       </fix>
     </changelog>
   </subsection>
+  <subsection name="Jasper">
+    <changelog>
+      <fix>
+        Escape the values of the <code>name</code>, <code>property</code> and
+        <code>param</code> attributes of <code>jsp:getProperty</code> and
+        <code>jsp:setProperty</code>, the <code>jsp:output</code> doctype
+        attributes and several other values taken from the JSP source when they
+        are written to string literals in the generated Java source. (markt)
+      </fix>
+      <fix>
+        Correctly determine the character set used in the generated XML
+        declaration when the content type of the page does not specify one.
+        (markt)
+      </fix>
+    </changelog>
+  </subsection>
 </section>
 <section name="Tomcat 11.0.30 (markt)" rtext="release in progress">
   <subsection name="Catalina">
