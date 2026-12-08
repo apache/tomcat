@@ -1242,6 +1242,17 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
                     }
                     throw new IOException(sm.getString("stream.closed", getConnectionId(), getIdAsString()));
                 }
+                // As for HTTP/1.1, discard data beyond the content length. Sending it makes the response malformed.
+                long contentLength = coyoteResponse.getContentLengthLong();
+                if (contentLength > -1) {
+                    long remaining = contentLength - written;
+                    if (remaining <= 0) {
+                        chunk.position(chunk.limit());
+                        return 0;
+                    } else if (chunk.remaining() > remaining) {
+                        chunk.limit(chunk.position() + (int) remaining);
+                    }
+                }
                 // chunk is always fully written
                 int result = chunk.remaining();
                 if (writeBuffer.isEmpty()) {
