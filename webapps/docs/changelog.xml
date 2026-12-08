@@ -191,6 +191,11 @@
         <code>cookie</code> trailer field was merged into the request
         <code>cookie</code> header. (abernal)
       </fix>
+      <fix>
+        When using HTTP/2, make the <code>priority</code> request header
+        available to applications and combine multiple <code>priority</code>
+        field lines before parsing them. (abernal)
+      </fix>
     </changelog>
   </subsection>
 </section>
