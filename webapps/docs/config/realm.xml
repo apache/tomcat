@@ -1026,7 +1026,9 @@
       <attribute name="caseSensitive" required="false">
        <p>The manner in which user names will be treated when making locking
        decisions. Defaults to <code>false</code>, meaning user names will be
-       treated in a case insensitive manner.</p>
+       treated in a case insensitive manner using case folding, so that, for
+       example, <code>ß</code> and <code>ss</code> are treated as the same
+       user name.</p>
       </attribute>
 
       <attribute name="charactersToIgnore" required="false">
