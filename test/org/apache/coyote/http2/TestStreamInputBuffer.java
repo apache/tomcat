@@ -17,13 +17,18 @@
 package org.apache.coyote.http2;
 
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
 
 import jakarta.servlet.ServletConnection;
 
 import org.junit.Assert;
 import org.junit.Test;
 
+import org.apache.tomcat.util.buf.ByteChunk;
+import org.apache.tomcat.util.net.ApplicationBufferHandler;
 import org.apache.tomcat.util.net.SocketWrapperBase;
 import org.easymock.EasyMock;
 
@@ -120,5 +125,69 @@ public class TestStreamInputBuffer {
 
         Assert.assertEquals("Data arrived during the check so the stream should be ready for read", Boolean.TRUE,
                 result.get());
+    }
+
+
+    @Test
+    public void testReplayedBodyIsReadable() throws Exception {
+        byte[] saved = "replayed body".getBytes(StandardCharsets.UTF_8);
+        readReplayedBody(saved, 0);
+    }
+
+
+    @Test
+    public void testReplayedBodyWithOffsetIsReadable() throws Exception {
+        byte[] saved = "xxreplayed body".getBytes(StandardCharsets.UTF_8);
+        readReplayedBody(saved, 2);
+    }
+
+
+    private static void readReplayedBody(byte[] saved, int start) throws Exception {
+        SocketWrapperBase<?> socket = EasyMock.createNiceMock(SocketWrapperBase.class);
+        ServletConnection connection = EasyMock.createNiceMock(ServletConnection.class);
+        EasyMock.expect(socket.getServletConnection("h2c", "")).andStubReturn(connection);
+        EasyMock.expect(connection.getConnectionId()).andStubReturn("0");
+        EasyMock.expect(socket.getLock()).andStubReturn(new ReentrantLock());
+        EasyMock.replay(socket, connection);
+
+        Http2UpgradeHandler handler = new Http2UpgradeHandler(new Http2Protocol(), null, null, socket);
+        Stream stream = new Stream(Integer.valueOf(3), handler);
+        stream.state.receivedStartOfHeaders();
+
+        int expectedLength = saved.length - start;
+        stream.getCoyoteRequest().setContentLength(expectedLength);
+        stream.receivedData(expectedLength);
+
+        ByteChunk body = new ByteChunk();
+        body.append(saved, 0, saved.length);
+        body.setStart(start);
+        stream.getInputBuffer().insertReplayedBody(body);
+        stream.receivedEndOfStream();
+
+        AtomicReference<ByteBuffer> result = new AtomicReference<>();
+        ApplicationBufferHandler holder = new ApplicationBufferHandler() {
+            @Override
+            public void expand(int newSize) {
+                // NO-OP
+            }
+
+            @Override
+            public void setByteBuffer(ByteBuffer buffer) {
+                result.set(buffer);
+            }
+
+            @Override
+            public ByteBuffer getByteBuffer() {
+                return result.get();
+            }
+        };
+        int read = stream.getInputBuffer().doRead(holder);
+        Assert.assertEquals(expectedLength, read);
+        ByteBuffer resultBuffer = result.get();
+        Assert.assertNotNull(resultBuffer);
+        byte[] actual = new byte[read];
+        resultBuffer.get(actual);
+        Assert.assertArrayEquals(Arrays.copyOfRange(saved, start, saved.length), actual);
+        Assert.assertTrue(stream.getInputBuffer().isRequestBodyFullyRead());
     }
 }
