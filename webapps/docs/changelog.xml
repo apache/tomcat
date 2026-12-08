@@ -202,6 +202,13 @@
         closed. The priority for a stream that has not yet been opened is
         retained and applied when the stream is opened. (abernal)
       </fix>
+      <fix>
+        Do not re-register read interest for an upgraded connection using
+        blocking IO when no <code>ReadListener</code> has been registered. This
+        avoids an endless stream of no-op <code>OPEN_READ</code> dispatches
+        while unread data remains on the socket, which could consume CPU and
+        exhaust the connector's executor threads. (remm)
+      </fix>
     </changelog>
   </subsection>
 </section>
