@@ -654,7 +654,7 @@ public class LockOutRealm extends CombinedRealm {
         }
 
         if (!getCaseSensitive()) {
-            username = username.toLowerCase(Locale.ROOT);
+            username = foldCase(username);
         }
 
         if (getStripCombiningMarks()) {
@@ -686,6 +686,44 @@ public class LockOutRealm extends CombinedRealm {
             }
         }
         return username.substring(start, end);
+    }
+
+
+    /*
+     * Case folding for case insensitive matching. LDAP servers use full case folding (RFC 4518, section 2.2 and RFC
+     * 3454, table B.2) which differs from simple lower casing for some characters. For example, U+00DF (sharp s) and
+     * U+1E9E (capital sharp s) fold to "ss" and the Greek final sigma (U+03C2) folds to sigma (U+03C3).
+     *
+     * ASCII is the common case and lower case exactly matches the folding so use the cheaper path for it.
+     */
+    private static String foldCase(String username) {
+        boolean ascii = true;
+        for (int i = 0; i < username.length(); i++) {
+            if (username.charAt(i) > 0x7F) {
+                ascii = false;
+                break;
+            }
+        }
+        if (ascii) {
+            return username.toLowerCase(Locale.ROOT);
+        }
+
+        // Upper casing expands U+00DF to "SS"
+        String upper = username.toUpperCase(Locale.ROOT);
+        StringBuilder sb = new StringBuilder(upper.length());
+        /*
+         * Lower case one code point at a time. String.toLowerCase() applies a context sensitive rule that converts
+         * sigma to final sigma at the end of a word which would stop final sigma and sigma matching.
+         */
+        upper.codePoints().forEach(cp -> {
+            if (cp == 0x1E9E) {
+                // Upper casing does not change U+1E9E but it folds to "ss"
+                sb.append("ss");
+            } else {
+                sb.appendCodePoint(Character.toLowerCase(cp));
+            }
+        });
+        return sb.toString();
     }
 
 
@@ -750,6 +788,11 @@ public class LockOutRealm extends CombinedRealm {
      * is neither but LDAP servers treat it as a space.
      */
     private static boolean isSpace(int cp) {
+        // Character.isWhitespace() is true for U+001C to U+001F (the information separators) but LDAP servers ignore
+        // them
+        if (cp >= 0x001C && cp <= 0x001F) {
+            return false;
+        }
         return Character.isWhitespace(cp) || Character.isSpaceChar(cp) || cp == 0x0085;
     }
 
@@ -764,7 +807,10 @@ public class LockOutRealm extends CombinedRealm {
             case Character.FORMAT:
                 return true;
             case Character.CONTROL:
-                // Control characters that are space (tab, new line etc.) are dealt with as space
+                /*
+                 * Control characters that are space (tab, new line etc.) are dealt with as space. All other control
+                 * characters are ignored, including U+001C to U+001F which isSpace() excludes (RFC 4518, section 2.2).
+                 */
                 return !isSpace(cp);
             default:
                 break;
