@@ -916,6 +916,57 @@ public class TestAbstractAjpProcessor extends AjpBaseTest {
 
 
     /*
+     * https://bz.apache.org/bugzilla/show_bug.cgi?id=70403
+     */
+    @Test
+    public void testResponseHeaderControlCharacters() throws Exception {
+
+        Tomcat tomcat = getTomcatInstance();
+
+        // No file system docBase required
+        Context ctx = getProgrammaticRootContext();
+
+        Tomcat.addServlet(ctx, "bug70403", new ControlCharacterHeaderServlet());
+        ctx.addServletMapping("/", "bug70403");
+
+        tomcat.start();
+
+        SimpleAjpClient ajpClient = new SimpleAjpClient();
+        ajpClient.setPort(getPort());
+        ajpClient.connect();
+
+        validateCpong(ajpClient.cping());
+
+        TesterAjpMessage forwardMessage = ajpClient.createForwardMessage();
+        forwardMessage.end();
+
+        TesterAjpMessage responseHeaderMessage = ajpClient.sendMessage(forwardMessage, null);
+
+        // CTLs, apart from TAB, are replaced with spaces
+        Map<String, List<String>> responseHeaders = validateResponseHeaders(responseHeaderMessage, 200, "200");
+        Assert.assertEquals("a  b\tc d", responseHeaders.get("X-Bug70403").get(0));
+
+        validateResponseEnd(ajpClient.readMessage(), true);
+
+        // Double check the connection is still open
+        validateCpong(ajpClient.cping());
+
+        ajpClient.disconnect();
+    }
+
+
+    private static class ControlCharacterHeaderServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+            resp.setHeader("X-Bug70403", "a\r\nb\tc\u007fd");
+        }
+    }
+
+
+    /*
      * AJP does not support splitting a response header across multiple
      * packets so a response header that does not fit in a single packet
      * must fail the response rather than corrupt the AJP message.

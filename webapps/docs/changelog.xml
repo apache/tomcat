@@ -373,6 +373,10 @@
         failure, the error was ignored and the connection could remain open
         indefinitely. (remm)
       </fix>
+      <fix>
+        <bug>70403</bug>: Ensure that control characters in AJP response header
+        values are always replaced with spaces. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
