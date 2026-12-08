@@ -285,6 +285,10 @@ class StreamProcessor extends AbstractProcessor implements NonPipeliningProcesso
         // Add the pseudo header for status
         headers.addValue(":status").setString(Integer.toString(statusCode));
 
+        // Connection-specific header fields are not allowed in HTTP/2 (RFC 9113, section 8.2.2)
+        for (String name : Constants.CONNECTION_SPECIFIC_HEADERS) {
+            headers.removeHeader(name);
+        }
 
         // Compression can't be used with sendfile
         // Need to check for compression (and set headers appropriately) before
