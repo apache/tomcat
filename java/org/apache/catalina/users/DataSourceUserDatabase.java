@@ -1299,42 +1299,43 @@ public class DataSourceUserDatabase extends SparseUserDatabase {
      * @throws SQLException when a database error occurs
      */
     protected void saveInternal(Connection dbConnection) throws SQLException {
-        StringBuilder temp = null;
-        StringBuilder tempRelation;
-        StringBuilder tempRelationDelete = null;
 
         if (isRoleStoreDefined()) {
 
             // Removed roles
             if (!removedRoles.isEmpty()) {
-                temp = new StringBuilder("DELETE FROM ");
-                temp.append(roleTable);
-                temp.append(" WHERE ").append(roleNameCol);
-                temp.append(" = ?");
+                StringBuilder roleDeleteSql = new StringBuilder("DELETE FROM ");
+                roleDeleteSql.append(roleTable);
+                roleDeleteSql.append(" WHERE ").append(roleNameCol);
+                roleDeleteSql.append(" = ?");
+                String roleDelete = roleDeleteSql.toString();
+                String groupRoleDelete = null;
                 if (groupRoleTable != null) {
-                    tempRelationDelete = new StringBuilder("DELETE FROM ");
-                    tempRelationDelete.append(groupRoleTable);
-                    tempRelationDelete.append(" WHERE ");
-                    tempRelationDelete.append(roleNameCol);
-                    tempRelationDelete.append(" = ?");
+                    StringBuilder groupRoleDeleteSql = new StringBuilder("DELETE FROM ");
+                    groupRoleDeleteSql.append(groupRoleTable);
+                    groupRoleDeleteSql.append(" WHERE ");
+                    groupRoleDeleteSql.append(roleNameCol);
+                    groupRoleDeleteSql.append(" = ?");
+                    groupRoleDelete = groupRoleDeleteSql.toString();
                 }
-                StringBuilder tempRelationDelete2 = new StringBuilder("DELETE FROM ");
-                tempRelationDelete2.append(userRoleTable);
-                tempRelationDelete2.append(" WHERE ");
-                tempRelationDelete2.append(roleNameCol);
-                tempRelationDelete2.append(" = ?");
+                StringBuilder userRoleDeleteSql = new StringBuilder("DELETE FROM ");
+                userRoleDeleteSql.append(userRoleTable);
+                userRoleDeleteSql.append(" WHERE ");
+                userRoleDeleteSql.append(roleNameCol);
+                userRoleDeleteSql.append(" = ?");
+                String userRoleDelete = userRoleDeleteSql.toString();
                 for (Role role : removedRoles.values()) {
-                    if (tempRelationDelete != null) {
-                        try (PreparedStatement stmt = dbConnection.prepareStatement(tempRelationDelete.toString())) {
+                    if (groupRoleDelete != null) {
+                        try (PreparedStatement stmt = dbConnection.prepareStatement(groupRoleDelete)) {
                             stmt.setString(1, role.getRolename());
                             stmt.executeUpdate();
                         }
                     }
-                    try (PreparedStatement stmt = dbConnection.prepareStatement(tempRelationDelete2.toString())) {
+                    try (PreparedStatement stmt = dbConnection.prepareStatement(userRoleDelete)) {
                         stmt.setString(1, role.getRolename());
                         stmt.executeUpdate();
                     }
-                    try (PreparedStatement stmt = dbConnection.prepareStatement(temp.toString())) {
+                    try (PreparedStatement stmt = dbConnection.prepareStatement(roleDelete)) {
                         stmt.setString(1, role.getRolename());
                         stmt.executeUpdate();
                     }
@@ -1343,19 +1344,20 @@ public class DataSourceUserDatabase extends SparseUserDatabase {
 
             // Created roles
             if (!createdRoles.isEmpty()) {
-                temp = new StringBuilder("INSERT INTO ");
-                temp.append(roleTable);
-                temp.append('(').append(roleNameCol);
+                StringBuilder roleInsertSql = new StringBuilder("INSERT INTO ");
+                roleInsertSql.append(roleTable);
+                roleInsertSql.append('(').append(roleNameCol);
                 if (roleAndGroupDescriptionCol != null) {
-                    temp.append(',').append(roleAndGroupDescriptionCol);
+                    roleInsertSql.append(',').append(roleAndGroupDescriptionCol);
                 }
-                temp.append(") VALUES (?");
+                roleInsertSql.append(") VALUES (?");
                 if (roleAndGroupDescriptionCol != null) {
-                    temp.append(", ?");
+                    roleInsertSql.append(", ?");
                 }
-                temp.append(')');
+                roleInsertSql.append(')');
+                String roleInsert = roleInsertSql.toString();
                 for (Role role : createdRoles.values()) {
-                    try (PreparedStatement stmt = dbConnection.prepareStatement(temp.toString())) {
+                    try (PreparedStatement stmt = dbConnection.prepareStatement(roleInsert)) {
                         stmt.setString(1, role.getRolename());
                         if (roleAndGroupDescriptionCol != null) {
                             stmt.setString(2, role.getDescription());
@@ -1367,13 +1369,14 @@ public class DataSourceUserDatabase extends SparseUserDatabase {
 
             // Modified roles
             if (!modifiedRoles.isEmpty() && roleAndGroupDescriptionCol != null) {
-                temp = new StringBuilder("UPDATE ");
-                temp.append(roleTable);
-                temp.append(" SET ").append(roleAndGroupDescriptionCol);
-                temp.append(" = ? WHERE ").append(roleNameCol);
-                temp.append(" = ?");
+                StringBuilder roleUpdateSql = new StringBuilder("UPDATE ");
+                roleUpdateSql.append(roleTable);
+                roleUpdateSql.append(" SET ").append(roleAndGroupDescriptionCol);
+                roleUpdateSql.append(" = ? WHERE ").append(roleNameCol);
+                roleUpdateSql.append(" = ?");
+                String roleUpdate = roleUpdateSql.toString();
                 for (Role role : modifiedRoles.values()) {
-                    try (PreparedStatement stmt = dbConnection.prepareStatement(temp.toString())) {
+                    try (PreparedStatement stmt = dbConnection.prepareStatement(roleUpdate)) {
                         stmt.setString(1, role.getDescription());
                         stmt.setString(2, role.getRolename());
                         stmt.executeUpdate();
@@ -1383,13 +1386,14 @@ public class DataSourceUserDatabase extends SparseUserDatabase {
 
         } else if (isUserRoleStoreDefined()) {
             // Only remove role from users
-            tempRelationDelete = new StringBuilder("DELETE FROM ");
-            tempRelationDelete.append(userRoleTable);
-            tempRelationDelete.append(" WHERE ");
-            tempRelationDelete.append(roleNameCol);
-            tempRelationDelete.append(" = ?");
+            StringBuilder roleUserDeleteSql = new StringBuilder("DELETE FROM ");
+            roleUserDeleteSql.append(userRoleTable);
+            roleUserDeleteSql.append(" WHERE ");
+            roleUserDeleteSql.append(roleNameCol);
+            roleUserDeleteSql.append(" = ?");
+            String roleUserDelete = roleUserDeleteSql.toString();
             for (Role role : removedRoles.values()) {
-                try (PreparedStatement stmt = dbConnection.prepareStatement(tempRelationDelete.toString())) {
+                try (PreparedStatement stmt = dbConnection.prepareStatement(roleUserDelete)) {
                     stmt.setString(1, role.getRolename());
                     stmt.executeUpdate();
                 }
@@ -1398,41 +1402,43 @@ public class DataSourceUserDatabase extends SparseUserDatabase {
 
         if (isGroupStoreDefined()) {
 
-            tempRelation = new StringBuilder("INSERT INTO ");
-            tempRelation.append(groupRoleTable);
-            tempRelation.append('(').append(groupNameCol).append(", ");
-            tempRelation.append(roleNameCol);
-            tempRelation.append(") VALUES (?, ?)");
-            String groupRoleRelation = tempRelation.toString();
+            StringBuilder groupRoleRelationSql = new StringBuilder("INSERT INTO ");
+            groupRoleRelationSql.append(groupRoleTable);
+            groupRoleRelationSql.append('(').append(groupNameCol).append(", ");
+            groupRoleRelationSql.append(roleNameCol);
+            groupRoleRelationSql.append(") VALUES (?, ?)");
+            String groupRoleRelation = groupRoleRelationSql.toString();
             // Always drop and recreate all group <-> role relations
-            tempRelationDelete = new StringBuilder("DELETE FROM ");
-            tempRelationDelete.append(groupRoleTable);
-            tempRelationDelete.append(" WHERE ");
-            tempRelationDelete.append(groupNameCol);
-            tempRelationDelete.append(" = ?");
-            String groupRoleRelationDelete = tempRelationDelete.toString();
+            StringBuilder groupRoleRelationDeleteSql = new StringBuilder("DELETE FROM ");
+            groupRoleRelationDeleteSql.append(groupRoleTable);
+            groupRoleRelationDeleteSql.append(" WHERE ");
+            groupRoleRelationDeleteSql.append(groupNameCol);
+            groupRoleRelationDeleteSql.append(" = ?");
+            String groupRoleRelationDelete = groupRoleRelationDeleteSql.toString();
 
             // Removed groups
             if (!removedGroups.isEmpty()) {
-                temp = new StringBuilder("DELETE FROM ");
-                temp.append(groupTable);
-                temp.append(" WHERE ").append(groupNameCol);
-                temp.append(" = ?");
-                StringBuilder tempRelationDelete2 = new StringBuilder("DELETE FROM ");
-                tempRelationDelete2.append(userGroupTable);
-                tempRelationDelete2.append(" WHERE ");
-                tempRelationDelete2.append(groupNameCol);
-                tempRelationDelete2.append(" = ?");
+                StringBuilder groupDeleteSql = new StringBuilder("DELETE FROM ");
+                groupDeleteSql.append(groupTable);
+                groupDeleteSql.append(" WHERE ").append(groupNameCol);
+                groupDeleteSql.append(" = ?");
+                String groupDelete = groupDeleteSql.toString();
+                StringBuilder userGroupDeleteSql = new StringBuilder("DELETE FROM ");
+                userGroupDeleteSql.append(userGroupTable);
+                userGroupDeleteSql.append(" WHERE ");
+                userGroupDeleteSql.append(groupNameCol);
+                userGroupDeleteSql.append(" = ?");
+                String userGroupDelete = userGroupDeleteSql.toString();
                 for (Group group : removedGroups.values()) {
                     try (PreparedStatement stmt = dbConnection.prepareStatement(groupRoleRelationDelete)) {
                         stmt.setString(1, group.getGroupname());
                         stmt.executeUpdate();
                     }
-                    try (PreparedStatement stmt = dbConnection.prepareStatement(tempRelationDelete2.toString())) {
+                    try (PreparedStatement stmt = dbConnection.prepareStatement(userGroupDelete)) {
                         stmt.setString(1, group.getGroupname());
                         stmt.executeUpdate();
                     }
-                    try (PreparedStatement stmt = dbConnection.prepareStatement(temp.toString())) {
+                    try (PreparedStatement stmt = dbConnection.prepareStatement(groupDelete)) {
                         stmt.setString(1, group.getGroupname());
                         stmt.executeUpdate();
                     }
@@ -1441,19 +1447,20 @@ public class DataSourceUserDatabase extends SparseUserDatabase {
 
             // Created groups
             if (!createdGroups.isEmpty()) {
-                temp = new StringBuilder("INSERT INTO ");
-                temp.append(groupTable);
-                temp.append('(').append(groupNameCol);
+                StringBuilder groupInsertSql = new StringBuilder("INSERT INTO ");
+                groupInsertSql.append(groupTable);
+                groupInsertSql.append('(').append(groupNameCol);
                 if (roleAndGroupDescriptionCol != null) {
-                    temp.append(',').append(roleAndGroupDescriptionCol);
+                    groupInsertSql.append(',').append(roleAndGroupDescriptionCol);
                 }
-                temp.append(") VALUES (?");
+                groupInsertSql.append(") VALUES (?");
                 if (roleAndGroupDescriptionCol != null) {
-                    temp.append(", ?");
+                    groupInsertSql.append(", ?");
                 }
-                temp.append(')');
+                groupInsertSql.append(')');
+                String groupInsert = groupInsertSql.toString();
                 for (Group group : createdGroups.values()) {
-                    try (PreparedStatement stmt = dbConnection.prepareStatement(temp.toString())) {
+                    try (PreparedStatement stmt = dbConnection.prepareStatement(groupInsert)) {
                         stmt.setString(1, group.getGroupname());
                         if (roleAndGroupDescriptionCol != null) {
                             stmt.setString(2, group.getDescription());
@@ -1474,16 +1481,18 @@ public class DataSourceUserDatabase extends SparseUserDatabase {
 
             // Modified groups
             if (!modifiedGroups.isEmpty()) {
+                String groupUpdate = null;
                 if (roleAndGroupDescriptionCol != null) {
-                    temp = new StringBuilder("UPDATE ");
-                    temp.append(groupTable);
-                    temp.append(" SET ").append(roleAndGroupDescriptionCol);
-                    temp.append(" = ? WHERE ").append(groupNameCol);
-                    temp.append(" = ?");
+                    StringBuilder groupUpdateSql = new StringBuilder("UPDATE ");
+                    groupUpdateSql.append(groupTable);
+                    groupUpdateSql.append(" SET ").append(roleAndGroupDescriptionCol);
+                    groupUpdateSql.append(" = ? WHERE ").append(groupNameCol);
+                    groupUpdateSql.append(" = ?");
+                    groupUpdate = groupUpdateSql.toString();
                 }
                 for (Group group : modifiedGroups.values()) {
-                    if (temp != null) {
-                        try (PreparedStatement stmt = dbConnection.prepareStatement(temp.toString())) {
+                    if (groupUpdate != null) {
+                        try (PreparedStatement stmt = dbConnection.prepareStatement(groupUpdate)) {
                             stmt.setString(1, group.getDescription());
                             stmt.setString(2, group.getGroupname());
                             stmt.executeUpdate();
@@ -1510,44 +1519,45 @@ public class DataSourceUserDatabase extends SparseUserDatabase {
         String userRoleRelation = null;
         String userRoleRelationDelete = null;
         if (isUserRoleStoreDefined()) {
-            tempRelation = new StringBuilder("INSERT INTO ");
-            tempRelation.append(userRoleTable);
-            tempRelation.append('(').append(userNameCol).append(", ");
-            tempRelation.append(roleNameCol);
-            tempRelation.append(") VALUES (?, ?)");
-            userRoleRelation = tempRelation.toString();
+            StringBuilder userRoleRelationSql = new StringBuilder("INSERT INTO ");
+            userRoleRelationSql.append(userRoleTable);
+            userRoleRelationSql.append('(').append(userNameCol).append(", ");
+            userRoleRelationSql.append(roleNameCol);
+            userRoleRelationSql.append(") VALUES (?, ?)");
+            userRoleRelation = userRoleRelationSql.toString();
             // Always drop and recreate all user <-> role relations
-            tempRelationDelete = new StringBuilder("DELETE FROM ");
-            tempRelationDelete.append(userRoleTable);
-            tempRelationDelete.append(" WHERE ");
-            tempRelationDelete.append(userNameCol);
-            tempRelationDelete.append(" = ?");
-            userRoleRelationDelete = tempRelationDelete.toString();
+            StringBuilder userRoleRelationDeleteSql = new StringBuilder("DELETE FROM ");
+            userRoleRelationDeleteSql.append(userRoleTable);
+            userRoleRelationDeleteSql.append(" WHERE ");
+            userRoleRelationDeleteSql.append(userNameCol);
+            userRoleRelationDeleteSql.append(" = ?");
+            userRoleRelationDelete = userRoleRelationDeleteSql.toString();
         }
         String userGroupRelation = null;
         String userGroupRelationDelete = null;
         if (isGroupStoreDefined()) {
-            tempRelation = new StringBuilder("INSERT INTO ");
-            tempRelation.append(userGroupTable);
-            tempRelation.append('(').append(userNameCol).append(", ");
-            tempRelation.append(groupNameCol);
-            tempRelation.append(") VALUES (?, ?)");
-            userGroupRelation = tempRelation.toString();
+            StringBuilder userGroupRelationSql = new StringBuilder("INSERT INTO ");
+            userGroupRelationSql.append(userGroupTable);
+            userGroupRelationSql.append('(').append(userNameCol).append(", ");
+            userGroupRelationSql.append(groupNameCol);
+            userGroupRelationSql.append(") VALUES (?, ?)");
+            userGroupRelation = userGroupRelationSql.toString();
             // Always drop and recreate all user <-> group relations
-            tempRelationDelete = new StringBuilder("DELETE FROM ");
-            tempRelationDelete.append(userGroupTable);
-            tempRelationDelete.append(" WHERE ");
-            tempRelationDelete.append(userNameCol);
-            tempRelationDelete.append(" = ?");
-            userGroupRelationDelete = tempRelationDelete.toString();
+            StringBuilder userGroupRelationDeleteSql = new StringBuilder("DELETE FROM ");
+            userGroupRelationDeleteSql.append(userGroupTable);
+            userGroupRelationDeleteSql.append(" WHERE ");
+            userGroupRelationDeleteSql.append(userNameCol);
+            userGroupRelationDeleteSql.append(" = ?");
+            userGroupRelationDelete = userGroupRelationDeleteSql.toString();
         }
 
         // Removed users
         if (!removedUsers.isEmpty()) {
-            temp = new StringBuilder("DELETE FROM ");
-            temp.append(userTable);
-            temp.append(" WHERE ").append(userNameCol);
-            temp.append(" = ?");
+            StringBuilder userDeleteSql = new StringBuilder("DELETE FROM ");
+            userDeleteSql.append(userTable);
+            userDeleteSql.append(" WHERE ").append(userNameCol);
+            userDeleteSql.append(" = ?");
+            String userDelete = userDeleteSql.toString();
             for (User user : removedUsers.values()) {
                 if (userRoleRelationDelete != null) {
                     try (PreparedStatement stmt = dbConnection.prepareStatement(userRoleRelationDelete)) {
@@ -1561,7 +1571,7 @@ public class DataSourceUserDatabase extends SparseUserDatabase {
                         stmt.executeUpdate();
                     }
                 }
-                try (PreparedStatement stmt = dbConnection.prepareStatement(temp.toString())) {
+                try (PreparedStatement stmt = dbConnection.prepareStatement(userDelete)) {
                     stmt.setString(1, user.getUsername());
                     stmt.executeUpdate();
                 }
@@ -1570,20 +1580,21 @@ public class DataSourceUserDatabase extends SparseUserDatabase {
 
         // Created users
         if (!createdUsers.isEmpty()) {
-            temp = new StringBuilder("INSERT INTO ");
-            temp.append(userTable);
-            temp.append('(').append(userNameCol);
-            temp.append(", ").append(userCredCol);
+            StringBuilder userInsertSql = new StringBuilder("INSERT INTO ");
+            userInsertSql.append(userTable);
+            userInsertSql.append('(').append(userNameCol);
+            userInsertSql.append(", ").append(userCredCol);
             if (userFullNameCol != null) {
-                temp.append(',').append(userFullNameCol);
+                userInsertSql.append(',').append(userFullNameCol);
             }
-            temp.append(") VALUES (?, ?");
+            userInsertSql.append(") VALUES (?, ?");
             if (userFullNameCol != null) {
-                temp.append(", ?");
+                userInsertSql.append(", ?");
             }
-            temp.append(')');
+            userInsertSql.append(')');
+            String userInsert = userInsertSql.toString();
             for (User user : createdUsers.values()) {
-                try (PreparedStatement stmt = dbConnection.prepareStatement(temp.toString())) {
+                try (PreparedStatement stmt = dbConnection.prepareStatement(userInsert)) {
                     stmt.setString(1, user.getUsername());
                     stmt.setString(2, user.getPassword());
                     if (userFullNameCol != null) {
@@ -1618,17 +1629,18 @@ public class DataSourceUserDatabase extends SparseUserDatabase {
 
         // Modified users
         if (!modifiedUsers.isEmpty()) {
-            temp = new StringBuilder("UPDATE ");
-            temp.append(userTable);
-            temp.append(" SET ").append(userCredCol);
-            temp.append(" = ?");
+            StringBuilder userUpdateSql = new StringBuilder("UPDATE ");
+            userUpdateSql.append(userTable);
+            userUpdateSql.append(" SET ").append(userCredCol);
+            userUpdateSql.append(" = ?");
             if (userFullNameCol != null) {
-                temp.append(", ").append(userFullNameCol).append(" = ?");
+                userUpdateSql.append(", ").append(userFullNameCol).append(" = ?");
             }
-            temp.append(" WHERE ").append(userNameCol);
-            temp.append(" = ?");
+            userUpdateSql.append(" WHERE ").append(userNameCol);
+            userUpdateSql.append(" = ?");
+            String userUpdate = userUpdateSql.toString();
             for (User user : modifiedUsers.values()) {
-                try (PreparedStatement stmt = dbConnection.prepareStatement(temp.toString())) {
+                try (PreparedStatement stmt = dbConnection.prepareStatement(userUpdate)) {
                     stmt.setString(1, user.getPassword());
                     if (userFullNameCol != null) {
                         stmt.setString(2, user.getFullName());

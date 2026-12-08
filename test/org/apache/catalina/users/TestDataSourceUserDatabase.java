@@ -284,4 +284,50 @@ public class TestDataSourceUserDatabase extends LoggingBaseTest {
         db.close();
 
     }
+
+    @Test
+    public void testModifiedGroupWithCreatedRoleWithoutDescriptionColumns()
+        throws Exception {
+
+        db = new DerbyUserDatabase("modifiedgroup");
+        db.setReadonly(false);
+        db.setUserTable("users");
+        db.setUserNameCol("user_name");
+        db.setUserCredCol("user_pass");
+        db.setUserRoleTable("user_roles");
+        db.setUserGroupTable("user_groups");
+        db.setRoleTable("roles");
+        db.setRoleNameCol("role_name");
+        db.setGroupTable("groups");
+        db.setGroupNameCol("group_name");
+        db.setGroupRoleTable("group_roles");
+        // Deliberately do not configure the description columns. This is the
+        // default when the DataSourceUserDatabaseFactory does not provide them.
+        db.open();
+        Connection connection = db.getConnection();
+        for (String sql: FULL_SCHEMA.split(";")) {
+            try (Statement statement = connection.createStatement()) {
+                statement.execute(sql);
+            }
+        }
+
+        Group existingGroup = db.createGroup("existing", "Existing group");
+        db.save();
+
+        // Load the group from the database so it is no longer a created group
+        existingGroup = db.findGroup("existing");
+        Assert.assertNotNull("No existing group", existingGroup);
+
+        Role createdRole = db.createRole("created", "Created role");
+        existingGroup.addRole(createdRole);
+        db.save();
+
+        existingGroup = db.findGroup("existing");
+        createdRole = db.findRole("created");
+        Assert.assertNotNull("No created role", createdRole);
+        Assert.assertTrue("No role for group", existingGroup.isInRole(createdRole));
+
+        db.close();
+
+    }
 }
