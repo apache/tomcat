@@ -1786,7 +1786,18 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
         final void insertReplayedBody(ByteChunk body) {
             readStateLock.lock();
             try {
-                inBuffer = ByteBuffer.wrap(body.getBytes(), body.getStart(), body.getLength());
+                /*
+                 * The buffer must be in write mode (position = number of buffered bytes, limit = capacity) as that is
+                 * the state expected by the other users of inBuffer. Ensure outBuffer exists as ensureBuffersExist()
+                 * only creates it when inBuffer is null. Allow for a full initial flow control window in addition to
+                 * the replayed body for any DATA frames already in flight when the replay was initiated.
+                 */
+                int length = body.getLength();
+                int capacity = handler.getLocalSettings().getInitialWindowSize() + length;
+                ByteBuffer newInBuffer = ByteBuffer.allocate(capacity);
+                newInBuffer.put(body.getBytes(), body.getStart(), length);
+                inBuffer = newInBuffer;
+                outBuffer = new byte[capacity];
             } finally {
                 readStateLock.unlock();
             }
