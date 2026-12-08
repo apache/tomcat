@@ -82,6 +82,72 @@ public class TestHttp2Section_6_6 extends Http2TestBase {
     }
 
 
+    @Test
+    public void testPriorityUpdatePushStream() throws Exception {
+        http2Connect();
+
+        sendPushRequest(3);
+        output.clearTrace();
+
+        // Stream 2 has been pushed
+        sendPriorityUpdate(2, 0, false);
+        sendPing();
+        parser.readFrame();
+        Assert.assertEquals("0-Ping-Ack-[0,0,0,0,0,0,0,0]\n", output.getTrace());
+        output.clearTrace();
+
+        // Stream 4 has not been pushed so it is idle
+        sendPriorityUpdate(4, 0, false);
+
+        handleGoAwayResponse(3);
+    }
+
+
+    @Test
+    public void testPriorityUpdatePrunedPushStream() throws Exception {
+        enableHttp2(3);
+        configureAndStartWebApplication();
+        openClientConnection();
+        doHttpUpgrade();
+        sendClientPreface();
+        validateHttp2InitialResponse(3);
+        sendWindowUpdate(0, 1024 * 1024);
+
+        // Use enough streams that the earliest closed streams, including push stream 2, are pruned
+        for (int i = 3; i < 43; i += 2) {
+            sendPushRequest(i);
+            output.clearTrace();
+        }
+
+        // A PRIORITY_UPDATE frame for a closed push stream is ignored
+        sendPriorityUpdate(2, 0, false);
+        sendPing();
+        parser.readFrame();
+        Assert.assertEquals("0-Ping-Ack-[0,0,0,0,0,0,0,0]\n", output.getTrace());
+    }
+
+
+    private void sendPushRequest(int streamId) throws Exception {
+        byte[] frameHeader = new byte[9];
+        ByteBuffer headersPayload = ByteBuffer.allocate(128);
+
+        List<Header> headers = new ArrayList<>(4);
+        headers.add(new Header(":method", "GET"));
+        headers.add(new Header(":scheme", "http"));
+        headers.add(new Header(":path", "/push"));
+        headers.add(new Header(":authority", "localhost:" + getPort()));
+
+        buildGetRequest(frameHeader, headersPayload, null, headers, streamId);
+        writeFrame(frameHeader, headersPayload);
+
+        // Push promise plus headers and body for the request and the pushed stream
+        for (int i = 0; i < 5; i++) {
+            parser.readFrame();
+        }
+        Assert.assertTrue(output.getTrace(), output.getTrace().contains(streamId + "-PushPromise-"));
+    }
+
+
     @Override
     protected void configureAndStartWebApplication() throws LifecycleException {
         Tomcat tomcat = getTomcatInstance();
