@@ -141,6 +141,17 @@ public class UpgradeProcessorExternal extends UpgradeProcessorBase {
     public final SocketState dispatch(SocketEvent status) {
         if (status == SocketEvent.OPEN_READ) {
             upgradeServletInputStream.onDataAvailable();
+            if (!upgradeServletInputStream.hasReadListener()) {
+                /*
+                 * Blocking IO. The application manages read interest via the blocking reads. Do not re-register
+                 * read interest here as that would trigger an endless stream of no-op OPEN_READ dispatches while
+                 * data remains on the socket that the application is not currently reading.
+                 */
+                if (upgradeServletInputStream.isClosed() && upgradeServletOutputStream.isClosed()) {
+                    return SocketState.CLOSED;
+                }
+                return SocketState.UPGRADED_HALF_CLOSED;
+            }
         } else if (status == SocketEvent.OPEN_WRITE) {
             upgradeServletOutputStream.onWritePossible();
         } else if (status == SocketEvent.STOP) {

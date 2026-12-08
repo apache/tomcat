@@ -268,6 +268,16 @@ public class UpgradeServletInputStream extends ServletInputStream {
     }
 
 
+    /**
+     * Has a {@link ReadListener} been registered for this stream?
+     *
+     * @return {@code true} if a {@link ReadListener} has been registered, otherwise {@code false}
+     */
+    final boolean hasReadListener() {
+        return listener != null;
+    }
+
+
     final void onDataAvailable() {
         if (errorReported.get() || allDataReadReported) {
             // No further call-backs are permitted once an error has been
