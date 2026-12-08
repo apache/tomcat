@@ -351,6 +351,82 @@ public class TestLockoutRealm {
 
 
     @Test
+    public void testInformationSeparatorsAreIgnoredByDefault() {
+        String defaults = realm.getCharactersToIgnore();
+        Assert.assertTrue(defaults.contains("\\u001C"));
+        Assert.assertTrue(defaults.contains("\\u001D"));
+        Assert.assertTrue(defaults.contains("\\u001E"));
+        Assert.assertTrue(defaults.contains("\\u001F"));
+
+        // LDAP servers map these to nothing (RFC 4518, section 2.2) so these are all the same user name
+        realm.authenticate("us\u001Cer", "wrong");
+        Assert.assertFalse(realm.isLocked(USER_NAME));
+        realm.authenticate("u\u001Dser", "wrong");
+        Assert.assertTrue(realm.isLocked(USER_NAME));
+        Assert.assertTrue(realm.isLocked("u\u001Es\u001Fer"));
+    }
+
+
+    @Test
+    public void testInformationSeparatorsAreNotSpace() {
+        // Not ignored so any handling as space would be visible
+        realm.setCharactersToIgnore("");
+        realm.authenticate("my\u001Cuser", "wrong");
+        realm.authenticate("my user", "wrong");
+        Assert.assertFalse(realm.isLocked("my user"));
+        Assert.assertFalse(realm.isLocked("my\u001Cuser"));
+        // Leading and trailing information separators are not stripped
+        realm.authenticate("\u001Fmy user\u001F", "wrong");
+        Assert.assertFalse(realm.isLocked("my user"));
+    }
+
+
+    @Test
+    public void testCaseFoldSharpS() {
+        realm.authenticate("stra\u00DFe", "wrong");
+        realm.authenticate("STRASSE", "wrong");
+        Assert.assertTrue(realm.isLocked("strasse"));
+        Assert.assertTrue(realm.isLocked("STRA\u1E9EE"));
+        Assert.assertTrue(realm.isLocked("stra\u00DFe"));
+    }
+
+
+    @Test
+    public void testCaseFoldCapitalSharpS() {
+        realm.authenticate("STRA\u1E9EE", "wrong");
+        realm.authenticate("strasse", "wrong");
+        Assert.assertTrue(realm.isLocked("stra\u00DFe"));
+    }
+
+
+    @Test
+    public void testCaseFoldFinalSigma() {
+        // Lower case final sigma, lower case sigma and upper case sigma are the same
+        realm.authenticate("\u03BC\u03B1\u03C2", "wrong");
+        realm.authenticate("\u03BC\u03B1\u03C3", "wrong");
+        Assert.assertTrue(realm.isLocked("\u039C\u0391\u03A3"));
+    }
+
+
+    @Test
+    public void testCaseFoldAscii() {
+        realm.authenticate("MyUser", "wrong");
+        realm.authenticate("mYuSER", "wrong");
+        Assert.assertTrue(realm.isLocked("myuser"));
+    }
+
+
+    @Test
+    public void testCaseFoldNotAppliedWhenCaseSensitive() {
+        realm.setCaseSensitive(true);
+        realm.authenticate("stra\u00DFe", "wrong");
+        realm.authenticate("strasse", "wrong");
+        Assert.assertFalse(realm.isLocked("strasse"));
+        Assert.assertFalse(realm.isLocked("stra\u00DFe"));
+    }
+
+
+    @Test
     public void testNextLineIsSpace() {
         realm.authenticate("my\u0085user", "wrong");
         realm.authenticate("my user", "wrong");
