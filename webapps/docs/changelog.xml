@@ -276,6 +276,14 @@
         in blocking mode. This could cause valid requests to fail when a
         multi-byte character was split across reads. (remm)
       </fix>
+      <fix>
+        Align the user name normalisation used by the <code>LockOutRealm</code>
+        with the matching rules of LDAP servers (RFC 4518). The control
+        characters U+001C to U+001F are now ignored rather than treated as
+        space, and case insensitive matching now uses case folding so that, for
+        example, <code>ß</code> and <code>ss</code> and the Greek final sigma
+        and sigma are treated as the same user. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
