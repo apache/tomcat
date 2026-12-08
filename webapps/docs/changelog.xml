@@ -262,6 +262,13 @@
         change the session ID if
         <code>changeSessionIdOnAuthentication</code> is enabled. (markt)
       </fix>
+      <fix>
+        When saving changes with <code>DataSourceUserDatabase</code> and no
+        description column is configured for roles and groups, do not execute
+        the SQL statement from a previously processed section for modified
+        groups. This could cause the save to fail with an SQL exception and
+        leave the database unsavable until restart. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
