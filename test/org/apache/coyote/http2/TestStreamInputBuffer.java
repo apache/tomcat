@@ -19,6 +19,7 @@ package org.apache.coyote.http2;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -27,6 +28,7 @@ import jakarta.servlet.ServletConnection;
 import org.junit.Assert;
 import org.junit.Test;
 
+import org.apache.coyote.ActionCode;
 import org.apache.tomcat.util.buf.ByteChunk;
 import org.apache.tomcat.util.net.ApplicationBufferHandler;
 import org.apache.tomcat.util.net.SocketWrapperBase;
@@ -142,12 +144,51 @@ public class TestStreamInputBuffer {
     }
 
 
-    private static void readReplayedBody(byte[] saved, int start) throws Exception {
+    @Test
+    public void testReplayedBodyContentLength() throws Exception {
+        byte[] saved = "xxreplayed body".getBytes(StandardCharsets.UTF_8);
+        int start = 2;
+
         SocketWrapperBase<?> socket = EasyMock.createNiceMock(SocketWrapperBase.class);
         ServletConnection connection = EasyMock.createNiceMock(ServletConnection.class);
         EasyMock.expect(socket.getServletConnection("h2c", "")).andStubReturn(connection);
         EasyMock.expect(connection.getConnectionId()).andStubReturn("0");
         EasyMock.expect(socket.getLock()).andStubReturn(new ReentrantLock());
+        EasyMock.replay(socket, connection);
+
+        Http2UpgradeHandler handler = new Http2UpgradeHandler(new Http2Protocol(), null, null, socket);
+        Stream stream = new Stream(Integer.valueOf(3), handler);
+        stream.state.receivedStartOfHeaders();
+        StreamProcessor processor = new StreamProcessor(handler, stream, null, socket);
+
+        // The request that was redirected to the login page had no body
+        stream.getCoyoteRequest().setContentLength(0);
+
+        ByteChunk body = new ByteChunk();
+        body.append(saved, 0, saved.length);
+        body.setStart(start);
+        processor.action(ActionCode.REQ_SET_BODY_REPLAY, body);
+
+        Assert.assertEquals(saved.length - start, stream.getCoyoteRequest().getContentLengthLong());
+    }
+
+
+    private static void readReplayedBody(byte[] saved, int start) throws Exception {
+        SocketWrapperBase<?> socket = EasyMock.createNiceMock(SocketWrapperBase.class);
+        ServletConnection connection = EasyMock.createNiceMock(ServletConnection.class);
+        EasyMock.expect(socket.getServletConnection("h2c", "")).andStubReturn(connection);
+        EasyMock.expect(connection.getConnectionId()).andStubReturn("0");
+        // Window updates are written while holding the socket lock so count the lock acquisitions
+        AtomicInteger lockCount = new AtomicInteger();
+        EasyMock.expect(socket.getLock()).andStubReturn(new ReentrantLock() {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            public void lock() {
+                lockCount.incrementAndGet();
+                super.lock();
+            }
+        });
         EasyMock.replay(socket, connection);
 
         Http2UpgradeHandler handler = new Http2UpgradeHandler(new Http2Protocol(), null, null, socket);
@@ -181,8 +222,11 @@ public class TestStreamInputBuffer {
                 return result.get();
             }
         };
+        lockCount.set(0);
         int read = stream.getInputBuffer().doRead(holder);
         Assert.assertEquals(expectedLength, read);
+        // The client was credited for these bytes when they were first read. No window update should be sent.
+        Assert.assertEquals("Window update sent for replayed body", 0, lockCount.get());
         ByteBuffer resultBuffer = result.get();
         Assert.assertNotNull(resultBuffer);
         byte[] actual = new byte[read];
