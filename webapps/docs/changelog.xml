@@ -403,6 +403,11 @@
         cover the curve of EC and EdDSA keys, the type of RSA key and the size
         of RSA keys for the hash used by the scheme. (markt)
       </fix>
+      <fix>
+        When using HTTP/2, remove any connection-specific header fields, such as
+        <code>Connection</code> and <code>Keep-Alive</code>, from the response.
+        They are not allowed in HTTP/2. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
