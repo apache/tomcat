@@ -1489,6 +1489,10 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
         // This buffer is the destination for incoming data. It is normally is
         // 'write mode'.
         private volatile ByteBuffer inBuffer;
+        // The number of bytes at the start of inBuffer that are a replayed request body rather than data received from
+        // the client. The client has already been credited for these bytes so no further window update is sent for
+        // them. Only modified while synchronized on inBuffer (or before inBuffer is published).
+        private volatile int replayedBytes;
         private volatile boolean readInterest;
         // If readInterest is true, data must be available to read no later than this time.
         private volatile long readTimeoutExpiry;
@@ -1502,6 +1506,7 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
             ensureBuffersExist();
 
             int written;
+            int windowUpdateSize;
 
             // It is still possible that the stream has been closed and inBuffer
             // set to null between the call to ensureBuffersExist() above and
@@ -1561,6 +1566,9 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
                     }
                     inBuffer.get(outBuffer, 0, written);
                     inBuffer.clear();
+                    // The whole buffer has been consumed, including any replayed body
+                    windowUpdateSize = written - Math.min(replayedBytes, written);
+                    replayedBytes = 0;
                 } else if (!canRead) {
                     return -1;
                 } else {
@@ -1572,8 +1580,10 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
             applicationBufferHandler.setByteBuffer(ByteBuffer.wrap(outBuffer, 0, written));
 
             // Increment client-side flow control windows by the number of bytes
-            // read
-            handler.writeWindowUpdate(Stream.this, written, true);
+            // read. Replayed bytes were never sent again by the client so are excluded.
+            if (windowUpdateSize > 0) {
+                handler.writeWindowUpdate(Stream.this, windowUpdateSize, true);
+            }
 
             return written;
         }
@@ -1710,8 +1720,9 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
                 int capacity = handler.getLocalSettings().getInitialWindowSize() + length;
                 ByteBuffer newInBuffer = ByteBuffer.allocate(capacity);
                 newInBuffer.put(body.getBytes(), body.getStart(), length);
-                inBuffer = newInBuffer;
                 outBuffer = new byte[capacity];
+                replayedBytes = length;
+                inBuffer = newInBuffer;
             } finally {
                 readStateLock.unlock();
             }
@@ -1794,8 +1805,12 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
             }
             if (inBuffer != null) {
                 int unreadByteCount;
+                int swallowedByteCount;
                 synchronized (inBuffer) {
                     unreadByteCount = inBuffer.position();
+                    // The client has already been credited for any replayed bytes
+                    swallowedByteCount = unreadByteCount - Math.min(replayedBytes, unreadByteCount);
+                    replayedBytes = 0;
                     if (log.isTraceEnabled()) {
                         log.trace(sm.getString("stream.inputBuffer.swallowUnread", Integer.valueOf(unreadByteCount)));
                     }
@@ -1809,8 +1824,8 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
                 // - it doesn't need to be inside the sync
                 // - if inside the sync it can trigger a deadlock
                 // https://markmail.org/message/vbglzkvj6wxlhh3p
-                if (unreadByteCount > 0) {
-                    handler.onSwallowedDataFramePayload(getIdAsInt(), unreadByteCount);
+                if (swallowedByteCount > 0) {
+                    handler.onSwallowedDataFramePayload(getIdAsInt(), swallowedByteCount);
                 }
             }
         }

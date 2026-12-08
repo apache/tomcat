@@ -405,6 +405,8 @@ class StreamProcessor extends AbstractProcessor implements NonPipeliningProcesso
     @Override
     protected final void setRequestBody(ByteChunk body) {
         stream.getInputBuffer().insertReplayedBody(body);
+        // The request that triggered the replay (e.g. a redirect) may have had a different content length
+        request.setContentLength(body.getLength());
         try {
             stream.receivedEndOfStream();
         } catch (Http2Exception ignore) {
