@@ -250,8 +250,8 @@ public class B2CConverter {
                         bc = ic.getByteBuffer();
                         bb = ByteBuffer.wrap(bc.array(), bc.arrayOffset() + bc.position(), bc.remaining());
                     }
-                    if (n < 0) {
-                        if (endOfInput) {
+                    if (n <= 0) {
+                        if (n < 0 && endOfInput) {
                             throw new MalformedInputException(leftovers.position());
                         }
                         // Underflow - need more bytes to complete the leftover character

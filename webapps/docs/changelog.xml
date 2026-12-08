@@ -269,6 +269,13 @@
         groups. This could cause the save to fail with an SQL exception and
         leave the database unsavable until restart. (remm)
       </fix>
+      <fix>
+        When reading a request body using a multi-byte character encoding,
+        ensure that a read that ends part way through a character does not
+        throw a <code>BufferUnderflowException</code> or return zero characters
+        in blocking mode. This could cause valid requests to fail when a
+        multi-byte character was split across reads. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
