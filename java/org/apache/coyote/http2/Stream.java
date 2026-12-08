@@ -106,6 +106,7 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
     private StreamException headerException = null;
 
     private volatile StringBuilder cookieHeader = null;
+    private volatile StringBuilder priorityHeader = null;
     private volatile boolean hostHeaderSeen = false;
 
     private final Object pendingWindowUpdateForStreamLock = new Object();
@@ -113,6 +114,8 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
 
     private volatile int urgency = Priority.DEFAULT_URGENCY;
     private volatile boolean incremental = Priority.DEFAULT_INCREMENTAL;
+    // Priority received in a PRIORITY_UPDATE frame while this stream was idle
+    private Priority idleStreamPriority;
 
     private final Object recycledLock = new Object();
     private volatile boolean recycled = false;
@@ -544,22 +547,6 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
                 }
                 break;
             }
-            case "priority": {
-                try {
-                    Priority p = Priority.parsePriority(new StringReader(value));
-                    setUrgency(p.getUrgency());
-                    setIncremental(p.getIncremental());
-                } catch (IOException ioe) {
-                    // Not possible with StringReader
-                } catch (IllegalArgumentException iae) {
-                    // Invalid priority header field values should be ignored
-                    if (log.isTraceEnabled()) {
-                        log.trace(sm.getString("http2Parser.processFramePriorityUpdate.invalid", getConnectionId(),
-                                getIdAsString()), iae);
-                    }
-                }
-                break;
-            }
             default: {
                 if ("expect".equals(name) && "100-continue".equals(value)) {
                     coyoteRequest.setExpectation(true);
@@ -569,6 +556,15 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
                             sm.getString("stream.header.unknownPseudoHeader", getConnectionId(), getIdAsString(), name),
                             Http2Error.PROTOCOL_ERROR, getIdAsInt());
                 } else {
+                    if ("priority".equals(name)) {
+                        // All field lines are combined before the value is parsed (RFC 9651, section 4.2)
+                        if (priorityHeader == null) {
+                            priorityHeader = new StringBuilder();
+                        } else {
+                            priorityHeader.append(", ");
+                        }
+                        priorityHeader.append(value);
+                    }
                     coyoteRequest.getMimeHeaders().addValue(name).setString(value);
                 }
             }
@@ -684,6 +680,33 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
         // Can only do this once the headers are fully received
         if (cookieHeader != null) {
             coyoteRequest.getMimeHeaders().addValue("cookie").setString(cookieHeader.toString());
+        }
+
+        if (priorityHeader != null) {
+            try {
+                Priority p = Priority.parsePriority(new StringReader(priorityHeader.toString()));
+                setUrgency(p.getUrgency());
+                setIncremental(p.getIncremental());
+            } catch (IOException ioe) {
+                // Not possible with StringReader
+            } catch (IllegalArgumentException iae) {
+                // Invalid priority header field values should be ignored
+                if (log.isTraceEnabled()) {
+                    log.trace(sm.getString("http2Parser.processFramePriorityUpdate.invalid", getConnectionId(),
+                            getIdAsString()), iae);
+                }
+            }
+            priorityHeader = null;
+        }
+
+        /*
+         * RFC 9218, section 7. A PRIORITY_UPDATE frame received while the stream was idle is more recent than the
+         * priority header field so it is applied once all the header fields have been processed.
+         */
+        if (idleStreamPriority != null) {
+            setUrgency(idleStreamPriority.getUrgency());
+            setIncremental(idleStreamPriority.getIncremental());
+            idleStreamPriority = null;
         }
 
         // Must be resolved before the stream is passed to a container thread
@@ -1167,6 +1190,11 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
 
     public void setIncremental(boolean incremental) {
         this.incremental = incremental;
+    }
+
+
+    void setIdleStreamPriority(Priority idleStreamPriority) {
+        this.idleStreamPriority = idleStreamPriority;
     }
 
 
