@@ -20,9 +20,14 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
 import java.nio.channels.NetworkChannel;
+import java.security.PublicKey;
+import java.security.cert.X509Certificate;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 import javax.net.ssl.SSLEngine;
@@ -220,7 +225,8 @@ public abstract class AbstractJsseEndpoint<S, U> extends AbstractEndpoint<S,U> {
     }
 
 
-    private SSLHostConfigCertificate selectCertificate(SSLHostConfig sslHostConfig, List<Cipher> clientCiphers,
+    // Package private for testing
+    SSLHostConfigCertificate selectCertificate(SSLHostConfig sslHostConfig, List<Cipher> clientCiphers,
             List<String> clientRequestedProtocols, List<SignatureScheme> clientSignatureSchemes) {
 
         Set<SSLHostConfigCertificate> certificates = sslHostConfig.getCertificates(true);
@@ -231,9 +237,16 @@ public abstract class AbstractJsseEndpoint<S, U> extends AbstractEndpoint<S,U> {
         // Use signature algorithm for cipher matching with TLS 1.3
         if ((clientRequestedProtocols.contains(Constants.SSL_PROTO_TLSv1_3)) &&
                 sslHostConfig.getProtocols().contains(Constants.SSL_PROTO_TLSv1_3)) {
+            // The public keys are only looked up if required and then only once
+            Map<SSLHostConfigCertificate,Optional<PublicKey>> publicKeys = new HashMap<>();
             for (SignatureScheme signatureScheme : clientSignatureSchemes) {
                 for (SSLHostConfigCertificate certificate : certificates) {
-                    if (certificate.getType().isCompatibleWith(signatureScheme)) {
+                    /*
+                     * The certificate type only identifies the family of key (RSA, EC etc.). A scheme is also tied to
+                     * details of the key, such as the curve, so check that the key is able to use the scheme.
+                     */
+                    if (certificate.getType().isCompatibleWith(signatureScheme) && signatureScheme.isUsableWith(
+                            publicKeys.computeIfAbsent(certificate, c -> getPublicKey(c)).orElse(null))) {
                         return certificate;
                     }
                 }
@@ -262,6 +275,23 @@ public abstract class AbstractJsseEndpoint<S, U> extends AbstractEndpoint<S,U> {
         // No matches. Just return the first certificate. The handshake will
         // then fail due to no matching ciphers.
         return certificates.iterator().next();
+    }
+
+
+    /*
+     * Returns the public key of the certificate that will be served for the given certificate configuration or an empty
+     * Optional if it is not known.
+     */
+    private Optional<PublicKey> getPublicKey(SSLHostConfigCertificate certificate) {
+        SSLContext sslContext = certificate.getSslContext();
+        if (sslContext == null) {
+            return Optional.empty();
+        }
+        X509Certificate[] chain = sslContext.getCertificateChain(sslContext.getServedAlias(certificate));
+        if (chain == null || chain.length == 0) {
+            return Optional.empty();
+        }
+        return Optional.ofNullable(chain[0].getPublicKey());
     }
 
 
