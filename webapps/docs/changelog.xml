@@ -238,6 +238,20 @@
       </fix>
     </changelog>
   </subsection>
+  <subsection name="Tribes">
+    <changelog>
+      <fix>
+        When using secure sends with <code>ParallelNioSender</code>, accept a
+        task for every destination. The executor previously had a maximum pool
+        size based on the number of available processors, so a secure send to
+        more members than that could be rejected with a
+        <code>RejectedExecutionException</code>, escaping as an unchecked
+        exception and leaving some members without the message. Errors during
+        secure sends are now also reported as <code>ChannelException</code>s.
+        (remm)
+      </fix>
+    </changelog>
+  </subsection>
 </section>
 <section name="Tomcat 9.0.125 (remm)" rtext="release in progress">
   <subsection name="Catalina">

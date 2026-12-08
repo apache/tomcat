@@ -88,7 +88,20 @@ public class ParallelNioSender extends AbstractSender implements MultiPointSende
     public synchronized void sendMessage(Member[] destination, ChannelMessage msg) throws ChannelException {
         long start = System.currentTimeMillis();
         if ((msg.getOptions() & Channel.SEND_OPTIONS_SECURE) != 0) {
-            sendSecure(destination, msg);
+            try {
+                sendSecure(destination, msg);
+            } catch (Exception e) {
+                try {
+                    this.disconnect();
+                } catch (Exception ignore) {
+                    // Ignore
+                }
+                if (e instanceof ChannelException) {
+                    throw (ChannelException) e;
+                } else {
+                    throw new ChannelException(e);
+                }
+            }
             return;
         }
         this.setUdpBased((msg.getOptions() & Channel.SEND_OPTIONS_UDP) == Channel.SEND_OPTIONS_UDP);
@@ -180,19 +193,35 @@ public class ParallelNioSender extends AbstractSender implements MultiPointSende
             return;
         }
         if (sendSecureExecutor == null) {
-            sendSecureExecutor = new ThreadPoolExecutor(1, Runtime.getRuntime().availableProcessors(), 60L,
-                    TimeUnit.SECONDS, new SynchronousQueue<>(), runnable -> {
+            /*
+             * Use an unbounded pool so a task can be accepted for every destination. Each task blocks on network I/O so
+             * a bounded pool would reject submissions once all the threads are in use.
+             */
+            sendSecureExecutor = new ThreadPoolExecutor(0, Integer.MAX_VALUE, 60L, TimeUnit.SECONDS,
+                    new SynchronousQueue<>(), runnable -> {
                         Thread thread = new Thread(runnable, "Tribes-TLS-Sender");
                         return thread;
                     });
         }
         List<Map.Entry<Member,Future<Void>>> sends = new ArrayList<>(destination.length);
-        for (Member member : destination) {
-            Future<Void> send = sendSecureExecutor.submit(() -> {
-                sendSecure(member, data, waitForAck, deadline);
-                return null;
-            });
-            sends.add(new AbstractMap.SimpleEntry<>(member, send));
+        try {
+            for (Member member : destination) {
+                Future<Void> send = sendSecureExecutor.submit(() -> {
+                    sendSecure(member, data, waitForAck, deadline);
+                    return null;
+                });
+                sends.add(new AbstractMap.SimpleEntry<>(member, send));
+            }
+        } catch (RuntimeException e) {
+            // Cancel anything that has already been submitted and report all destinations as faulty
+            for (Map.Entry<Member,Future<Void>> entry : sends) {
+                entry.getValue().cancel(true);
+            }
+            ChannelException ce = new ChannelException(sm.getString("parallelNioSender.send.failed"), e);
+            for (Member member : destination) {
+                ce.addFaultyMember(member, e);
+            }
+            throw ce;
         }
         for (Map.Entry<Member,Future<Void>> entry : sends) {
             try {
