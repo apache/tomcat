@@ -54,6 +54,15 @@ public abstract class UpgradeProcessorBase extends AbstractProcessorLight implem
 
     // ------------------------------------------- Implemented Processor methods
 
+    /**
+     * Called when the input or output stream of the upgraded connection has been closed by the application. The default
+     * implementation does nothing.
+     */
+    void streamClosed() {
+        // NO-OP
+    }
+
+
     @Override
     public final boolean isUpgrade() {
         return true;
