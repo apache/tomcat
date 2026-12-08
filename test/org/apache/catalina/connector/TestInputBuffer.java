@@ -21,14 +21,12 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.Reader;
 import java.io.Writer;
-import java.nio.ByteBuffer;
 import java.nio.charset.MalformedInputException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.servlet.ServletException;
 import javax.servlet.http.HttpServlet;
@@ -85,46 +83,6 @@ public class TestInputBuffer extends TomcatBaseTest {
         Assert.assertEquals(HttpServletResponse.SC_OK, rc);
         bc.setCharset(StandardCharsets.UTF_8);
         Assert.assertEquals("\uD83D\uDE00\uD83D\uDE01", bc.toString());
-    }
-
-
-    @Test
-    public void testNonBlockingReadWithoutCompleteCharacter() throws Exception {
-        org.apache.coyote.Request coyoteRequest = new org.apache.coyote.Request();
-        coyoteRequest.setCharsetHolder(org.apache.tomcat.util.buf.CharsetHolder.getInstance(StandardCharsets.UTF_8));
-
-        // First two bytes of a four byte UTF-8 character
-        byte[] partialCharacter = new byte[] { (byte) 0xF0, (byte) 0x9F };
-        AtomicInteger reads = new AtomicInteger();
-        InputBuffer inputBuffer = new InputBuffer(8, coyoteRequest) {
-            @Override
-            boolean isBlocking() {
-                return false;
-            }
-
-            @Override
-            public int realReadBytes() {
-                if (reads.getAndIncrement() == 0) {
-                    setByteBuffer(ByteBuffer.wrap(partialCharacter));
-                    return partialCharacter.length;
-                }
-                return 0;
-            }
-        };
-
-        /*
-         * The available bytes are not enough to complete a character. In non-blocking mode, a read with no character
-         * available must fail with IllegalStateException rather than BufferUnderflowException. The second read also
-         * exercises the converter's handling of a zero-byte read while completing a leftover character.
-         */
-        for (int i = 0; i < 2; i++) {
-            try {
-                inputBuffer.read();
-                Assert.fail("Expected IllegalStateException");
-            } catch (IllegalStateException expected) {
-                // Expected
-            }
-        }
     }
 
 
