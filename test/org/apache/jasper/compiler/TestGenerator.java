@@ -1016,6 +1016,36 @@ public class TestGenerator extends TomcatBaseTest {
     }
 
     @Test
+    public void testUseBean09() throws Exception {
+        System.clearProperty("jasper.test.injected.usebean");
+        try {
+            getTomcatInstanceTestWebapp(false, true);
+
+            ByteChunk body = new ByteChunk();
+            int rc = getUrl("http://localhost:" + getPort() + "/test/jsp/generator/usebean-09.jsp", body, null);
+
+            // The id is not a valid Java identifier so translation must fail
+            Assert.assertEquals(body.toString(), HttpServletResponse.SC_INTERNAL_SERVER_ERROR, rc);
+            Assert.assertTrue(body.toString(), body.toString().contains("is not a valid Java identifier"));
+            Assert.assertNull(System.getProperty("jasper.test.injected.usebean"));
+        } finally {
+            System.clearProperty("jasper.test.injected.usebean");
+        }
+    }
+
+    @Test
+    public void testUseBean10() throws Exception {
+        // The id is a Java keyword
+        doTestJsp("usebean-10.jsp", HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+    }
+
+    @Test
+    public void testUseBean11() throws Exception {
+        // Valid, if unusual, identifiers
+        doTestJsp("usebean-11.jsp");
+    }
+
+    @Test
     public void testCustomTag01() throws Exception {
         doTestJsp("try-catch-finally-01.jsp");
     }
