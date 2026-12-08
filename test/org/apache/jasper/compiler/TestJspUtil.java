@@ -46,4 +46,28 @@ public class TestJspUtil extends TomcatBaseTest {
         }
         Assert.assertEquals(bc.toString(), HttpServletResponse.SC_OK, rc);
     }
+
+
+    @Test
+    public void testIsJavaIdentifier() {
+        Assert.assertTrue(JspUtil.isJavaIdentifier("a"));
+        Assert.assertTrue(JspUtil.isJavaIdentifier("bean1"));
+        Assert.assertTrue(JspUtil.isJavaIdentifier("_b"));
+        Assert.assertTrue(JspUtil.isJavaIdentifier("$b_1"));
+        Assert.assertTrue(JspUtil.isJavaIdentifier("\u00e9t\u00e9"));
+
+        Assert.assertFalse(JspUtil.isJavaIdentifier(null));
+        Assert.assertFalse(JspUtil.isJavaIdentifier(""));
+        Assert.assertFalse(JspUtil.isJavaIdentifier("1a"));
+        Assert.assertFalse(JspUtil.isJavaIdentifier("a b"));
+        Assert.assertFalse(JspUtil.isJavaIdentifier("a.b"));
+        Assert.assertFalse(JspUtil.isJavaIdentifier("a-b"));
+        Assert.assertFalse(JspUtil.isJavaIdentifier("a;b"));
+        Assert.assertFalse(JspUtil.isJavaIdentifier("a=null;c"));
+        Assert.assertFalse(JspUtil.isJavaIdentifier("class"));
+        Assert.assertFalse(JspUtil.isJavaIdentifier("int"));
+        Assert.assertFalse(JspUtil.isJavaIdentifier("true"));
+        Assert.assertFalse(JspUtil.isJavaIdentifier("false"));
+        Assert.assertFalse(JspUtil.isJavaIdentifier("null"));
+    }
 }
