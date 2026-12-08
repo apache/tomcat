@@ -108,6 +108,19 @@ public class UpgradeProcessorExternal extends UpgradeProcessorBase {
     // --------------------------------------------------- AutoCloseable methods
 
     @Override
+    void streamClosed() {
+        /*
+         * A blocking connection without a ReadListener does not poll for reads so nothing else will notice that the
+         * application has closed both streams. Trigger the clean-up of the connection on a container thread.
+         */
+        if (upgradeServletInputStream.isClosed() && upgradeServletOutputStream.isClosed() &&
+                stopCalled.compareAndSet(false, true)) {
+            wrapper.processSocket(SocketEvent.STOP, true);
+        }
+    }
+
+
+    @Override
     public void close() throws Exception {
         closeStreamsQuietly();
         // Triggers update of stats from UpgradeInfo to UpgradeGroupInfo
@@ -158,6 +171,8 @@ public class UpgradeProcessorExternal extends UpgradeProcessorBase {
             if (log.isTraceEnabled()) {
                 log.trace(sm.getString("upgradeProcessor.stop"));
             }
+            // The connection is already being closed. Do not trigger another STOP when closing the streams.
+            stopCalled.set(true);
             closeStreamsQuietly();
             return SocketState.CLOSED;
         } else if (status == SocketEvent.ERROR) {
@@ -169,6 +184,8 @@ public class UpgradeProcessorExternal extends UpgradeProcessorBase {
             }
             upgradeServletInputStream.onError(error);
             upgradeServletOutputStream.onError(error);
+            // The connection is already being closed. Do not trigger a STOP when closing the streams.
+            stopCalled.set(true);
             closeStreamsQuietly();
             return SocketState.CLOSED;
         } else {

@@ -303,6 +303,57 @@ public class TestUpgrade extends TomcatBaseTest {
     }
 
 
+    /*
+     * After the first OPEN_READ, a blocking upgraded connection without a ReadListener stops polling for reads. Closing
+     * the input and output streams individually (rather than closing the WebConnection) must still trigger the clean-up
+     * of the connection.
+     */
+    @Test
+    public void testBlockingUpgradeClosingStreamsIndividuallyClosesConnection() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        Context context = getProgrammaticRootContext();
+        AtomicReference<StreamsOnlyHandler> handlerRef = new AtomicReference<>();
+        Tomcat.addServlet(context, "upgrade", new HttpServlet() {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            protected void doGet(HttpServletRequest request, HttpServletResponse response)
+                    throws ServletException, IOException {
+                response.setHeader("Upgrade", "test");
+                handlerRef.set(request.upgrade(StreamsOnlyHandler.class));
+            }
+        });
+        context.addServletMapping("/", "upgrade");
+        tomcat.start();
+
+        try (Socket socket = new Socket("localhost", getPort())) {
+            socket.setSoTimeout(5000);
+            socket.getOutputStream().write(
+                    "GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: test\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+            BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream(),
+                    StandardCharsets.US_ASCII));
+            Assert.assertTrue(reader.readLine().contains("101"));
+            while (!reader.readLine().isEmpty()) {
+                // Skip response headers
+            }
+
+            // Data the application never reads. Read polling is not active for a blocking connection without a
+            // ReadListener.
+            socket.getOutputStream().write("0123456789".getBytes(StandardCharsets.US_ASCII));
+            socket.getOutputStream().flush();
+            // Allow any read dispatch to complete
+            Thread.sleep(300);
+
+            StreamsOnlyHandler handler = handlerRef.get();
+            handler.connection.getInputStream().close();
+            handler.connection.getOutputStream().close();
+
+            // Closing both streams must close the socket and destroy the handler
+            Assert.assertEquals(-1, reader.read());
+            Assert.assertTrue(handler.destroyed.await(5, TimeUnit.SECONDS));
+        }
+    }
+
     @Test
     public void testNoCallbacksAfterError() throws Exception {
         SocketWrapperBase<?> socketWrapper = EasyMock.createMock(SocketWrapperBase.class);
@@ -1049,6 +1100,22 @@ public class TestUpgrade extends TomcatBaseTest {
                 }
             }
             return super.processSocket(socket, event, dispatch);
+        }
+    }
+
+    public static class StreamsOnlyHandler implements HttpUpgradeHandler {
+        private volatile WebConnection connection;
+        private final CountDownLatch destroyed = new CountDownLatch(1);
+
+        @Override
+        public void init(WebConnection connection) {
+            // Blocking IO. No ReadListener is registered and nothing is read.
+            this.connection = connection;
+        }
+
+        @Override
+        public void destroy() {
+            destroyed.countDown();
         }
     }
 
