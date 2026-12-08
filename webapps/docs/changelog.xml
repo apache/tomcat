@@ -224,6 +224,12 @@
         exhaust the connector's executor threads. (remm)
       </fix>
       <fix>
+        Ensure that an upgraded connection using blocking IO without a
+        <code>ReadListener</code> is closed when the application closes the
+        input and output streams individually, rather than leaving the socket
+        and the upgrade handler open until shutdown. (markt)
+      </fix>
+      <fix>
         When replaying a saved request body for FORM authentication over
         HTTP/2, make the replayed body available to the application. Previously
         the body could be silently discarded because the replayed data was not

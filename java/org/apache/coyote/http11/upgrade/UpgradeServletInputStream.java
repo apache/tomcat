@@ -230,6 +230,7 @@ public class UpgradeServletInputStream extends ServletInputStream {
     public void close() throws IOException {
         eof = true;
         closed = true;
+        processor.streamClosed();
     }
 
 
