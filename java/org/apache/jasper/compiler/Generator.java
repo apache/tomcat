@@ -33,6 +33,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Set;
@@ -159,6 +160,37 @@ class Generator {
             }
         }
         return b.toString();
+    }
+
+    /**
+     * Extract the character set from a content type.
+     *
+     * @param contentType    The content type. May be {@code null}.
+     * @param defaultCharset The character set to use if the content type does not specify one
+     *
+     * @return The character set specified by the content type or the default if there is none
+     */
+    static String getCharset(String contentType, String defaultCharset) {
+        if (contentType == null) {
+            return defaultCharset;
+        }
+        int start = contentType.toLowerCase(Locale.ENGLISH).indexOf("charset=");
+        if (start < 0) {
+            return defaultCharset;
+        }
+        String charset = contentType.substring(start + "charset=".length());
+        int end = charset.indexOf(';');
+        if (end > -1) {
+            charset = charset.substring(0, end);
+        }
+        charset = charset.trim();
+        if (charset.length() > 1 && charset.startsWith("\"") && charset.endsWith("\"")) {
+            charset = charset.substring(1, charset.length() - 1).trim();
+        }
+        if (charset.isEmpty()) {
+            return defaultCharset;
+        }
+        return charset;
     }
 
     /**
@@ -574,7 +606,7 @@ class Generator {
             out.println(");");
             for (Entry<String,Long> entry : dependants.entrySet()) {
                 out.printin("_jspx_dependants.put(\"");
-                out.print(entry.getKey());
+                out.print(escape(entry.getKey()));
                 out.print("\", Long.valueOf(");
                 out.print(entry.getValue().toString());
                 out.println("L));");
@@ -611,7 +643,7 @@ class Generator {
         out.println();
         for (String packageName : packages) {
             out.printin("_jspx_imports_packages.add(\"");
-            out.print(packageName);
+            out.print(escape(packageName));
             out.println("\");");
         }
         // classes however, may be empty depending on the import declarations
@@ -625,7 +657,7 @@ class Generator {
             out.println();
             for (String className : classes) {
                 out.printin("_jspx_imports_classes.add(\"");
-                out.print(className);
+                out.print(escape(className));
                 out.println("\");");
             }
         }
@@ -838,9 +870,8 @@ class Generator {
         String omitXmlDecl = pageInfo.getOmitXmlDecl();
         if ((omitXmlDecl != null && !JspUtil.booleanValue(omitXmlDecl)) ||
                 (omitXmlDecl == null && page.getRoot().isXmlSyntax() && !pageInfo.hasJspRoot() && !ctxt.isTagFile())) {
-            String cType = pageInfo.getContentType();
-            String charSet = cType.substring(cType.indexOf("charset=") + 8);
-            out.printil("out.write(\"<?xml version=\\\"1.0\\\" encoding=\\\"" + charSet + "\\\"?>\\n\");");
+            String charSet = getCharset(pageInfo.getContentType(), page.getRoot().getPageEncoding());
+            out.printil("out.write(\"<?xml version=\\\"1.0\\\" encoding=\\\"" + escape(charSet) + "\\\"?>\\n\");");
         }
 
         /*
@@ -852,15 +883,15 @@ class Generator {
             String doctypePublic = pageInfo.getDoctypePublic();
             String doctypeSystem = pageInfo.getDoctypeSystem();
             out.printin("out.write(\"<!DOCTYPE ");
-            out.print(doctypeName);
+            out.print(escape(doctypeName));
             if (doctypePublic == null) {
                 out.print(" SYSTEM \\\"");
             } else {
                 out.print(" PUBLIC \\\"");
-                out.print(doctypePublic);
+                out.print(escape(doctypePublic));
                 out.print("\\\" \\\"");
             }
-            out.print(doctypeSystem);
+            out.print(escape(doctypeSystem));
             out.println("\\\">\\n\");");
         }
     }
@@ -1226,14 +1257,14 @@ class Generator {
                 Method meth = JspRuntimeLibrary.getReadMethod(bean, property);
                 String methodName = meth.getName();
                 out.printil("out.write(org.apache.jasper.runtime.JspRuntimeLibrary.toString(" + "(((" + beanName +
-                        ")_jspx_page_context.findAttribute(" + "\"" + name + "\"))." + methodName + "())));");
+                        ")_jspx_page_context.findAttribute(" + quote(name) + "))." + methodName + "())));");
             } else if (!STRICT_GET_PROPERTY || varInfoNames.contains(name)) {
                 // The object is a custom action with an associated
                 // VariableInfo entry for this name.
                 // Get the class name and then introspect at runtime.
                 out.printil("out.write(org.apache.jasper.runtime.JspRuntimeLibrary.toString" +
                         "(org.apache.jasper.runtime.JspRuntimeLibrary.handleGetProperty" +
-                        "(_jspx_page_context.findAttribute(\"" + name + "\"), \"" + property + "\")));");
+                        "(_jspx_page_context.findAttribute(" + quote(name) + "), " + quote(property) + ")));");
             } else {
                 throw new JasperException(Localizer.getMessage("jsp.error.invalid.name", n.getStart(), name));
             }
@@ -1252,17 +1283,17 @@ class Generator {
 
             if ("*".equals(property)) {
                 out.printil("org.apache.jasper.runtime.JspRuntimeLibrary.introspect(" +
-                        "_jspx_page_context.findAttribute(" + "\"" + name + "\"), request);");
+                        "_jspx_page_context.findAttribute(" + quote(name) + "), request);");
             } else if (value == null) {
                 if (param == null) {
                     param = property; // default to same as property
                 }
                 out.printil("org.apache.jasper.runtime.JspRuntimeLibrary.introspecthelper(" +
-                        "_jspx_page_context.findAttribute(\"" + name + "\"), \"" + property +
-                        "\", request.getParameter(\"" + param + "\"), " + "request, \"" + param + "\", false);");
+                        "_jspx_page_context.findAttribute(" + quote(name) + "), " + quote(property) +
+                        ", request.getParameter(" + quote(param) + "), " + "request, " + quote(param) + ", false);");
             } else if (value.isExpression()) {
                 out.printil("org.apache.jasper.runtime.JspRuntimeLibrary.handleSetProperty(" +
-                        "_jspx_page_context.findAttribute(\"" + name + "\"), \"" + property + "\",");
+                        "_jspx_page_context.findAttribute(" + quote(name) + "), " + quote(property) + ",");
                 out.print(attributeValue(value, false, null));
                 out.println(");");
             } else if (value.isELInterpreterInput()) {
@@ -1280,7 +1311,7 @@ class Generator {
                 // - 'this' (either the generated Servlet or the generated tag
                 // handler for Tag files) is a FunctionMapper.
                 out.printil("org.apache.jasper.runtime.JspRuntimeLibrary.handleSetPropertyExpression(" +
-                        "_jspx_page_context.findAttribute(\"" + name + "\"), \"" + property + "\", " +
+                        "_jspx_page_context.findAttribute(" + quote(name) + "), " + quote(property) + ", " +
                         quote(value.getValue()) + ", " + "_jspx_page_context, " + value.getEL().getMapName() + ");");
             } else if (value.isNamedAttribute()) {
                 // If the value for setProperty was specified via
@@ -1288,11 +1319,11 @@ class Generator {
                 // that body.
                 String valueVarName = generateNamedAttributeValue(value.getNamedAttributeNode());
                 out.printil("org.apache.jasper.runtime.JspRuntimeLibrary.introspecthelper(" +
-                        "_jspx_page_context.findAttribute(\"" + name + "\"), \"" + property + "\", " + valueVarName +
-                        ", null, null, false);");
+                        "_jspx_page_context.findAttribute(" + quote(name) + "), " + quote(property) + ", " +
+                        valueVarName + ", null, null, false);");
             } else {
                 out.printin("org.apache.jasper.runtime.JspRuntimeLibrary.introspecthelper(" +
-                        "_jspx_page_context.findAttribute(\"" + name + "\"), \"" + property + "\", ");
+                        "_jspx_page_context.findAttribute(" + quote(name) + "), " + quote(property) + ", ");
                 out.print(attributeValue(value, false, null));
                 out.println(", null, null, false);");
             }
@@ -3152,11 +3183,11 @@ class Generator {
                     if ("".equals(uri) || (uri == null)) {
                         out.print("null");
                     } else {
-                        out.print("\"" + attrs[i].getURI() + "\"");
+                        out.print(quote(attrs[i].getURI()));
                     }
-                    out.print(", \"");
-                    out.print(attrs[i].getLocalName());
-                    out.print("\", ");
+                    out.print(", ");
+                    out.print(quote(attrs[i].getLocalName()));
+                    out.print(", ");
                     out.print(attrValue);
                     out.println(");");
                 } else {
@@ -3410,8 +3441,8 @@ class Generator {
             String evaluatedAttribute = evaluateAttribute(getTagHandlerInfo(n), valueAttribute, n, null);
 
             // call the multi-line logic equivalent of SetTag
-            out.printil("org.apache.jasper.runtime.JspRuntimeLibrary.nonstandardSetTag(_jspx_page_context, \"" +
-                    varValue + "\", " + evaluatedAttribute + ", " + scopeValue + ");");
+            out.printil("org.apache.jasper.runtime.JspRuntimeLibrary.nonstandardSetTag(_jspx_page_context, " +
+                    quote(varValue) + ", " + evaluatedAttribute + ", " + scopeValue + ");");
 
             // Generate end of method
             out.popIndent();
@@ -3496,11 +3527,11 @@ class Generator {
             JspAttribute scope = jspAttributes.get("scope");
             if (scope == null) {
                 // c:remove without a scope means remove from all scopes
-                out.printil("pageContext.removeAttribute(\"" + varValue + "\");");
+                out.printil("pageContext.removeAttribute(" + quote(varValue) + ");");
             } else {
                 // c:remove with a scope means remove only from the specified scope
                 String scopeValue = translateScopeToConstant(jspAttributes);
-                out.printil("pageContext.removeAttribute(\"" + varValue + "\", " + scopeValue + ");");
+                out.printil("pageContext.removeAttribute(" + quote(varValue) + ", " + scopeValue + ");");
             }
             // Generate end of method
             out.popIndent();
@@ -3930,9 +3961,9 @@ class Generator {
             out.println(";");
             // Tag files should also set jspContext attributes
             // Only called for tag files so always set the jspContext
-            out.printin("jspContext.setAttribute(\"");
-            out.print(attrInfo.getName());
-            out.print("\", ");
+            out.printin("jspContext.setAttribute(");
+            out.print(quote(attrInfo.getName()));
+            out.print(", ");
             out.print(javaName);
             out.println(");");
             out.popIndent();
@@ -4093,9 +4124,9 @@ class Generator {
 
         // Expose the Map containing dynamic attributes as a page-scoped var
         if (tagInfo.hasDynamicAttributes()) {
-            out.printin("_jspx_page_context.setAttribute(\"");
-            out.print(tagInfo.getDynamicAttributesMapName());
-            out.print("\", _jspx_dynamic_attrs);");
+            out.printin("_jspx_page_context.setAttribute(");
+            out.print(quote(tagInfo.getDynamicAttributesMapName()));
+            out.print(", _jspx_dynamic_attrs);");
         }
     }
 
