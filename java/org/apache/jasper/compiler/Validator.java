@@ -536,6 +536,10 @@ class Validator {
                 err.jspError(n, "jsp.error.usebean.missingType");
             }
 
+            if (!JspUtil.isJavaIdentifier(name)) {
+                err.jspError(n, "jsp.error.usebean.invalidId", name);
+            }
+
             if (beanInfo.checkVariable(name)) {
                 err.jspError(n, "jsp.error.usebean.duplicate");
             }
