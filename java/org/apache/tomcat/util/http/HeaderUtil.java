@@ -41,7 +41,9 @@ public class HeaderUtil {
         disallowedTrailerFieldNames.add("date");
         disallowedTrailerFieldNames.add("expires");
         disallowedTrailerFieldNames.add("host");
+        disallowedTrailerFieldNames.add("keep-alive");
         disallowedTrailerFieldNames.add("location");
+        disallowedTrailerFieldNames.add("proxy-connection");
         disallowedTrailerFieldNames.add("retry-after");
         disallowedTrailerFieldNames.add("te");
         disallowedTrailerFieldNames.add("trailer");
