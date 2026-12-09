@@ -58,6 +58,9 @@ class WindowAllocationManager {
 
     private int waitingFor = NONE;
 
+    // The write listener is cleared when async processing completes so it cannot show the type of wait
+    private boolean nonBlockingWait;
+
     WindowAllocationManager(Stream stream) {
         this.stream = stream;
     }
@@ -147,6 +150,7 @@ class WindowAllocationManager {
             }
 
             waitingFor = waitTarget;
+            nonBlockingWait = false;
             long startNanos = -1;
 
             // Loop to handle spurious wake-ups
@@ -182,6 +186,7 @@ class WindowAllocationManager {
         try {
             if (waitingFor == NONE) {
                 waitingFor = waitTarget;
+                nonBlockingWait = true;
             } else if (waitingFor == waitTarget) {
                 // NO-OP
                 // Non-blocking post-processing may attempt to flush
@@ -213,7 +218,7 @@ class WindowAllocationManager {
                 waitingFor = NONE;
                 Response response = stream.getCoyoteResponse();
                 if (response != null) {
-                    if (response.getWriteListener() == null) {
+                    if (!nonBlockingWait) {
                         // Blocking, so use notify to release StreamOutputBuffer
                         if (log.isDebugEnabled()) {
                             log.debug(sm.getString("windowAllocationManager.notified", stream.getConnectionId(),
