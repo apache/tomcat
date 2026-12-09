@@ -23,6 +23,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 import javax.tools.Diagnostic;
 import javax.tools.DiagnosticCollector;
@@ -52,7 +53,7 @@ public class JavaCompiler extends Compiler {
 
         long t1 = 0;
         if (log.isDebugEnabled()) {
-            t1 = System.currentTimeMillis();
+            t1 = System.nanoTime();
         }
 
         javax.tools.JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
@@ -98,8 +99,9 @@ public class JavaCompiler extends Compiler {
             }
 
             if (log.isDebugEnabled()) {
-                long t2 = System.currentTimeMillis();
-                log.debug(Localizer.getMessage("jsp.compiled", ctxt.getServletJavaFileName(), Long.valueOf(t2 - t1)));
+                long t2 = System.nanoTime();
+                log.debug(Localizer.getMessage("jsp.compiled", ctxt.getServletJavaFileName(),
+                        Long.valueOf(TimeUnit.NANOSECONDS.toMillis(t2 - t1))));
             }
 
             if (ctxt.isPrototypeMode()) {

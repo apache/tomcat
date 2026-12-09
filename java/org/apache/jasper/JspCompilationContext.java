@@ -739,7 +739,7 @@ public class JspCompilationContext {
                 jsw.setCompilationException(ex);
                 if (options.getDevelopment() && options.getRecompileOnFail()) {
                     // Force a recompilation attempt on next access
-                    jsw.setLastModificationTest(-1);
+                    jsw.setLastModificationTest(Long.MIN_VALUE);
                 }
                 throw ex;
             } catch (FileNotFoundException fnfe) {
