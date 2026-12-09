@@ -328,7 +328,7 @@ public class HTMLManagerServlet extends ManagerServlet {
         args[0] = getServletContext().getContextPath();
         args[1] = smClient.getString("htmlManagerServlet.title");
         if (htmlSubTitle != null) {
-            args[1] += "</font><br/><font size=\"+1\">" + Escape.htmlElementContent(htmlSubTitle);
+            args[1] += "</font><br/><font size=\"+1\">" + htmlSubTitle;
         }
 
         // HTML Header Section
