@@ -23,6 +23,7 @@ import java.security.Security;
 import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.TimeUnit;
 
 import org.apache.catalina.LifecycleException;
 import org.apache.catalina.LifecycleState;
@@ -242,7 +243,7 @@ public abstract class SessionIdGeneratorBase extends LifecycleBase implements Se
 
         SecureRandom result = null;
 
-        long t1 = System.currentTimeMillis();
+        long t1 = System.nanoTime();
         if (secureRandomClass != null) {
             try {
                 // Construct and seed a new random number generator
@@ -290,9 +291,10 @@ public abstract class SessionIdGeneratorBase extends LifecycleBase implements Se
         // Force seeding to take place
         result.nextInt();
 
-        long t2 = System.currentTimeMillis();
-        if ((t2 - t1) > 100) {
-            log.warn(sm.getString("sessionIdGeneratorBase.createRandom", result.getAlgorithm(), Long.valueOf(t2 - t1)));
+        long t2 = System.nanoTime();
+        if ((t2 - t1) > TimeUnit.MILLISECONDS.toNanos(100)) {
+            log.warn(sm.getString("sessionIdGeneratorBase.createRandom", result.getAlgorithm(),
+                    Long.valueOf(TimeUnit.NANOSECONDS.toMillis(t2 - t1))));
         }
         return result;
     }
