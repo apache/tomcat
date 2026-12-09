@@ -86,7 +86,7 @@ public class ParallelNioSender extends AbstractSender implements MultiPointSende
 
     @Override
     public synchronized void sendMessage(Member[] destination, ChannelMessage msg) throws ChannelException {
-        long start = System.currentTimeMillis();
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(getTimeout());
         if ((msg.getOptions() & Channel.SEND_OPTIONS_SECURE) != 0) {
             try {
                 sendSecure(destination, msg);
@@ -114,9 +114,8 @@ public class ParallelNioSender extends AbstractSender implements MultiPointSende
         ChannelException cx = null;
         try {
             // loop until complete, an error happens, or we timeout
-            long delta = System.currentTimeMillis() - start;
             boolean waitForAck = (Channel.SEND_OPTIONS_USE_ACK & msg.getOptions()) == Channel.SEND_OPTIONS_USE_ACK;
-            while ((remaining > 0) && (delta < getTimeout())) {
+            while ((remaining > 0) && (deadline - System.nanoTime()) > 0) {
                 try {
                     SendResult result = doLoop(selectTimeout, getMaxRetryAttempts(), waitForAck, msg);
                     remaining -= result.getCompleted();
@@ -147,7 +146,6 @@ public class ParallelNioSender extends AbstractSender implements MultiPointSende
                     }
                     throw cx;
                 }
-                delta = System.currentTimeMillis() - start;
             }
             if (remaining > 0) {
                 // timeout has occurred

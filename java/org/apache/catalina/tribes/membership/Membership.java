@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.concurrent.TimeUnit;
 
 import org.apache.catalina.tribes.Member;
 
@@ -322,9 +323,11 @@ public class Membership implements Cloneable {
          */
         protected final Member mbr;
         /**
-         * The last time we heard from this member.
+         * The last time we heard from this member. Measured with
+         * {@link System#nanoTime()}. {@link Long#MIN_VALUE} means that the
+         * member has not been accessed yet.
          */
-        protected long lastHeardFrom;
+        protected long lastHeardFromNanos = Long.MIN_VALUE;
 
         /**
          * Constructor.
@@ -338,7 +341,7 @@ public class Membership implements Cloneable {
          * Indicate that this member has been accessed.
          */
         public void accessed() {
-            lastHeardFrom = System.currentTimeMillis();
+            lastHeardFromNanos = System.nanoTime();
         }
 
         /**
@@ -358,7 +361,14 @@ public class Membership implements Cloneable {
          * @return <code>true</code> if the member has expired, otherwise <code>false</code>
          */
         public boolean hasExpired(long maxtime) {
-            return !mbr.isLocal() && (System.currentTimeMillis() - lastHeardFrom) > maxtime;
+            if (mbr.isLocal()) {
+                return false;
+            }
+            if (lastHeardFromNanos == Long.MIN_VALUE) {
+                // The member was added without ever being accessed and expires immediately
+                return true;
+            }
+            return (System.nanoTime() - lastHeardFromNanos) > TimeUnit.MILLISECONDS.toNanos(maxtime);
         }
     }
 }
