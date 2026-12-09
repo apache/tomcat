@@ -21,6 +21,7 @@ import java.io.InterruptedIOException;
 import java.nio.ByteBuffer;
 import java.util.Iterator;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.Lock;
@@ -750,13 +751,15 @@ public abstract class AbstractProcessor extends AbstractProcessorLight implement
      */
     @Override
     public void timeoutAsync(long now) {
-        if (now < 0) {
+        if (now == Long.MIN_VALUE) {
             doTimeoutAsync();
         } else {
             long asyncTimeout = getAsyncTimeout();
             if (asyncTimeout > 0) {
                 long asyncStart = asyncStateMachine.getLastAsyncStart();
-                if ((now - asyncStart) > asyncTimeout) {
+                // asyncStart is Long.MIN_VALUE when no async processing has started, e.g. after a recycle that
+                // raced with this check, and it must not be subtracted from now as that would overflow
+                if (asyncStart != Long.MIN_VALUE && (now - asyncStart) > TimeUnit.MILLISECONDS.toNanos(asyncTimeout)) {
                     doTimeoutAsync();
                 }
             } else if (!asyncStateMachine.isAvailable()) {
