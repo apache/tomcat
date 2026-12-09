@@ -841,6 +841,10 @@
         discarded until the next date change for rotatable handlers, or
         permanently for non-rotatable handlers. (remm)
       </fix>
+      <fix>
+        Improve robustness of the user data log suppression and string
+        cache statistics to system clock jumps. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
 </section>
