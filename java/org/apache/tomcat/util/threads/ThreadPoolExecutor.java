@@ -366,13 +366,18 @@ public class ThreadPoolExecutor extends AbstractExecutorService {
      */
     private final AtomicInteger submittedCount = new AtomicInteger(0);
     private final ThreadLocal<RejectedTask> rejectedTask = new ThreadLocal<>();
-    private final AtomicLong lastContextStoppedTime = new AtomicLong(0L);
+    /**
+     * Most recent time, measured with {@link System#nanoTime()}, when a context was stopped. Used to trigger renewal of
+     * threads created before that time. {@link Long#MIN_VALUE} means that no context has been stopped yet.
+     */
+    private final AtomicLong lastContextStoppedTimeNanos = new AtomicLong(Long.MIN_VALUE);
 
     /**
-     * Most recent time in ms when a thread decided to kill itself to avoid potential memory leaks. Useful to throttle
-     * the rate of renewals of threads.
+     * Most recent time, measured with {@link System#nanoTime()}, when a thread decided to kill itself to avoid
+     * potential memory leaks. Useful to throttle the rate of renewals of threads. {@link Long#MIN_VALUE} means that no
+     * thread has killed itself yet.
      */
-    private final AtomicLong lastTimeThreadKilledItself = new AtomicLong(0L);
+    private final AtomicLong lastTimeThreadKilledItself = new AtomicLong(Long.MIN_VALUE);
 
     /*
      * All user control parameters are declared as volatiles so that ongoing actions are based on freshest values, but
@@ -1650,7 +1655,7 @@ public class ThreadPoolExecutor extends AbstractExecutorService {
      * threads that were created before the context was stopped.
      */
     public void contextStopping() {
-        this.lastContextStoppedTime.set(System.currentTimeMillis());
+        this.lastContextStoppedTimeNanos.set(System.nanoTime());
 
         // save the current pool parameters to restore them later
         int savedCorePoolSize = this.getCorePoolSize();
@@ -1896,8 +1901,9 @@ public class ThreadPoolExecutor extends AbstractExecutorService {
     protected void stopCurrentThreadIfNeeded() {
         if (currentThreadShouldBeStopped()) {
             long lastTime = lastTimeThreadKilledItself.longValue();
-            if (lastTime + threadRenewalDelay < System.currentTimeMillis()) {
-                if (lastTimeThreadKilledItself.compareAndSet(lastTime, System.currentTimeMillis() + 1)) {
+            if (lastTime == Long.MIN_VALUE ||
+                    System.nanoTime() - lastTime > TimeUnit.MILLISECONDS.toNanos(threadRenewalDelay)) {
+                if (lastTimeThreadKilledItself.compareAndSet(lastTime, System.nanoTime() + 1)) {
                     // OK, it's really time to dispose of this thread
 
                     final String msg = sm.getString("threadPoolExecutor.threadStoppedToAvoidPotentialLeak",
@@ -1919,7 +1925,9 @@ public class ThreadPoolExecutor extends AbstractExecutorService {
     protected boolean currentThreadShouldBeStopped() {
         Thread currentThread = Thread.currentThread();
         if (threadRenewalDelay >= 0 && currentThread instanceof TaskThread currentTaskThread) {
-            return currentTaskThread.getCreationTime() < this.lastContextStoppedTime.longValue();
+            long lastContextStoppedTimeNanos = this.lastContextStoppedTimeNanos.longValue();
+            return lastContextStoppedTimeNanos != Long.MIN_VALUE &&
+                    lastContextStoppedTimeNanos - currentTaskThread.getCreationTimeNanos() > 0;
         }
         return false;
     }
