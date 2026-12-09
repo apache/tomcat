@@ -27,6 +27,7 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 import org.apache.catalina.tribes.Channel;
 import org.apache.catalina.tribes.ChannelException;
@@ -124,12 +125,12 @@ public class TcpFailureDetector extends ChannelInterceptorBase implements TcpFai
     private int checksInFlight = 0;
 
     /**
-     * Map of members suspected of being dead and their detection time.
+     * Map of members suspected of being dead and their detection time, measured with {@link System#nanoTime()}.
      */
     protected final HashMap<Member,Long> removeSuspects = new HashMap<>();
 
     /**
-     * Map of members suspected of rejoining and their detection time.
+     * Map of members suspected of rejoining and their detection time, measured with {@link System#nanoTime()}.
      */
     protected final HashMap<Member,Long> addSuspects = new HashMap<>();
 
@@ -206,7 +207,7 @@ public class TcpFailureDetector extends ChannelInterceptorBase implements TcpFai
                         addSuspects.remove(member);
                         notify = true;
                     } else if (member instanceof StaticMember) {
-                        addSuspects.put(member, Long.valueOf(System.currentTimeMillis()));
+                        addSuspects.put(member, Long.valueOf(System.nanoTime()));
                     }
                 }
             }
@@ -260,7 +261,7 @@ public class TcpFailureDetector extends ChannelInterceptorBase implements TcpFai
                 membership.removeMember(member);
                 removeSuspects.remove(member);
                 if (member instanceof StaticMember) {
-                    addSuspects.put(member, Long.valueOf(System.currentTimeMillis()));
+                    addSuspects.put(member, Long.valueOf(System.nanoTime()));
                 }
             }
             super.memberDisappeared(member);
@@ -294,7 +295,7 @@ public class TcpFailureDetector extends ChannelInterceptorBase implements TcpFai
                     applied = true;
                     if (alive) {
                         // add the member as suspect
-                        removeSuspects.put(member, Long.valueOf(System.currentTimeMillis()));
+                        removeSuspects.put(member, Long.valueOf(System.nanoTime()));
                         recordMemberEvent(member);
                     } else {
                         // not correct, we need to maintain the map
@@ -302,7 +303,7 @@ public class TcpFailureDetector extends ChannelInterceptorBase implements TcpFai
                         recordMemberEvent(member);
                         removeSuspects.remove(member);
                         if (member instanceof StaticMember) {
-                            addSuspects.put(member, Long.valueOf(System.currentTimeMillis()));
+                            addSuspects.put(member, Long.valueOf(System.nanoTime()));
                         }
                         notify = true;
                     }
@@ -406,7 +407,7 @@ public class TcpFailureDetector extends ChannelInterceptorBase implements TcpFai
                         recordMemberEvent(member);
                         removeSuspects.remove(member);
                         if (member instanceof StaticMember) {
-                            addSuspects.put(member, Long.valueOf(System.currentTimeMillis()));
+                            addSuspects.put(member, Long.valueOf(System.nanoTime()));
                         }
                         disappeared = true;
                     }
@@ -506,7 +507,7 @@ public class TcpFailureDetector extends ChannelInterceptorBase implements TcpFai
                         membership.removeMember(m);
                         recordMemberEvent(m);
                         if (m instanceof StaticMember) {
-                            addSuspects.put(m, Long.valueOf(System.currentTimeMillis()));
+                            addSuspects.put(m, Long.valueOf(System.nanoTime()));
                         }
                         removeSuspects.remove(m);
                         disappeared = true;
@@ -637,8 +638,8 @@ public class TcpFailureDetector extends ChannelInterceptorBase implements TcpFai
             Long suspectTime = removeSuspects.get(m);
             // the member may have been removed from the map while it was being checked
             if (suspectTime != null) {
-                long timeNow = System.currentTimeMillis();
-                int timeIdle = (int) ((timeNow - suspectTime.longValue()) / 1000L);
+                long timeNow = System.nanoTime();
+                int timeIdle = (int) TimeUnit.NANOSECONDS.toSeconds(timeNow - suspectTime.longValue());
                 if (timeIdle > removeSuspectsTimeout) {
                     removeSuspects.remove(m); // remove suspect member
                 }

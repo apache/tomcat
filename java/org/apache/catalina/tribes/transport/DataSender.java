@@ -92,7 +92,7 @@ public interface DataSender {
     int getRequestCount();
 
     /**
-     * Returns the connection time.
+     * Returns the connection time, in epoch milliseconds.
      *
      * @return the time to connect
      */
