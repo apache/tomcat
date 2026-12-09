@@ -1719,7 +1719,8 @@ public class ConnectionPool {
             String trace = con.getStackTrace();
             if (poolProperties.isLogAbandoned()) {
                 log.warn(MessageFactory.get("connectionPool.connectionSuspect",
-                        con, Long.valueOf(System.currentTimeMillis() - con.getTimestamp()), trace));
+                        con, Long.valueOf(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - con.getTimestampNanos())),
+                        trace));
             }
             org.apache.tomcat.jdbc.pool.jmx.ConnectionPool jmx = jmxPool;
             if (jmx != null) {
@@ -1909,8 +1910,9 @@ public class ConnectionPool {
             }
         }
 
-        // Get the current time stamp
-        long now = System.currentTimeMillis();
+        // The wait below measures elapsed time, so it runs on the monotonic clock: a system clock jump can
+        // neither fail every waiting borrower at once nor extend the wait
+        long now = System.nanoTime();
         // See if there is one available immediately
         PooledConnection con = idle.poll();
 
@@ -1954,8 +1956,12 @@ public class ConnectionPool {
             if (wait == -1) {
                 maxWait = (poolProperties.getMaxWait() <= 0) ? Long.MAX_VALUE : poolProperties.getMaxWait();
             }
+            // An unbounded wait saturates the conversion to the largest nanosecond value, which the
+            // comparisons below never see run out
+            long maxWaitNanos = TimeUnit.MILLISECONDS.toNanos(maxWait);
+            long waitSliceNanos = TimeUnit.MILLISECONDS.toNanos(WAIT_SLICE_MILLIS);
 
-            long timetowait = Math.max(0, maxWait - (System.currentTimeMillis() - now));
+            long timetowaitNanos = Math.max(0, maxWaitNanos - (System.nanoTime() - now));
             waitcount.incrementAndGet();
             try {
                 // A connection may have been destroyed between the size check
@@ -1973,7 +1979,7 @@ public class ConnectionPool {
                     }
                 }
                 // Retrieve an existing connection
-                if (!(idle instanceof FairBlockingQueue) && timetowait > WAIT_SLICE_MILLIS) {
+                if (!(idle instanceof FairBlockingQueue) && timetowaitNanos > waitSliceNanos) {
                     // A plain queue knows nothing about failing a wait that is
                     // parked in it - only the fair queue is told to terminate
                     // when the pool closes. A long wait parked here would
@@ -1987,17 +1993,17 @@ public class ConnectionPool {
                     // from now, so the slicing never moves when a wait
                     // expires, it only lets a closure be noticed early.
                     while (con == null && !isClosed()) {
-                        long remaining = maxWait - (System.currentTimeMillis() - now);
-                        if (remaining <= WAIT_SLICE_MILLIS) {
+                        long remaining = maxWaitNanos - (System.nanoTime() - now);
+                        if (remaining <= waitSliceNanos) {
                             if (remaining > 0) {
-                                con = idle.poll(remaining, TimeUnit.MILLISECONDS);
+                                con = idle.poll(toMillisRoundUp(remaining), TimeUnit.MILLISECONDS);
                             }
                             break;
                         }
                         con = idle.poll(WAIT_SLICE_MILLIS, TimeUnit.MILLISECONDS);
                     }
                 } else {
-                    con = idle.poll(timetowait, TimeUnit.MILLISECONDS);
+                    con = idle.poll(toMillisRoundUp(timetowaitNanos), TimeUnit.MILLISECONDS);
                 }
             } catch (InterruptedException ex) {
                 if (poolProperties.getPropagateInterruptState()) {
@@ -2030,7 +2036,7 @@ public class ConnectionPool {
                     // this borrower for the life of the pool's classloader.
                     throw new SQLException(MessageFactory.get("connectionPool.poolClosed"));
                 }
-                if ((System.currentTimeMillis() - now) >= maxWait) {
+                if ((System.nanoTime() - now) >= maxWaitNanos) {
                     org.apache.tomcat.jdbc.pool.jmx.ConnectionPool jmx = jmxPool;
                     if (jmx != null) {
                         jmx.notify(org.apache.tomcat.jdbc.pool.jmx.ConnectionPool.POOL_EMPTY,
@@ -2038,13 +2044,30 @@ public class ConnectionPool {
                     }
                     throw new PoolExhaustedException(MessageFactory.get("connectionPool.poolEmptyTimeout",
                             Thread.currentThread().getName(), Long.valueOf(maxWait / 1000), Integer.valueOf(size.get()),
-                            Integer.valueOf(busy.size()), Integer.valueOf(idle.size()), Long.valueOf(timetowait)));
+                            Integer.valueOf(busy.size()), Integer.valueOf(idle.size()),
+                            Long.valueOf(toMillisRoundUp(timetowaitNanos))));
                 } else {
                     // No timeout, lets try again
                     continue;
                 }
             }
         }
+    }
+
+    /**
+     * Converts a nanosecond duration to milliseconds, rounding up, so that a remaining wait of less than a
+     * millisecond is not truncated to zero and does not turn into a no-wait poll.
+     *
+     * @param durationNanos the duration to convert, in nanoseconds
+     *
+     * @return the duration in milliseconds, rounded up
+     */
+    private static long toMillisRoundUp(long durationNanos) {
+        long millis = durationNanos / 1_000_000L;
+        if (durationNanos % 1_000_000L != 0) {
+            millis++;
+        }
+        return millis;
     }
 
     /**
@@ -2190,8 +2213,27 @@ public class ConnectionPool {
             }
 
             // Evaluate username/password change as well as max age functionality
-            boolean credentialsDiffer = con.shouldForceReconnect(username, password);
-            boolean forceReconnect = credentialsDiffer || con.isMaxAgeExpired();
+            boolean credentialsDiffer;
+            boolean forceReconnect;
+            try {
+                credentialsDiffer = con.shouldForceReconnect(username, password);
+                forceReconnect = credentialsDiffer || con.isMaxAgeExpired();
+            } catch (Throwable x) {
+                // The credentials check and the max age check call the overridable shouldForceReconnect() and
+                // isMaxAgeExpired(). A throwable from either would otherwise leave this connection, already claimed
+                // out of the idle queue, in neither queue and gone from the budget for the life of the pool, as the
+                // reconnect guard below explains. Retire it and refuse the borrow, reporting the throwable as an
+                // SQLException.
+                ExceptionUtils.handleThrowable(x);
+                release(con);
+                setToNull = true;
+                if (x instanceof SQLException) {
+                    throw (SQLException) x;
+                }
+                SQLException ex = new SQLException(x.getMessage());
+                ex.initCause(x);
+                throw ex;
+            }
 
             if (!con.isDiscarded() && !con.isInitialized()) {
                 // Here it states that the connection not discarded, but the connection is null
@@ -2552,7 +2594,8 @@ public class ConnectionPool {
                 if (con.isSuspect()) {
                     if (poolProperties.isLogAbandoned() && log.isInfoEnabled()) {
                         log.info(MessageFactory.get("connectionPool.suspectConnectionReturned",
-                                con, Long.valueOf(System.currentTimeMillis() - con.getTimestamp())));
+                                con, Long.valueOf(
+                                        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - con.getTimestampNanos()))));
                     }
                     org.apache.tomcat.jdbc.pool.jmx.ConnectionPool jmx = jmxPool;
                     if (jmx != null) {
@@ -2717,9 +2760,9 @@ public class ConnectionPool {
                         // be charged as an abandonment or a suspect.
                         continue;
                     }
-                    long time = con.getTimestamp();
-                    long now = System.currentTimeMillis();
-                    if (shouldAbandon() && (now - time) > con.getAbandonTimeout()) {
+                    long age = System.nanoTime() - con.getTimestampNanos();
+                    if (shouldAbandon() &&
+                            age > TimeUnit.MILLISECONDS.toNanos(con.getAbandonTimeout())) {
                         // Claim the connection before acting on it; without
                         // a real lock the checks above may already be stale,
                         // and a connection the application returned to the
@@ -2737,7 +2780,7 @@ public class ConnectionPool {
                         }
                         abandon(con);
                         setToNull = true;
-                    } else if (sto > 0 && (now - time) > (sto * 1000L)) {
+                    } else if (sto > 0 && age > TimeUnit.SECONDS.toNanos(sto)) {
                         if (isClosed()) {
                             // As for the abandonment above, a closure that
                             // landed here must not report the session as a
@@ -2784,7 +2827,7 @@ public class ConnectionPool {
             if (idle.isEmpty()) {
                 return;
             }
-            long now = System.currentTimeMillis();
+            long now = System.nanoTime();
             Iterator<PooledConnection> unlocked = idle.iterator();
             // Walk every idle connection: a purge-stale connection is released regardless of
             // the minIdle floor, even when the pool is already at or below it. The floor is
@@ -2799,7 +2842,7 @@ public class ConnectionPool {
                     if (busy.contains(con)) {
                         continue;
                     }
-                    long time = con.getTimestamp();
+                    long time = con.getTimestampNanos();
                     if (shouldReleaseIdle(now, con, time, ignoreMinSize)) {
                         // Claim the connection before acting on it; without
                         // a real lock the checks above may already be stale,
@@ -2836,9 +2879,9 @@ public class ConnectionPool {
     /**
      * Determines whether an idle connection should be released from the pool.
      *
-     * @param now  the current time in milliseconds
+     * @param now  the current time, as defined by {@link System#nanoTime()}
      * @param con  the pooled connection to evaluate
-     * @param time the timestamp when the connection last became idle
+     * @param time the timestamp when the connection last became idle, as defined by {@link System#nanoTime()}
      *
      * @return {@code true} if the connection should be released
      */
@@ -2852,9 +2895,9 @@ public class ConnectionPool {
      * Purge-stale connections are always released: the floor protects connections that are merely idle, not ones a
      * purge has already marked for retirement.
      *
-     * @param now          the current time in milliseconds
+     * @param now          the current time, as defined by {@link System#nanoTime()}
      * @param con          the pooled connection to evaluate
-     * @param time         the timestamp when the connection last became idle
+     * @param time         the timestamp when the connection last became idle, as defined by {@link System#nanoTime()}
      * @param ignoreMinSize whether the minIdle floor may be ignored for an aged connection
      *
      * @return {@code true} if the connection should be released
@@ -2863,7 +2906,7 @@ public class ConnectionPool {
         if (con.getConnectionVersion() < getPoolVersion()) {
             return true;
         }
-        return (con.getReleaseTime() > 0) && ((now - time) > con.getReleaseTime()) &&
+        return (con.getReleaseTime() > 0) && ((now - time) > TimeUnit.MILLISECONDS.toNanos(con.getReleaseTime())) &&
                 (ignoreMinSize || getSize() > poolProperties.getMinIdle());
     }
 
