@@ -20,6 +20,7 @@ import java.io.IOException;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Lock;
 
 import org.apache.catalina.Lifecycle;
@@ -323,6 +324,7 @@ public abstract class PersistentManagerBase extends ManagerBase implements Store
     public void processExpires() {
 
         long timeNow = System.currentTimeMillis();
+        long start = System.nanoTime();
         Session[] sessions = findSessions();
         int expireHere = 0;
         if (log.isTraceEnabled()) {
@@ -338,12 +340,12 @@ public abstract class PersistentManagerBase extends ManagerBase implements Store
             ((StoreBase) getStore()).processExpires();
         }
 
-        long timeEnd = System.currentTimeMillis();
+        long elapsedNanos = System.nanoTime() - start;
         if (log.isTraceEnabled()) {
-            log.trace("End expire sessions " + getName() + " processingTime " + (timeEnd - timeNow) +
-                    " expired sessions: " + expireHere);
+            log.trace("End expire sessions " + getName() + " processingTime " +
+                    TimeUnit.NANOSECONDS.toMillis(elapsedNanos) + " expired sessions: " + expireHere);
         }
-        processingTime += (timeEnd - timeNow);
+        addProcessingTime(elapsedNanos);
 
     }
 
