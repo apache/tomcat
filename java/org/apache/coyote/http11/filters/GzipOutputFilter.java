@@ -66,6 +66,14 @@ public class GzipOutputFilter implements OutputFilter {
     protected final OutputStream fakeOutputStream = new FakeOutputStream();
 
 
+    /**
+     * Has the compressed output been finished? Once {@link #end()} has been called, the compression stream must not be
+     * finished again: if writing the compressed data failed (e.g. the client reset the HTTP/2 stream), the JDK has
+     * already ended the Deflater and a second finish() would throw a NullPointerException.
+     */
+    private boolean finished = false;
+
+
     // --------------------------------------------------- OutputBuffer Methods
 
     @Override
@@ -129,11 +137,14 @@ public class GzipOutputFilter implements OutputFilter {
 
     @Override
     public void end() throws IOException {
-        if (compressionStream == null) {
-            compressionStream = new GZIPOutputStream(fakeOutputStream, true);
+        if (!finished) {
+            finished = true;
+            if (compressionStream == null) {
+                compressionStream = new GZIPOutputStream(fakeOutputStream, true);
+            }
+            compressionStream.finish();
+            compressionStream.close();
         }
-        compressionStream.finish();
-        compressionStream.close();
         buffer.end();
     }
 
@@ -142,6 +153,7 @@ public class GzipOutputFilter implements OutputFilter {
     public void recycle() {
         // Set compression stream to null
         compressionStream = null;
+        finished = false;
     }
 
 
