@@ -29,6 +29,7 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
@@ -167,6 +168,13 @@ public abstract class ManagerBase extends LifecycleMBeanBase implements Manager 
      * Processing time during session expiration.
      */
     protected long processingTime = 0;
+
+    /**
+     * The part of the measured session expiration processing time that has not yet been added to
+     * {@link #processingTime} because it is less than a millisecond, in nanoseconds. Carrying it over keeps runs that
+     * take less than a millisecond from being lost.
+     */
+    private long processingTimeRemainderNanos = 0;
 
     /**
      * Iteration count for background processing.
@@ -536,6 +544,7 @@ public abstract class ManagerBase extends LifecycleMBeanBase implements Manager 
      */
     public void setProcessingTime(long processingTime) {
         this.processingTime = processingTime;
+        processingTimeRemainderNanos = 0;
     }
 
     /**
@@ -603,11 +612,24 @@ public abstract class ManagerBase extends LifecycleMBeanBase implements Manager 
     }
 
     /**
+     * Adds the duration of a session expiration processing run to {@link #processingTime}, carrying over the part of
+     * a millisecond that does not add up to a whole one yet.
+     *
+     * @param elapsedNanos the duration of the run, in nanoseconds
+     */
+    void addProcessingTime(long elapsedNanos) {
+        long total = processingTimeRemainderNanos + elapsedNanos;
+        processingTime += TimeUnit.NANOSECONDS.toMillis(total);
+        processingTimeRemainderNanos = total % TimeUnit.MILLISECONDS.toNanos(1);
+    }
+
+    /**
      * Check all sessions validity to trigger their expiration if needed.
      */
     public void processExpires() {
 
         long timeNow = System.currentTimeMillis();
+        long start = System.nanoTime();
         Session[] sessions = findSessions();
         int expireHere = 0;
 
@@ -619,12 +641,12 @@ public abstract class ManagerBase extends LifecycleMBeanBase implements Manager 
                 expireHere++;
             }
         }
-        long timeEnd = System.currentTimeMillis();
+        long elapsedNanos = System.nanoTime() - start;
         if (log.isTraceEnabled()) {
-            log.trace("End expire sessions " + getName() + " processingTime " + (timeEnd - timeNow) +
-                    " expired sessions: " + expireHere);
+            log.trace("End expire sessions " + getName() + " processingTime " +
+                    TimeUnit.NANOSECONDS.toMillis(elapsedNanos) + " expired sessions: " + expireHere);
         }
-        processingTime += (timeEnd - timeNow);
+        addProcessingTime(elapsedNanos);
 
     }
 
@@ -734,7 +756,7 @@ public abstract class ManagerBase extends LifecycleMBeanBase implements Manager 
         }
         session.setId(id);
 
-        SessionTiming timing = new SessionTiming(session.getCreationTime(), 0);
+        SessionTiming timing = new SessionTiming(System.nanoTime(), 0);
         synchronized (sessionCreationTiming) {
             sessionCreationTiming.add(timing);
             sessionCreationTiming.poll();
@@ -776,10 +798,11 @@ public abstract class ManagerBase extends LifecycleMBeanBase implements Manager 
         // the manager because it is being persisted - update the expired stats
         if (update) {
             long timeNow = System.currentTimeMillis();
+            long nowNanos = System.nanoTime();
             int timeAlive = (int) ((timeNow - session.getCreationTimeInternal()) / 1000L);
             updateSessionMaxAliveTime(timeAlive);
             expiredSessions.incrementAndGet();
-            SessionTiming timing = new SessionTiming(timeNow, timeAlive);
+            SessionTiming timing = new SessionTiming(nowNanos, timeAlive);
             synchronized (sessionExpirationTiming) {
                 sessionExpirationTiming.add(timing);
                 sessionExpirationTiming.poll();
@@ -1079,7 +1102,7 @@ public abstract class ManagerBase extends LifecycleMBeanBase implements Manager 
 
     private static int calculateRate(List<SessionTiming> sessionTiming) {
         // Init
-        long now = System.currentTimeMillis();
+        long now = System.nanoTime();
         long oldest = now;
         int counter = 0;
         int result = 0;
@@ -1096,7 +1119,9 @@ public abstract class ManagerBase extends LifecycleMBeanBase implements Manager 
         if (counter > 0) {
             long span = now - oldest;
             if (span > 0) {
-                result = (int) ((1000L * 60 * counter) / span);
+                long rate = (1_000_000_000L * 60 * counter) / span;
+                // Cap so that a very short span (under about 28 ns per counted session) cannot overflow the int cast
+                result = (int) Math.min(rate, Integer.MAX_VALUE);
             } else {
                 // Better than reporting zero
                 result = Integer.MAX_VALUE;
@@ -1340,15 +1365,16 @@ public abstract class ManagerBase extends LifecycleMBeanBase implements Manager 
     /**
      * Record for session timing information.
      *
-     * @param timestamp The time stamp in milliseconds
+     * @param timestamp The time stamp, measured with {@link System#nanoTime()}
      * @param duration  The duration in seconds
      */
     protected record SessionTiming(long timestamp, int duration) {
 
         /**
-         * Return the time stamp associated with this piece of timing information in milliseconds.
+         * Return the time stamp associated with this piece of timing information, measured with
+         * {@link System#nanoTime()}.
          *
-         * @return Time stamp associated with this piece of timing information in milliseconds
+         * @return Time stamp associated with this piece of timing information
          */
         public long getTimestamp() {
             return timestamp;
