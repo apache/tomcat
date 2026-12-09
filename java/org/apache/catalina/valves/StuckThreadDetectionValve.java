@@ -25,6 +25,7 @@ import java.util.Queue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -295,7 +296,15 @@ public class StuckThreadDetectionValve extends ValveBase {
          */
         private final Thread thread;
         private final String requestUri;
-        private final long start;
+        /**
+         * Start of the request, measured with {@link System#nanoTime()}.
+         */
+        private final long startNanos;
+        /**
+         * Start of the request in wall clock time, captured together with the monotonic start so that a later system
+         * clock change does not move the reported start time.
+         */
+        private final long startWallTimeMillis;
         private final AtomicInteger state = new AtomicInteger(MonitoredThreadState.RUNNING.ordinal());
         /**
          * Semaphore to synchronize the stuck thread with the background-process thread. It's not used if the
@@ -312,7 +321,8 @@ public class StuckThreadDetectionValve extends ValveBase {
         MonitoredThread(Thread thread, String requestUri, boolean interruptible) {
             this.thread = thread;
             this.requestUri = requestUri;
-            this.start = System.currentTimeMillis();
+            this.startNanos = System.nanoTime();
+            this.startWallTimeMillis = System.currentTimeMillis();
             if (interruptible) {
                 interruptionSemaphore = new Semaphore(1);
             } else {
@@ -329,11 +339,11 @@ public class StuckThreadDetectionValve extends ValveBase {
         }
 
         public long getActiveTimeInMillis() {
-            return System.currentTimeMillis() - start;
+            return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
         }
 
         public Date getStartTime() {
-            return new Date(start);
+            return new Date(startWallTimeMillis);
         }
 
         public boolean markAsStuckIfStillRunning() {
