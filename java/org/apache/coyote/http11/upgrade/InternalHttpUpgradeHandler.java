@@ -42,7 +42,9 @@ public interface InternalHttpUpgradeHandler extends HttpUpgradeHandler {
     /**
      * Check for a possible timeout.
      *
-     * @param now the time to use for the timeout check
+     * @param now The time (as returned by {@link System#nanoTime()}) to use as the current time to determine
+     *                whether the timeout has expired. If {@link java.lang.Long#MIN_VALUE}, the timeout will always
+     *                be treated as if it has expired.
      */
     void timeoutAsync(long now);
 

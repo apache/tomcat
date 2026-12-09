@@ -888,7 +888,7 @@ class StreamProcessor extends AbstractProcessor implements NonPipeliningProcesso
      */
     @Override
     public void timeoutAsync(long now) {
-        if (stream.getInputBuffer().timeoutRead(now)) {
+        if (now != Long.MIN_VALUE && stream.getInputBuffer().timeoutRead(now)) {
             stream.getCoyoteRequest().setAttribute(RequestDispatcher.ERROR_EXCEPTION,
                     new SocketTimeoutException(sm.getString("streamProcessor.streamReadTimeout")));
             processSocketEvent(SocketEvent.ERROR, true);
