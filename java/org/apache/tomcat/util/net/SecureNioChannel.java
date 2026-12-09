@@ -27,6 +27,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 import javax.net.ssl.SSLEngine;
 import javax.net.ssl.SSLEngineResult;
@@ -410,7 +411,7 @@ public class SecureNioChannel extends NioChannel {
                         handshaking = false;
                         break;
                     default:
-                        long now = System.currentTimeMillis();
+                        long now = System.nanoTime();
                         if (selector == null) {
                             selector = Selector.open();
                             key = getIOChannel().register(selector, hsStatus);
@@ -418,7 +419,7 @@ public class SecureNioChannel extends NioChannel {
                             key.interestOps(hsStatus); // null warning suppressed
                         }
                         int keyCount = selector.select(timeout);
-                        if (keyCount == 0 && ((System.currentTimeMillis() - now) >= timeout)) {
+                        if (keyCount == 0 && ((System.nanoTime() - now) >= TimeUnit.MILLISECONDS.toNanos(timeout))) {
                             throw new SocketTimeoutException(sm.getString("channel.nio.ssl.timeoutDuringHandshake"));
                         }
                         isReadable = key.isReadable();
