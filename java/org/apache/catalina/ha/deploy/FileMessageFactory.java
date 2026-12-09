@@ -23,6 +23,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.apache.juli.logging.Log;
@@ -119,12 +120,12 @@ public class FileMessageFactory {
 
 
     /**
-     * The time this instance was last modified.
+     * The last time this instance was modified, measured with {@link System#nanoTime()}.
      */
     protected long lastModified;
 
     /**
-     * The maximum time (in seconds) this instance will be allowed to exist from lastModifiedTime.
+     * The maximum time (in seconds) this instance will be allowed to exist since it was last modified.
      */
     protected int maxValidTime = -1;
 
@@ -161,7 +162,7 @@ public class FileMessageFactory {
             in = new FileInputStream(f);
         } // end if
         creationTime = System.currentTimeMillis();
-        lastModified = System.currentTimeMillis();
+        lastModified = System.nanoTime();
     }
 
     /**
@@ -244,7 +245,7 @@ public class FileMessageFactory {
         }
 
         // Have received a new message. Update the last modified time (even if the message is being buffered for now).
-        lastModified = System.currentTimeMillis();
+        lastModified = System.nanoTime();
 
         FileMessage next;
         if (!isWriting) {
@@ -346,8 +347,7 @@ public class FileMessageFactory {
      */
     public synchronized boolean isValid() {
         if (maxValidTime > 0) {
-            long timeNow = System.currentTimeMillis();
-            long timeIdle = (timeNow - lastModified) / 1000L;
+            long timeIdle = TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - lastModified);
             if (timeIdle > maxValidTime) {
                 cleanup();
                 if (file.exists()) {

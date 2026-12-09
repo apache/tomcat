@@ -118,7 +118,7 @@ public interface ReplicatedMapEntry extends Serializable {
     void setVersion(long version);
 
     /**
-     * Returns the last replicate time.
+     * Returns the last replicate time, in epoch milliseconds.
      *
      * @return the last replicate time
      */
@@ -127,7 +127,7 @@ public interface ReplicatedMapEntry extends Serializable {
     /**
      * Set the last replicate time.
      *
-     * @param lastTimeReplicated New timestamp
+     * @param lastTimeReplicated New timestamp, in epoch milliseconds
      */
     void setLastTimeReplicated(long lastTimeReplicated);
 
