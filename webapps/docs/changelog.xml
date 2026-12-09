@@ -455,6 +455,13 @@
         <code>RemoteIpFilter</code> no longer resolves names either. Only IP
         address literals are matched. (abernal)
       </fix>
+      <fix>
+        Improve robustness of the Catalina security and monitoring timers to
+        system clock jumps. The lock-out realm now resets the failure count as
+        soon as the lock-out time has elapsed rather than only after a further
+        second. The last failure time of <code>LockOutRealm.LockRecord</code>
+        is now a <code>System.nanoTime()</code> value. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
