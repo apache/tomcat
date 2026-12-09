@@ -622,6 +622,12 @@
         its <code>MapEntry</code> records and early confirmations are now
         <code>System.nanoTime()</code> values. (dsoumis)
       </fix>
+      <fix>
+        Improve robustness of the Tribes replicated maps to system clock
+        jumps. The access times in the <code>AbstractReplicatedMap</code>
+        <code>mapMembers</code> table are now <code>System.nanoTime()</code>
+        values. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="jdbc-pool">

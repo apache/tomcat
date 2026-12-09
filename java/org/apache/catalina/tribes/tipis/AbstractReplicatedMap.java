@@ -32,6 +32,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.TimeUnit;
 
 import org.apache.catalina.tribes.Channel;
 import org.apache.catalina.tribes.ChannelException;
@@ -124,7 +125,8 @@ public abstract class AbstractReplicatedMap<K, V>
      */
     protected final transient Object stateMutex = new Object();
     /**
-     * A list of members in our map
+     * A list of members in our map, with the time of their last access ping, measured with
+     * {@link System#nanoTime()}.
      */
     protected final transient HashMap<Member,Long> mapMembers = new HashMap<>();
     /**
@@ -266,7 +268,7 @@ public abstract class AbstractReplicatedMap<K, V>
      */
     protected void init(MapOwner owner, Channel channel, String mapContextName, long timeout, int channelSendOptions,
             ClassLoader[] cls, boolean terminate) {
-        long start = System.currentTimeMillis();
+        long start = System.nanoTime();
         if (log.isInfoEnabled()) {
             log.info(sm.getString("abstractReplicatedMap.init.start", mapContextName));
         }
@@ -309,7 +311,7 @@ public abstract class AbstractReplicatedMap<K, V>
             }
         }
         this.state = State.INITIALIZED;
-        long complete = System.currentTimeMillis() - start;
+        long complete = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
         if (log.isInfoEnabled()) {
             log.info(sm.getString("abstractReplicatedMap.init.completed", mapContextName, Long.toString(complete)));
         }
@@ -346,7 +348,7 @@ public abstract class AbstractReplicatedMap<K, V>
                                     log.info(sm.getString("abstractReplicatedMap.ping.stateTransferredMember", member));
                                 }
                                 if (mapMembers.containsKey(member)) {
-                                    mapMembers.put(member, Long.valueOf(System.currentTimeMillis()));
+                                    mapMembers.put(member, Long.valueOf(System.nanoTime()));
                                 }
                             }
                         } else {
@@ -369,12 +371,13 @@ public abstract class AbstractReplicatedMap<K, V>
         }
         // update our map of members, expire some if we didn't receive a ping back
         List<Member> expiredMembers = new ArrayList<>();
+        long timeoutNanos = TimeUnit.MILLISECONDS.toNanos(timeout);
         synchronized (mapMembers) {
             Member[] members = mapMembers.keySet().toArray(new Member[0]);
-            long now = System.currentTimeMillis();
+            long now = System.nanoTime();
             for (Member member : members) {
                 long access = mapMembers.get(member).longValue();
-                if ((now - access) > timeout) {
+                if ((now - access) > timeoutNanos) {
                     expiredMembers.add(member);
                 }
             }
@@ -385,7 +388,7 @@ public abstract class AbstractReplicatedMap<K, V>
             boolean expired;
             synchronized (mapMembers) {
                 Long access = mapMembers.get(member);
-                expired = access != null && (System.currentTimeMillis() - access.longValue()) > timeout;
+                expired = access != null && (System.nanoTime() - access.longValue()) > timeoutNanos;
                 if (expired) {
                     mapMembers.remove(member);
                     membersPendingDisappearance.add(member);
@@ -412,7 +415,7 @@ public abstract class AbstractReplicatedMap<K, V>
     protected void memberAlive(Member member) {
         mapMemberAdded(member);
         synchronized (mapMembers) {
-            mapMembers.put(member, Long.valueOf(System.currentTimeMillis()));
+            mapMembers.put(member, Long.valueOf(System.nanoTime()));
         }
     }
 
@@ -996,7 +999,7 @@ public abstract class AbstractReplicatedMap<K, V>
                 if (log.isInfoEnabled()) {
                     log.info(sm.getString("abstractReplicatedMap.mapMemberAdded.added", mapMember));
                 }
-                mapMembers.put(mapMember, Long.valueOf(System.currentTimeMillis()));
+                mapMembers.put(mapMember, Long.valueOf(System.nanoTime()));
                 memberAdded = true;
             }
         }
@@ -1124,7 +1127,7 @@ public abstract class AbstractReplicatedMap<K, V>
         if (log.isInfoEnabled()) {
             log.info(sm.getString("replicatedMap.member.disappeared", member));
         }
-        long start = System.currentTimeMillis();
+        long start = System.nanoTime();
         Iterator<Map.Entry<K,MapEntry<K,V>>> i = innerMap.entrySet().iterator();
         while (i.hasNext()) {
             Map.Entry<K,MapEntry<K,V>> e = i.next();
@@ -1180,7 +1183,7 @@ public abstract class AbstractReplicatedMap<K, V>
             }
 
         } // while
-        long complete = System.currentTimeMillis() - start;
+        long complete = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
         if (log.isInfoEnabled()) {
             log.info(sm.getString("abstractReplicatedMap.relocate.complete", Long.toString(complete)));
         }
