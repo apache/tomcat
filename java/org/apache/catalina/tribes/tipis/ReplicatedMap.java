@@ -21,6 +21,7 @@ import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import org.apache.catalina.tribes.Channel;
 import org.apache.catalina.tribes.ChannelException;
@@ -198,7 +199,7 @@ public class ReplicatedMap<K, V> extends AbstractReplicatedMap<K,V> {
         if (log.isInfoEnabled()) {
             log.info(sm.getString("replicatedMap.member.disappeared", member));
         }
-        long start = System.currentTimeMillis();
+        long start = System.nanoTime();
         for (Entry<K,MapEntry<K,V>> e : innerMap.entrySet()) {
             MapEntry<K,V> entry = innerMap.get(e.getKey());
             if (entry == null || !entry.isSerializable()) {
@@ -255,7 +256,7 @@ public class ReplicatedMap<K, V> extends AbstractReplicatedMap<K,V> {
             }
 
         }
-        long complete = System.currentTimeMillis() - start;
+        long complete = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
         if (log.isInfoEnabled()) {
             log.info(sm.getString("replicatedMap.relocate.complete", Long.toString(complete)));
         }
@@ -269,7 +270,7 @@ public class ReplicatedMap<K, V> extends AbstractReplicatedMap<K,V> {
         boolean memberAdded = false;
         synchronized (mapMembers) {
             if (!mapMembers.containsKey(member)) {
-                mapMembers.put(member, Long.valueOf(System.currentTimeMillis()));
+                mapMembers.put(member, Long.valueOf(System.nanoTime()));
                 memberAdded = true;
             }
         }
