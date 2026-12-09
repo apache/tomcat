@@ -797,6 +797,17 @@
         recreated on the subsequent start, leaving the cluster running without
         session replication or jvmRoute binding. (remm)
       </fix>
+      <fix>
+        Improve robustness of the cluster session replication and
+        deployment to system clock jumps. The start times passed to the
+        <code>sendReplicationMessage()</code> and <code>updateStats()</code>
+        methods of <code>ReplicationValve</code> and to
+        <code>DeltaManager.waitForSendAllSessions()</code>, and the
+        <code>FileMessageFactory</code> last modified time, are now
+        <code>System.nanoTime()</code> values, and the total request and send
+        times that <code>ReplicationValve</code> accumulates are now in
+        nanoseconds. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="WebSocket">
