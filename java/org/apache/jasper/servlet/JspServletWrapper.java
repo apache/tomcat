@@ -84,8 +84,10 @@ public class JspServletWrapper {
     private JasperException compileException;
     /* Timestamp of last time servlet resource was modified */
     private volatile long servletClassLastModifiedTime;
-    private long lastModificationTest = 0L;
-    private long lastUsageTime = System.currentTimeMillis();
+    /* Timestamp of the last modification test, measured with System.nanoTime().
+       Long.MIN_VALUE means that no test has been performed yet. */
+    private long lastModificationTest = Long.MIN_VALUE;
+    private long lastUsageTime = System.nanoTime();
     // Background unload cycle last observed by this wrapper's queue entry.
     private long lastJspQueueUpdate;
     private FastRemovalDequeue<JspServletWrapper>.Entry unloadHandle;
@@ -495,7 +497,7 @@ public class JspServletWrapper {
                     // Always record the usage time, so an actively used JSP is
                     // never seen as idle by checkUnload(), independent of how
                     // often the queue order above was updated.
-                    lastUsageTime = System.currentTimeMillis();
+                    lastUsageTime = System.nanoTime();
                 }
             }
 
@@ -560,7 +562,8 @@ public class JspServletWrapper {
     }
 
     /**
-     * Returns the timestamp of the last modification test.
+     * Returns the timestamp of the last modification test, measured with {@link System#nanoTime()}.
+     * {@link Long#MIN_VALUE} means that no modification test has been performed yet.
      *
      * @return the timestamp of the last modification test
      */
@@ -569,7 +572,8 @@ public class JspServletWrapper {
     }
 
     /**
-     * Sets the timestamp of the last modification test.
+     * Sets the timestamp of the last modification test, measured with {@link System#nanoTime()}.
+     * {@link Long#MIN_VALUE} makes the next modification test run whatever the check interval.
      *
      * @param lastModificationTest The timestamp to set
      */
@@ -578,7 +582,7 @@ public class JspServletWrapper {
     }
 
     /**
-     * Returns the timestamp of the last usage.
+     * Returns the timestamp of the last usage, measured with {@link System#nanoTime()}.
      *
      * @return the timestamp of the last usage
      */
