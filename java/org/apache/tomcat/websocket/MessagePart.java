@@ -50,7 +50,8 @@ public class MessagePart {
      * @param intermediateHandler intermediate send handler
      * @param endHandler end send handler
      * @param blocking whether the write is blocking
-     * @param writeTimeoutExpiry write timeout expiry
+     * @param writeTimeoutExpiry write timeout expiry, as a {@link System#nanoTime()} value, or {@link Long#MAX_VALUE}
+     *                               for no timeout
      */
     MessagePart(boolean fin, int rsv, byte opCode, ByteBuffer payload, SendHandler intermediateHandler,
             SendHandler endHandler, boolean blocking, long writeTimeoutExpiry) {
@@ -130,7 +131,8 @@ public class MessagePart {
 
     /**
      * Get the write timeout expiry.
-     * @return the write timeout expiry
+     * @return the write timeout expiry, as a {@link System#nanoTime()} value, or {@link Long#MAX_VALUE} for no
+     *             timeout
      */
     public long getWriteTimeoutExpiry() {
         return writeTimeoutExpiry;

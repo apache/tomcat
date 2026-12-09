@@ -61,20 +61,26 @@ public class WsRemoteEndpointImplClient extends WsRemoteEndpointImplBase {
             if (writeTimeoutExpiry == Long.MAX_VALUE) {
                 timeout = Long.MAX_VALUE;
             } else {
-                timeout = writeTimeoutExpiry - System.currentTimeMillis();
-            }
-            if (timeout <= 0) {
-                SendResult sr =
-                        new SendResult(getSession(), new IOException(sm.getString("wsRemoteEndpoint.writeTimeout")));
-                handler.onResult(sr);
-                return;
+                timeout = writeTimeoutExpiry - System.nanoTime();
+                if (timeout <= 0) {
+                    SendResult sr = new SendResult(getSession(),
+                            new IOException(sm.getString("wsRemoteEndpoint.writeTimeout")));
+                    handler.onResult(sr);
+                    return;
+                }
             }
 
             try {
-                channel.write(byteBuffer).get(timeout, TimeUnit.MILLISECONDS);
+                channel.write(byteBuffer).get(timeout, TimeUnit.NANOSECONDS);
             } catch (InterruptedException | ExecutionException | TimeoutException e) {
-                log.warn(sm.getString("wsRemoteEndpointClient.writeFailed", Long.valueOf(writeTimeoutExpiry),
-                        Long.valueOf(timeout)), e);
+                long writeTimeout = writeTimeoutExpiry;
+                if (writeTimeout != Long.MAX_VALUE) {
+                    // Reconstruct the wall clock expiry for the log message
+                    writeTimeout = System.currentTimeMillis() +
+                            TimeUnit.NANOSECONDS.toMillis(writeTimeoutExpiry - System.nanoTime());
+                }
+                log.warn(sm.getString("wsRemoteEndpointClient.writeFailed", Long.valueOf(writeTimeout),
+                        Long.valueOf(TimeUnit.NANOSECONDS.toMillis(timeout))), e);
                 handler.onResult(new SendResult(getSession(), e));
                 return;
             }

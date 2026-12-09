@@ -607,6 +607,16 @@
         <code>Writer</code> and <code>OutputStream</code>. (markt)
       </fix>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
+      <fix>
+        Improve robustness of the WebSocket timeouts to system clock jumps.
+        The timeout expiry passed to
+        <code>WsRemoteEndpointImplBase.doWrite()</code> and
+        <code>WsRemoteEndpointImplBase.acquireMessagePartInProgressSemaphore()</code>,
+        and the one used by the <code>getTimeoutExpiry()</code> and
+        <code>onTimeout()</code> methods of
+        <code>WsRemoteEndpointImplServer</code>, is now a
+        <code>System.nanoTime()</code> value. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">

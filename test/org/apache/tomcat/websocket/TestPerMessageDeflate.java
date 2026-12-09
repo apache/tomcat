@@ -24,6 +24,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.zip.Deflater;
 
 import jakarta.websocket.Extension;
@@ -82,7 +83,7 @@ public class TestPerMessageDeflate {
         byte[] data = new byte[8192];
 
         ByteBuffer bb = ByteBuffer.wrap(data);
-        long writeTimeoutExpiry = System.currentTimeMillis() + 10000;
+        long writeTimeoutExpiry = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(10000);
         MessagePart mp = new MessagePart(true, 0, Constants.OPCODE_BINARY, bb, null, null, true, writeTimeoutExpiry);
 
         List<MessagePart> uncompressedParts = new ArrayList<>();
