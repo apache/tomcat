@@ -607,6 +607,15 @@
         secure sends are now also reported as <code>ChannelException</code>s.
         (remm)
       </fix>
+      <fix>
+        Improve robustness of the Tribes membership and transport code to
+        system clock jumps. The <code>ObjectReader</code> last access time,
+        the <code>NioReceiver</code> last check time and the
+        <code>TcpFailureDetector</code> suspect tables now hold
+        <code>System.nanoTime()</code> values, and the
+        <code>Membership.MbrEntry</code> last heard from field is renamed to
+        <code>lastHeardFromNanos</code>. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="jdbc-pool">
