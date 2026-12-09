@@ -89,6 +89,7 @@ class StreamProcessor extends AbstractProcessor implements NonPipeliningProcesso
     private boolean sendfileStatisticsPending = false;
     private SendfileData sendfileData = null;
     private SendfileState sendfileState = null;
+    private boolean responseFinished = false;
 
     static {
         H2_PSEUDO_HEADERS_REQUEST.add(":method");
@@ -364,6 +365,11 @@ class StreamProcessor extends AbstractProcessor implements NonPipeliningProcesso
 
     @Override
     protected final void finishResponse() throws IOException {
+        // As for HTTP/1.1 and AJP, do not try again if the first attempt failed
+        if (responseFinished) {
+            return;
+        }
+        responseFinished = true;
         sendfileState = handler.processSendfile(sendfileData);
         if (!(sendfileState == SendfileState.PENDING)) {
             stream.getOutputBuffer().end();

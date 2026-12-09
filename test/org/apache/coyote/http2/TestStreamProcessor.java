@@ -24,6 +24,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Random;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -679,6 +680,106 @@ public class TestStreamProcessor extends Http2TestBase {
             } finally {
                 done.countDown();
             }
+        }
+    }
+
+
+    /*
+     * A client reset while the compressed response is being finished must not close the connection.
+     */
+    @Test
+    public void testCompressionStreamResetDuringEnd() throws Exception {
+        enableHttp2();
+
+        Tomcat tomcat = getTomcatInstance();
+
+        Context ctxt = getProgrammaticRootContext();
+        Tomcat.addServlet(ctxt, "simple", new SimpleServlet());
+        ctxt.addServletMapping("/simple", "simple");
+        Tomcat.addServlet(ctxt, "incompressible", new IncompressibleServlet());
+        ctxt.addServletMapping("/incompressible", "incompressible");
+
+        Connector connector = tomcat.getConnector();
+        Assert.assertTrue(connector.setProperty("compression", "on"));
+
+        tomcat.start();
+
+        // Length of the complete compressed response
+        int length = requestIncompressible(Integer.MAX_VALUE, false);
+
+        /*
+         * Stop the response at different points near the end so that the reset arrives while the compressed data is
+         * being finished.
+         */
+        for (int remaining = 8000; remaining <= 24000; remaining += 4000) {
+            requestIncompressible(length - remaining, true);
+
+            // The connection must still work. Ignore any RST_STREAM for stream 3.
+            sendSimpleGetRequest(5);
+            int frames = 0;
+            while (!output.getTrace().contains("5-EndOfStream") && !output.getTrace().contains("0-Goaway-") &&
+                    frames++ < 10) {
+                parser.readFrame();
+            }
+            String trace = output.getTrace().replaceAll("3-RST-\\[\\d+\\]\n", "");
+            Assert.assertEquals(getSimpleResponseTrace(5), trace);
+        }
+    }
+
+
+    /*
+     * Requests the incompressible response on a new connection with the given stream window and reads the response
+     * until the window is used. Returns the length of the response body received.
+     */
+    private int requestIncompressible(int window, boolean reset) throws Exception {
+        if (s != null) {
+            s.close();
+        }
+        openClientConnection();
+        doHttpUpgrade();
+        sendClientPreface();
+        validateHttp2InitialResponse();
+        sendSettings(0, false, new SettingValue(Setting.INITIAL_WINDOW_SIZE.getId(), window));
+        sendWindowUpdate(0, Integer.MAX_VALUE - ConnectionSettingsBase.DEFAULT_INITIAL_WINDOW_SIZE);
+
+        byte[] frameHeader = new byte[9];
+        ByteBuffer headersPayload = ByteBuffer.allocate(128);
+        List<Header> headers = new ArrayList<>(5);
+        headers.add(new Header(":method", Method.GET));
+        headers.add(new Header(":scheme", "http"));
+        headers.add(new Header(":path", "/incompressible"));
+        headers.add(new Header(":authority", "localhost:" + getPort()));
+        headers.add(new Header("accept-encoding", "gzip"));
+        buildGetRequest(frameHeader, headersPayload, null, headers, 3);
+        writeFrame(frameHeader, headersPayload);
+
+        int received = 0;
+        while (received < window && !output.getTrace().contains("3-EndOfStream")) {
+            output.clearTrace();
+            parser.readFrame();
+            String trace = output.getTrace();
+            if (trace.startsWith("3-Body-")) {
+                received += Integer.parseInt(trace.substring(7, trace.indexOf('\n')));
+            }
+        }
+        if (reset) {
+            output.clearTrace();
+            sendRst(3, Http2Error.CANCEL.getCode());
+        }
+        return received;
+    }
+
+
+    private static class IncompressibleServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+            byte[] content = new byte[300000];
+            new Random(0).nextBytes(content);
+            resp.setContentType("text/plain");
+            resp.getOutputStream().write(content);
         }
     }
 

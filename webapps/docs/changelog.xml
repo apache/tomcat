@@ -408,6 +408,11 @@
         <code>Connection</code> and <code>Keep-Alive</code>, from the response.
         They are not allowed in HTTP/2. (abernal)
       </fix>
+      <fix>
+        When using HTTP/2 with compression, a client reset of the stream at the
+        end of the response could close the whole connection. Do not try to
+        finish the response again after the first attempt failed. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
