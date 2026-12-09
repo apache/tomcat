@@ -278,6 +278,14 @@
       </fix>
     </changelog>
   </subsection>
+  <subsection name="Web applications">
+    <changelog>
+      <fix>
+        Manager: Remove unnecessary HTML escaping from the sub-title. As per the
+        documentation, HTML markup is permitted here. (markt)
+      </fix>
+    </changelog>
+  </subsection>
   <subsection name="Tribes">
     <changelog>
       <fix>
