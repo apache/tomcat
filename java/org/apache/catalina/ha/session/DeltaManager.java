@@ -1123,7 +1123,7 @@ public class DeltaManager extends ClusterManagerBase {
      * Reset manager statistics
      */
     public synchronized void resetStatistics() {
-        processingTime = 0;
+        setProcessingTime(0);
         expiredSessions.set(0);
         synchronized (sessionCreationTiming) {
             sessionCreationTiming.clear();
