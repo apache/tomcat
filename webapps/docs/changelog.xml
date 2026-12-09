@@ -316,6 +316,13 @@
         second. The last failure time of <code>LockOutRealm.LockRecord</code>
         is now a <code>System.nanoTime()</code> value. (dsoumis)
       </fix>
+      <fix>
+        Improve robustness of the Catalina session expiry, deployment timing
+        and web resource caching to system clock jumps. The
+        <code>ManagerBase</code> session timing records and the
+        <code>CachedResource</code> next check time now hold
+        <code>System.nanoTime()</code> values. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
