@@ -494,6 +494,12 @@
         <code>System.nanoTime()</code> value, and <code>Long.MIN_VALUE</code>
         rather than any negative value forces the timeout. (dsoumis)
       </fix>
+      <fix>
+        Improve robustness of the NIO endpoint and thread pool timers to
+        system clock jumps. The <code>NioSocketWrapper</code> last read and
+        last write times are now <code>System.nanoTime()</code> values.
+        (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
