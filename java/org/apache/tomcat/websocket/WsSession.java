@@ -117,8 +117,8 @@ public class WsSession implements Session {
     private volatile int maxBinaryMessageBufferSize = Constants.DEFAULT_BUFFER_SIZE;
     private volatile int maxTextMessageBufferSize = Constants.DEFAULT_BUFFER_SIZE;
     private volatile long maxIdleTimeout = 0;
-    private volatile long lastActiveRead = System.currentTimeMillis();
-    private volatile long lastActiveWrite = System.currentTimeMillis();
+    private volatile long lastActiveReadNanos = System.nanoTime();
+    private volatile long lastActiveWriteNanos = System.nanoTime();
     private final Map<FutureToSendHandler,FutureToSendHandler> futures = new ConcurrentHashMap<>();
     private volatile Long sessionCloseTimeoutExpiry;
 
@@ -1125,7 +1125,7 @@ public class WsSession implements Session {
      * Updates the last active read timestamp to the current time.
      */
     protected void updateLastActiveRead() {
-        lastActiveRead = System.currentTimeMillis();
+        lastActiveReadNanos = System.nanoTime();
     }
 
 
@@ -1133,7 +1133,7 @@ public class WsSession implements Session {
      * Updates the last active write timestamp to the current time.
      */
     protected void updateLastActiveWrite() {
-        lastActiveWrite = System.currentTimeMillis();
+        lastActiveWriteNanos = System.nanoTime();
     }
 
 
@@ -1146,15 +1146,16 @@ public class WsSession implements Session {
         long timeoutRead = getMaxIdleTimeoutRead();
         long timeoutWrite = getMaxIdleTimeoutWrite();
 
-        long currentTime = System.currentTimeMillis();
+        long currentTime = System.nanoTime();
         String key = null;
 
-        if (timeoutRead > 0 && (currentTime - lastActiveRead) > timeoutRead) {
+        if (timeoutRead > 0 && (currentTime - lastActiveReadNanos) > TimeUnit.MILLISECONDS.toNanos(timeoutRead)) {
             key = "wsSession.timeoutRead";
-        } else if (timeoutWrite > 0 && (currentTime - lastActiveWrite) > timeoutWrite) {
+        } else if (timeoutWrite > 0 &&
+                (currentTime - lastActiveWriteNanos) > TimeUnit.MILLISECONDS.toNanos(timeoutWrite)) {
             key = "wsSession.timeoutWrite";
-        } else if (timeout > 0 && (currentTime - lastActiveRead) > timeout &&
-                (currentTime - lastActiveWrite) > timeout) {
+        } else if (timeout > 0 && (currentTime - lastActiveReadNanos) > TimeUnit.MILLISECONDS.toNanos(timeout) &&
+                (currentTime - lastActiveWriteNanos) > TimeUnit.MILLISECONDS.toNanos(timeout)) {
             key = "wsSession.timeout";
         }
 
