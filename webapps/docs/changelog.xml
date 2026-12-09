@@ -290,6 +290,12 @@
         secure sends are now also reported as <code>ChannelException</code>s.
         (remm)
       </fix>
+      <fix>
+        When using HTTP/2, remove any connection-specific header fields from
+        early hints responses and do not allow the <code>Keep-Alive</code> and
+        <code>Proxy-Connection</code> header fields to be sent as trailer
+        fields. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">

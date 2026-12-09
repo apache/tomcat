@@ -18,6 +18,8 @@ package org.apache.coyote.http2;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 import javax.servlet.ServletException;
 import javax.servlet.http.HttpServlet;
@@ -28,6 +30,7 @@ import org.junit.Assert;
 import org.junit.Test;
 
 import org.apache.catalina.Context;
+import org.apache.catalina.connector.ResponseFacade;
 import org.apache.catalina.startup.Tomcat;
 
 /**
@@ -76,6 +79,133 @@ public class TestHttp2Section_8_2_2 extends Http2TestBase {
         Assert.assertFalse(trace, trace.contains("3-Header-[keep-alive]-"));
         Assert.assertFalse(trace, trace.contains("3-Header-[transfer-encoding]-"));
         Assert.assertFalse(trace, trace.contains("3-Header-[upgrade]-"));
+    }
+
+
+    /*
+     * Connection-specific header fields must not be sent as trailer fields either.
+     */
+    @Test
+    public void testConnectionSpecificTrailersRemoved() throws Exception {
+        enableHttp2();
+
+        Tomcat tomcat = getTomcatInstance();
+
+        Context ctxt = getProgrammaticRootContext();
+        Tomcat.addServlet(ctxt, "simple", new SimpleServlet());
+        ctxt.addServletMapping("/simple", "simple");
+        Tomcat.addServlet(ctxt, "trailers", new ConnectionTrailersServlet());
+        ctxt.addServletMapping("/trailers", "trailers");
+
+        tomcat.start();
+
+        openClientConnection();
+        doHttpUpgrade();
+        sendClientPreface();
+        validateHttp2InitialResponse();
+
+        byte[] frameHeader = new byte[9];
+        ByteBuffer headersPayload = ByteBuffer.allocate(128);
+        buildGetRequest(frameHeader, headersPayload, null, 3, "/trailers");
+        writeFrame(frameHeader, headersPayload);
+
+        // Headers, body and trailers. Read until the end of the stream.
+        for (int i = 0; i < 5 && !output.getTrace().contains("3-EndOfStream"); i++) {
+            parser.readFrame();
+        }
+
+        String trace = output.getTrace();
+        Assert.assertTrue(trace, trace.contains("3-EndOfStream\n"));
+        Assert.assertTrue(trace, trace.contains("3-Header-[x-trailer]-[value]\n"));
+        Assert.assertFalse(trace, trace.contains("3-Header-[connection]-"));
+        Assert.assertFalse(trace, trace.contains("3-Header-[proxy-connection]-"));
+        Assert.assertFalse(trace, trace.contains("3-Header-[keep-alive]-"));
+        Assert.assertFalse(trace, trace.contains("3-Header-[transfer-encoding]-"));
+        Assert.assertFalse(trace, trace.contains("3-Header-[upgrade]-"));
+    }
+
+
+    private static class ConnectionTrailersServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+            resp.setTrailerFields(() -> {
+                Map<String,String> trailers = new LinkedHashMap<>();
+                trailers.put("Connection", "close");
+                trailers.put("Proxy-Connection", "keep-alive");
+                trailers.put("Keep-Alive", "timeout=5");
+                trailers.put("Transfer-Encoding", "chunked");
+                trailers.put("Upgrade", "websocket");
+                trailers.put("X-Trailer", "value");
+                return trailers;
+            });
+            resp.setContentType("text/plain");
+            resp.setCharacterEncoding("UTF-8");
+            resp.getWriter().print("OK");
+        }
+    }
+
+
+    /*
+     * Connection-specific header fields must not be sent in early hints (1xx) responses either.
+     */
+    @Test
+    public void testConnectionSpecificEarlyHintsHeadersRemoved() throws Exception {
+        enableHttp2();
+
+        Tomcat tomcat = getTomcatInstance();
+
+        Context ctxt = getProgrammaticRootContext();
+        Tomcat.addServlet(ctxt, "simple", new SimpleServlet());
+        ctxt.addServletMapping("/simple", "simple");
+        Tomcat.addServlet(ctxt, "earlyHints", new ConnectionEarlyHintsServlet());
+        ctxt.addServletMapping("/earlyHints", "earlyHints");
+
+        tomcat.start();
+
+        openClientConnection();
+        doHttpUpgrade();
+        sendClientPreface();
+        validateHttp2InitialResponse();
+
+        byte[] frameHeader = new byte[9];
+        ByteBuffer headersPayload = ByteBuffer.allocate(128);
+        buildGetRequest(frameHeader, headersPayload, null, 3, "/earlyHints");
+        writeFrame(frameHeader, headersPayload);
+
+        // Early hints
+        parser.readFrame();
+
+        String trace = output.getTrace();
+        Assert.assertTrue(trace, trace.contains("3-Header-[:status]-[103]\n"));
+        Assert.assertTrue(trace, trace.contains("3-Header-[x-other]-[value]\n"));
+        Assert.assertFalse(trace, trace.contains("3-Header-[connection]-"));
+        Assert.assertFalse(trace, trace.contains("3-Header-[proxy-connection]-"));
+        Assert.assertFalse(trace, trace.contains("3-Header-[keep-alive]-"));
+        Assert.assertFalse(trace, trace.contains("3-Header-[transfer-encoding]-"));
+        Assert.assertFalse(trace, trace.contains("3-Header-[upgrade]-"));
+    }
+
+
+    private static class ConnectionEarlyHintsServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+            resp.setHeader("Connection", "close");
+            resp.setHeader("Proxy-Connection", "keep-alive");
+            resp.setHeader("Keep-Alive", "timeout=5");
+            resp.setHeader("Transfer-Encoding", "chunked");
+            resp.setHeader("Upgrade", "websocket");
+            resp.setHeader("X-Other", "value");
+            ((ResponseFacade) resp).sendEarlyHints();
+            resp.setContentType("text/plain");
+            resp.setCharacterEncoding("UTF-8");
+            resp.getWriter().print("OK");
+        }
     }
 
 
