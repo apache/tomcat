@@ -728,6 +728,10 @@
         that were copied from Apache Commons IO with the code in Apache Commons
         IO 2.19.0. (markt)
       </update>
+      <fix>
+        Improve robustness of the user data log suppression and string
+        cache statistics to system clock jumps. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
 </section>
