@@ -63,15 +63,34 @@ public class ThroughputInterceptor extends ChannelInterceptorBase implements Thr
     final AtomicLong msgTxErr = new AtomicLong(0);
     int interval = 10000;
     final AtomicInteger access = new AtomicInteger(0);
-    volatile long txStart = 0;
-    volatile long rxStart = 0;
+    /**
+     * The start of the transmit window, measured with {@link System#nanoTime()}. {@link Long#MIN_VALUE} means that no
+     * message has been sent yet.
+     */
+    volatile long txStartNanos = Long.MIN_VALUE;
+    /**
+     * The wall clock time at which the transmit window started, captured together with the monotonic start so that a
+     * system clock change does not move the reported start time. Zero means that no message has been sent yet.
+     */
+    volatile long txStartWallTimeMillis = 0;
+    /**
+     * The start of the receive window, measured with {@link System#nanoTime()}. {@link Long#MIN_VALUE} means that no
+     * message has been received yet.
+     */
+    volatile long rxStartNanos = Long.MIN_VALUE;
+    /**
+     * The wall clock time at which the receive window started, captured together with the monotonic start so that a
+     * system clock change does not move the reported start time. Zero means that no message has been received yet.
+     */
+    volatile long rxStartWallTimeMillis = 0;
 
 
     @Override
     public void sendMessage(Member[] destination, ChannelMessage msg, InterceptorPayload payload)
             throws ChannelException {
         if (access.addAndGet(1) == 1) {
-            txStart = System.currentTimeMillis();
+            txStartNanos = System.nanoTime();
+            txStartWallTimeMillis = System.currentTimeMillis();
         }
         boolean completed = false;
         try {
@@ -86,8 +105,8 @@ public class ThroughputInterceptor extends ChannelInterceptorBase implements Thr
         } finally {
             // Release the in-flight slot exactly once for every exit path.
             if (access.addAndGet(-1) == 0 && completed) {
-                long stop = System.currentTimeMillis();
-                timeTx += (stop - txStart) / 1000d;
+                long stop = System.nanoTime();
+                timeTx += (stop - txStartNanos) / 1_000_000_000d;
                 if ((msgTxCnt.get() / (double) interval) >= lastCnt) {
                     lastCnt++;
                     report(timeTx);
@@ -99,8 +118,9 @@ public class ThroughputInterceptor extends ChannelInterceptorBase implements Thr
 
     @Override
     public void messageReceived(ChannelMessage msg) {
-        if (rxStart == 0) {
-            rxStart = System.currentTimeMillis();
+        if (rxStartNanos == Long.MIN_VALUE) {
+            rxStartNanos = System.nanoTime();
+            rxStartWallTimeMillis = System.currentTimeMillis();
         }
         long bytes = XByteBuffer.getDataPackageLength(((ChannelData) msg).getDataPackageLength());
         mbRx += bytes / (1024d * 1024d);
@@ -120,7 +140,7 @@ public class ThroughputInterceptor extends ChannelInterceptorBase implements Thr
             DecimalFormat df = new DecimalFormat("#0.00");
             double txRate = timeTx > 0 ? mbTx / timeTx : 0;
             double appTxRate = timeTx > 0 ? mbAppTx / timeTx : 0;
-            double rxElapsed = (System.currentTimeMillis() - rxStart) / 1000d;
+            double rxElapsed = rxStartNanos == Long.MIN_VALUE ? 0 : (System.nanoTime() - rxStartNanos) / 1_000_000_000d;
             double rxRate = rxElapsed > 0 ? mbRx / rxElapsed : 0;
             log.info(sm.getString("throughputInterceptor.report", msgTxCnt, df.format(mbTx), df.format(mbAppTx),
                     df.format(timeTx), df.format(txRate), df.format(appTxRate), msgTxErr, msgRxCnt,
@@ -175,7 +195,10 @@ public class ThroughputInterceptor extends ChannelInterceptorBase implements Thr
 
     @Override
     public long getRxStart() {
-        return rxStart;
+        if (rxStartNanos == Long.MIN_VALUE) {
+            return 0;
+        }
+        return rxStartWallTimeMillis;
     }
 
     @Override
@@ -185,7 +208,10 @@ public class ThroughputInterceptor extends ChannelInterceptorBase implements Thr
 
     @Override
     public long getTxStart() {
-        return txStart;
+        if (txStartNanos == Long.MIN_VALUE) {
+            return 0;
+        }
+        return txStartWallTimeMillis;
     }
 
 }
