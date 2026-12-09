@@ -18,6 +18,7 @@ package org.apache.coyote;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.Assert;
@@ -54,7 +55,7 @@ public class TestAbstractProcessorAsyncTimeout {
         // next run of the timeout task dispatches it again.
         long asyncStart = processor.asyncStateMachine.getLastAsyncStart();
 
-        processor.timeoutAsync(asyncStart + 2000);
+        processor.timeoutAsync(asyncStart + TimeUnit.MILLISECONDS.toNanos(2000));
 
         Assert.assertEquals("The timeout should have been dispatched", List.of(SocketEvent.TIMEOUT),
                 processor.getDispatchedEvents());
@@ -62,7 +63,7 @@ public class TestAbstractProcessorAsyncTimeout {
                 processor.getAsyncTimeout() > 0);
 
         // The event was not processed, so this run of the timeout task has to dispatch it again.
-        processor.timeoutAsync(asyncStart + 4000);
+        processor.timeoutAsync(asyncStart + TimeUnit.MILLISECONDS.toNanos(4000));
 
         Assert.assertEquals("The timeout should have been dispatched again",
                 List.of(SocketEvent.TIMEOUT, SocketEvent.TIMEOUT), processor.getDispatchedEvents());
@@ -77,7 +78,7 @@ public class TestAbstractProcessorAsyncTimeout {
                 processor.checkAsyncTimeoutGeneration());
 
         // Once processed, the timeout task must not dispatch it again.
-        processor.timeoutAsync(asyncStart + 6000);
+        processor.timeoutAsync(asyncStart + TimeUnit.MILLISECONDS.toNanos(6000));
 
         Assert.assertEquals("The timeout must not be dispatched once it has been processed",
                 List.of(SocketEvent.TIMEOUT, SocketEvent.TIMEOUT), processor.getDispatchedEvents());

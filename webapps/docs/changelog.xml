@@ -487,6 +487,13 @@
         is rejected. A name of a type other than host name is no longer treated
         as the host name. (markt)
       </fix>
+      <fix>
+        Improve robustness of the HTTP/2 and asynchronous timeouts to system
+        clock jumps. The time passed to <code>Processor.timeoutAsync()</code>
+        and <code>InternalHttpUpgradeHandler.timeoutAsync()</code> is now a
+        <code>System.nanoTime()</code> value, and <code>Long.MIN_VALUE</code>
+        rather than any negative value forces the timeout. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
