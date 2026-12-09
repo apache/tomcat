@@ -24,6 +24,7 @@ import java.util.HashMap;
 import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.TreeMap;
+import java.util.concurrent.TimeUnit;
 
 import org.apache.juli.logging.Log;
 import org.apache.juli.logging.LogFactory;
@@ -294,7 +295,7 @@ public class StringCache {
                     // which case the cache must be created, or we just update
                     // the count for the string
                     if (bcCount > trainThreshold) {
-                        long t1 = System.currentTimeMillis();
+                        long t1 = System.nanoTime();
                         // Sort the entries according to occurrence
                         TreeMap<Integer,ArrayList<ByteEntry>> tempMap = new TreeMap<>();
                         for (Entry<ByteEntry,int[]> item : bcStats.entrySet()) {
@@ -336,8 +337,9 @@ public class StringCache {
                         bcStats.clear();
                         bcCache = tempbcCache;
                         if (log.isDebugEnabled()) {
-                            long t2 = System.currentTimeMillis();
-                            log.debug(sm.getString("stringCache.byteTime", Long.valueOf(t2 - t1)));
+                            long t2 = System.nanoTime();
+                            log.debug(sm.getString("stringCache.byteTime",
+                                    Long.valueOf(TimeUnit.NANOSECONDS.toMillis(t2 - t1))));
                         }
                     } else {
                         bcCount++;
@@ -407,7 +409,7 @@ public class StringCache {
                     // which case the cache must be created, or we just update
                     // the count for the string
                     if (ccCount > trainThreshold) {
-                        long t1 = System.currentTimeMillis();
+                        long t1 = System.nanoTime();
                         // Sort the entries according to occurrence
                         TreeMap<Integer,ArrayList<CharEntry>> tempMap = new TreeMap<>();
                         for (Entry<CharEntry,int[]> item : ccStats.entrySet()) {
@@ -450,8 +452,9 @@ public class StringCache {
                         ccStats.clear();
                         ccCache = tempccCache;
                         if (log.isDebugEnabled()) {
-                            long t2 = System.currentTimeMillis();
-                            log.debug(sm.getString("stringCache.charTime", Long.valueOf(t2 - t1)));
+                            long t2 = System.nanoTime();
+                            log.debug(sm.getString("stringCache.charTime",
+                                    Long.valueOf(TimeUnit.NANOSECONDS.toMillis(t2 - t1))));
                         }
                     } else {
                         ccCount++;
