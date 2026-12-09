@@ -43,6 +43,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import javax.servlet.jsp.JspFactory;
 import javax.servlet.jsp.tagext.TagLibraryInfo;
@@ -1624,7 +1625,7 @@ public class JspC extends Task implements Options {
             initWebXml();
 
             int errorCount = 0;
-            long start = System.currentTimeMillis();
+            long start = System.nanoTime();
 
             ExecutorService threadPool = Executors.newFixedThreadPool(threadCount);
             ExecutorCompletionService<Void> service = new ExecutorCompletionService<>(threadPool);
@@ -1664,7 +1665,7 @@ public class JspC extends Task implements Options {
                 threadPool.shutdown();
             }
 
-            long time = System.currentTimeMillis() - start;
+            long time = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
             String msg =
                     Localizer.getMessage("jspc.generation.result", Integer.toString(errorCount), Long.toString(time));
             if (failOnError && errorCount > 0) {
