@@ -27,6 +27,7 @@ import java.net.URI;
 import java.net.URL;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.concurrent.TimeUnit;
 
 import org.apache.jasper.JasperException;
 import org.apache.jasper.JspCompilationContext;
@@ -149,7 +150,7 @@ public abstract class Compiler {
         long t4;
 
         if (log.isDebugEnabled()) {
-            t1 = System.currentTimeMillis();
+            t1 = System.nanoTime();
         }
 
         // Setup page info area
@@ -247,7 +248,7 @@ public abstract class Compiler {
             Validator.validateExDirectives(this, pageNodes);
 
             if (log.isDebugEnabled()) {
-                t2 = System.currentTimeMillis();
+                t2 = System.nanoTime();
             }
 
             // Collect page info
@@ -259,7 +260,7 @@ public abstract class Compiler {
             tfp.loadTagFiles(this, pageNodes);
 
             if (log.isDebugEnabled()) {
-                t3 = System.currentTimeMillis();
+                t3 = System.nanoTime();
             }
 
             // Determine which custom tag needs to declare which scripting vars
@@ -286,9 +287,10 @@ public abstract class Compiler {
             ctxt.setWriter(null);
 
             if (log.isTraceEnabled()) {
-                t4 = System.currentTimeMillis();
-                log.trace("Generated " + javaFileName + " total=" + (t4 - t1) + " generate=" + (t4 - t3) +
-                        " validate=" + (t2 - t1));
+                t4 = System.nanoTime();
+                log.trace("Generated " + javaFileName + " total=" + TimeUnit.NANOSECONDS.toMillis(t4 - t1) +
+                        " generate=" + TimeUnit.NANOSECONDS.toMillis(t4 - t3) +
+                        " validate=" + TimeUnit.NANOSECONDS.toMillis(t2 - t1));
             }
 
         } catch (RuntimeException e) {
@@ -461,12 +463,12 @@ public abstract class Compiler {
     public boolean isOutDated(boolean checkClass) {
 
         if (jsw != null && (ctxt.getOptions().getModificationTestInterval() > 0)) {
-
-            if (jsw.getLastModificationTest() + (ctxt.getOptions().getModificationTestInterval() * 1000L) > System
-                    .currentTimeMillis()) {
+            long lastModificationTestNanos = jsw.getLastModificationTest();
+            if (lastModificationTestNanos != Long.MIN_VALUE && System.nanoTime() - lastModificationTestNanos <
+                    TimeUnit.SECONDS.toNanos(ctxt.getOptions().getModificationTestInterval())) {
                 return false;
             }
-            jsw.setLastModificationTest(System.currentTimeMillis());
+            jsw.setLastModificationTest(System.nanoTime());
         }
 
         // Test the target file first. Unless there is an error checking the
