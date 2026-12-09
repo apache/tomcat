@@ -44,6 +44,7 @@ import java.util.TimeZone;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 
 import javax.servlet.DispatcherType;
 import javax.servlet.RequestDispatcher;
@@ -1531,7 +1532,7 @@ public class WebdavServlet extends DefaultServlet implements PeriodicEventListen
         if (lockDuration > MAX_TIMEOUT) {
             lockDuration = MAX_TIMEOUT;
         }
-        lock.expiresAt = System.currentTimeMillis() + (lockDuration * 1000L);
+        lock.expiresAtNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(lockDuration);
 
         boolean lockCreation = false;
 
@@ -1797,6 +1798,9 @@ public class WebdavServlet extends DefaultServlet implements PeriodicEventListen
                     sharedLock.path = path;
                     sharedLock.lockroot = lock.lockroot;
                     sharedLock.depth = maxDepth;
+                    // A container that no longer holds any locks must count as expired regardless of the sign of
+                    // nanoTime; leaving the zero default would keep it alive until the next periodic cleanup
+                    sharedLock.expiresAtNanos = System.nanoTime();
                     resourceLocks.put(path, sharedLock);
                 }
                 sharedLock.sharedTokens.add(lock.token);
@@ -1859,7 +1863,7 @@ public class WebdavServlet extends DefaultServlet implements PeriodicEventListen
 
             if (toRenew != null) {
                 if (!toRenew.hasExpired()) {
-                    toRenew.expiresAt = lock.expiresAt;
+                    toRenew.expiresAtNanos = lock.expiresAtNanos;
                 } else {
                     toRenew = null;
                 }
@@ -2973,7 +2977,7 @@ public class WebdavServlet extends DefaultServlet implements PeriodicEventListen
         String owner = "";
         String token = "";
         List<String> sharedTokens = new CopyOnWriteArrayList<>();
-        long expiresAt = 0;
+        long expiresAtNanos = 0;
         String principal = null;
 
 
@@ -2981,8 +2985,10 @@ public class WebdavServlet extends DefaultServlet implements PeriodicEventListen
 
         @Override
         public String toString() {
+            long expiresAtWallClock =
+                    System.currentTimeMillis() + TimeUnit.NANOSECONDS.toMillis(expiresAtNanos - System.nanoTime());
             return "Type:" + type + "\nScope:" + scope + "\nDepth:" + String.valueOf(depth) + "\nOwner:" + owner +
-                    "\nExpiration:" + FastHttpDateFormat.formatDate(expiresAt) + "\nToken:" + token + "\n";
+                    "\nExpiration:" + FastHttpDateFormat.formatDate(expiresAtWallClock) + "\nToken:" + token + "\n";
         }
 
 
@@ -2990,7 +2996,7 @@ public class WebdavServlet extends DefaultServlet implements PeriodicEventListen
          * @return true if the lock has expired.
          */
         public boolean hasExpired() {
-            return sharedTokens.isEmpty() && System.currentTimeMillis() > expiresAt;
+            return sharedTokens.isEmpty() && expiresAtNanos - System.nanoTime() < 0;
         }
 
 
@@ -3032,7 +3038,7 @@ public class WebdavServlet extends DefaultServlet implements PeriodicEventListen
             generatedXML.writeElement("D", "owner", XMLWriter.CLOSING);
 
             generatedXML.writeElement("D", "timeout", XMLWriter.OPENING);
-            long timeout = (expiresAt - System.currentTimeMillis()) / 1000;
+            long timeout = TimeUnit.NANOSECONDS.toSeconds(expiresAtNanos - System.nanoTime());
             generatedXML.writeText("Second-" + timeout);
             generatedXML.writeElement("D", "timeout", XMLWriter.CLOSING);
 
