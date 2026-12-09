@@ -18,6 +18,7 @@ package org.apache.catalina.tribes.group.interceptors;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
@@ -308,7 +309,7 @@ public class OrderInterceptor extends ChannelInterceptorBase {
      * Represents a message in the ordering queue.
      */
     protected static class MessageOrder {
-        private final long received = System.currentTimeMillis();
+        private final long receivedNanos = System.nanoTime();
         private MessageOrder next;
         private final int msgNr;
         private ChannelMessage msg;
@@ -331,7 +332,7 @@ public class OrderInterceptor extends ChannelInterceptorBase {
          * @return true if the message has expired
          */
         public boolean isExpired(long expireTime) {
-            return (System.currentTimeMillis() - received) > expireTime;
+            return (System.nanoTime() - receivedNanos) > TimeUnit.MILLISECONDS.toNanos(expireTime);
         }
 
         /**

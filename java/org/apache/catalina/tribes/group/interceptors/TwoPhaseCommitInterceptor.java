@@ -19,6 +19,7 @@ package org.apache.catalina.tribes.group.interceptors;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 import org.apache.catalina.tribes.ChannelException;
 import org.apache.catalina.tribes.ChannelMessage;
@@ -70,9 +71,9 @@ public class TwoPhaseCommitInterceptor extends ChannelInterceptorBase {
 
     /**
      * Map of confirmations that were received before the original message they confirm,
-     * mapped to the time of their arrival. An original message that arrives while its
-     * confirmation is pending here is released immediately instead of waiting for a
-     * confirmation that has already been consumed.
+     * mapped to the time of their arrival, measured with {@link System#nanoTime()}. An
+     * original message that arrives while its confirmation is pending here is released
+     * immediately instead of waiting for a confirmation that has already been consumed.
      */
     protected final Map<UniqueId,Long> earlyConfirmations = new ConcurrentHashMap<>();
 
@@ -141,7 +142,7 @@ public class TwoPhaseCommitInterceptor extends ChannelInterceptorBase {
                     if (original == null) {
                         // The confirmation overtook its original message. Remember the
                         // confirmation, so the original is released as soon as it arrives
-                        earlyConfirmations.put(id, Long.valueOf(System.currentTimeMillis()));
+                        earlyConfirmations.put(id, Long.valueOf(System.nanoTime()));
                     }
                 }
                 if (original != null) {
@@ -152,7 +153,7 @@ public class TwoPhaseCommitInterceptor extends ChannelInterceptorBase {
                 }
             } else {
                 UniqueId id = new UniqueId(msg.getUniqueId());
-                MapEntry entry = new MapEntry((ChannelMessage) msg.deepclone(), id, System.currentTimeMillis());
+                MapEntry entry = new MapEntry((ChannelMessage) msg.deepclone(), id, System.nanoTime());
                 MapEntry release = null;
                 synchronized (deliveryLock) {
                     messages.put(id, entry);
@@ -204,7 +205,7 @@ public class TwoPhaseCommitInterceptor extends ChannelInterceptorBase {
     @Override
     public void heartbeat() {
         try {
-            long now = System.currentTimeMillis();
+            long now = System.nanoTime();
             Iterator<Map.Entry<UniqueId,MapEntry>> iter = messages.entrySet().iterator();
             while (iter.hasNext()) {
                 Map.Entry<UniqueId,MapEntry> entry = iter.next();
@@ -217,7 +218,7 @@ public class TwoPhaseCommitInterceptor extends ChannelInterceptorBase {
             Iterator<Map.Entry<UniqueId,Long>> confirmations = earlyConfirmations.entrySet().iterator();
             while (confirmations.hasNext()) {
                 Map.Entry<UniqueId,Long> entry = confirmations.next();
-                if (now - entry.getValue().longValue() > expire) {
+                if (now - entry.getValue().longValue() > TimeUnit.MILLISECONDS.toNanos(expire)) {
                     log.info(sm.getString("twoPhaseCommitInterceptor.expiredConfirmation",
                             Arrays.toString(entry.getKey().getBytes())));
                     confirmations.remove();
@@ -231,21 +232,21 @@ public class TwoPhaseCommitInterceptor extends ChannelInterceptorBase {
     }
 
     /**
-     * Entry that holds a message, its ID, and the timestamp of arrival.
+     * Entry that holds a message, its ID, and the timestamp of arrival, measured with {@link System#nanoTime()}.
      *
      * @param msg the channel message
      * @param id the unique identifier
-     * @param timestamp the arrival time
+     * @param timestamp the arrival time, as returned by {@link System#nanoTime()}
      */
     public record MapEntry(ChannelMessage msg, UniqueId id, long timestamp) {
         /**
          * Checks if this entry has expired.
-         * @param now the current time
-         * @param expiration the expiration period
+         * @param now the current time, as returned by {@link System#nanoTime()}
+         * @param expiration the expiration period in milliseconds
          * @return true if expired
          */
         public boolean expired(long now, long expiration) {
-            return (now - timestamp) > expiration;
+            return (now - timestamp) > TimeUnit.MILLISECONDS.toNanos(expiration);
         }
     }
 

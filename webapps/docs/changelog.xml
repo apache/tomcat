@@ -616,6 +616,12 @@
         <code>Membership.MbrEntry</code> last heard from field is renamed to
         <code>lastHeardFromNanos</code>. (dsoumis)
       </fix>
+      <fix>
+        Improve robustness of the Tribes interceptors to system clock jumps.
+        The arrival times that <code>TwoPhaseCommitInterceptor</code> keeps in
+        its <code>MapEntry</code> records and early confirmations are now
+        <code>System.nanoTime()</code> values. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="jdbc-pool">
