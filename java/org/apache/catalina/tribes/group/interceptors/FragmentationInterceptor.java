@@ -20,6 +20,7 @@ import java.util.Arrays;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 import org.apache.catalina.tribes.ChannelException;
 import org.apache.catalina.tribes.ChannelMessage;
@@ -286,7 +287,7 @@ public class FragmentationInterceptor extends ChannelInterceptorBase implements 
      * Collection that holds the fragments of a message for reassembly.
      */
     public static class FragCollection {
-        private final long received = System.currentTimeMillis();
+        private final long receivedNanos = System.nanoTime();
         private final ChannelMessage msg;
         private final XByteBuffer[] frags;
         private boolean assembled = false;
@@ -399,7 +400,7 @@ public class FragmentationInterceptor extends ChannelInterceptorBase implements 
          * @return {@code true} if the collection has expired
          */
         public boolean expired(long expire) {
-            return (System.currentTimeMillis() - received) > expire;
+            return (System.nanoTime() - receivedNanos) > TimeUnit.MILLISECONDS.toNanos(expire);
         }
     }
 
@@ -408,7 +409,7 @@ public class FragmentationInterceptor extends ChannelInterceptorBase implements 
      */
     public static class FragKey {
         private final byte[] uniqueId;
-        private final long received = System.currentTimeMillis();
+        private final long receivedNanos = System.nanoTime();
 
         /**
          * Creates a new fragment key with the given unique identifier.
@@ -442,7 +443,7 @@ public class FragmentationInterceptor extends ChannelInterceptorBase implements 
          * @return {@code true} if the key has expired
          */
         public boolean expired(long expire) {
-            return (System.currentTimeMillis() - received) > expire;
+            return (System.nanoTime() - receivedNanos) > TimeUnit.MILLISECONDS.toNanos(expire);
         }
 
     }
