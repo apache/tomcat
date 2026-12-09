@@ -900,8 +900,8 @@ public class NioEndpoint extends AbstractJsseEndpoint<NioChannel,SocketChannel> 
         private final SynchronizedQueue<PollerEvent> events = new SynchronizedQueue<>();
 
         private volatile boolean close = false;
-        // Optimize expiration handling
-        private long nextExpiration = 0;
+        // Optimize expiration handling. Measured with System.nanoTime(). Long.MIN_VALUE means not set yet.
+        private long nextExpirationNanos = Long.MIN_VALUE;
 
         private final AtomicLong wakeupCounter = new AtomicLong(0);
 
@@ -1331,7 +1331,7 @@ public class NioEndpoint extends AbstractJsseEndpoint<NioChannel,SocketChannel> 
          * @param hasEvents Whether there were events processed
          */
         protected void timeout(int keyCount, boolean hasEvents) {
-            long now = System.currentTimeMillis();
+            long now = System.nanoTime();
             // This method is called on every loop of the Poller. Don't process
             // timeouts on every loop of the Poller since that would create too
             // much load and timeouts can afford to wait a few seconds.
@@ -1339,7 +1339,8 @@ public class NioEndpoint extends AbstractJsseEndpoint<NioChannel,SocketChannel> 
             // - the selector simply timed out (suggests there isn't much load)
             // - the nextExpiration time has passed
             // - the server socket is being closed
-            if (nextExpiration > 0 && (keyCount > 0 || hasEvents) && (now < nextExpiration) && !close) {
+            if (nextExpirationNanos != Long.MIN_VALUE && (keyCount > 0 || hasEvents) &&
+                    (nextExpirationNanos - now > 0) && !close) {
                 return;
             }
             int keycount = 0;
@@ -1366,7 +1367,7 @@ public class NioEndpoint extends AbstractJsseEndpoint<NioChannel,SocketChannel> 
                             if (socketWrapper.interestOpsHas(SelectionKey.OP_READ)) {
                                 long delta = now - socketWrapper.getLastRead();
                                 long timeout = socketWrapper.getReadTimeout();
-                                if (timeout > 0 && delta > timeout) {
+                                if (timeout > 0 && delta > TimeUnit.MILLISECONDS.toNanos(timeout)) {
                                     readTimeout = true;
                                 }
                             }
@@ -1374,7 +1375,7 @@ public class NioEndpoint extends AbstractJsseEndpoint<NioChannel,SocketChannel> 
                             if (!readTimeout && socketWrapper.interestOpsHas(SelectionKey.OP_WRITE)) {
                                 long delta = now - socketWrapper.getLastWrite();
                                 long timeout = socketWrapper.getWriteTimeout();
-                                if (timeout > 0 && delta > timeout) {
+                                if (timeout > 0 && delta > TimeUnit.MILLISECONDS.toNanos(timeout)) {
                                     writeTimeout = true;
                                 }
                             }
@@ -1407,12 +1408,13 @@ public class NioEndpoint extends AbstractJsseEndpoint<NioChannel,SocketChannel> 
                 log.warn(sm.getString("endpoint.nio.timeoutCme"), cme);
             }
             // For logging purposes only
-            long prevExp = nextExpiration;
-            nextExpiration = System.currentTimeMillis() + socketProperties.getTimeoutInterval();
+            long prevExp = nextExpirationNanos;
+            nextExpirationNanos = System.nanoTime() +
+                    TimeUnit.MILLISECONDS.toNanos(socketProperties.getTimeoutInterval());
             if (log.isTraceEnabled()) {
                 log.trace("timeout completed: keys processed=" + keycount + "; now=" + now + "; nextExpiration=" +
                         prevExp + "; keyCount=" + keyCount + "; hasEvents=" + hasEvents + "; eval=" +
-                        ((now < prevExp) && (keyCount > 0 || hasEvents) && (!close)));
+                        ((prevExp != Long.MIN_VALUE && prevExp - now > 0) && (keyCount > 0 || hasEvents) && (!close)));
             }
 
         }
@@ -1430,8 +1432,8 @@ public class NioEndpoint extends AbstractJsseEndpoint<NioChannel,SocketChannel> 
 
         private int interestOps = 0;
         private volatile SendfileData sendfileData = null;
-        private volatile long lastRead = System.currentTimeMillis();
-        private volatile long lastWrite = lastRead;
+        private volatile long lastReadNanos = System.nanoTime();
+        private volatile long lastWriteNanos = lastReadNanos;
 
         private final Object readLock;
         private volatile boolean readBlocking = false;
@@ -1525,32 +1527,32 @@ public class NioEndpoint extends AbstractJsseEndpoint<NioChannel,SocketChannel> 
          * Updates the last write timestamp.
          */
         public void updateLastWrite() {
-            lastWrite = System.currentTimeMillis();
+            lastWriteNanos = System.nanoTime();
         }
 
         /**
          * Returns the last write timestamp.
          *
-         * @return the last write time in milliseconds
+         * @return the last write time, measured with {@link System#nanoTime()}
          */
         public long getLastWrite() {
-            return lastWrite;
+            return lastWriteNanos;
         }
 
         /**
          * Updates the last read timestamp.
          */
         public void updateLastRead() {
-            lastRead = System.currentTimeMillis();
+            lastReadNanos = System.nanoTime();
         }
 
         /**
          * Returns the last read timestamp.
          *
-         * @return the last read time in milliseconds
+         * @return the last read time, measured with {@link System#nanoTime()}
          */
         public long getLastRead() {
-            return lastRead;
+            return lastReadNanos;
         }
 
         @Override
@@ -1689,9 +1691,10 @@ public class NioEndpoint extends AbstractJsseEndpoint<NioChannel,SocketChannel> 
             }
             if (block) {
                 long timeout = getReadTimeout();
-                long startNanos = 0;
+                // Long.MIN_VALUE until a wait starts, as any nanoTime value, even 0 or a negative one, may start it
+                long startNanos = Long.MIN_VALUE;
                 do {
-                    if (startNanos > 0) {
+                    if (startNanos != Long.MIN_VALUE) {
                         long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
                         if (elapsedMillis == 0) {
                             elapsedMillis = 1;
@@ -1815,9 +1818,10 @@ public class NioEndpoint extends AbstractJsseEndpoint<NioChannel,SocketChannel> 
                     throw new IOException(previousIOException);
                 }
                 long timeout = getWriteTimeout();
-                long startNanos = 0;
+                // Long.MIN_VALUE until a wait starts, as any nanoTime value, even 0 or a negative one, may start it
+                long startNanos = Long.MIN_VALUE;
                 do {
-                    if (startNanos > 0) {
+                    if (startNanos != Long.MIN_VALUE) {
                         long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
                         if (elapsedMillis == 0) {
                             elapsedMillis = 1;
@@ -1853,10 +1857,10 @@ public class NioEndpoint extends AbstractJsseEndpoint<NioChannel,SocketChannel> 
                                  * Exit the wait, check status and proceed accordingly.
                                  */
                             }
-                        } else if (startNanos > 0) {
+                        } else if (startNanos != Long.MIN_VALUE) {
                             // If something was written, reset timeout
                             timeout = getWriteTimeout();
-                            startNanos = 0;
+                            startNanos = Long.MIN_VALUE;
                         }
                     }
                 } while (buffer.hasRemaining() || getSocket().getOutboundRemaining() > 0);
