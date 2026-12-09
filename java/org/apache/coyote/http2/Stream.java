@@ -758,6 +758,7 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
 
     final void writeEarlyHints() throws IOException {
         MimeHeaders headers = coyoteResponse.getMimeHeaders();
+        StreamProcessor.removeConnectionSpecificHeaders(headers);
         String originalStatus = headers.getHeader(":status");
         headers.setValue(":status").setString(Integer.toString(HttpServletResponse.SC_EARLY_HINTS));
         try {

@@ -419,6 +419,12 @@
         for flow control window. Previously the remaining output was never
         written and the stream did not complete. (abernal)
       </fix>
+      <fix>
+        When using HTTP/2, remove any connection-specific header fields from
+        early hints responses and do not allow the <code>Keep-Alive</code> and
+        <code>Proxy-Connection</code> header fields to be sent as trailer
+        fields. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">

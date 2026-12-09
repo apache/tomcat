@@ -276,6 +276,17 @@ class StreamProcessor extends AbstractProcessor implements NonPipeliningProcesso
     }
 
 
+    /*
+     * Connection-specific header fields are not allowed in HTTP/2 (RFC 9113, section 8.2.2). Static so it can be used
+     * by Stream when writing early hints.
+     */
+    static void removeConnectionSpecificHeaders(MimeHeaders headers) {
+        for (String name : Constants.CONNECTION_SPECIFIC_HEADERS) {
+            headers.removeHeader(name);
+        }
+    }
+
+
     // Static so it can be used by Stream to build the MimeHeaders required for
     // an ACK. For that use case coyoteRequest, protocol and stream will be null.
     static void prepareHeaders(Request coyoteRequest, Response coyoteResponse, boolean noSendfile,
@@ -286,10 +297,7 @@ class StreamProcessor extends AbstractProcessor implements NonPipeliningProcesso
         // Add the pseudo header for status
         headers.addValue(":status").setString(Integer.toString(statusCode));
 
-        // Connection-specific header fields are not allowed in HTTP/2 (RFC 9113, section 8.2.2)
-        for (String name : Constants.CONNECTION_SPECIFIC_HEADERS) {
-            headers.removeHeader(name);
-        }
+        removeConnectionSpecificHeaders(headers);
 
         // Compression can't be used with sendfile
         // Need to check for compression (and set headers appropriately) before
