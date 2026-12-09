@@ -108,6 +108,10 @@ abstract class AllIdleClaimBase extends JdbcPoolBaseTest {
         Field lastConnected = PooledConnection.class.getDeclaredField("lastConnected");
         lastConnected.setAccessible(true);
         lastConnected.setLong(pc, System.currentTimeMillis() - 120000L);
+        // The expiry is measured on the monotonic connect time, so age it alike
+        Field lastConnectedNanos = PooledConnection.class.getDeclaredField("lastConnectedNanos");
+        lastConnectedNanos.setAccessible(true);
+        lastConnectedNanos.setLong(pc, System.nanoTime() - TimeUnit.MILLISECONDS.toNanos(120000L));
     }
 
     private static volatile CountDownLatch RECONNECT_ENTERED = new CountDownLatch(1);
