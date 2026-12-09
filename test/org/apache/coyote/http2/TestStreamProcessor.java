@@ -1307,4 +1307,57 @@ public class TestStreamProcessor extends Http2TestBase {
             }
         }
     }
+
+
+    /*
+     * The client must be able to see that the response is incomplete.
+     */
+    @Test
+    public void testFailureAfterCommit() throws Exception {
+        enableHttp2();
+
+        Tomcat tomcat = getTomcatInstance();
+
+        Context ctxt = getProgrammaticRootContext();
+        Tomcat.addServlet(ctxt, "simple", new SimpleServlet());
+        ctxt.addServletMapping("/simple", "simple");
+        Tomcat.addServlet(ctxt, "failure", new FailureAfterCommitServlet());
+        ctxt.addServletMapping("/failure", "failure");
+
+        tomcat.start();
+
+        openClientConnection();
+        doHttpUpgrade();
+        sendClientPreface();
+        validateHttp2InitialResponse();
+
+        byte[] frameHeader = new byte[9];
+        ByteBuffer headersPayload = ByteBuffer.allocate(128);
+        buildGetRequest(frameHeader, headersPayload, null, 3, "/failure");
+        writeFrame(frameHeader, headersPayload);
+
+        while (!output.getTrace().contains("3-RST-") && !output.getTrace().contains("3-EndOfStream")) {
+            parser.readFrame();
+        }
+
+        Assert.assertEquals("3-HeadersStart\n" + "3-Header-[:status]-[200]\n" +
+                "3-Header-[content-type]-[text/plain;charset=UTF-8]\n" +
+                "3-Header-[date]-[Wed, 11 Nov 2015 19:18:42 GMT]\n" + "3-HeadersEnd\n" + "3-Body-5\n" +
+                "3-RST-[" + Http2Error.INTERNAL_ERROR.getCode() + "]\n", output.getTrace());
+    }
+
+
+    private static class FailureAfterCommitServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+            resp.setContentType("text/plain");
+            resp.setCharacterEncoding("UTF-8");
+            resp.getWriter().print("hello");
+            resp.flushBuffer();
+            throw new IOException();
+        }
+    }
 }
