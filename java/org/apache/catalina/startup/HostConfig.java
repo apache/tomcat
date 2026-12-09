@@ -44,6 +44,7 @@ import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.regex.Matcher;
@@ -643,7 +644,7 @@ public class HostConfig implements LifecycleListener {
         long startTime = 0;
         // Assume this is a configuration descriptor and deploy it
         if (log.isInfoEnabled()) {
-            startTime = System.currentTimeMillis();
+            startTime = System.nanoTime();
             log.info(sm.getString("hostConfig.deployDescriptor", contextXml.getAbsolutePath()));
         }
 
@@ -781,7 +782,7 @@ public class HostConfig implements LifecycleListener {
 
         if (log.isInfoEnabled()) {
             log.info(sm.getString("hostConfig.deployDescriptor.finished", contextXml.getAbsolutePath(),
-                    Long.valueOf(System.currentTimeMillis() - startTime)));
+                    Long.valueOf(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startTime))));
         }
     }
 
@@ -983,7 +984,7 @@ public class HostConfig implements LifecycleListener {
         long startTime = 0;
         // Deploy the application in this WAR file
         if (log.isInfoEnabled()) {
-            startTime = System.currentTimeMillis();
+            startTime = System.nanoTime();
             log.info(sm.getString("hostConfig.deployWar", war.getAbsolutePath()));
         }
 
@@ -1040,7 +1041,7 @@ public class HostConfig implements LifecycleListener {
 
         if (log.isInfoEnabled()) {
             log.info(sm.getString("hostConfig.deployWar.finished", war.getAbsolutePath(),
-                    Long.valueOf(System.currentTimeMillis() - startTime)));
+                    Long.valueOf(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startTime))));
         }
     }
 
@@ -1120,7 +1121,7 @@ public class HostConfig implements LifecycleListener {
         long startTime = 0;
         // Deploy the application in this directory
         if (log.isInfoEnabled()) {
-            startTime = System.currentTimeMillis();
+            startTime = System.nanoTime();
             log.info(sm.getString("hostConfig.deployDir", dir.getAbsolutePath()));
         }
 
@@ -1214,7 +1215,7 @@ public class HostConfig implements LifecycleListener {
 
         if (log.isInfoEnabled()) {
             log.info(sm.getString("hostConfig.deployDir.finished", dir.getAbsolutePath(),
-                    Long.valueOf(System.currentTimeMillis() - startTime)));
+                    Long.valueOf(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startTime))));
         }
     }
 

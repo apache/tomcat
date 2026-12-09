@@ -32,6 +32,7 @@ import java.security.cert.Certificate;
 import java.text.Collator;
 import java.util.Arrays;
 import java.util.Locale;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.jar.JarFile;
 import java.util.jar.Manifest;
@@ -64,13 +65,20 @@ public class CachedResource implements WebResource {
     private final Cache cache;
     private final StandardRoot root;
     private final String webAppPath;
-    private final long ttl;
+    /**
+     * The TTL clamped to nanoseconds: a non-positive TTL means that every check is due, and the clamp prevents the
+     * deadline addition from overflowing for extreme TTL values, which would leave a stale resource marked as fresh.
+     */
+    private final long ttlNanos;
     private final int objectMaxSizeBytes;
     private final boolean usesClassLoaderResources;
 
     private volatile WebResource webResource;
     private volatile WebResource[] webResources;
-    private volatile long nextCheck;
+    /**
+     * Next time this resource will be checked, measured with {@link System#nanoTime()}.
+     */
+    private volatile long nextCheckNanos;
 
     private volatile Long cachedLastModified = null;
     private volatile String cachedLastModifiedHttp = null;
@@ -98,8 +106,8 @@ public class CachedResource implements WebResource {
         this.cache = cache;
         this.root = root;
         this.webAppPath = path;
-        this.ttl = ttl;
-        nextCheck = ttl + System.currentTimeMillis();
+        this.ttlNanos = Math.max(TimeUnit.MILLISECONDS.toNanos(ttl), -1L);
+        nextCheckNanos = System.nanoTime() + ttlNanos;
         this.objectMaxSizeBytes = objectMaxSizeBytes;
         this.usesClassLoaderResources = usesClassLoaderResources;
     }
@@ -141,9 +149,9 @@ public class CachedResource implements WebResource {
             }
         }
 
-        long now = System.currentTimeMillis();
+        long now = System.nanoTime();
 
-        if (now < nextCheck) {
+        if (nextCheckNanos - now > 0) {
             return true;
         }
 
@@ -168,7 +176,7 @@ public class CachedResource implements WebResource {
             }
         }
 
-        nextCheck = ttl + now;
+        nextCheckNanos = now + ttlNanos;
         return true;
     }
 
@@ -188,25 +196,25 @@ public class CachedResource implements WebResource {
             return false;
         }
 
-        long now = System.currentTimeMillis();
+        long now = System.nanoTime();
 
         if (webResources == null) {
             synchronized (this) {
                 if (webResources == null) {
                     webResources = root.getResourcesInternal(webAppPath, useClassLoaderResources);
-                    nextCheck = ttl + now;
+                    nextCheckNanos = now + ttlNanos;
                     return true;
                 }
             }
         }
 
-        if (now < nextCheck) {
+        if (nextCheckNanos - now > 0) {
             return true;
         }
 
         // Assume resources inside WARs will not change
         if (root.isPackedWarFile()) {
-            nextCheck = ttl + now;
+            nextCheckNanos = now + ttlNanos;
             return true;
         } else {
             // At this point, always expire the entry and re-populating it is
@@ -216,12 +224,12 @@ public class CachedResource implements WebResource {
     }
 
     /**
-     * Returns the next check time.
+     * Returns the time of the next validity check, measured with {@link System#nanoTime()}.
      *
-     * @return the next check time
+     * @return the time of the next validity check
      */
     protected long getNextCheck() {
-        return nextCheck;
+        return nextCheckNanos;
     }
 
     @Override

@@ -60,8 +60,9 @@ public class Cache {
 
     private final ConcurrentMap<String,CachedResource> resourceCache = new ConcurrentHashMap<>();
 
-    // Time before which no entry has expired, bar one added during the last scan; scans are skipped until then
-    private volatile long noEvictionBefore = 0;
+    // System.nanoTime() value before which no entry has expired, bar one added during the last scan; scans are skipped
+    // until then. Initialised to a value in the past so that nothing is skipped until a scan has recorded a time.
+    private volatile long noEvictionBefore = System.nanoTime();
 
     /**
      * Constructs a cache for the given root.
@@ -245,7 +246,9 @@ public class Cache {
     protected void backgroundProcess() {
         // Create an ordered set of all cached resources with the least recently
         // used first. This is a background process so we can afford to take the
-        // time to order the elements first
+        // time to order the elements first. The raw nanoTime based next check
+        // times are only used for ordering here; the eviction decision itself
+        // compares the elapsed time.
         TreeSet<CachedResource> orderedResources = new TreeSet<>(
                 Comparator.comparingLong(CachedResource::getNextCheck).thenComparingLong(CachedResource::getUniqueId));
         orderedResources.addAll(resourceCache.values());
@@ -270,7 +273,7 @@ public class Cache {
     }
 
     private long evictOnRequest() {
-        if (System.currentTimeMillis() < noEvictionBefore) {
+        if (System.nanoTime() - noEvictionBefore < 0) {
             // No entry has expired since the last eviction removed every expired entry
             return size.get();
         }
@@ -283,18 +286,23 @@ public class Cache {
 
     private long evict(long targetSize, Iterator<CachedResource> iter) {
 
-        long now = System.currentTimeMillis();
+        long now = System.nanoTime();
 
         long newSize = size.get();
-        long earliestNextCheck = Long.MAX_VALUE;
+        long earliestNextCheck = 0;
+        boolean entrySkipped = false;
 
         while (newSize > targetSize && iter.hasNext()) {
             CachedResource resource = iter.next();
 
             // Don't expire anything that has been checked within the TTL
             long nextCheck = resource.getNextCheck();
-            if (nextCheck > now) {
-                earliestNextCheck = Math.min(earliestNextCheck, nextCheck);
+            if (nextCheck - now > 0) {
+                // Compare with a subtraction as nanoTime() values may wrap
+                if (!entrySkipped || nextCheck - earliestNextCheck < 0) {
+                    earliestNextCheck = nextCheck;
+                    entrySkipped = true;
+                }
                 continue;
             }
 
@@ -304,7 +312,7 @@ public class Cache {
             newSize = size.get();
         }
 
-        if (newSize > targetSize && earliestNextCheck != Long.MAX_VALUE) {
+        if (newSize > targetSize && entrySkipped) {
             // Every expired entry has been removed
             noEvictionBefore = earliestNextCheck;
         }
@@ -360,7 +368,7 @@ public class Cache {
      */
     public void setTtl(long ttl) {
         this.ttl = ttl;
-        noEvictionBefore = 0;
+        noEvictionBefore = System.nanoTime();
     }
 
     /**
