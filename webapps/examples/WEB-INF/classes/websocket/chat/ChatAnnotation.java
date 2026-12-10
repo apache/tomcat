@@ -35,7 +35,9 @@ import org.apache.juli.logging.LogFactory;
 
 import util.HTMLFilter;
 
-@ServerEndpoint(value = "/websocket/chat")
+import websocket.ExamplesConfigurator;
+
+@ServerEndpoint(value = "/websocket/chat", configurator = ExamplesConfigurator.class)
 public class ChatAnnotation {
 
     private static final Log log = LogFactory.getLog(ChatAnnotation.class);

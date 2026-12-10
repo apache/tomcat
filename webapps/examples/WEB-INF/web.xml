@@ -412,6 +412,9 @@
 
     <!-- Websocket examples -->
     <listener>
+        <listener-class>websocket.ExamplesConfigurator$RequestListener</listener-class>
+    </listener>
+    <listener>
         <listener-class>websocket.drawboard.DrawboardContextListener</listener-class>
     </listener>
 

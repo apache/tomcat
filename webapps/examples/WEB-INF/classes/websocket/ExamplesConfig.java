@@ -37,13 +37,13 @@ public class ExamplesConfig implements ServerApplicationConfig {
         if (scanned.contains(EchoEndpoint.class)) {
             result.add(ServerEndpointConfig.Builder.create(
                     EchoEndpoint.class,
-                    "/websocket/echoProgrammatic").build());
+                    "/websocket/echoProgrammatic").configurator(new ExamplesConfigurator()).build());
         }
 
         if (scanned.contains(DrawboardEndpoint.class)) {
             result.add(ServerEndpointConfig.Builder.create(
                     DrawboardEndpoint.class,
-                    "/websocket/drawboard").build());
+                    "/websocket/drawboard").configurator(new ExamplesConfigurator()).build());
         }
 
         return result;

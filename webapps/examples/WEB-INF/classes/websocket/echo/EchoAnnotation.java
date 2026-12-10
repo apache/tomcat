@@ -24,12 +24,14 @@ import javax.websocket.PongMessage;
 import javax.websocket.Session;
 import javax.websocket.server.ServerEndpoint;
 
+import websocket.ExamplesConfigurator;
+
 /**
  * The three annotated echo endpoints can be used to test with Autobahn and
  * the following command "wstest -m fuzzingclient -s servers.json". See the
  * Autobahn documentation for setup and general information.
  */
-@ServerEndpoint("/websocket/echoAnnotation")
+@ServerEndpoint(value = "/websocket/echoAnnotation", configurator = ExamplesConfigurator.class)
 public class EchoAnnotation {
 
     @OnMessage
