@@ -189,6 +189,10 @@
         increments in the HTTP/2 overhead calculation. (markt)
       </fix>
       <fix>
+        Include unsolicited HTTP/2 <code>PING</code> acknowledgements in the
+        HTTP/2 overhead calculation. (markt)
+      </fix>
+      <fix>
         <bug>70313</bug>: When using HTTP/2, write any output still buffered
         when asynchronous processing completes while the response is waiting
         for flow control window. Previously the remaining output was never
