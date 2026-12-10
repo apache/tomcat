@@ -645,13 +645,13 @@ public class TestStreamProcessor extends Http2TestBase {
         servlet.release.countDown();
         Assert.assertTrue(servlet.done.await(10, TimeUnit.SECONDS));
 
-        // The connection must still work. Ignore any RST_STREAM for stream 3.
+        // The connection must still work. No RST_STREAM may be sent for stream 3 since the client reset it.
         sendSimpleGetRequest(5);
         int frames = 0;
         while (!output.getTrace().contains("5-EndOfStream") && frames++ < 10) {
             parser.readFrame();
         }
-        String trace = output.getTrace().replaceAll("3-RST-\\[\\d+\\]\n", "");
+        String trace = output.getTrace();
         Assert.assertEquals(getSimpleResponseTrace(5), trace);
     }
 
@@ -717,14 +717,14 @@ public class TestStreamProcessor extends Http2TestBase {
         for (int remaining = 8000; remaining <= 24000; remaining += 4000) {
             requestIncompressible(length - remaining, true);
 
-            // The connection must still work. Ignore any RST_STREAM for stream 3.
+            // The connection must still work. No RST_STREAM may be sent for stream 3 since the client reset it.
             sendSimpleGetRequest(5);
             int frames = 0;
             while (!output.getTrace().contains("5-EndOfStream") && !output.getTrace().contains("0-Goaway-") &&
                     frames++ < 10) {
                 parser.readFrame();
             }
-            String trace = output.getTrace().replaceAll("3-RST-\\[\\d+\\]\n", "");
+            String trace = output.getTrace();
             Assert.assertEquals(getSimpleResponseTrace(5), trace);
         }
     }

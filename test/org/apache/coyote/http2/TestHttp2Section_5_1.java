@@ -418,9 +418,14 @@ public class TestHttp2Section_5_1 extends Http2TestBase {
 
         // Reset stream 3 (client cancel)
         sendRst(3, Http2Error.NO_ERROR.getCode());
-        // Client reset triggers both a read error and a write error which in turn trigger two server resets
+        /*
+         * The client reset triggers both a read error and a write error. The stream has already been reset by the
+         * client so the server must not send a reset (RFC 9113, section 5.1). The ping acknowledgement confirms that
+         * the reset has been processed.
+         */
+        sendPing();
         parser.readFrame();
-        Assert.assertEquals("3-RST-[5]\n", output.getTrace());
+        Assert.assertEquals("0-Ping-Ack-[0,0,0,0,0,0,0,0]\n", output.getTrace());
         output.clearTrace();
 
         // Open up the connection window.
