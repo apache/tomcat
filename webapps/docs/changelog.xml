@@ -335,6 +335,14 @@
         frame other than <code>PRIORITY</code> to be sent on a stream after a
         <code>RST_STREAM</code> has been received for it. (markt)
       </fix>
+      <fix>
+        Make the parsing of the TLS client hello more strict. The length of each
+        extension must match its content, an extension type may only appear
+        once, and the server name extension is read as a list so that the host
+        name is found when other name types are present and a second host name
+        is rejected. A name of a type other than host name is no longer treated
+        as the host name. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="jdbc-pool">
