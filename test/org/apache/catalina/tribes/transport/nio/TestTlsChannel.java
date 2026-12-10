@@ -16,8 +16,11 @@
  */
 package org.apache.catalina.tribes.transport.nio;
 
+import java.io.EOFException;
 import java.io.FileInputStream;
+import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
@@ -171,18 +174,141 @@ public class TestTlsChannel {
         }
     }
 
+    /*
+     * The OpenSSL based engines do not throw an exception when a handshake fails, the connection is closed. A peer that
+     * was trying to handshake must see a handshake failure rather than a connection that has been closed so that it is
+     * clear that TLS has failed.
+     */
+    @Test
+    public void testHandshakeFailureWrongKey() throws Exception {
+        try (TribesSslContext server = createContext();
+                TribesSslContext client = createContext("tribes-test", WRONG_KEY, "SHA256", "TLSv1.3")) {
+            doTestHandshakeFailure(server, client, SSLHandshakeException.class, SSLHandshakeException.class);
+        }
+    }
+
+    @Test
+    public void testHandshakeFailureUnknownIdentity() throws Exception {
+        try (TribesSslContext server = createContext();
+                TribesSslContext client = createContext("other-identity", KEY, "SHA256", "TLSv1.3")) {
+            doTestHandshakeFailure(server, client, SSLHandshakeException.class, SSLHandshakeException.class);
+        }
+    }
+
+    @Test
+    public void testHandshakeFailureDigestMismatch() throws Exception {
+        try (TribesSslContext server = createContext("SHA256", "TLSv1.3");
+                TribesSslContext client = createContext("SHA384", "TLSv1.3")) {
+            doTestHandshakeFailure(server, client, SSLHandshakeException.class, SSLHandshakeException.class);
+        }
+    }
+
+    @Test
+    public void testHandshakeFailureProtocolMismatchServerNewer() throws Exception {
+        try (TribesSslContext server = createContext("SHA256", "TLSv1.3");
+                TribesSslContext client = createContext("SHA256", "TLSv1.2")) {
+            doTestHandshakeFailure(server, client, SSLHandshakeException.class, SSLHandshakeException.class);
+        }
+    }
+
+    @Test
+    public void testHandshakeFailureProtocolMismatchClientNewer() throws Exception {
+        try (TribesSslContext server = createContext("SHA256", "TLSv1.2");
+                TribesSslContext client = createContext("SHA256", "TLSv1.3")) {
+            doTestHandshakeFailure(server, client, SSLHandshakeException.class, SSLHandshakeException.class);
+        }
+    }
+
+    @Test
+    public void testHandshakeFailurePlainTextClient() throws Exception {
+        try (TribesSslContext server = createContext()) {
+            doTestHandshakeFailure(server, null, SSLHandshakeException.class, null);
+        }
+    }
+
+    /*
+     * A peer that connects and closes the connection, for example a port scan or a health check, has not tried to
+     * handshake so this is not a TLS failure.
+     */
+    @Test
+    public void testPeerClosesWithoutHandshake() throws Exception {
+        try (TribesSslContext server = createContext()) {
+            doTestHandshakeFailure(server, null, EOFException.class, null, false);
+        }
+    }
+
+    private static void doTestHandshakeFailure(TribesSslContext serverContext, TribesSslContext clientContext,
+            Class<? extends IOException> expectedServer, Class<? extends IOException> expectedClient)
+            throws Exception {
+        doTestHandshakeFailure(serverContext, clientContext, expectedServer, expectedClient, true);
+    }
+
+    /*
+     * A null client context means that the client sends plain text, or nothing if sendData is false.
+     */
+    private static void doTestHandshakeFailure(TribesSslContext serverContext, TribesSslContext clientContext,
+            Class<? extends IOException> expectedServer, Class<? extends IOException> expectedClient,
+            boolean sendData) throws Exception {
+        try (ServerSocketChannel server = ServerSocketChannel.open()) {
+            server.bind(new InetSocketAddress("localhost", 0));
+            FutureTask<IOException> serverTask = new FutureTask<>(() -> {
+                try (SocketChannel socket = server.accept()) {
+                    socket.socket().setSoTimeout(5000);
+                    try (TlsChannel tls = new TlsChannel(socket.socket(), serverContext.createServerEngine())) {
+                        return null;
+                    } catch (IOException e) {
+                        return e;
+                    }
+                }
+            });
+            new Thread(serverTask).start();
+
+            IOException clientException = null;
+            try (SocketChannel socket = SocketChannel.open(server.getLocalAddress())) {
+                Socket s = socket.socket();
+                s.setSoTimeout(5000);
+                if (clientContext == null) {
+                    if (sendData) {
+                        s.getOutputStream().write("GET / HTTP/1.1\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+                        s.getOutputStream().flush();
+                    }
+                } else {
+                    try (TlsChannel tls = new TlsChannel(s, clientContext.createClientEngine())) {
+                        Assert.fail("The handshake should have failed");
+                    } catch (IOException e) {
+                        clientException = e;
+                    }
+                }
+            }
+
+            IOException serverException = serverTask.get(10, TimeUnit.SECONDS);
+            Assert.assertNotNull("The handshake should have failed on the server", serverException);
+            Assert.assertEquals(serverException.toString(), expectedServer, serverException.getClass());
+            if (expectedClient != null) {
+                Assert.assertNotNull("The handshake should have failed on the client", clientException);
+                Assert.assertEquals(clientException.toString(), expectedClient, clientException.getClass());
+            }
+        }
+    }
+
+    private static final String KEY = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+    private static final String WRONG_KEY = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
+
+    private static TribesSslContext createContext(String identity, String key, String digest, String protocol) {
+        try {
+            return new TribesSslContext(identity, key, digest, protocol);
+        } catch (Exception e) {
+            Assume.assumeNoException(e);
+            return null;
+        }
+    }
+
     private static TribesSslContext createContext() {
         return createContext("SHA256", "TLSv1.3");
     }
 
     private static TribesSslContext createContext(String digest, String protocol) {
-        try {
-            return new TribesSslContext("tribes-test",
-                    "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", digest, protocol);
-        } catch (Exception e) {
-            Assume.assumeNoException(e);
-            return null;
-        }
+        return createContext("tribes-test", KEY, digest, protocol);
     }
 
     private static String read(TlsChannel channel) throws Exception {
