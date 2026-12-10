@@ -294,6 +294,11 @@
         were not scanned if the path contained encoded characters such as
         spaces. (abernal)
       </fix>
+      <fix>
+        Windows scripts: When <code>CATALINA_HOME</code> is not set, derive it
+        from the location of the script rather than from the current working
+        directory. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">

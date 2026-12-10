@@ -43,8 +43,6 @@ set DEFAULT_SERVICE_NAME=Tomcat@VERSION_MAJOR@
 set SERVICE_NAME=%DEFAULT_SERVICE_NAME%
 set "RENAMED_SERVICE_EXE="
 
-set "CURRENT_DIR=%cd%"
-
 rem Parse the arguments
 if "x%1x" == "xx" goto displayUsage
 set SERVICE_CMD=%1
@@ -73,14 +71,9 @@ exit /b 0
 rem Check the environment
 :checkEnv
 
-rem Guess CATALINA_HOME if not defined
+rem Guess CATALINA_HOME if not defined based on the location of this script.
 if not "%CATALINA_HOME%" == "" goto gotHome
-set "CATALINA_HOME=%cd%"
-if exist "%CATALINA_HOME%\bin\%DEFAULT_SERVICE_NAME%.exe" goto gotHome
-if exist "%CATALINA_HOME%\bin\%SERVICE_NAME%.exe" goto gotHome
-rem CD to the upper dir
-cd ..
-set "CATALINA_HOME=%cd%"
+for %%I in ("%~dp0..") do set "CATALINA_HOME=%%~fI"
 :gotHome
 if exist "%CATALINA_HOME%\bin\%DEFAULT_SERVICE_NAME%.exe" (
     set "EXECUTABLE=%CATALINA_HOME%\bin\%DEFAULT_SERVICE_NAME%.exe"
@@ -101,7 +94,6 @@ echo Both the CATALINA_HOME environment variable and the correct service name
 echo are required to run this program.
 exit /b 1
 :okHome
-cd "%CURRENT_DIR%"
 
 rem Make sure prerequisite environment variables are set
 if not "%JRE_HOME%" == "" goto gotJreHome
