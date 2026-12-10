@@ -16,6 +16,8 @@
  */
 package org.apache.catalina.tribes;
 
+import java.io.IOException;
+
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -57,5 +59,56 @@ public class TestChannelException {
         Assert.assertTrue(message, message.startsWith("detail"));
         Assert.assertTrue(message, message.contains("Faulty members:"));
         Assert.assertTrue(message, message.contains("10.0.0.1"));
+    }
+
+    /**
+     * An exception that is the cause of one of its own faulty members must not result in endless recursion when the
+     * message is created. The cause of the exception is used in that case.
+     *
+     * @throws Exception if the test experiences an unexpected error
+     */
+    @Test
+    public void testFaultyMemberCauseIsTheException() throws Exception {
+        ChannelException e = new ChannelException("detail", new IOException("root cause"));
+        e.addFaultyMember(new MemberImpl("10.0.0.1", 4000, -1), e);
+
+        String message = e.getMessage();
+        Assert.assertTrue(message, message.startsWith("detail"));
+        Assert.assertTrue(message, message.contains("10.0.0.1"));
+        Assert.assertTrue(message, message.contains("root cause"));
+        Assert.assertNotNull(e.toString());
+    }
+
+    /**
+     * As {@link #testFaultyMemberCauseIsTheException()} when the exception has no cause.
+     *
+     * @throws Exception if the test experiences an unexpected error
+     */
+    @Test
+    public void testFaultyMemberCauseIsTheExceptionWithoutCause() throws Exception {
+        ChannelException e = new ChannelException("detail");
+        e.addFaultyMember(new MemberImpl("10.0.0.1", 4000, -1), e);
+
+        String message = e.getMessage();
+        Assert.assertTrue(message, message.startsWith("detail"));
+        Assert.assertTrue(message, message.contains("10.0.0.1"));
+        Assert.assertTrue(message, message.contains("unknown cause"));
+    }
+
+    /**
+     * A cause without a message is reported using its string representation.
+     *
+     * @throws Exception if the test experiences an unexpected error
+     */
+    @Test
+    public void testFaultyMemberCauseWithoutMessage() throws Exception {
+        ChannelException e = new ChannelException("detail");
+        e.addFaultyMember(new MemberImpl("10.0.0.1", 4000, -1), new IllegalStateException());
+        e.addFaultyMember(new MemberImpl("10.0.0.2", 4000, -1), null);
+
+        String message = e.getMessage();
+        Assert.assertTrue(message, message.contains("10.0.0.1"));
+        Assert.assertTrue(message, message.contains(IllegalStateException.class.getName()));
+        Assert.assertTrue(message, message.contains("unknown cause"));
     }
 }
