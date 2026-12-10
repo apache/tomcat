@@ -369,7 +369,7 @@
     </changelog>
   </subsection>
 </section>
-<section name="Tomcat 9.0.125 (remm)" rtext="release in progress">
+<section name="Tomcat 9.0.125 (remm)" rtext="2026-12-08">
   <subsection name="Catalina">
     <changelog>
       <fix>
