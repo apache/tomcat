@@ -173,6 +173,12 @@
         example, <code>ß</code> and <code>ss</code> and the Greek final sigma
         and sigma are treated as the same user. (markt)
       </fix>
+      <fix>
+        <bug>70360</bug>: Do not encode the path a second time when converting
+        a <code>war:</code> URL to a <code>jar:</code> URL. JARs in a packed WAR
+        were not scanned if the path contained encoded characters such as
+        spaces. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
