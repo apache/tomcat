@@ -17,11 +17,21 @@
 package org.apache.catalina.tribes.transport.nio;
 
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.nio.channels.SelectableChannel;
+import java.nio.channels.SelectionKey;
+import java.nio.channels.Selector;
+import java.nio.channels.spi.AbstractSelectableChannel;
+import java.nio.channels.spi.AbstractSelectionKey;
+import java.nio.channels.spi.AbstractSelector;
+import java.nio.channels.spi.SelectorProvider;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 
 import org.junit.After;
 import org.junit.Assert;
@@ -121,6 +131,140 @@ public class TestParallelNioSender {
             }
         } finally {
             sender.disconnect();
+        }
+    }
+
+    /*
+     * When selecting fails, the exception created for the failure is also the exception that holds the faulty members.
+     * It must not also be the cause of those members since formatting its message would then never complete.
+     */
+    @Test
+    public void testSelectFailureMessage() throws Exception {
+        ParallelNioSender sender = new ParallelNioSender();
+        try {
+            sender.setTimeout(5000);
+            sender.setMaxRetryAttempts(0);
+            replaceSelector(sender, new FailingSelector());
+
+            MemberImpl member = new MemberImpl("127.0.0.1", serverSocket.getLocalPort(), 0);
+            ChannelData msg = new ChannelData(true);
+
+            try {
+                sender.sendMessage(new MemberImpl[] { member }, msg);
+                Assert.fail("Expected the send to report a failure");
+            } catch (ChannelException ce) {
+                Assert.assertEquals(1, ce.getFaultyMembers().length);
+                Assert.assertNotSame(ce, ce.getFaultyMembers()[0].getCause());
+                String message = ce.getMessage();
+                Assert.assertTrue(message, message.contains("injected select failure"));
+                Assert.assertNotNull(ce.toString());
+            }
+        } finally {
+            sender.disconnect();
+        }
+    }
+
+
+    private static void replaceSelector(ParallelNioSender sender, Selector selector) throws Exception {
+        Field stateField = ParallelNioSender.class.getDeclaredField("state");
+        stateField.setAccessible(true);
+        Object state = stateField.get(sender);
+        Field selectorField = state.getClass().getDeclaredField("selector");
+        selectorField.setAccessible(true);
+        ((Selector) selectorField.get(state)).close();
+        selectorField.set(state, selector);
+    }
+
+
+    /*
+     * Accepts registrations but fails when selecting.
+     */
+    private static class FailingSelector extends AbstractSelector {
+
+        FailingSelector() {
+            super(SelectorProvider.provider());
+        }
+
+        @Override
+        protected void implCloseSelector() {
+            // NO-OP
+        }
+
+        @Override
+        protected SelectionKey register(AbstractSelectableChannel ch, int ops, Object att) {
+            SelectionKey key = new StubSelectionKey(ch, this);
+            key.interestOps(ops);
+            key.attach(att);
+            return key;
+        }
+
+        @Override
+        public Set<SelectionKey> keys() {
+            return Collections.emptySet();
+        }
+
+        @Override
+        public Set<SelectionKey> selectedKeys() {
+            return Collections.emptySet();
+        }
+
+        @Override
+        public int selectNow() {
+            return 0;
+        }
+
+        @Override
+        public int select(long timeout) throws IOException {
+            throw new IOException("injected select failure");
+        }
+
+        @Override
+        public int select() throws IOException {
+            throw new IOException("injected select failure");
+        }
+
+        @Override
+        public Selector wakeup() {
+            return this;
+        }
+    }
+
+
+    private static class StubSelectionKey extends AbstractSelectionKey {
+
+        private final SelectableChannel channel;
+        private final Selector selector;
+        private volatile int interestOps;
+
+        StubSelectionKey(SelectableChannel channel, Selector selector) {
+            this.channel = channel;
+            this.selector = selector;
+        }
+
+        @Override
+        public SelectableChannel channel() {
+            return channel;
+        }
+
+        @Override
+        public Selector selector() {
+            return selector;
+        }
+
+        @Override
+        public int interestOps() {
+            return interestOps;
+        }
+
+        @Override
+        public SelectionKey interestOps(int ops) {
+            interestOps = ops;
+            return this;
+        }
+
+        @Override
+        public int readyOps() {
+            return 0;
         }
     }
 }
