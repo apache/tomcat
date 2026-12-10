@@ -568,6 +568,11 @@
         request, or a 204, 205 or 304 response, even if the application set
         trailer fields. Previously the response never completed. (abernal)
       </fix>
+      <fix>
+        When using HTTP/2 and non-blocking I/O, calling <code>close()</code> on
+        the <code>ServletOutputStream</code> with data still to write no longer
+        truncates and resets the response. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
