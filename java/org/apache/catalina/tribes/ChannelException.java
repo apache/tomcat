@@ -116,17 +116,26 @@ public class ChannelException extends Exception {
                 buf.append("[[");
                 buf.append(mbr.getMember().getName());
                 buf.append("],[");
-                if (mbr.cause == null || mbr.cause.getMessage() == null) {
-                    buf.append("unknown cause");
-                } else if (mbr.cause.getMessage() == null) {
-                    buf.append(mbr.cause.toString());
-                } else {
-                    buf.append(mbr.cause.getMessage());
-                }
+                buf.append(describeCause(mbr.cause));
                 buf.append("]]");
             }
         }
         return buf.toString();
+    }
+
+    /*
+     * Describes the reason that a member failed. The exception must not be asked for its message if it is this
+     * exception since that would never complete. In that case the cause of this exception is the reason.
+     */
+    private String describeCause(Throwable cause) {
+        if (cause == this) {
+            cause = getCause();
+        }
+        if (cause == null || cause == this) {
+            return "unknown cause";
+        }
+        String message = cause.getMessage();
+        return message != null ? message : cause.toString();
     }
 
     /**
