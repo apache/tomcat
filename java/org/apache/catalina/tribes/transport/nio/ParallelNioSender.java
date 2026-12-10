@@ -142,9 +142,10 @@ public class ParallelNioSender extends AbstractSender implements MultiPointSende
                             cx = new ChannelException(sm.getString("parallelNioSender.send.failed"), e);
                         }
                     }
+                    Exception faultyMemberCause = getFaultyMemberCause(cx, e);
                     for (NioSender sender : senders) {
                         if (!sender.isComplete()) {
-                            cx.addFaultyMember(sender.getDestination(), e);
+                            cx.addFaultyMember(sender.getDestination(), faultyMemberCause);
                         }
                     }
                     throw cx;
@@ -325,6 +326,21 @@ public class ParallelNioSender extends AbstractSender implements MultiPointSende
         }
         long milliseconds = TimeUnit.NANOSECONDS.toMillis(remaining);
         return (int) Math.min(Integer.MAX_VALUE, Math.max(1, milliseconds));
+    }
+
+    /*
+     * The exception that is being handled may also be the exception that holds the faulty members. An exception must not
+     * be the cause of its own faulty members so, in that case, use its cause.
+     */
+    private static Exception getFaultyMemberCause(ChannelException cx, Exception e) {
+        if (e != cx) {
+            return e;
+        }
+        Throwable cause = e.getCause();
+        if (cause instanceof Exception) {
+            return (Exception) cause;
+        }
+        return new IOException(sm.getString("parallelNioSender.send.failed"));
     }
 
     private SendResult doLoop(long selectTimeOut, int maxAttempts, boolean waitForAck, ChannelMessage msg)
