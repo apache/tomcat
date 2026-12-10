@@ -21,8 +21,10 @@ import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 import org.apache.juli.logging.Log;
 import org.apache.juli.logging.LogFactory;
@@ -61,6 +63,8 @@ public class TLSClientHelloExtractor {
     private static final int TLS_EXTENSION_SIGNATURE_ALGORITHMS = 13;
     private static final int TLS_EXTENSION_ALPN = 16;
     private static final int TLS_EXTENSION_SUPPORTED_VERSION = 43;
+
+    private static final int SNI_NAME_TYPE_HOST_NAME = 0;
 
     /**
      * HTTP response sent to clients that connect without TLS when TLS is required.
@@ -121,12 +125,15 @@ public class TLSClientHelloExtractor {
                 return;
             }
 
-            if (!isAllClientHelloAvailable(netInBuffer)) {
+            // Next three bytes (unsigned) are the size of the client hello. We need all of it.
+            int clientHelloSize = readClientHelloSize(netInBuffer);
+            if (!isAvailable(netInBuffer, clientHelloSize)) {
                 // Client hello didn't fit into single TLS record.
                 // Treat this as not present.
                 log.warn(sm.getString("sniExtractor.clientHelloTooBig"));
                 return;
             }
+            int clientHelloEnd = netInBuffer.position() + clientHelloSize;
 
             // Protocol Version
             String legacyVersion = readProtocol(netInBuffer);
@@ -159,33 +166,63 @@ public class TLSClientHelloExtractor {
             }
 
             // Extension length
-            int extensionsEnd = netInBuffer.getChar() + netInBuffer.position();
+            int extensionsLength = netInBuffer.getChar();
+            int extensionsEnd = netInBuffer.position() + extensionsLength;
+            if (extensionsEnd > clientHelloEnd) {
+                throw new IllegalArgumentException(sm.getString("sniExtractor.extensions.invalidLength"));
+            }
+            // An extension of each type may only be present once
+            Set<Character> extensionTypes = new HashSet<>();
             // Read all the extensions as they may arrive in any order
             while (netInBuffer.position() < extensionsEnd) {
                 // Extension type is two byte
                 char extensionType = netInBuffer.getChar();
+                if (!extensionTypes.add(Character.valueOf(extensionType))) {
+                    throw new IllegalArgumentException(
+                            sm.getString("sniExtractor.extension.duplicate", Integer.toString(extensionType)));
+                }
                 // Extension size is another two bytes
-                char extensionDataSize = netInBuffer.getChar();
-                switch (extensionType) {
-                    case TLS_EXTENSION_SERVER_NAME: {
-                        sniValue = readSniExtension(netInBuffer);
-                        break;
+                int extensionDataSize = netInBuffer.getChar();
+                int extensionEnd = netInBuffer.position() + extensionDataSize;
+                if (extensionEnd > extensionsEnd) {
+                    throw new IllegalArgumentException(
+                            sm.getString("sniExtractor.extension.invalidLength", Integer.toString(extensionType)));
+                }
+                /*
+                 * Restrict reading to the data of the extension so that an extension that is longer than its declared
+                 * size is detected rather than being allowed to read the start of the next extension.
+                 */
+                int readLimit = netInBuffer.limit();
+                netInBuffer.limit(extensionEnd);
+                try {
+                    switch (extensionType) {
+                        case TLS_EXTENSION_SERVER_NAME: {
+                            sniValue = readSniExtension(netInBuffer);
+                            break;
+                        }
+                        case TLS_EXTENSION_SUPPORTED_GROUPS:
+                            readSupportedGroups(netInBuffer, clientSupportedGroups);
+                            break;
+                        case TLS_EXTENSION_SIGNATURE_ALGORITHMS:
+                            readSignatureSchemes(netInBuffer, clientSignatureSchemes);
+                            break;
+                        case TLS_EXTENSION_ALPN:
+                            readAlpnExtension(netInBuffer, clientRequestedApplicationProtocols);
+                            break;
+                        case TLS_EXTENSION_SUPPORTED_VERSION:
+                            readSupportedVersions(netInBuffer, clientRequestedProtocols);
+                            break;
+                        default: {
+                            skipBytes(netInBuffer, extensionDataSize);
+                        }
                     }
-                    case TLS_EXTENSION_SUPPORTED_GROUPS:
-                        readSupportedGroups(netInBuffer, clientSupportedGroups);
-                        break;
-                    case TLS_EXTENSION_SIGNATURE_ALGORITHMS:
-                        readSignatureSchemes(netInBuffer, clientSignatureSchemes);
-                        break;
-                    case TLS_EXTENSION_ALPN:
-                        readAlpnExtension(netInBuffer, clientRequestedApplicationProtocols);
-                        break;
-                    case TLS_EXTENSION_SUPPORTED_VERSION:
-                        readSupportedVersions(netInBuffer, clientRequestedProtocols);
-                        break;
-                    default: {
-                        skipBytes(netInBuffer, extensionDataSize);
-                    }
+                } finally {
+                    netInBuffer.limit(readLimit);
+                }
+                // An extension that is shorter than its declared size is also malformed
+                if (netInBuffer.position() != extensionEnd) {
+                    throw new IllegalArgumentException(
+                            sm.getString("sniExtractor.extension.invalidLength", Integer.toString(extensionType)));
                 }
             }
             if (clientRequestedProtocols.isEmpty()) {
@@ -431,11 +468,9 @@ public class TLSClientHelloExtractor {
     }
 
 
-    private static boolean isAllClientHelloAvailable(ByteBuffer bb) {
-        // Next three bytes (unsigned) are the size of the client hello. We need
-        // all of it.
-        int size = ((bb.get() & 0xFF) << 16) + ((bb.get() & 0xFF) << 8) + (bb.get() & 0xFF);
-        return isAvailable(bb, size);
+    private static int readClientHelloSize(ByteBuffer bb) {
+        // Three bytes (unsigned) are the size of the client hello
+        return ((bb.get() & 0xFF) << 16) + ((bb.get() & 0xFF) << 8) + (bb.get() & 0xFF);
     }
 
 
@@ -468,17 +503,42 @@ public class TLSClientHelloExtractor {
     }
 
 
+    /*
+     * Returns the host name or null if the list of server names does not include one. RFC 6066 requires that there is
+     * at most one name of each type and host_name (type 0) is the only type defined so names of other types are
+     * skipped.
+     */
     private static String readSniExtension(ByteBuffer bb) {
-        // First 2 bytes are size of server name list (only expecting one)
-        // Next byte is type (0 for hostname)
-        skipBytes(bb, 3);
-        // Next 2 bytes are length of host name
-        char serverNameSize = bb.getChar();
-        byte[] serverNameBytes = new byte[serverNameSize];
-        bb.get(serverNameBytes);
-        String result = new String(serverNameBytes, StandardCharsets.UTF_8).toLowerCase(Locale.ENGLISH);
-        if (result.endsWith(".")) {
-            throw new IllegalArgumentException(sm.getString("sniExtractor.host.invalid.trailingPeriod", result));
+        // First 2 bytes are size of the server name list
+        int listEnd = bb.getChar();
+        if (listEnd == 0) {
+            throw new IllegalArgumentException(sm.getString("sniExtractor.sni.emptyList"));
+        }
+        listEnd += bb.position();
+        if (listEnd > bb.limit()) {
+            throw new IllegalArgumentException(sm.getString("sniExtractor.sni.invalidLength"));
+        }
+        String result = null;
+        while (bb.position() < listEnd) {
+            // Each entry is a name type (one byte for the type, 0 for host name) and a length and name
+            int nameType = bb.get() & 0xFF;
+            int nameSize = bb.getChar();
+            if (bb.position() + nameSize > listEnd) {
+                throw new IllegalArgumentException(sm.getString("sniExtractor.sni.invalidLength"));
+            }
+            if (nameType != SNI_NAME_TYPE_HOST_NAME) {
+                skipBytes(bb, nameSize);
+                continue;
+            }
+            if (result != null) {
+                throw new IllegalArgumentException(sm.getString("sniExtractor.sni.duplicateHostName"));
+            }
+            byte[] serverNameBytes = new byte[nameSize];
+            bb.get(serverNameBytes);
+            result = new String(serverNameBytes, StandardCharsets.UTF_8).toLowerCase(Locale.ENGLISH);
+            if (result.endsWith(".")) {
+                throw new IllegalArgumentException(sm.getString("sniExtractor.host.invalid.trailingPeriod", result));
+            }
         }
         return result;
     }
