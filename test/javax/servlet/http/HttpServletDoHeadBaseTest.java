@@ -22,8 +22,9 @@ import java.io.PrintWriter;
 import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
-import java.util.Map;
 
 import javax.servlet.ServletException;
 
@@ -31,22 +32,22 @@ import org.junit.Assert;
 import org.junit.Test;
 import org.junit.runners.Parameterized.Parameter;
 
-import org.apache.catalina.LifecycleException;
 import org.apache.catalina.connector.OutputBuffer;
 import org.apache.catalina.connector.Response;
 import org.apache.catalina.connector.ResponseFacade;
 import org.apache.catalina.core.StandardContext;
 import org.apache.catalina.startup.Tomcat;
+import org.apache.catalina.startup.TomcatLifecycle;
+import org.apache.catalina.startup.TomcatScope;
 import org.apache.coyote.http2.Http2TestBase;
-import org.apache.tomcat.util.buf.ByteChunk;
-import org.apache.tomcat.util.collections.CaseInsensitiveKeyMap;
 import org.apache.tomcat.util.compat.JreCompat;
 import org.apache.tomcat.util.http.Method;
 
 /*
- * Split into multiple tests as a single test takes so long it impacts the time
- * of an entire test run.
+ * The behaviour of the servlet is controlled by request parameters so the server configuration is the same for every
+ * test. This allows the tests to share a Tomcat instance rather than each starting their own.
  */
+@TomcatLifecycle(TomcatScope.PER_CLASS)
 public class HttpServletDoHeadBaseTest extends Http2TestBase {
 
     // Tomcat has a minimum output buffer size of 8 * 1024.
@@ -75,50 +76,43 @@ public class HttpServletDoHeadBaseTest extends Http2TestBase {
     @Parameter(7)
     public boolean explicitFlush;
 
-    @Test
-    public void testDoHead() throws Exception {
-        Tomcat tomcat = getTomcatInstance();
 
-        configureAndStartWebApplication();
-
-        Map<String,List<String>> getHeaders = new CaseInsensitiveKeyMap<>();
-        String path = "http://localhost:" + getPort() + "/test";
-        ByteChunk out = new ByteChunk();
-
-        int rc = getUrl(path, out, getHeaders);
-        Assert.assertEquals(HttpServletResponse.SC_OK, rc);
-        out.recycle();
-
-        Map<String,List<String>> headHeaders = new CaseInsensitiveKeyMap<>();
-        rc = headUrl(path, out, headHeaders);
-        Assert.assertEquals(HttpServletResponse.SC_OK, rc);
-
-        // Date header is likely to be different so just remove it from both GET and HEAD.
-        getHeaders.remove("date");
-        headHeaders.remove("date");
-        /*
-         * There are some headers that are optional for HEAD. See RFC 9110, section 9.3.2. If present, they must be the
-         * same for both GET and HEAD. If not present in HEAD, remove them from GET.
-         */
-        for (String header : TesterConstants.OPTIONAL_HEADERS_WITH_HEAD) {
-            if (!headHeaders.containsKey(header)) {
-                getHeaders.remove(header);
+    /**
+     * Generates the test parameters.
+     *
+     * @param invalidCounts The invalid write counts to test
+     * @param validCounts   The valid write counts to test
+     * @param asyncIO       Test with async IO enabled or disabled
+     * @param bufferSize    The response buffer size to test
+     *
+     * @return The parameters for every combination of those counts and the other parameters
+     */
+    protected static Collection<Object[]> parameters(Integer[] invalidCounts, Integer[] validCounts, boolean asyncIO,
+            int bufferSize) {
+        List<Object[]> parameterSets = new ArrayList<>();
+        for (Object[] base : data()) {
+            if (((Boolean) base[1]).booleanValue() != asyncIO) {
+                continue;
+            }
+            for (Integer buf : BUFFERS) {
+                if (buf.intValue() != bufferSize) {
+                    continue;
+                }
+                for (Boolean w : booleans) {
+                    for (Integer invalid : invalidCounts) {
+                        for (ResetType rt : ResetType.values()) {
+                            for (Integer valid : validCounts) {
+                                for (Boolean f : booleans) {
+                                    parameterSets.add(
+                                            new Object[] { base[0], base[1], buf, w, invalid, rt, valid, f });
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
-
-        Assert.assertEquals(getHeaders.size(), headHeaders.size());
-        for (Map.Entry<String,List<String>> getHeader : getHeaders.entrySet()) {
-            String headerName = getHeader.getKey();
-            Assert.assertTrue(headerName, headHeaders.containsKey(headerName));
-            List<String> getValues = getHeader.getValue();
-            List<String> headValues = headHeaders.get(headerName);
-            Assert.assertEquals(getValues.size(), headValues.size());
-            for (String value : getValues) {
-                Assert.assertTrue(headValues.contains(value));
-            }
-        }
-
-        tomcat.stop();
+        return parameterSets;
     }
 
 
@@ -130,8 +124,8 @@ public class HttpServletDoHeadBaseTest extends Http2TestBase {
 
             // Get request
             byte[] frameHeaderGet = new byte[9];
-            ByteBuffer headersPayloadGet = ByteBuffer.allocate(128);
-            buildGetRequest(frameHeaderGet, headersPayloadGet, null, 3, "/test");
+            ByteBuffer headersPayloadGet = ByteBuffer.allocate(512);
+            buildGetRequest(frameHeaderGet, headersPayloadGet, null, 3, getTestPath());
             writeFrame(frameHeaderGet, headersPayloadGet);
 
             // Want the headers frame for stream 3
@@ -147,8 +141,8 @@ public class HttpServletDoHeadBaseTest extends Http2TestBase {
 
             // Head request
             byte[] frameHeaderHead = new byte[9];
-            ByteBuffer headersPayloadHead = ByteBuffer.allocate(128);
-            buildHeadRequest(frameHeaderHead, headersPayloadHead, 5, "/test");
+            ByteBuffer headersPayloadHead = ByteBuffer.allocate(512);
+            buildHeadRequest(frameHeaderHead, headersPayloadHead, 5, getTestPath());
             writeFrame(frameHeaderHead, headersPayloadHead);
 
             // Want the headers frame for stream 5
@@ -199,9 +193,23 @@ public class HttpServletDoHeadBaseTest extends Http2TestBase {
     }
 
 
+    /**
+     * @return The path, including the query string that configures the servlet, for the current test
+     */
+    protected String getTestPath() {
+        return "/test" + "?bufferSize=" + bufferSize + "&useWriter=" + useWriter +
+                "&invalidWriteCount=" + invalidWriteCount + "&resetType=" + resetType + "&validWriteCount=" +
+                validWriteCount + "&explicitFlush=" + explicitFlush;
+    }
+
+
     @Override
-    protected void configureAndStartWebApplication() throws LifecycleException {
-        Tomcat tomcat = getTomcatInstance();
+    protected void configureWebApplication() {
+        /*
+         * The HTTP/1.1 tests re-use a keep-alive connection. By default Tomcat adds a "Connection: close" header to the
+         * 100th response on a connection which would make the GET and HEAD responses differ.
+         */
+        Assert.assertTrue(getTomcatInstance().getConnector().setProperty("maxKeepAliveRequests", "-1"));
 
         // No file system docBase required
         StandardContext ctxt = (StandardContext) getProgrammaticRootContext();
@@ -209,12 +217,8 @@ public class HttpServletDoHeadBaseTest extends Http2TestBase {
         Tomcat.addServlet(ctxt, "simple", new SimpleServlet());
         ctxt.addServletMapping("/simple", "simple");
 
-        HeadTestServlet s = new HeadTestServlet(bufferSize, useWriter, invalidWriteCount, resetType, validWriteCount,
-                explicitFlush);
-        Tomcat.addServlet(ctxt, "HeadTestServlet", s);
+        Tomcat.addServlet(ctxt, "HeadTestServlet", new HeadTestServlet());
         ctxt.addServletMapping("/test", "HeadTestServlet");
-
-        tomcat.start();
     }
 
 
@@ -222,25 +226,24 @@ public class HttpServletDoHeadBaseTest extends Http2TestBase {
 
         private static final long serialVersionUID = 1L;
 
-        private final int bufferSize;
-        private final boolean useWriter;
-        private final int invalidWriteCount;
-        private final ResetType resetType;
-        private final int validWriteCount;
-        private final boolean explicitFlush;
-
-        HeadTestServlet(int bufferSize, boolean useWriter, int invalidWriteCount, ResetType resetType,
-                int validWriteCount, boolean explicitFlush) {
-            this.bufferSize = bufferSize;
-            this.useWriter = useWriter;
-            this.invalidWriteCount = invalidWriteCount;
-            this.resetType = resetType;
-            this.validWriteCount = validWriteCount;
-            this.explicitFlush = explicitFlush;
-        }
-
         @Override
         protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+
+            int bufferSize = Integer.parseInt(req.getParameter("bufferSize"));
+            boolean useWriter = Boolean.parseBoolean(req.getParameter("useWriter"));
+            int invalidWriteCount = Integer.parseInt(req.getParameter("invalidWriteCount"));
+            ResetType resetType = ResetType.valueOf(req.getParameter("resetType"));
+            int validWriteCount = Integer.parseInt(req.getParameter("validWriteCount"));
+            boolean explicitFlush = Boolean.parseBoolean(req.getParameter("explicitFlush"));
+
+            /*
+             * The response, and its buffer, is pooled and shared with other requests. setBufferSize() only ever grows
+             * the buffer and the buffer is only discarded once it is very large. A request that grows the buffer and
+             * then commits before it can restore it (resetting the response throws an IllegalStateException if it is
+             * committed) would otherwise leave an oversized buffer for the next request. Start every request with the
+             * buffer a new Tomcat instance would have so that every test behaves as it would on its own instance.
+             */
+            setPooledBuffer(resp, OutputBuffer.DEFAULT_BUFFER_SIZE, true);
 
             int originalBufferSize = resp.getBufferSize();
             int adjustedBufferSize = bufferSize;
@@ -319,14 +322,14 @@ public class HttpServletDoHeadBaseTest extends Http2TestBase {
                     case BUFFER: {
                         resp.resetBuffer();
                         if (resetBufferSize) {
-                            resetResponseBuffer(resp, originalBufferSize);
+                            resetResponseBuffer(resp, originalBufferSize, bufferSize);
                         }
                         break;
                     }
                     case FULL: {
                         resp.reset();
                         if (resetBufferSize) {
-                            resetResponseBuffer(resp, originalBufferSize);
+                            resetResponseBuffer(resp, originalBufferSize, bufferSize);
                         }
                         break;
                     }
@@ -345,17 +348,32 @@ public class HttpServletDoHeadBaseTest extends Http2TestBase {
         }
 
         private void write(String msg, PrintWriter pw, OutputStream os) throws IOException {
-            if (useWriter) {
+            // Only one of the writer and the output stream is used
+            if (pw != null) {
                 pw.print(msg);
             } else {
                 os.write(msg.getBytes(StandardCharsets.UTF_8));
             }
         }
 
-        private void resetResponseBuffer(HttpServletResponse resp, int size) throws ServletException {
+        private void resetResponseBuffer(HttpServletResponse resp, int size, int bufferSize) throws ServletException {
+            setPooledBuffer(resp, Math.max(size, bufferSize), false);
+        }
+
+
+        /*
+         * Tomcat keeps an empty buffer with a limit of zero. When the buffer is being restored to the state of a new
+         * request it needs to be left that way. The buffer replaced after a reset is deliberately left in the state
+         * ByteBuffer.allocate() creates as the legacy HEAD handling tests depend on it.
+         */
+        private void setPooledBuffer(HttpServletResponse resp, int size, boolean empty) throws ServletException {
             // This bypasses various checks but that is OK in this case.
             try {
-                ResponseFacade responseFacade = (ResponseFacade) ((HttpServletResponseWrapper) resp).getResponse();
+                HttpServletResponse unwrapped = resp;
+                while (unwrapped instanceof HttpServletResponseWrapper) {
+                    unwrapped = (HttpServletResponse) ((HttpServletResponseWrapper) unwrapped).getResponse();
+                }
+                ResponseFacade responseFacade = (ResponseFacade) unwrapped;
 
                 Field responseField = ResponseFacade.class.getDeclaredField("response");
                 responseField.setAccessible(true);
@@ -367,7 +385,11 @@ public class HttpServletDoHeadBaseTest extends Http2TestBase {
 
                 Field byteBufferField = OutputBuffer.class.getDeclaredField("bb");
                 byteBufferField.setAccessible(true);
-                byteBufferField.set(outputBuffer, ByteBuffer.allocate(Math.max(size, bufferSize)));
+                ByteBuffer buffer = ByteBuffer.allocate(size);
+                if (empty) {
+                    buffer.rewind().limit(0);
+                }
+                byteBufferField.set(outputBuffer, buffer);
             } catch (NoSuchFieldException | IllegalArgumentException | IllegalAccessException e) {
                 throw new ServletException(e);
             }

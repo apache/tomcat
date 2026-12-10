@@ -16,37 +16,20 @@
  */
 package javax.servlet.http;
 
-import java.util.ArrayList;
 import java.util.Collection;
-import java.util.List;
 
 import org.junit.runner.RunWith;
 import org.junit.runners.Parameterized;
 
 /*
- * Split into multiple tests as a single test takes so long it impacts the time
- * of an entire test run.
+ * Tests every combination of invalid and valid write counts for one IO mode and response buffer size. The Tomcat
+ * instance is shared between tests but the full grid is split across several classes so that they can run in parallel.
  */
 @RunWith(Parameterized.class)
-public class TestHttpServletDoHeadInvalidWrite513ValidWrite1 extends HttpServletDoHeadBaseTest {
+public class TestHttpServletDoHeadAsyncBuffer8192 extends HttpServletDoHeadBaseTest {
 
     @Parameterized.Parameters(name = "{index}: {0} {1} {2} {3} {4} {5} {6} {7}")
     public static Collection<Object[]> parameters() {
-        Collection<Object[]> baseData = data();
-
-        List<Object[]> parameterSets = new ArrayList<>();
-        for (Object[] base : baseData) {
-            for (Integer buf : BUFFERS) {
-                for (Boolean w : booleans) {
-                    for (ResetType rt : ResetType.values()) {
-                        for (Boolean f : booleans) {
-                            parameterSets.add(new Object[] { base[0], base[1], buf, w, Integer.valueOf(513), rt,
-                                    Integer.valueOf(1), f });
-                        }
-                    }
-                }
-            }
-        }
-        return parameterSets;
+        return parameters(COUNTS, COUNTS, true, 8192);
     }
 }
