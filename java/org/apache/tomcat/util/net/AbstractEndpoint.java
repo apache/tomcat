@@ -1767,26 +1767,12 @@ public abstract class AbstractEndpoint<S, U> {
 
 
     /**
-     * Expose asynchronous IO capability.
-     */
-    private boolean useAsyncIO = true;
-
-    /**
      * Set whether asynchronous IO is enabled.
      *
      * @param useAsyncIO True to enable asynchronous IO
      */
     public void setUseAsyncIO(boolean useAsyncIO) {
-        this.useAsyncIO = useAsyncIO;
-    }
-
-    /**
-     * Check if asynchronous IO is enabled.
-     *
-     * @return True if asynchronous IO is enabled
-     */
-    public boolean getUseAsyncIO() {
-        return useAsyncIO;
+        getLog().warn(sm.getString("endpoint.warn.noUseAsyncIO"));
     }
 
 

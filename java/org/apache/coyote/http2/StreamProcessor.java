@@ -250,7 +250,7 @@ class StreamProcessor extends AbstractProcessor implements NonPipeliningProcesso
     @Override
     protected final void prepareResponse() throws IOException {
         response.setCommitted(true);
-        if (handler.hasAsyncIO() && handler.getProtocol().getUseSendfile()) {
+        if (handler.getProtocol().getUseSendfile()) {
             prepareSendfile();
         }
         prepareHeaders(request, response, sendfileData == null, handler.getProtocol(), stream);

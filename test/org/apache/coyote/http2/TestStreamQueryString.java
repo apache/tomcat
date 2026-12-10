@@ -58,14 +58,14 @@ public class TestStreamQueryString extends Http2TestBase {
         for (Object[] base : baseData) {
             // Test ASCII characters from 32 to 126 inclusive
             for (int i = 32; i < 128; i++) {
-                result.add(new Object[] { base[0], base[1], "%" + HexUtils.toHexString(new byte[] { (byte) i }) });
+                result.add(new Object[] { base[0], "%" + HexUtils.toHexString(new byte[] { (byte) i }) });
             }
         }
 
         return result;
     }
 
-    @Parameter(2)
+    @Parameter(1)
     public String queryValueToTest;
 
 

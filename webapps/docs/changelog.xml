@@ -440,6 +440,10 @@
         insensitively so a <code>100 (Continue)</code> response is sent for
         <code>Expect: 100-Continue</code>. (abernal)
       </fix>
+      <scode>
+        Remove the <code>useAsyncIO</code> connection attribute. It is now
+        effectively hard-coded to <code>true</code>. (markt)
+      </scode>
     </changelog>
   </subsection>
   <subsection name="Jasper">

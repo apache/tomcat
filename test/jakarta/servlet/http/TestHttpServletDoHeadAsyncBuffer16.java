@@ -28,8 +28,8 @@ import org.junit.runners.Parameterized;
 @RunWith(Parameterized.class)
 public class TestHttpServletDoHeadAsyncBuffer16 extends HttpServletDoHeadBaseTest {
 
-    @Parameterized.Parameters(name = "{index}: {0} {1} {2} {3} {4} {5} {6} {7} {8}")
+    @Parameterized.Parameters(name = "{index}: {0} {1} {2} {3} {4} {5} {6} {7}")
     public static Collection<Object[]> parameters() {
-        return parameters(COUNTS, COUNTS, true, 16);
+        return parameters(COUNTS, COUNTS, 16);
     }
 }

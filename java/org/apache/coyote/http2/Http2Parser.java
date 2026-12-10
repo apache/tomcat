@@ -22,7 +22,9 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.Reader;
 import java.nio.ByteBuffer;
+import java.nio.channels.CompletionHandler;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.TimeUnit;
 
 import jakarta.servlet.http.WebConnection;
 
@@ -31,6 +33,12 @@ import org.apache.juli.logging.Log;
 import org.apache.juli.logging.LogFactory;
 import org.apache.tomcat.util.buf.ByteBufferUtils;
 import org.apache.tomcat.util.http.parser.Priority;
+import org.apache.tomcat.util.net.SocketEvent;
+import org.apache.tomcat.util.net.SocketWrapperBase;
+import org.apache.tomcat.util.net.SocketWrapperBase.BlockingMode;
+import org.apache.tomcat.util.net.SocketWrapperBase.CompletionCheck;
+import org.apache.tomcat.util.net.SocketWrapperBase.CompletionHandlerCall;
+import org.apache.tomcat.util.net.SocketWrapperBase.CompletionState;
 import org.apache.tomcat.util.res.StringManager;
 
 class Http2Parser {
@@ -43,18 +51,36 @@ class Http2Parser {
     protected final String connectionId;
     protected final Input input;
     private final Output output;
-    private final byte[] frameHeaderBuffer = new byte[9];
+    private final SocketWrapperBase<?> socketWrapper;
+    private final Http2UpgradeHandler upgradeHandler;
+    private volatile Throwable error = null;
     private final HpackDecoder hpackDecoder;
 
     private volatile ByteBuffer headerReadBuffer = ByteBuffer.allocate(Constants.DEFAULT_HEADER_READ_BUFFER_SIZE);
     private volatile int headersCurrentStream = -1;
     private volatile boolean headersEndStream = false;
 
+    /**
+     * Constructor for sub-classes that do not read from a {@link SocketWrapperBase}.
+     */
     Http2Parser(String connectionId, Input input, Output output) {
         this.connectionId = connectionId;
         this.input = input;
         this.output = output;
         this.hpackDecoder = output.getHpackDecoder();
+        this.socketWrapper = null;
+        this.upgradeHandler = null;
+    }
+
+    Http2Parser(String connectionId, Input input, Output output, SocketWrapperBase<?> socketWrapper,
+            Http2UpgradeHandler upgradeHandler) {
+        this.connectionId = connectionId;
+        this.input = input;
+        this.output = output;
+        this.hpackDecoder = output.getHpackDecoder();
+        this.socketWrapper = socketWrapper;
+        socketWrapper.getSocketBufferHandler().expand(input.getMaxFrameSize());
+        this.upgradeHandler = upgradeHandler;
     }
 
 
@@ -72,63 +98,19 @@ class Http2Parser {
 
 
     protected boolean readFrame(boolean block, FrameType expected) throws IOException, Http2Exception {
-
-        if (!input.fill(block, frameHeaderBuffer)) {
+        handleAsyncException();
+        ByteBuffer header = ByteBuffer.allocate(9);
+        ByteBuffer framePayload = ByteBuffer.allocate(input.getMaxFrameSize());
+        FrameCompletionHandler handler = new FrameCompletionHandler(expected, header, framePayload);
+        CompletionState state = socketWrapper.read(block ? BlockingMode.BLOCK : BlockingMode.NON_BLOCK,
+                block ? socketWrapper.getReadTimeout() : 0, TimeUnit.MILLISECONDS, null, handler, handler, header,
+                framePayload);
+        if (state == CompletionState.ERROR || state == CompletionState.INLINE) {
+            handleAsyncException();
+            return true;
+        } else {
             return false;
         }
-
-        int payloadSize = ByteUtil.getThreeBytes(frameHeaderBuffer, 0);
-        int frameTypeId = ByteUtil.getOneByte(frameHeaderBuffer, 3);
-        FrameType frameType = FrameType.valueOf(frameTypeId);
-        int flags = ByteUtil.getOneByte(frameHeaderBuffer, 4);
-        int streamId = ByteUtil.get31Bits(frameHeaderBuffer, 5);
-
-        try {
-            validateFrame(expected, frameType, streamId, flags, payloadSize);
-        } catch (StreamException se) {
-            swallowPayload(streamId, frameTypeId, payloadSize, false, null);
-            throw se;
-        }
-
-        switch (frameType) {
-            case DATA:
-                readDataFrame(streamId, flags, payloadSize, null);
-                break;
-            case HEADERS:
-                readHeadersFrame(streamId, flags, payloadSize, null);
-                break;
-            case PRIORITY:
-                readPriorityFrame(streamId, null);
-                break;
-            case RST:
-                readRstFrame(streamId, null);
-                break;
-            case SETTINGS:
-                readSettingsFrame(flags, payloadSize, null);
-                break;
-            case PUSH_PROMISE:
-                readPushPromiseFrame(streamId, flags, payloadSize, null);
-                break;
-            case PING:
-                readPingFrame(flags, null);
-                break;
-            case GOAWAY:
-                readGoawayFrame(payloadSize, null);
-                break;
-            case WINDOW_UPDATE:
-                readWindowUpdateFrame(streamId, null);
-                break;
-            case CONTINUATION:
-                readContinuationFrame(streamId, flags, payloadSize, null);
-                break;
-            case PRIORITY_UPDATE:
-                readPriorityUpdateFrame(payloadSize, null);
-                break;
-            case UNKNOWN:
-                readUnknownFrame(streamId, frameTypeId, flags, payloadSize, null);
-        }
-
-        return true;
     }
 
     protected void readDataFrame(int streamId, int flags, int payloadSize, ByteBuffer buffer)
@@ -148,13 +130,7 @@ class Http2Parser {
                         Integer.toString(flags), Integer.toString(payloadSize)), Http2Error.FRAME_SIZE_ERROR);
             }
 
-            if (buffer == null) {
-                byte[] b = new byte[1];
-                input.fill(true, b);
-                padLength = b[0] & 0xFF;
-            } else {
-                padLength = buffer.get() & 0xFF;
-            }
+            padLength = buffer.get() & 0xFF;
 
             if (padLength >= payloadSize) {
                 throw new ConnectionException(
@@ -210,14 +186,10 @@ class Http2Parser {
                     throw new StreamException(sm.getString("http2Parser.processFrameData.window", connectionId),
                             Http2Error.FLOW_CONTROL_ERROR, streamId);
                 }
-                if (buffer == null) {
-                    input.fill(true, dest, dataLength);
-                } else {
-                    int oldLimit = buffer.limit();
-                    buffer.limit(buffer.position() + dataLength);
-                    dest.put(buffer);
-                    buffer.limit(oldLimit);
-                }
+                int oldLimit = buffer.limit();
+                buffer.limit(buffer.position() + dataLength);
+                dest.put(buffer);
+                buffer.limit(oldLimit);
                 // Process padding before sending any notifications in case
                 // padding is invalid.
                 if (Flags.hasPadding(flags)) {
@@ -259,11 +231,7 @@ class Http2Parser {
 
         if (optionalLen > 0) {
             byte[] optional = new byte[optionalLen];
-            if (buffer == null) {
-                input.fill(true, optional);
-            } else {
-                buffer.get(optional);
-            }
+            buffer.get(optional);
             /*
              * The optional padLength byte and priority bytes (if any) don't count towards the payload size when
              * comparing payload size to padLength as required by RFC 9113, section 6.2.
@@ -315,13 +283,9 @@ class Http2Parser {
     }
 
 
-    protected void readRstFrame(int streamId, ByteBuffer buffer) throws Http2Exception, IOException {
+    protected void readRstFrame(int streamId, ByteBuffer buffer) throws Http2Exception {
         byte[] payload = new byte[4];
-        if (buffer == null) {
-            input.fill(true, payload);
-        } else {
-            buffer.get(payload);
-        }
+        buffer.get(payload);
 
         long errorCode = ByteUtil.getFourBytes(payload, 0);
         output.reset(streamId, errorCode);
@@ -347,11 +311,7 @@ class Http2Parser {
             // Process the settings
             byte[] setting = new byte[6];
             for (int i = 0; i < payloadSize / 6; i++) {
-                if (buffer == null) {
-                    input.fill(true, setting);
-                } else {
-                    buffer.get(setting);
-                }
+                buffer.get(setting);
                 int id = ByteUtil.getTwoBytes(setting, 0);
                 long value = ByteUtil.getFourBytes(setting, 2);
                 Setting key = Setting.valueOf(id);
@@ -389,22 +349,14 @@ class Http2Parser {
     protected void readPingFrame(int flags, ByteBuffer buffer) throws IOException {
         // Read the payload
         byte[] payload = new byte[8];
-        if (buffer == null) {
-            input.fill(true, payload);
-        } else {
-            buffer.get(payload);
-        }
+        buffer.get(payload);
         output.pingReceive(payload, Flags.isAck(flags));
     }
 
 
-    protected void readGoawayFrame(int payloadSize, ByteBuffer buffer) throws IOException {
+    protected void readGoawayFrame(int payloadSize, ByteBuffer buffer) {
         byte[] payload = new byte[payloadSize];
-        if (buffer == null) {
-            input.fill(true, payload);
-        } else {
-            buffer.get(payload);
-        }
+        buffer.get(payload);
 
         int lastStreamId = ByteUtil.get31Bits(payload, 0);
         long errorCode = ByteUtil.getFourBytes(payload, 4);
@@ -416,13 +368,9 @@ class Http2Parser {
     }
 
 
-    protected void readWindowUpdateFrame(int streamId, ByteBuffer buffer) throws Http2Exception, IOException {
+    protected void readWindowUpdateFrame(int streamId, ByteBuffer buffer) throws Http2Exception {
         byte[] payload = new byte[4];
-        if (buffer == null) {
-            input.fill(true, payload);
-        } else {
-            buffer.get(payload);
-        }
+        buffer.get(payload);
         int windowSizeIncrement = ByteUtil.get31Bits(payload, 0);
 
         if (log.isTraceEnabled()) {
@@ -446,7 +394,7 @@ class Http2Parser {
 
 
     protected void readContinuationFrame(int streamId, int flags, int payloadSize, ByteBuffer buffer)
-            throws Http2Exception, IOException {
+            throws Http2Exception {
         if (headersCurrentStream == -1) {
             // No headers to continue
             throw new ConnectionException(sm.getString("http2Parser.processFrameContinuation.notExpected", connectionId,
@@ -479,11 +427,7 @@ class Http2Parser {
     protected void readPriorityUpdateFrame(int payloadSize, ByteBuffer buffer) throws Http2Exception, IOException {
         // Identify prioritized stream ID
         byte[] payload = new byte[payloadSize];
-        if (buffer == null) {
-            input.fill(true, payload);
-        } else {
-            buffer.get(payload);
-        }
+        buffer.get(payload);
 
         int prioritizedStreamID = ByteUtil.get31Bits(payload, 0);
 
@@ -515,8 +459,7 @@ class Http2Parser {
     }
 
 
-    protected void readHeaderPayload(int streamId, int payloadSize, ByteBuffer buffer)
-            throws Http2Exception, IOException {
+    protected void readHeaderPayload(int streamId, int payloadSize, ByteBuffer buffer) throws Http2Exception {
 
         if (log.isTraceEnabled()) {
             log.trace(sm.getString("http2Parser.processFrameHeaders.payload", connectionId, Integer.valueOf(streamId),
@@ -542,14 +485,10 @@ class Http2Parser {
             }
             int toRead = Math.min(headerReadBuffer.remaining(), remaining);
             // headerReadBuffer in write mode
-            if (buffer == null) {
-                input.fill(true, headerReadBuffer, toRead);
-            } else {
-                int oldLimit = buffer.limit();
-                buffer.limit(buffer.position() + toRead);
-                headerReadBuffer.put(buffer);
-                buffer.limit(oldLimit);
-            }
+            int oldLimit = buffer.limit();
+            buffer.limit(buffer.position() + toRead);
+            headerReadBuffer.put(buffer);
+            buffer.limit(oldLimit);
             // switch to read mode
             headerReadBuffer.flip();
             try {
@@ -616,7 +555,7 @@ class Http2Parser {
      * @param frameTypeId Type of HTTP/2 frame for which the bytes will be swallowed
      * @param len         Number of bytes to swallow
      * @param isPadding   Are the bytes to be swallowed padding bytes?
-     * @param byteBuffer  Used with {@link Http2AsyncParser} to access the data that has already been read
+     * @param byteBuffer  Used to access the data that has already been read
      *
      * @throws IOException         If an I/O error occurs reading additional bytes into the input buffer.
      * @throws ConnectionException If the swallowed bytes are expected to have a value of zero but do not
@@ -631,18 +570,14 @@ class Http2Parser {
             if (len == 0) {
                 return;
             }
-            if (!isPadding && byteBuffer != null) {
+            if (!isPadding) {
                 byteBuffer.position(byteBuffer.position() + len);
             } else {
                 int read = 0;
                 byte[] buffer = new byte[1024];
                 while (read < len) {
                     int thisTime = Math.min(buffer.length, len - read);
-                    if (byteBuffer == null) {
-                        input.fill(true, buffer, 0, thisTime);
-                    } else {
-                        byteBuffer.get(buffer, 0, thisTime);
-                    }
+                    byteBuffer.get(buffer, 0, thisTime);
                     if (isPadding) {
                         // Validate the padding is zero since receiving non-zero padding
                         // is a strong indication of either a faulty client or a server
@@ -761,23 +696,299 @@ class Http2Parser {
      *
      * @param webConnection The connection
      * @param stream        The current stream
+     *
+     * @throws Http2Exception Not thrown here. May be thrown by sub-classes.
      */
     void readConnectionPreface(WebConnection webConnection, Stream stream) throws Http2Exception {
-        byte[] data = new byte[CLIENT_PREFACE_START.length];
-        try {
-            input.fill(true, data);
+        byte[] prefaceData = new byte[CLIENT_PREFACE_START.length];
+        ByteBuffer preface = ByteBuffer.wrap(prefaceData);
+        ByteBuffer header = ByteBuffer.allocate(9);
+        ByteBuffer framePayload = ByteBuffer.allocate(input.getMaxFrameSize());
+        PrefaceCompletionHandler handler =
+                new PrefaceCompletionHandler(webConnection, stream, prefaceData, preface, header, framePayload);
+        socketWrapper.read(BlockingMode.NON_BLOCK, socketWrapper.getReadTimeout(), TimeUnit.MILLISECONDS, null, handler,
+                handler, preface, header, framePayload);
+    }
 
-            for (int i = 0; i < CLIENT_PREFACE_START.length; i++) {
-                if (CLIENT_PREFACE_START[i] != data[i]) {
-                    throw new ProtocolException(sm.getString("http2Parser.preface.invalid"));
+
+    private class PrefaceCompletionHandler extends FrameCompletionHandler {
+
+        private final WebConnection webConnection;
+        private final Stream stream;
+        private final byte[] prefaceData;
+
+        private volatile boolean prefaceValidated = false;
+
+        private PrefaceCompletionHandler(WebConnection webConnection, Stream stream, byte[] prefaceData,
+                ByteBuffer... buffers) {
+            super(FrameType.SETTINGS, buffers);
+            this.webConnection = webConnection;
+            this.stream = stream;
+            this.prefaceData = prefaceData;
+        }
+
+        @Override
+        public CompletionHandlerCall callHandler(CompletionState state, ByteBuffer[] buffers, int offset, int length) {
+            if (offset != 0 || length != 3) {
+                try {
+                    throw new IllegalArgumentException(sm.getString("http2Parser.invalidBuffers"));
+                } catch (IllegalArgumentException e) {
+                    error = e;
+                    return CompletionHandlerCall.DONE;
+                }
+            }
+            if (!prefaceValidated) {
+                if (buffers[0].hasRemaining()) {
+                    // The preface must be fully read before being validated
+                    return CompletionHandlerCall.CONTINUE;
+                }
+                // Validate preface content
+                for (int i = 0; i < CLIENT_PREFACE_START.length; i++) {
+                    if (CLIENT_PREFACE_START[i] != prefaceData[i]) {
+                        error = new ProtocolException(sm.getString("http2Parser.preface.invalid"));
+                        return CompletionHandlerCall.DONE;
+                    }
+                }
+                prefaceValidated = true;
+            }
+            return validate(state, buffers[1], buffers[2]);
+        }
+
+        @Override
+        public void completed(Long result, Void attachment) {
+            if (streamException || error == null) {
+                ByteBuffer payload = buffers[2];
+                payload.flip();
+                try {
+                    if (streamException) {
+                        swallowPayload(streamId, frameTypeId, payloadSize, false, payload);
+                    } else {
+                        readSettingsFrame(flags, payloadSize, payload);
+                    }
+                } catch (RuntimeException | IOException | Http2Exception e) {
+                    error = e;
+                }
+                // Any extra frame is not processed yet, so put back any leftover data
+                if (payload.hasRemaining()) {
+                    socketWrapper.unRead(payload);
+                }
+                // Finish processing the connection
+                upgradeHandler.processConnectionCallback(webConnection, stream);
+            } else {
+                /*
+                 * Use the error code of the HTTP/2 error, if there is one, so that the client is told why the
+                 * connection is being closed.
+                 */
+                upgradeHandler.closeConnection(error instanceof Http2Exception http2Exception ? http2Exception :
+                        new ConnectionException(error.getMessage(), Http2Error.PROTOCOL_ERROR, error));
+            }
+            // Continue reading frames
+            upgradeHandler.upgradeDispatch(SocketEvent.OPEN_READ);
+        }
+    }
+
+
+    private void handleAsyncException() throws IOException, Http2Exception {
+        if (error != null) {
+            Throwable error = this.error;
+            this.error = null;
+            switch (error) {
+                case Http2Exception http2Exception -> throw http2Exception;
+                case IOException ioException -> throw ioException;
+                case RuntimeException runtimeException -> throw runtimeException;
+                case null, default -> throw new RuntimeException(error);
+            }
+        }
+    }
+
+
+    private class FrameCompletionHandler implements CompletionCheck, CompletionHandler<Long,Void> {
+
+        private final FrameType expected;
+        protected final ByteBuffer[] buffers;
+
+        private volatile boolean parsedFrameHeader = false;
+        private volatile boolean validated = false;
+        private volatile CompletionState state = null;
+        protected volatile int payloadSize;
+        protected volatile int frameTypeId;
+        protected volatile FrameType frameType;
+        protected volatile int flags;
+        protected volatile int streamId;
+        protected volatile boolean streamException = false;
+
+        private FrameCompletionHandler(FrameType expected, ByteBuffer... buffers) {
+            this.expected = expected;
+            this.buffers = buffers;
+        }
+
+        @Override
+        public CompletionHandlerCall callHandler(CompletionState state, ByteBuffer[] buffers, int offset, int length) {
+            if (offset != 0 || length != 2) {
+                try {
+                    throw new IllegalArgumentException(sm.getString("http2Parser.invalidBuffers"));
+                } catch (IllegalArgumentException e) {
+                    error = e;
+                    return CompletionHandlerCall.DONE;
+                }
+            }
+            return validate(state, buffers[0], buffers[1]);
+        }
+
+        protected CompletionHandlerCall validate(CompletionState state, ByteBuffer frameHeaderBuffer,
+                ByteBuffer payload) {
+            if (!parsedFrameHeader) {
+                // The first buffer should be 9 bytes long
+                if (frameHeaderBuffer.position() < 9) {
+                    return CompletionHandlerCall.CONTINUE;
+                }
+                parsedFrameHeader = true;
+                payloadSize = ByteUtil.getThreeBytes(frameHeaderBuffer, 0);
+                frameTypeId = ByteUtil.getOneByte(frameHeaderBuffer, 3);
+                frameType = FrameType.valueOf(frameTypeId);
+                flags = ByteUtil.getOneByte(frameHeaderBuffer, 4);
+                streamId = ByteUtil.get31Bits(frameHeaderBuffer, 5);
+            }
+            this.state = state;
+
+            if (!validated) {
+                validated = true;
+                try {
+                    validateFrame(expected, frameType, streamId, flags, payloadSize);
+                } catch (StreamException e) {
+                    error = e;
+                    streamException = true;
+                } catch (Http2Exception e) {
+                    error = e;
+                    // The problem will be handled later, consider the frame read is done
+                    return CompletionHandlerCall.DONE;
                 }
             }
 
-            // Must always be followed by a settings frame
-            readFrame(true, FrameType.SETTINGS);
-        } catch (IOException ioe) {
-            throw new ProtocolException(sm.getString("http2Parser.preface.io"), ioe);
+            if (payload.position() < payloadSize) {
+                /*
+                 * If the payload is larger than the buffer provided to read it, the read can never complete. Once all
+                 * of the buffers are full, further reads return zero bytes which, if continued, results in an endless
+                 * read loop. validateFrame() above should already have rejected such a frame.
+                 */
+                if (payloadSize > payload.capacity()) {
+                    return CompletionHandlerCall.DONE;
+                }
+                return CompletionHandlerCall.CONTINUE;
+            }
+
+            return CompletionHandlerCall.DONE;
         }
+
+        @Override
+        public void completed(Long result, Void attachment) {
+            if (streamException || error == null) {
+                ByteBuffer payload = buffers[1];
+                payload.flip();
+                try {
+                    boolean continueParsing;
+                    do {
+                        continueParsing = false;
+                        if (streamException) {
+                            swallowPayload(streamId, frameTypeId, payloadSize, false, payload);
+                        } else {
+                            switch (frameType) {
+                                case DATA:
+                                    readDataFrame(streamId, flags, payloadSize, payload);
+                                    break;
+                                case HEADERS:
+                                    readHeadersFrame(streamId, flags, payloadSize, payload);
+                                    break;
+                                case PRIORITY:
+                                    readPriorityFrame(streamId, payload);
+                                    break;
+                                case RST:
+                                    readRstFrame(streamId, payload);
+                                    break;
+                                case SETTINGS:
+                                    readSettingsFrame(flags, payloadSize, payload);
+                                    break;
+                                case PUSH_PROMISE:
+                                    readPushPromiseFrame(streamId, flags, payloadSize, payload);
+                                    break;
+                                case PING:
+                                    readPingFrame(flags, payload);
+                                    break;
+                                case GOAWAY:
+                                    readGoawayFrame(payloadSize, payload);
+                                    break;
+                                case WINDOW_UPDATE:
+                                    readWindowUpdateFrame(streamId, payload);
+                                    break;
+                                case CONTINUATION:
+                                    readContinuationFrame(streamId, flags, payloadSize, payload);
+                                    break;
+                                case PRIORITY_UPDATE:
+                                    readPriorityUpdateFrame(payloadSize, payload);
+                                    break;
+                                case UNKNOWN:
+                                    readUnknownFrame(streamId, frameTypeId, flags, payloadSize, payload);
+                            }
+                        }
+                        if (!upgradeHandler.isOverheadLimitExceeded()) {
+                            // See if there is a new 9 byte header and continue parsing if possible
+                            if (payload.remaining() >= 9) {
+                                int position = payload.position();
+                                payloadSize = ByteUtil.getThreeBytes(payload, position);
+                                frameTypeId = ByteUtil.getOneByte(payload, position + 3);
+                                frameType = FrameType.valueOf(frameTypeId);
+                                flags = ByteUtil.getOneByte(payload, position + 4);
+                                streamId = ByteUtil.get31Bits(payload, position + 5);
+                                streamException = false;
+                                if (payload.remaining() - 9 >= payloadSize) {
+                                    continueParsing = true;
+                                    // Now go over frame header
+                                    payload.position(payload.position() + 9);
+                                    try {
+                                        validateFrame(null, frameType, streamId, flags, payloadSize);
+                                    } catch (StreamException e) {
+                                        error = e;
+                                        streamException = true;
+                                    } catch (Http2Exception e) {
+                                        error = e;
+                                        continueParsing = false;
+                                    }
+                                }
+                            }
+                        }
+                    } while (continueParsing);
+                } catch (RuntimeException | IOException | Http2Exception e) {
+                    error = e;
+                } finally {
+                    if (payload.hasRemaining()) {
+                        socketWrapper.unRead(payload);
+                    }
+                }
+            }
+            if (state == CompletionState.DONE) {
+                // The call was not completed inline, so must start reading new frames
+                // or process the stream exception
+                upgradeHandler.upgradeDispatch(SocketEvent.OPEN_READ);
+            }
+        }
+
+        @Override
+        public void failed(Throwable e, Void attachment) {
+            // Always a fatal IO error
+            error = e;
+            if (log.isDebugEnabled()) {
+                log.debug(sm.getString("http2Parser.error", connectionId, Integer.valueOf(streamId), frameType), e);
+            }
+            /*
+             * Always dispatch the error. If the last read chunk was processed inline, this failure may still be
+             * asynchronous: after some inline progress the read operation can return PENDING and the thread that called
+             * readFrame() is then no longer present to observe the error stored in the parser. In that case the
+             * connection would never be closed. A re-entrant dispatch for a genuinely inline failure is harmless as
+             * close() is idempotent.
+             */
+            upgradeHandler.upgradeDispatch(SocketEvent.ERROR);
+        }
+
     }
 
 

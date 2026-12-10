@@ -43,17 +43,13 @@ public abstract class Http2Section_8_2BaseTest extends Http2TestBase {
     /**
      * Generates the parameters for either the field name tests or the field value tests.
      *
-     * @param asyncIO Test with async IO enabled or disabled
      * @param names   {@code true} for the field name tests, {@code false} for the field value tests
      *
      * @return The parameters
      */
-    protected static Collection<Object[]> parameters(boolean asyncIO, boolean names) {
+    protected static Collection<Object[]> parameters(boolean names) {
         List<Object[]> parameterSets = new ArrayList<>();
         for (Object[] base : data()) {
-            if (((Boolean) base[1]).booleanValue() != asyncIO) {
-                continue;
-            }
             if (names) {
                 addNames(parameterSets, base);
             } else {
@@ -65,20 +61,20 @@ public abstract class Http2Section_8_2BaseTest extends Http2TestBase {
 
 
     private static void addNames(List<Object[]> parameterSets, Object[] base) {
-        parameterSets.add(new Object[] { base[0], base[1], "x-test", "x-value", Boolean.TRUE });
+        parameterSets.add(new Object[] { base[0], "x-test", "x-value", Boolean.TRUE });
         // Strings longer than 5 characters will be huffman encoded
         for (char c = 0; c < 0x100; c++) {
             // HTTP/2 field names must be tokens and must be lower case
             boolean valid = HttpParser.isToken(c) && !Character.isUpperCase(c);
             // Non-Huffman field names
-            parameterSets.add(new Object[] { base[0], base[1], "x-" + c + "t", "x-value", Boolean.valueOf(valid) });
-            parameterSets.add(new Object[] { base[0], base[1], c + "x-t", "x-value", Boolean.valueOf(valid) });
-            parameterSets.add(new Object[] { base[0], base[1], "x-t" + c, "x-value", Boolean.valueOf(valid) });
+            parameterSets.add(new Object[] { base[0], "x-" + c + "t", "x-value", Boolean.valueOf(valid) });
+            parameterSets.add(new Object[] { base[0], c + "x-t", "x-value", Boolean.valueOf(valid) });
+            parameterSets.add(new Object[] { base[0], "x-t" + c, "x-value", Boolean.valueOf(valid) });
             // Huffman field names
             parameterSets
-                    .add(new Object[] { base[0], base[1], "x-te" + c + "st", "x-value", Boolean.valueOf(valid) });
-            parameterSets.add(new Object[] { base[0], base[1], c + "x-test", "x-value", Boolean.valueOf(valid) });
-            parameterSets.add(new Object[] { base[0], base[1], "x-test" + c, "x-value", Boolean.valueOf(valid) });
+                    .add(new Object[] { base[0], "x-te" + c + "st", "x-value", Boolean.valueOf(valid) });
+            parameterSets.add(new Object[] { base[0], c + "x-test", "x-value", Boolean.valueOf(valid) });
+            parameterSets.add(new Object[] { base[0], "x-test" + c, "x-value", Boolean.valueOf(valid) });
         }
     }
 
@@ -87,32 +83,32 @@ public abstract class Http2Section_8_2BaseTest extends Http2TestBase {
         for (char c = 0; c < 0x100; c++) {
             // HTTP/2 field values have same criteria as HTTP/1.1
             // Non-Huffman field values
-            parameterSets.add(new Object[] { base[0], base[1], "x-test", "x-" + c + "v",
+            parameterSets.add(new Object[] { base[0], "x-test", "x-" + c + "v",
                     Boolean.valueOf(HttpParser.isFieldContent(c)) });
-            parameterSets.add(new Object[] { base[0], base[1], "x-test", c + "x-v",
+            parameterSets.add(new Object[] { base[0], "x-test", c + "x-v",
                     Boolean.valueOf(HttpParser.isFieldVChar(c)) });
-            parameterSets.add(new Object[] { base[0], base[1], "x-test", "x-v" + c,
+            parameterSets.add(new Object[] { base[0], "x-test", "x-v" + c,
                     Boolean.valueOf(HttpParser.isFieldVChar(c)) });
-            parameterSets.add(new Object[] { base[0], base[1], "x-test", "" + c,
+            parameterSets.add(new Object[] { base[0], "x-test", "" + c,
                     Boolean.valueOf(HttpParser.isFieldVChar(c)) });
             // Huffman field values
-            parameterSets.add(new Object[] { base[0], base[1], "x-test", "x-va" + c + "lue",
+            parameterSets.add(new Object[] { base[0], "x-test", "x-va" + c + "lue",
                     Boolean.valueOf(HttpParser.isFieldContent(c)) });
-            parameterSets.add(new Object[] { base[0], base[1], "x-test", c + "x-value",
+            parameterSets.add(new Object[] { base[0], "x-test", c + "x-value",
                     Boolean.valueOf(HttpParser.isFieldVChar(c)) });
-            parameterSets.add(new Object[] { base[0], base[1], "x-test", "x-value" + c,
+            parameterSets.add(new Object[] { base[0], "x-test", "x-value" + c,
                     Boolean.valueOf(HttpParser.isFieldVChar(c)) });
         }
     }
 
 
-    @Parameter(2)
+    @Parameter(1)
     public String fieldName;
 
-    @Parameter(3)
+    @Parameter(2)
     public String fieldValue;
 
-    @Parameter(4)
+    @Parameter(3)
     public boolean valid;
 
 

@@ -169,9 +169,8 @@ public class TestHttp2ConnectionWindowReset extends Http2TestBase {
         @Override
         public InternalHttpUpgradeHandler getInternalUpgradeHandler(SocketWrapperBase<?> socketWrapper,
                 Adapter adapter, Request coyoteRequest) {
-            Http2UpgradeHandler result = socketWrapper.hasAsyncIO() ?
-                    new ResetAfterReservationAsyncHandler(this, adapter, coyoteRequest, socketWrapper) :
-                    new ResetAfterReservationHandler(this, adapter, coyoteRequest, socketWrapper);
+            Http2UpgradeHandler result =
+                    new ResetAfterReservationAsyncHandler(this, adapter, coyoteRequest, socketWrapper);
             handler = result;
             return result;
         }
@@ -186,21 +185,7 @@ public class TestHttp2ConnectionWindowReset extends Http2TestBase {
     }
 
 
-    private static class ResetAfterReservationHandler extends Http2UpgradeHandler {
-
-        ResetAfterReservationHandler(Http2Protocol protocol, Adapter adapter, Request coyoteRequest,
-                SocketWrapperBase<?> socketWrapper) {
-            super(protocol, adapter, coyoteRequest, socketWrapper);
-        }
-
-        @Override
-        int reserveWindowSize(Stream stream, int reservation, boolean block) throws IOException {
-            return afterReservation(stream, super.reserveWindowSize(stream, reservation, block));
-        }
-    }
-
-
-    private static class ResetAfterReservationAsyncHandler extends Http2AsyncUpgradeHandler {
+    private static class ResetAfterReservationAsyncHandler extends Http2UpgradeHandler {
 
         ResetAfterReservationAsyncHandler(Http2Protocol protocol, Adapter adapter, Request coyoteRequest,
                 SocketWrapperBase<?> socketWrapper) {

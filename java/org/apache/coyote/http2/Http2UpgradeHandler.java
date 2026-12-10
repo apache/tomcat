@@ -19,7 +19,11 @@ package org.apache.coyote.http2;
 import java.io.EOFException;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.channels.CompletionHandler;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileChannel.MapMode;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Comparator;
@@ -35,10 +39,12 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ConcurrentNavigableMap;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.ConcurrentSkipListSet;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantLock;
 
 import jakarta.servlet.ServletConnection;
 import jakarta.servlet.http.WebConnection;
@@ -65,6 +71,8 @@ import org.apache.tomcat.util.net.SSLSupport;
 import org.apache.tomcat.util.net.SendfileState;
 import org.apache.tomcat.util.net.SocketEvent;
 import org.apache.tomcat.util.net.SocketWrapperBase;
+import org.apache.tomcat.util.net.SocketWrapperBase.BlockingMode;
+import org.apache.tomcat.util.net.SocketWrapperBase.CompletionState;
 import org.apache.tomcat.util.res.StringManager;
 
 /**
@@ -75,11 +83,11 @@ import org.apache.tomcat.util.res.StringManager;
  * <ul>
  * <li>You will need to nest a &lt;UpgradeProtocol className="org.apache.coyote.http2.Http2Protocol" /&gt; element
  * inside a Connector element in server.xml to enable HTTP/2 support. For a TLS enabled Connector, HTTP/2 connections
- * are negotiated using ALPN (h2). For a Connector that is not TLS enabled, HTTP/2 connections use the cleartext
- * (h2c) mechanism.</li>
+ * are negotiated using ALPN (h2). For a Connector that is not TLS enabled, HTTP/2 connections use the cleartext (h2c)
+ * mechanism.</li>
  * </ul>
  */
-class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeHandler, Input, Output {
+public class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeHandler, Input, Output {
 
     /**
      * Logger for this class.
@@ -186,6 +194,16 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
     protected final AtomicInteger activeRemoteStreamCount = new AtomicInteger(0);
     private volatile int maxProcessedStreamId;
     private final PingManager pingManager = getPingManager();
+    private static final ByteBuffer[] BYTEBUFFER_ARRAY = new ByteBuffer[0];
+    // Ensures headers are generated and then written for one thread at a time.
+    // Because of the compression used, headers need to be written to the
+    // network in the same order they are generated.
+    private final Lock headerWriteLock = new ReentrantLock();
+    // Ensures thread triggers the stream reset is the first to send a RST frame
+    private final Lock sendResetLock = new ReentrantLock();
+    private final AtomicReference<Throwable> error = new AtomicReference<>();
+    private final AtomicReference<IOException> applicationIOE = new AtomicReference<>();
+
     private volatile int newStreamsSinceLastPrune = 0;
     private final Set<Stream> backLogStreams = new HashSet<>();
     private long backLogSize = 0;
@@ -266,6 +284,245 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
     }
 
 
+    private final CompletionHandler<Long,Void> errorCompletion = new CompletionHandler<>() {
+        @Override
+        public void completed(Long result, Void attachment) {
+        }
+
+        @Override
+        public void failed(Throwable t, Void attachment) {
+            error.set(t);
+        }
+    };
+
+
+    private final CompletionHandler<Long,Void> applicationErrorCompletion = new CompletionHandler<>() {
+        @Override
+        public void completed(Long result, Void attachment) {
+        }
+
+        @Override
+        public void failed(Throwable t, Void attachment) {
+            if (t instanceof IOException) {
+                applicationIOE.set((IOException) t);
+            }
+            error.set(t);
+        }
+    };
+
+
+    private void handleAsyncException() throws IOException {
+        IOException ioe = applicationIOE.getAndSet(null);
+        if (ioe != null) {
+            handleAppInitiatedIOException(ioe);
+        } else {
+            Throwable err = this.error.getAndSet(null);
+            if (err != null) {
+                if (err instanceof IOException) {
+                    throw (IOException) err;
+                } else {
+                    throw new IOException(err);
+                }
+            }
+        }
+    }
+
+    /**
+     * Write the provided buffers to the connection using non-blocking writes with the standard write timeout. Any
+     * failure is recorded and reported by the next call to {@link #handleAsyncException()}.
+     */
+    private void writeFrames(ByteBuffer... buffers) {
+        socketWrapper.write(BlockingMode.SEMI_BLOCK, protocol.getWriteTimeout(), TimeUnit.MILLISECONDS, null,
+                SocketWrapperBase.COMPLETE_WRITE, errorCompletion, buffers);
+    }
+
+
+    /*
+     * Prepares the next DATA frame for a sendfile operation: logs the current reservation, works out the frame size,
+     * builds the frame header (sending end of stream if this is the last frame) and limits the mapped buffer to the
+     * frame payload. Returns null, with nothing prepared for writing, if the stream can no longer be written to.
+     */
+    private byte[] prepareSendfileFrame(SendfileData sendfile) {
+        if (log.isTraceEnabled()) {
+            log.trace(sm.getString("upgradeHandler.sendfile.reservation", connectionId, sendfile.stream.getIdAsString(),
+                    Integer.valueOf(sendfile.connectionReservation), Integer.valueOf(sendfile.streamReservation)));
+        }
+
+        // connectionReservation will always be smaller than or the same as
+        // streamReservation
+        int frameSize = Integer.min(getMaxFrameSize(), sendfile.connectionReservation);
+        boolean finished =
+                (frameSize == sendfile.left) && sendfile.stream.getCoyoteResponse().getTrailerFields() == null;
+
+        // Need to check this now since sending end of stream will change this.
+        boolean writable = sendfile.stream.canWrite();
+        byte[] header = createDataFrameHeader(sendfile.stream, frameSize, finished);
+        if (!writable) {
+            return null;
+        }
+        if (log.isTraceEnabled()) {
+            log.trace(sm.getString("upgradeHandler.writeBody", connectionId, sendfile.stream.getIdAsString(),
+                    Integer.toString(frameSize), Boolean.valueOf(finished)));
+        }
+        sendfile.mappedBuffer.limit(sendfile.mappedBuffer.position() + frameSize);
+        return header;
+    }
+
+
+    /*
+     * Creates a DATA frame header. If this is the last frame for the stream the end of stream flag is set and the
+     * stream state is updated so the caller must have checked stream.canWrite() beforehand.
+     */
+    private byte[] createDataFrameHeader(Stream stream, int len, boolean finished) {
+        byte[] header = new byte[9];
+        ByteUtil.setThreeBytes(header, 0, len);
+        header[3] = FrameType.DATA.getIdByte();
+        if (finished) {
+            header[4] = FLAG_END_OF_STREAM;
+            sentEndOfStream(stream);
+        }
+        ByteUtil.set31Bits(header, 5, stream.getIdAsInt());
+        return header;
+    }
+
+
+    /*
+     * Returns the part of the connection window that was reserved for a sendfile operation but has not been used,
+     * typically because the stream was reset part way through. Without this, the capacity of the connection window is
+     * permanently reduced.
+     */
+    private void releaseReservation(SendfileData sendfile) {
+        int unused = sendfile.connectionReservation;
+        sendfile.connectionReservation = 0;
+        sendfile.streamReservation = 0;
+        releaseConnectionAllocation(unused);
+    }
+
+
+    /*
+     * The sendfile operation has finished, one way or another. Nothing will use the request, the response or the stream
+     * for the operation after this point so the processor can complete any clean-up it has had to defer.
+     */
+    private void sendfileFinished(SendfileData sendfile) {
+        sendfile.complete = true;
+        sendfile.processor.sendfileComplete();
+    }
+
+
+    /**
+     * Completion handler for asynchronous sendfile operations.
+     */
+    protected class SendfileCompletionHandler implements CompletionHandler<Long,SendfileData> {
+        /**
+         * Constructs a new SendfileCompletionHandler.
+         */
+        public SendfileCompletionHandler() {
+        }
+
+        @Override
+        public void completed(Long nBytes, SendfileData sendfile) {
+            try {
+                doCompleted(nBytes, sendfile);
+            } catch (Throwable t) {
+                ExceptionUtils.handleThrowable(t);
+                /*
+                 * An exception that escapes (e.g. a RuntimeException thrown by application code when the trailer fields
+                 * are written) would leave the operation neither completed nor failed. Nothing else would end it, so
+                 * the response would never be finished and the stream never cleaned up. Treat it as a failed write.
+                 */
+                failed(t, sendfile);
+            }
+        }
+
+
+        private void doCompleted(Long nBytes, SendfileData sendfile) {
+            CompletionState completionState = null;
+            long bytesWritten = nBytes.longValue() - 9;
+
+            /*
+             * Loop for in-line writes only. Avoids a possible stack-overflow of chained completion handlers with a long
+             * series of in-line writes.
+             */
+            do {
+                sendfile.left -= bytesWritten;
+                if (sendfile.left == 0) {
+                    try {
+                        sendfile.stream.getOutputBuffer().end();
+                    } catch (IOException ioe) {
+                        failed(ioe, sendfile);
+                        return;
+                    }
+                    sendfileFinished(sendfile);
+                    return;
+                }
+                sendfile.streamReservation -= (int) bytesWritten;
+                sendfile.connectionReservation -= (int) bytesWritten;
+                sendfile.pos += bytesWritten;
+                try {
+                    if (sendfile.connectionReservation == 0) {
+                        if (sendfile.streamReservation == 0) {
+                            int reservation = (sendfile.end - sendfile.pos > Integer.MAX_VALUE) ? Integer.MAX_VALUE :
+                                    (int) (sendfile.end - sendfile.pos);
+                            sendfile.streamReservation = sendfile.stream.reserveWindowSize(reservation, true);
+                        }
+                        sendfile.connectionReservation =
+                                reserveWindowSize(sendfile.stream, sendfile.streamReservation, true);
+                    }
+                } catch (IOException ioe) {
+                    if (sendfile.stream.canWrite()) {
+                        // Not a stream level failure (e.g. interrupted).
+                        failed(ioe, sendfile);
+                    } else {
+                        // The stream has been cancelled (reset by the client or timed out). That is a stream level
+                        // failure that does not affect the connection. Nothing more will be written.
+                        releaseReservation(sendfile);
+                        sendfileFinished(sendfile);
+                    }
+                    return;
+                }
+
+                byte[] header = prepareSendfileFrame(sendfile);
+                if (header != null) {
+                    // Note: Completion handler not called in the write
+                    // completes in-line. The wrote will continue via the
+                    // surrounding loop.
+                    completionState = socketWrapper.write(BlockingMode.SEMI_BLOCK, protocol.getWriteTimeout(),
+                            TimeUnit.MILLISECONDS, sendfile, SocketWrapperBase.COMPLETE_WRITE, this,
+                            ByteBuffer.wrap(header), sendfile.mappedBuffer);
+                    try {
+                        handleAsyncException();
+                    } catch (IOException ioe) {
+                        failed(ioe, sendfile);
+                        return;
+                    }
+                } else {
+                    // The stream has been reset. Nothing more will be written so return the unused reservation.
+                    releaseReservation(sendfile);
+                    sendfileFinished(sendfile);
+                    return;
+                }
+                // Update bytesWritten for start of next loop iteration
+                bytesWritten = ByteUtil.getThreeBytes(header, 0);
+            } while (completionState == CompletionState.INLINE);
+        }
+
+        @Override
+        public void failed(Throwable t, SendfileData sendfile) {
+            // Set first. Closing the connection triggers events that clean up the stream.
+            sendfile.failed = true;
+            applicationErrorCompletion.failed(t, null);
+            /*
+             * Sendfile writes are asynchronous. The application thread has already returned so no other thread will
+             * check for the recorded error. A failed or timed out write is fatal for the connection (the timeout also
+             * removes the socket from the poller) so close it. This also resets the stream, releasing the connection
+             * slot and file descriptor.
+             */
+            close();
+            sendfileFinished(sendfile);
+        }
+    }
+
+
     /**
      * Creates the ping manager instance for this connection.
      *
@@ -342,11 +599,6 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
         // Send the initial settings frame
         writeSettings();
 
-        /*
-         * Make sure the client has sent a valid connection preface before we send the response to the original request
-         * over HTTP/2. Note that in the async case, the call below will return immediately and there will be a call
-         * back once the preface has been fully read.
-         */
         try {
             parser.readConnectionPreface(webConnection, stream);
         } catch (Http2Exception e) {
@@ -359,23 +611,23 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
         if (log.isTraceEnabled()) {
             log.trace(sm.getString("upgradeHandler.prefaceReceived", connectionId));
         }
-
-        processConnection(webConnection, stream);
     }
 
+
     /**
-     * Process the connection initialization, sending initial ping and processing the first stream.
+     * Process the connection initialization, sending initial ping and processing the first stream. Called once the
+     * connection preface has been read asynchronously.
      *
      * @param webConnection the web connection, may be null for direct HTTP/2
      * @param stream        the initial stream
      */
-    protected void processConnection(WebConnection webConnection, Stream stream) {
+    void processConnectionCallback(WebConnection webConnection, Stream stream) {
         /*
          * The connection preface has been received. Allow streams and connection to determine timeouts.
          *
-         * This must not be done before the preface has been received. If the preface is read asynchronously,
-         * init() returns before the preface has been received and the read and write timeouts must remain in place
-         * until it has.
+         * This must not be done before the preface has been received. If the preface is read asynchronously, init()
+         * returns before the preface has been received and the read and write timeouts must remain in place until it
+         * has.
          */
         socketWrapper.setReadTimeout(-1);
         socketWrapper.setWriteTimeout(-1);
@@ -389,9 +641,25 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
         }
 
         if (webConnection != null) {
+            /*
+             * Only send the response to the original request over HTTP/2 once we are sure a valid connection preface
+             * was received.
+             */
             processStreamOnContainerThread(stream);
         }
     }
+
+
+    /**
+     * Checks if the handler is able to process asynchronous IO.
+     *
+     * @return {@code true} since HTTP/2 always uses asynchronous IO
+     */
+    @Override
+    public boolean hasAsyncIO() {
+        return true;
+    }
+
 
     /**
      * Creates the HTTP/2 parser for this connection.
@@ -401,7 +669,7 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
      * @return the HTTP/2 parser
      */
     protected Http2Parser getParser(String connectionId) {
-        return new Http2Parser(connectionId, this, this);
+        return new Http2Parser(connectionId, this, this, socketWrapper, this);
     }
 
 
@@ -559,9 +827,9 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
                     if (!prefaceReceived) {
                         /*
                          * The connection preface is being read asynchronously (a direct HTTP/2 connection or a
-                         * connection that used ALPN) and has not been received yet. The read for it is already
-                         * pending and, once it has completed, frame processing will be started by a further call to
-                         * this method.
+                         * connection that used ALPN) and has not been received yet. The read for it is already pending
+                         * and, once it has completed, frame processing will be started by a further call to this
+                         * method.
                          *
                          * Do not start reading frames now. Starting a read here would replace the read timeout that
                          * applies while waiting for the preface.
@@ -641,21 +909,13 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
                     }
 
                     if (connectionState.get() != ConnectionState.CLOSED) {
-                        if (socketWrapper.hasAsyncIO()) {
-                            result = SocketState.ASYNC_IO;
-                        } else {
-                            result = SocketState.UPGRADED;
-                        }
+                        result = SocketState.ASYNC_IO;
                     }
                     break;
 
                 case OPEN_WRITE:
                     processWrites();
-                    if (socketWrapper.hasAsyncIO()) {
-                        result = SocketState.ASYNC_IO;
-                    } else {
-                        result = SocketState.UPGRADED;
-                    }
+                    result = SocketState.ASYNC_IO;
                     break;
 
                 case TIMEOUT:
@@ -846,7 +1106,7 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
         // may see out of order RST frames which may hard to follow if
         // the client is unaware the RST frames may be received out of
         // order.
-        socketWrapper.getLock().lock();
+        sendResetLock.lock();
         try {
             if (state != null) {
                 boolean active = state.isActive();
@@ -866,11 +1126,12 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
 
             // Treat a sent reset like a received reset and increment the overhead count
             increaseOverheadCount(FrameType.RST, getProtocol().getOverheadResetFactor());
-            socketWrapper.write(true, rstFrame, 0, rstFrame.length);
-            socketWrapper.flush(true);
+
+            writeFrames(ByteBuffer.wrap(rstFrame));
         } finally {
-            socketWrapper.getLock().unlock();
+            sendResetLock.unlock();
         }
+        handleAsyncException();
     }
 
 
@@ -900,22 +1161,15 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
      * control window for the connection (stream 0).
      */
     protected void writeSettings() {
-        // Send the initial settings frame
-        try {
-            byte[] settings = localSettings.getSettingsFrameForPending();
-            socketWrapper.write(true, settings, 0, settings.length);
-            byte[] windowUpdateFrame = createWindowUpdateForSettings();
-            if (windowUpdateFrame.length > 0) {
-                socketWrapper.write(true, windowUpdateFrame, 0, windowUpdateFrame.length);
-            }
-            socketWrapper.flush(true);
-        } catch (IOException ioe) {
-            // Exception is logged further up stack
+        writeFrames(ByteBuffer.wrap(localSettings.getSettingsFrameForPending()),
+                ByteBuffer.wrap(createWindowUpdateForSettings()));
+        Throwable err = error.get();
+        if (err != null) {
             String msg = sm.getString("upgradeHandler.sendPrefaceFail", connectionId);
             if (log.isDebugEnabled()) {
                 log.debug(msg);
             }
-            throw new ProtocolException(msg, ioe);
+            throw new ProtocolException(msg, err);
         }
     }
 
@@ -963,32 +1217,29 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
         }
         byte[] payloadLength = new byte[3];
         ByteUtil.setThreeBytes(payloadLength, 0, len);
-
-        Lock lock = socketWrapper.getLock();
-        lock.lock();
-        try {
-            socketWrapper.write(true, payloadLength, 0, payloadLength.length);
-            socketWrapper.write(true, GOAWAY, 0, GOAWAY.length);
-            socketWrapper.write(true, fixedPayload, 0, 8);
-            if (debugMsg != null) {
-                socketWrapper.write(true, debugMsg, 0, debugMsg.length);
-            }
-            socketWrapper.flush(true);
-        } finally {
-            lock.unlock();
+        if (debugMsg != null) {
+            writeFrames(ByteBuffer.wrap(payloadLength), ByteBuffer.wrap(GOAWAY), ByteBuffer.wrap(fixedPayload),
+                    ByteBuffer.wrap(debugMsg));
+        } else {
+            writeFrames(ByteBuffer.wrap(payloadLength), ByteBuffer.wrap(GOAWAY), ByteBuffer.wrap(fixedPayload));
         }
+        handleAsyncException();
     }
 
     void writeHeaders(Stream stream, MimeHeaders mimeHeaders, boolean endOfStream, int payloadSize) throws IOException {
-        // This ensures the Stream processing thread has control of the socket.
-        Lock lock = socketWrapper.getLock();
-        lock.lock();
+        headerWriteLock.lock();
         try {
-            doWriteHeaders(stream, mimeHeaders, endOfStream, payloadSize);
+            AsyncHeaderFrameBuffers headerFrameBuffers =
+                    (AsyncHeaderFrameBuffers) doWriteHeaders(stream, mimeHeaders, endOfStream, payloadSize);
+            if (headerFrameBuffers != null) {
+                socketWrapper.write(BlockingMode.SEMI_BLOCK, protocol.getWriteTimeout(), TimeUnit.MILLISECONDS, null,
+                        SocketWrapperBase.COMPLETE_WRITE, applicationErrorCompletion,
+                        headerFrameBuffers.bufs.toArray(BYTEBUFFER_ARRAY));
+                handleAsyncException();
+            }
         } finally {
-            lock.unlock();
+            headerWriteLock.unlock();
         }
-        stream.sentHeaders();
         if (endOfStream) {
             sentEndOfStream(stream);
         }
@@ -996,8 +1247,8 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
 
 
     /**
-     * Write headers for a stream without synchronizing on socketWrapper. Separate method to allow
-     * Http2AsyncUpgradeHandler to call this code without synchronizing on socketWrapper since it doesn't need to.
+     * Write headers for a stream without synchronizing on socketWrapper. Separate method to allow the asynchronous
+     * writer to call this code without synchronizing on socketWrapper since it doesn't need to.
      *
      * @param stream      the stream to write headers for
      * @param mimeHeaders the headers to write
@@ -1065,8 +1316,8 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
             }
         } catch (IllegalStateException ise) {
             /*
-             * The header block can not be written. Frames of the block may already have been written (synchronous
-             * I/O) and the HPACK encoder may have updated its dynamic table for fields the peer has not received. The
+             * The header block can not be written. Frames of the block may already have been written (synchronous I/O)
+             * and the HPACK encoder may have updated its dynamic table for fields the peer has not received. The
              * connection can not be used any further so it is closed. The exception is re-thrown to make the calling
              * code aware of the problem.
              */
@@ -1179,7 +1430,7 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
      * @return the header frame buffers
      */
     protected HeaderFrameBuffers getHeaderFrameBuffers(int initialPayloadSize) {
-        return new DefaultHeaderFrameBuffers(initialPayloadSize, getHeaderWorkspaceLimit());
+        return new AsyncHeaderFrameBuffers(initialPayloadSize, getHeaderWorkspaceLimit());
     }
 
 
@@ -1216,8 +1467,8 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
 
 
     /**
-     * Writes a DATA frame for the given stream. The connection flow control window for the data must already have
-     * been allocated to the stream.
+     * Writes a DATA frame for the given stream. The connection flow control window for the data must already have been
+     * allocated to the stream.
      *
      * @param stream   The stream the data is for
      * @param data     The data to write
@@ -1240,28 +1491,14 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
 
         // Need to check this now since sending end of stream will change this.
         boolean writable = stream.canWrite();
-        byte[] header = new byte[9];
-        ByteUtil.setThreeBytes(header, 0, len);
-        header[3] = FrameType.DATA.getIdByte();
-        if (finished) {
-            header[4] = FLAG_END_OF_STREAM;
-            sentEndOfStream(stream);
-        }
+        byte[] header = createDataFrameHeader(stream, len, finished);
         if (writable) {
-            ByteUtil.set31Bits(header, 5, stream.getIdAsInt());
-            socketWrapper.getLock().lock();
-            try {
-                socketWrapper.write(true, header, 0, header.length);
-                int orgLimit = data.limit();
-                data.limit(data.position() + len);
-                socketWrapper.write(true, data);
-                data.limit(orgLimit);
-                socketWrapper.flush(true);
-            } catch (IOException ioe) {
-                handleAppInitiatedIOException(ioe);
-            } finally {
-                socketWrapper.getLock().unlock();
-            }
+            int orgLimit = data.limit();
+            data.limit(data.position() + len);
+            socketWrapper.write(BlockingMode.BLOCK, protocol.getWriteTimeout(), TimeUnit.MILLISECONDS, null,
+                    SocketWrapperBase.COMPLETE_WRITE, applicationErrorCompletion, ByteBuffer.wrap(header), data);
+            data.limit(orgLimit);
+            handleAsyncException();
         }
         return writable;
     }
@@ -1297,54 +1534,38 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
     }
 
 
-    /*
-     * Needs to know if this was application initiated since that affects the error handling.
-     */
-    void writeWindowUpdate(AbstractNonZeroStream stream, int increment, boolean applicationInitiated)
-            throws IOException {
+    void writeWindowUpdate(AbstractNonZeroStream stream, int increment) throws IOException {
         if (log.isTraceEnabled()) {
             log.trace(sm.getString("upgradeHandler.windowUpdateConnection", getConnectionId(),
                     Integer.valueOf(increment)));
         }
-        socketWrapper.getLock().lock();
-        try {
-            // Build window update frame for stream 0
-            byte[] frame = new byte[13];
-            ByteUtil.setThreeBytes(frame, 0, 4);
-            frame[3] = FrameType.WINDOW_UPDATE.getIdByte();
-            ByteUtil.set31Bits(frame, 9, increment);
-            socketWrapper.write(true, frame, 0, frame.length);
-            boolean needFlush = true;
-            // No need to send update from closed stream
-            if (stream instanceof Stream && ((Stream) stream).canWrite()) {
-                int streamIncrement = ((Stream) stream).getWindowUpdateSizeToWrite(increment);
-                if (streamIncrement > 0) {
-                    if (log.isTraceEnabled()) {
-                        log.trace(sm.getString("upgradeHandler.windowUpdateStream", getConnectionId(), getIdAsString(),
-                                Integer.valueOf(streamIncrement)));
-                    }
-                    // Re-use buffer as connection update has already been written
-                    ByteUtil.set31Bits(frame, 5, stream.getIdAsInt());
-                    ByteUtil.set31Bits(frame, 9, streamIncrement);
-                    try {
-                        socketWrapper.write(true, frame, 0, frame.length);
-                        socketWrapper.flush(true);
-                        needFlush = false;
-                    } catch (IOException ioe) {
-                        if (applicationInitiated) {
-                            handleAppInitiatedIOException(ioe);
-                        } else {
-                            throw ioe;
-                        }
-                    }
+        // Build window update frame for stream 0
+        byte[] frame = new byte[13];
+        ByteUtil.setThreeBytes(frame, 0, 4);
+        frame[3] = FrameType.WINDOW_UPDATE.getIdByte();
+        ByteUtil.set31Bits(frame, 9, increment);
+        boolean needToWriteConnectionUpdate = true;
+        // No need to send update from closed stream
+        if (stream instanceof Stream && ((Stream) stream).canWrite()) {
+            int streamIncrement = ((Stream) stream).getWindowUpdateSizeToWrite(increment);
+            if (streamIncrement > 0) {
+                if (log.isTraceEnabled()) {
+                    log.trace(sm.getString("upgradeHandler.windowUpdateStream", getConnectionId(), getIdAsString(),
+                            Integer.valueOf(streamIncrement)));
                 }
+                byte[] frame2 = new byte[13];
+                ByteUtil.setThreeBytes(frame2, 0, 4);
+                frame2[3] = FrameType.WINDOW_UPDATE.getIdByte();
+                ByteUtil.set31Bits(frame2, 9, streamIncrement);
+                ByteUtil.set31Bits(frame2, 5, stream.getIdAsInt());
+                writeFrames(ByteBuffer.wrap(frame), ByteBuffer.wrap(frame2));
+                needToWriteConnectionUpdate = false;
             }
-            if (needFlush) {
-                socketWrapper.flush(true);
-            }
-        } finally {
-            socketWrapper.getLock().unlock();
         }
+        if (needToWriteConnectionUpdate) {
+            writeFrames(ByteBuffer.wrap(frame));
+        }
+        handleAsyncException();
     }
 
 
@@ -1525,12 +1746,44 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
      * Process send file (if supported) for the given stream. The appropriate request attributes should be set before
      * calling this method.
      *
-     * @param sendfileData The stream and associated data to process
+     * @param sendfile The stream and associated data to process
      *
      * @return The result of the send file processing
      */
-    protected SendfileState processSendfile(SendfileData sendfileData) {
-        return SendfileState.DONE;
+    protected SendfileState processSendfile(SendfileData sendfile) {
+        if (sendfile != null) {
+            try {
+                try (FileChannel channel = FileChannel.open(sendfile.path, StandardOpenOption.READ)) {
+                    sendfile.mappedBuffer = channel.map(MapMode.READ_ONLY, sendfile.pos, sendfile.end - sendfile.pos);
+                }
+                // Reserve as much as possible right away
+                int reservation = (sendfile.end - sendfile.pos > Integer.MAX_VALUE) ? Integer.MAX_VALUE :
+                        (int) (sendfile.end - sendfile.pos);
+                sendfile.streamReservation = sendfile.stream.reserveWindowSize(reservation, true);
+                sendfile.connectionReservation = reserveWindowSize(sendfile.stream, sendfile.streamReservation, true);
+            } catch (IOException ioe) {
+                return SendfileState.ERROR;
+            }
+
+            byte[] header = prepareSendfileFrame(sendfile);
+            if (header != null) {
+                socketWrapper.write(BlockingMode.SEMI_BLOCK, protocol.getWriteTimeout(), TimeUnit.MILLISECONDS,
+                        sendfile, SocketWrapperBase.COMPLETE_WRITE_WITH_COMPLETION, new SendfileCompletionHandler(),
+                        ByteBuffer.wrap(header), sendfile.mappedBuffer);
+                try {
+                    handleAsyncException();
+                } catch (IOException ioe) {
+                    return SendfileState.ERROR;
+                }
+            } else {
+                // Nothing will be written so there is nothing pending. Return the unused reservation.
+                releaseReservation(sendfile);
+                return SendfileState.ERROR;
+            }
+            return SendfileState.PENDING;
+        } else {
+            return SendfileState.DONE;
+        }
     }
 
 
@@ -1633,7 +1886,8 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
                                 // to the streams at this level.
                                 allocationBase = remaining;
                             }
-                            // Cast to long during the intermediate calculation to avoid integer overflow in multiplication
+                            // Cast to long during the intermediate calculation to avoid integer overflow in
+                            // multiplication
                             grant = (int) ((long) s.getConnectionAllocationRequested() * allocationBase /
                                     requestedAllocationForIncrementalStreams);
                             if (grant == 0) {
@@ -1679,12 +1933,12 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
                 }
 
                 /*
-                 * Rounding down the proportional shares may leave part of the increment unallocated. The allocations
-                 * on this path are the only record of the connection window the client made available so allocate
-                 * what is left, in priority order, to the streams that are still waiting. The streams in the back log
-                 * are still waiting for at least the remaining increment (the back log is larger than the increment)
-                 * so all of it can be allocated. Otherwise the client could be waiting for data the server will not
-                 * send until it receives a further window update the client has no reason to send.
+                 * Rounding down the proportional shares may leave part of the increment unallocated. The allocations on
+                 * this path are the only record of the connection window the client made available so allocate what is
+                 * left, in priority order, to the streams that are still waiting. The streams in the back log are still
+                 * waiting for at least the remaining increment (the back log is larger than the increment) so all of it
+                 * can be allocated. Otherwise the client could be waiting for data the server will not send until it
+                 * receives a further window update the client has no reason to send.
                  */
                 if (remaining > 0) {
                     for (Stream s : orderedStreams) {
@@ -2099,7 +2353,7 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
     @Override
     public void onSwallowedDataFramePayload(int streamId, int swallowedDataBytesCount) throws IOException {
         AbstractNonZeroStream abstractNonZeroStream = getAbstractNonZeroStream(streamId);
-        writeWindowUpdate(abstractNonZeroStream, swallowedDataBytesCount, false);
+        writeWindowUpdate(abstractNonZeroStream, swallowedDataBytesCount);
     }
 
 
@@ -2133,12 +2387,14 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
                         maxProcessedStreamId = streamId;
                     } else {
                         // ID for new stream must always be greater than any previous stream
-                        throw new ConnectionException(sm.getString("upgradeHandler.stream.old", Integer.valueOf(streamId),
-                                Integer.valueOf(maxProcessedStreamId)), Http2Error.PROTOCOL_ERROR);
+                        throw new ConnectionException(sm.getString("upgradeHandler.stream.old",
+                                Integer.valueOf(streamId), Integer.valueOf(maxProcessedStreamId)),
+                                Http2Error.PROTOCOL_ERROR);
                     }
                 } else {
                     if (log.isTraceEnabled()) {
-                        log.trace(sm.getString("upgradeHandler.noNewStreams", connectionId, Integer.toString(streamId)));
+                        log.trace(
+                                sm.getString("upgradeHandler.noNewStreams", connectionId, Integer.toString(streamId)));
                     }
                     reduceOverheadCount(FrameType.HEADERS);
                     // Stateless so a static can be used to save on GC
@@ -2307,14 +2563,9 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
                 increaseOverheadCount(FrameType.SETTINGS);
             }
         } else {
-            socketWrapper.getLock().lock();
-            try {
-                socketWrapper.write(true, SETTINGS_ACK, 0, SETTINGS_ACK.length);
-                socketWrapper.flush(true);
-            } finally {
-                socketWrapper.getLock().unlock();
-            }
+            writeFrames(ByteBuffer.wrap(SETTINGS_ACK));
         }
+        handleAsyncException();
     }
 
 
@@ -2404,11 +2655,9 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
                 Integer key = Integer.valueOf(prioritizedStreamID);
                 if (!idleStreamPriorities.containsKey(key) && idleStreamPriorities.size() +
                         activeRemoteStreamCount.get() >= localSettings.getMaxConcurrentStreams()) {
-                    throw new ConnectionException(
-                            sm.getString("upgradeHandler.priorityUpdate.tooManyStreams", connectionId,
-                                    Integer.toString(prioritizedStreamID),
-                                    Long.toString(localSettings.getMaxConcurrentStreams())),
-                            Http2Error.PROTOCOL_ERROR);
+                    throw new ConnectionException(sm.getString("upgradeHandler.priorityUpdate.tooManyStreams",
+                            connectionId, Integer.toString(prioritizedStreamID),
+                            Long.toString(localSettings.getMaxConcurrentStreams())), Http2Error.PROTOCOL_ERROR);
                 }
                 idleStreamPriorities.put(key, p);
             }
@@ -2425,8 +2674,8 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
 
     /**
      * Releases connection flow control window that was allocated to a stream that will not use it, for example because
-     * the stream was reset after the window was allocated, so that the window is available to other streams. The
-     * client only counts the data the server sends against the window (see
+     * the stream was reset after the window was allocated, so that the window is available to other streams. The client
+     * only counts the data the server sends against the window (see
      * <a href="https://www.rfc-editor.org/rfc/rfc9113#section-6.9.1">section 6.9.1</a> of RFC 9113) so window that is
      * allocated but not used must be released, or the server's view of the window will be smaller than the client's.
      *
@@ -2562,9 +2811,8 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
                 PingRecord pingRecord = new PingRecord(sentSequence, now);
                 inflightPings.add(pingRecord);
                 ByteUtil.set31Bits(payload, 4, sentSequence);
-                socketWrapper.write(true, PING, 0, PING.length);
-                socketWrapper.write(true, payload, 0, payload.length);
-                socketWrapper.flush(true);
+                writeFrames(ByteBuffer.wrap(PING), ByteBuffer.wrap(payload));
+                handleAsyncException();
             }
         }
 
@@ -2601,14 +2849,8 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
 
             } else {
                 // Client originated ping. Echo it back.
-                socketWrapper.getLock().lock();
-                try {
-                    socketWrapper.write(true, PING_ACK, 0, PING_ACK.length);
-                    socketWrapper.write(true, payload, 0, payload.length);
-                    socketWrapper.flush(true);
-                } finally {
-                    socketWrapper.getLock().unlock();
-                }
+                writeFrames(ByteBuffer.wrap(PING_ACK), ByteBuffer.wrap(payload));
+                handleAsyncException();
             }
         }
 
@@ -2664,39 +2906,35 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
     }
 
 
-    private class DefaultHeaderFrameBuffers implements HeaderFrameBuffers {
+    private static class AsyncHeaderFrameBuffers implements HeaderFrameBuffers {
 
-        private final byte[] header;
+        int payloadSize;
         private final int workspaceLimit;
+
+        private byte[] header;
         private ByteBuffer payload;
 
-        DefaultHeaderFrameBuffers(int initialPayloadSize, int workspaceLimit) {
+        private final List<ByteBuffer> bufs = new ArrayList<>();
+
+        AsyncHeaderFrameBuffers(int initialPayloadSize, int workspaceLimit) {
+            this.payloadSize = initialPayloadSize;
             this.workspaceLimit = workspaceLimit;
-            header = new byte[9];
-            payload = ByteBuffer.allocate(initialPayloadSize);
         }
 
         @Override
         public void startFrame() {
-            // NO-OP
+            header = new byte[9];
+            payload = ByteBuffer.allocate(payloadSize);
         }
-
 
         @Override
         public void endFrame() throws IOException {
-            try {
-                socketWrapper.write(true, header, 0, header.length);
-                socketWrapper.write(true, payload);
-                socketWrapper.flush(true);
-            } catch (IOException ioe) {
-                handleAppInitiatedIOException(ioe);
-            }
-            payload.clear();
+            bufs.add(ByteBuffer.wrap(header));
+            bufs.add(payload);
         }
 
         @Override
-        public void endHeaders() {
-            // NO-OP
+        public void endHeaders() throws IOException {
         }
 
         @Override
@@ -2711,13 +2949,14 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
 
         @Override
         public void expandPayload() {
-            // Bound the encoding workspace independently of the encoded frame payload. The ceiling also keeps
-            // doubling below the point where the buffer size could overflow.
-            if (payload.capacity() >= workspaceLimit) {
+            // Use the same workspace ceiling as the synchronous writer. The shared header encoding path checks
+            // the actual payload size before this frame can be queued for writing.
+            if (payloadSize >= workspaceLimit) {
                 throw new IllegalStateException(
                         sm.getString("upgradeHandler.headerWorkspaceTooBig", Integer.toString(workspaceLimit)));
             }
-            payload = ByteBuffer.allocate(Integer.min(payload.capacity() * 2, workspaceLimit));
+            payloadSize = Integer.min(payloadSize * 2, workspaceLimit);
+            payload = ByteBuffer.allocate(payloadSize);
         }
     }
 }

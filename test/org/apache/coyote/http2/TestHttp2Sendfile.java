@@ -41,7 +41,6 @@ import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
-import org.junit.runners.Parameterized.Parameters;
 
 import org.apache.catalina.Context;
 import org.apache.catalina.Globals;
@@ -70,21 +69,6 @@ public class TestHttp2Sendfile extends Http2TestBase {
     // The number of consecutive 10ms samples for which there must be no progress for a write to be considered stalled
     private static final int STALL_SAMPLES = 20;
     private static final long KEEP_ALIVE_TIMEOUT = 30000;
-
-    /*
-     * Sendfile is only used with asynchronous IO so only generate the parameter sets that use it. This hides
-     * Http2TestBase.data().
-     */
-    @Parameters(name = "{index}: loop [{0}], useAsyncIO[{1}]")
-    public static Collection<Object[]> data() {
-        List<Object[]> result = new ArrayList<>();
-        for (Object[] base : Http2TestBase.data()) {
-            if (((Boolean) base[1]).booleanValue()) {
-                result.add(base);
-            }
-        }
-        return result;
-    }
 
     private File file;
     private String sendfilePath = "/sendfile";

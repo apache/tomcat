@@ -17,7 +17,6 @@
 package org.apache.tomcat.websocket.server;
 
 import java.io.EOFException;
-import java.io.IOException;
 import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
 import java.nio.channels.CompletionHandler;
@@ -55,9 +54,6 @@ public class WsRemoteEndpointImplServer extends WsRemoteEndpointImplBase {
     private final WsWriteTimeout wsWriteTimeout;
     private final ReentrantLock writeCompletionLock = new ReentrantLock();
     private volatile SendHandler handler = null;
-    private volatile ByteBuffer[] buffers = null;
-    private boolean blockingWriteInProgress = false;
-    private boolean blockingWriteTimedOut = false;
 
     private volatile long timeoutExpiry = -1;
 
@@ -155,126 +151,52 @@ public class WsRemoteEndpointImplServer extends WsRemoteEndpointImplBase {
 
     @Override
     protected void doWrite(SendHandler handler, boolean block, long writeTimeoutExpiry, ByteBuffer... buffers) {
-        if (socketWrapper.hasAsyncIO()) {
-            long timeout = getTimeout(writeTimeoutExpiry);
-            if (timeout == 0) {
-                SendResult sr = new SendResult(getSession(), new SocketTimeoutException());
-                handler.onResult(sr);
-                return;
-            }
-            if (!block) {
-                writeCompletionLock.lock();
-                try {
-                    this.handler = handler;
-                    timeoutExpiry = writeTimeoutExpiry;
-                    if (writeTimeoutExpiry != Long.MAX_VALUE) {
-                        // Register with timeout thread
-                        wsWriteTimeout.register(this);
-                    }
-                } finally {
-                    writeCompletionLock.unlock();
+        long timeout = getTimeout(writeTimeoutExpiry);
+        if (timeout == 0) {
+            SendResult sr = new SendResult(getSession(), new SocketTimeoutException());
+            handler.onResult(sr);
+            return;
+        }
+        if (!block) {
+            writeCompletionLock.lock();
+            try {
+                this.handler = handler;
+                timeoutExpiry = writeTimeoutExpiry;
+                if (writeTimeoutExpiry != Long.MAX_VALUE) {
+                    // Register with timeout thread
+                    wsWriteTimeout.register(this);
                 }
-            }
-            socketWrapper.write(block ? BlockingMode.BLOCK : BlockingMode.SEMI_BLOCK, timeout, TimeUnit.MILLISECONDS,
-                    null, SocketWrapperBase.COMPLETE_WRITE_WITH_COMPLETION, new CompletionHandler<Long,Void>() {
-                        @Override
-                        public void completed(Long result, Void attachment) {
-                            if (block) {
-                                long timeout = getTimeout(writeTimeoutExpiry);
-                                if (timeout == 0) {
-                                    failed(new SocketTimeoutException(), null);
-                                } else {
-                                    handler.onResult(new SendResult(getSession()));
-                                }
-                            } else {
-                                clearHandler(null, true);
-                            }
-                        }
-
-                        @Override
-                        public void failed(Throwable exc, Void attachment) {
-                            if (block) {
-                                SendResult sr = new SendResult(getSession(), exc);
-                                handler.onResult(sr);
-                            } else {
-                                clearHandler(exc, true);
-                                close();
-                            }
-                        }
-                    }, buffers);
-        } else {
-            if (!block) {
-                writeCompletionLock.lock();
-                try {
-                    this.handler = handler;
-                    this.buffers = buffers;
-                    timeoutExpiry = writeTimeoutExpiry;
-                    if (writeTimeoutExpiry != Long.MAX_VALUE) {
-                        wsWriteTimeout.register(this);
-                    }
-                } finally {
-                    writeCompletionLock.unlock();
-                }
-                // This is definitely the same thread that triggered the write so a
-                // dispatch will be required.
-                onWritePossible(true);
-            } else {
-                // Blocking
-                writeCompletionLock.lock();
-                try {
-                    blockingWriteInProgress = true;
-                    blockingWriteTimedOut = false;
-                    timeoutExpiry = writeTimeoutExpiry;
-                    if (writeTimeoutExpiry != Long.MAX_VALUE) {
-                        wsWriteTimeout.register(this);
-                    }
-                } finally {
-                    writeCompletionLock.unlock();
-                }
-                SendResult sendResult;
-                try {
-                    boolean timedOut = false;
-                    for (ByteBuffer buffer : buffers) {
-                        long timeout = getTimeout(writeTimeoutExpiry);
-                        if (timeout == 0) {
-                            timedOut = true;
-                            break;
-                        }
-                        socketWrapper.setWriteTimeout(timeout);
-                        socketWrapper.write(true, buffer);
-                    }
-                    if (!timedOut) {
-                        long timeout = getTimeout(writeTimeoutExpiry);
-                        if (timeout == 0) {
-                            timedOut = true;
-                        } else {
-                            socketWrapper.setWriteTimeout(timeout);
-                            socketWrapper.flush(true);
-                        }
-                    }
-                    if (timedOut) {
-                        sendResult = new SendResult(getSession(), new SocketTimeoutException());
-                    } else {
-                        sendResult = new SendResult(getSession());
-                    }
-                } catch (IOException ioe) {
-                    sendResult = new SendResult(getSession(), ioe);
-                } finally {
-                    writeCompletionLock.lock();
-                    try {
-                        if (blockingWriteTimedOut) {
-                            sendResult = new SendResult(getSession(), new SocketTimeoutException());
-                        }
-                        blockingWriteInProgress = false;
-                        blockingWriteTimedOut = false;
-                        wsWriteTimeout.unregister(this);
-                    } finally {
-                        writeCompletionLock.unlock();
-                    }
-                }
-                handler.onResult(sendResult);
+            } finally {
+                writeCompletionLock.unlock();
             }
         }
+        socketWrapper.write(block ? BlockingMode.BLOCK : BlockingMode.SEMI_BLOCK, timeout, TimeUnit.MILLISECONDS,
+                null, SocketWrapperBase.COMPLETE_WRITE_WITH_COMPLETION, new CompletionHandler<Long,Void>() {
+                    @Override
+                    public void completed(Long result, Void attachment) {
+                        if (block) {
+                            long timeout = getTimeout(writeTimeoutExpiry);
+                            if (timeout == 0) {
+                                failed(new SocketTimeoutException(), null);
+                            } else {
+                                handler.onResult(new SendResult(getSession()));
+                            }
+                        } else {
+                            clearHandler(null, true);
+                        }
+                    }
+
+                    @Override
+                    public void failed(Throwable exc, Void attachment) {
+                        if (block) {
+                            SendResult sr = new SendResult(getSession(), exc);
+                            handler.onResult(sr);
+                        } else {
+                            clearHandler(exc, true);
+                            close();
+                        }
+                    }
+                }, buffers);
     }
 
 
@@ -290,48 +212,6 @@ public class WsRemoteEndpointImplServer extends WsRemoteEndpointImplBase {
     protected void updateStats(long payloadLength) {
         upgradeInfo.addMsgsSent(1);
         upgradeInfo.addBytesSent(payloadLength);
-    }
-
-
-    /**
-     * Called when the underlying socket is ready for writing.
-     * @param useDispatch whether to use a dispatch for callback
-     */
-    public void onWritePossible(boolean useDispatch) {
-        // Note: Unused for async IO
-        ByteBuffer[] buffers = this.buffers;
-        if (buffers == null) {
-            // Servlet 3.1 will call the write listener once even if nothing
-            // was written
-            return;
-        }
-        boolean complete = false;
-        try {
-            socketWrapper.flush(false);
-            // If this is false there will be a call back when it is true
-            while (socketWrapper.isReadyForWrite()) {
-                complete = true;
-                for (ByteBuffer buffer : buffers) {
-                    if (buffer.hasRemaining()) {
-                        complete = false;
-                        socketWrapper.write(false, buffer);
-                        break;
-                    }
-                }
-                if (complete) {
-                    socketWrapper.flush(false);
-                    complete = socketWrapper.isReadyForWrite();
-                    if (complete) {
-                        clearHandler(null, useDispatch);
-                    }
-                    break;
-                }
-            }
-        } catch (IOException | IllegalStateException e) {
-            clearHandler(e, useDispatch);
-            close();
-        }
-
     }
 
 
@@ -377,12 +257,7 @@ public class WsRemoteEndpointImplServer extends WsRemoteEndpointImplBase {
         writeCompletionLock.lock();
         try {
             // Re-check timeout in case of concurrent completion and new write
-            if (blockingWriteInProgress && getTimeoutExpiry() < now) {
-                blockingWriteInProgress = false;
-                blockingWriteTimedOut = true;
-                wsWriteTimeout.unregister(this);
-                close();
-            } else if (handler != null && getTimeoutExpiry() < now) {
+            if (handler != null && getTimeoutExpiry() < now) {
                 wsWriteTimeout.unregister(this);
                 clearHandlerInternal(new SocketTimeoutException(), useDispatch);
                 close();
@@ -430,7 +305,6 @@ public class WsRemoteEndpointImplServer extends WsRemoteEndpointImplBase {
         // message.
         SendHandler sh = handler;
         handler = null;
-        buffers = null;
         if (useDispatch) {
             OnResultRunnable r = new OnResultRunnable(getSession(), sh, t);
             try {
