@@ -618,13 +618,23 @@ public abstract class AuthenticatorBase extends ValveBase implements Authenticat
                     response.sendError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
                     return;
                 }
-                jaspicRequestState = getJaspicRequestState(
-                        jaspicContextState.serverAuthConfig, request, response, hasAuthConstraint);
+                /*
+                 * A component earlier in the processing chain (e.g. the RequestFilterValve) may require that the
+                 * request is authenticated even if there is no security constraint. In that case authentication is
+                 * mandatory and the request is not permitted to proceed without an authenticated user.
+                 */
+                boolean preemptiveAuthRequired = isPreemptiveAuthRequired(request);
+                jaspicRequestState = getJaspicRequestState(jaspicContextState.serverAuthConfig, request, response,
+                        hasAuthConstraint || preemptiveAuthRequired);
                 if (jaspicRequestState == null) {
                     // getJaspicRequestState() sets the HTTP status code
                     return;
                 }
-                authenticated = authenticateJaspic(request, response, jaspicRequestState, false);
+                authenticated = authenticateJaspic(request, response, jaspicRequestState, preemptiveAuthRequired);
+                if (!authenticated && preemptiveAuthRequired && response.getStatus() == HttpServletResponse.SC_OK) {
+                    // The module did not provide a status code so reject the request
+                    response.sendError(HttpServletResponse.SC_FORBIDDEN);
+                }
             }
 
             if (!authenticated) {
