@@ -82,15 +82,21 @@ class StreamStateMachine {
      * <li>The stream is already closed</li>
      * </ul>
      *
+     * @return {@code false} if a RST_STREAM frame has already been sent for this stream, otherwise {@code true}
+     *
      * @throws IllegalStateException If the stream is in a state that does not permit resets
      */
-    public synchronized void sendReset() {
+    public synchronized boolean sendReset() {
         if (state == State.IDLE) {
             throw new IllegalStateException(sm.getString("streamStateMachine.invalidReset", connectionId, streamId));
+        }
+        if (state == State.CLOSED_RST_TX) {
+            return false;
         }
         if (state.canReset()) {
             stateChange(state, State.CLOSED_RST_TX);
         }
+        return true;
     }
 
 
