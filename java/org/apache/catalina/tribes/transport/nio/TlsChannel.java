@@ -47,6 +47,8 @@ final class TlsChannel implements ByteChannel {
     private ByteBuffer networkInput;
     private ByteBuffer networkOutput;
     private ByteBuffer applicationInput;
+    // Has any data been received from the peer? Used to distinguish a failed handshake from a peer that did nothing.
+    private boolean dataReceived;
 
     TlsChannel(Socket socket, SSLEngine engine) throws IOException {
         this.socket = socket;
@@ -108,7 +110,7 @@ final class TlsChannel implements ByteChannel {
                     networkOutput.flip();
                     writeFully(networkOutput);
                     if (result.getStatus() == Status.CLOSED) {
-                        throw new EOFException();
+                        throw handshakeClosed();
                     }
                     status = result.getHandshakeStatus();
                     continue;
@@ -179,14 +181,14 @@ final class TlsChannel implements ByteChannel {
             HandshakeStatus handshakeStatus = engine.getHandshakeStatus();
             if (networkInput.position() == 0 && handshakeStatus != HandshakeStatus.NEED_UNWRAP_AGAIN &&
                     readEncrypted() < 0) {
-                throw new EOFException();
+                throw handshakeClosed();
             }
             networkInput.flip();
             applicationInput.clear();
             SSLEngineResult result = engine.unwrap(networkInput, applicationInput);
             networkInput.compact();
             if (result.getStatus() == Status.CLOSED) {
-                throw new EOFException();
+                throw handshakeClosed();
             }
             if (result.getStatus() == Status.BUFFER_OVERFLOW) {
                 applicationInput = expand(applicationInput, engine.getSession().getApplicationBufferSize());
@@ -197,7 +199,7 @@ final class TlsChannel implements ByteChannel {
                     networkInput = expand(networkInput, engine.getSession().getPacketBufferSize());
                 }
                 if (readEncrypted() < 0) {
-                    throw new EOFException();
+                    throw handshakeClosed();
                 }
                 continue;
             }
@@ -231,9 +233,25 @@ final class TlsChannel implements ByteChannel {
         byte[] bytes = new byte[networkInput.remaining()];
         int read = input.read(bytes);
         if (read > 0) {
+            dataReceived = true;
             networkInput.put(bytes, 0, read);
         }
         return read;
+    }
+
+
+    /*
+     * The handshake ended before it was completed. The OpenSSL based engines report a failed handshake (for example a
+     * different pre-shared key, identity, digest or protocol) by closing rather than by throwing an exception and
+     * the peer reports it by closing the connection, so the reason for the failure is not available. If the peer has
+     * sent data then it was trying to handshake, so report a failed handshake. Otherwise the peer connected and went
+     * away, for example a port scan or health check, which is not a TLS error.
+     */
+    private IOException handshakeClosed() {
+        if (dataReceived) {
+            return new SSLHandshakeException(sm.getString("tlsChannel.handshakeClosed"));
+        }
+        return new EOFException();
     }
 
     private static ByteBuffer expand(ByteBuffer input, int minimumCapacity) {
