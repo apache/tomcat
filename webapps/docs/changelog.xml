@@ -304,6 +304,11 @@
         <code>Proxy-Connection</code> header fields to be sent as trailer
         fields. (markt)
       </fix>
+      <fix>
+        When using HTTP/2, compare the <code>Expect</code> header value case
+        insensitively so a <code>100 (Continue)</code> response is sent for
+        <code>Expect: 100-Continue</code>. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="jdbc-pool">
