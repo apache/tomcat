@@ -18,6 +18,7 @@ package org.apache.coyote.http2;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
@@ -72,6 +73,35 @@ public class TestHttp2Limits extends Http2TestBase {
 
         // Test failed
         Assert.fail("Connection not closed down");
+    }
+
+
+    @Test
+    public void testUnsolicitedPingAckOverheadLimits() throws Exception {
+        http2Connect();
+        String errMsg = sm.getString("upgradeHandler.tooMuchOverhead", "\\p{XDigit}++").replace("[", "\\[");
+        String overHeadMsgRegx = "0-Goaway-\\[1]-\\[11]-\\[" + errMsg + "]";
+
+        // Unsolicited PING ACKs do not generate a response so keep sending
+        // them until the server closes the connection.
+        try {
+            for (int i = 0; i < 100; i++) {
+                sendPing(0, true, "01234567".getBytes(StandardCharsets.ISO_8859_1));
+            }
+        } catch (IOException ioe) {
+            // Server closed the connection before all the frames were sent.
+            // Treat this as a pass.
+            return;
+        }
+
+        try {
+            parser.readFrame();
+        } catch (IOException ioe) {
+            // Server closed connection before client has a chance to read
+            // the Goaway frame. Treat this as a pass.
+            return;
+        }
+        Assert.assertTrue("Unexpected output: " + output.getTrace(), output.getTrace().matches(overHeadMsgRegx));
     }
 
 

@@ -221,6 +221,10 @@
         interface must implement this method. (markt)
       </fix>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
+      <fix>
+        Include unsolicited HTTP/2 <code>PING</code> acknowledgements in the
+        HTTP/2 overhead calculation. (markt)
+      </fix>
       <add>
         Prevent a partial PUT to the <code>DefaultServlet</code> from creating
         a much larger file than the data sent. The complete length in the
