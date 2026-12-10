@@ -29,7 +29,9 @@ import jakarta.websocket.OnOpen;
 import jakarta.websocket.Session;
 import jakarta.websocket.server.ServerEndpoint;
 
-@ServerEndpoint(value = "/websocket/snake")
+import websocket.ExamplesConfigurator;
+
+@ServerEndpoint(value = "/websocket/snake", configurator = ExamplesConfigurator.class)
 public class SnakeAnnotation {
 
     public static final int PLAYFIELD_WIDTH = 640;
