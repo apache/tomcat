@@ -143,14 +143,15 @@ public class TestHttp2Section_5_2 extends Http2TestBase {
         sendRst(17, Http2Error.NO_ERROR.getCode());
         /*
          * There is a server side race here. The start of the response may or may not be received before the RST is
-         * processed. Handle both cases. Once the RST is received, no further frames will be received for that stream.
+         * processed. Once the RST has been processed, no further frames will be sent for that stream and, since the
+         * client reset it, the server does not send a reset. The ping acknowledgement confirms that the RST has been
+         * processed.
          */
-        // Read headers or RST
-        parser.readFrame();
-        if (output.getTrace().startsWith("17-HeadersStart")) {
-            // Read reset from server
+        sendPing();
+        // Read any headers and the ping acknowledgement
+        do {
             parser.readFrame();
-        }
+        } while (!output.getTrace().contains("0-Ping-Ack-"));
 
         // Increase default window size to 8k
         sendSettings(0, false, new SettingValue(4, 8 * 1024));
