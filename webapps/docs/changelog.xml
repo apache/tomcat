@@ -276,6 +276,10 @@
         end of the response could close the whole connection. Do not try to
         finish the response again after the first attempt failed. (abernal)
       </fix>
+      <fix>
+        When using HTTP/2, do not send a second <code>RST_STREAM</code> frame
+        for a stream that has already been reset. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">
