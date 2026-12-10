@@ -25,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 
 import jakarta.servlet.ServletException;
 
@@ -41,6 +42,8 @@ import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.startup.TomcatLifecycle;
 import org.apache.catalina.startup.TomcatScope;
 import org.apache.coyote.http2.Http2TestBase;
+import org.apache.tomcat.util.buf.ByteChunk;
+import org.apache.tomcat.util.collections.CaseInsensitiveKeyMap;
 import org.apache.tomcat.util.http.Method;
 
 /*
@@ -63,19 +66,19 @@ public class HttpServletDoHeadBaseTest extends Http2TestBase {
             new Integer[] { Integer.valueOf(0), Integer.valueOf(1), Integer.valueOf(511), Integer.valueOf(512),
                     Integer.valueOf(513), Integer.valueOf(1023), Integer.valueOf(1024), Integer.valueOf(1025) };
 
-    @Parameter(2)
+    @Parameter(1)
     public boolean useLegacy;
-    @Parameter(3)
+    @Parameter(2)
     public int bufferSize;
-    @Parameter(4)
+    @Parameter(3)
     public boolean useWriter;
-    @Parameter(5)
+    @Parameter(4)
     public int invalidWriteCount;
-    @Parameter(6)
+    @Parameter(5)
     public ResetType resetType;
-    @Parameter(7)
+    @Parameter(6)
     public int validWriteCount;
-    @Parameter(8)
+    @Parameter(7)
     public boolean explicitFlush;
 
 
@@ -84,18 +87,13 @@ public class HttpServletDoHeadBaseTest extends Http2TestBase {
      *
      * @param invalidCounts The invalid write counts to test
      * @param validCounts   The valid write counts to test
-     * @param asyncIO       Test with async IO enabled or disabled
      * @param bufferSize    The response buffer size to test
      *
      * @return The parameters for every combination of those counts and the other parameters
      */
-    protected static Collection<Object[]> parameters(Integer[] invalidCounts, Integer[] validCounts, boolean asyncIO,
-            int bufferSize) {
+    protected static Collection<Object[]> parameters(Integer[] invalidCounts, Integer[] validCounts, int bufferSize) {
         List<Object[]> parameterSets = new ArrayList<>();
         for (Object[] base : data()) {
-            if (((Boolean) base[1]).booleanValue() != asyncIO) {
-                continue;
-            }
             for (Integer buf : BUFFERS) {
                 if (buf.intValue() != bufferSize) {
                     continue;
@@ -106,8 +104,7 @@ public class HttpServletDoHeadBaseTest extends Http2TestBase {
                             for (ResetType rt : ResetType.values()) {
                                 for (Integer valid : validCounts) {
                                     for (Boolean f : booleans) {
-                                        parameterSets.add(new Object[] { base[0], base[1], l, buf, w, invalid, rt,
-                                                valid, f });
+                                        parameterSets.add(new Object[] { base[0], l, buf, w, invalid, rt, valid, f });
                                     }
                                 }
                             }
@@ -117,6 +114,48 @@ public class HttpServletDoHeadBaseTest extends Http2TestBase {
             }
         }
         return parameterSets;
+    }
+
+
+    @Test
+    public void testDoHead() throws Exception {
+        Map<String,List<String>> getHeaders = new CaseInsensitiveKeyMap<>();
+        String path = "http://localhost:" + getPort() + getTestPath();
+        ByteChunk out = new ByteChunk();
+
+        int rc = getUrl(path, out, getHeaders);
+        Assert.assertEquals(HttpServletResponse.SC_OK, rc);
+        out.recycle();
+
+        Map<String,List<String>> headHeaders = new CaseInsensitiveKeyMap<>();
+        rc = headUrl(path, out, headHeaders);
+        Assert.assertEquals(HttpServletResponse.SC_OK, rc);
+
+        // Date header is likely to be different so just remove it from both GET and HEAD.
+        getHeaders.remove("date");
+        headHeaders.remove("date");
+        /*
+         * There are some headers that are optional for HEAD. See RFC 9110, section 9.3.2. If present, they must be the
+         * same for both GET and HEAD. If not present in HEAD, remove them from GET.
+         */
+        for (String header : TesterConstants.OPTIONAL_HEADERS_WITH_HEAD) {
+            if (!headHeaders.containsKey(header)) {
+                getHeaders.remove(header);
+            }
+        }
+
+        Assert.assertEquals("GET " + getHeaders + " HEAD " + headHeaders, getHeaders.size(), headHeaders.size());
+        for (Map.Entry<String,List<String>> getHeader : getHeaders.entrySet()) {
+            String headerName = getHeader.getKey();
+            Assert.assertTrue(headerName, headHeaders.containsKey(headerName));
+            List<String> getValues = getHeader.getValue();
+            List<String> headValues = headHeaders.get(headerName);
+            Assert.assertEquals(headerName + ": GET " + getValues + " HEAD " + headValues, getValues.size(),
+                    headValues.size());
+            for (String value : getValues) {
+                Assert.assertTrue(headerName + ": GET " + getValues + " HEAD " + headValues, headValues.contains(value));
+            }
+        }
     }
 
 

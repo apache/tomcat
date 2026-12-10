@@ -156,13 +156,8 @@ public abstract class SocketWrapperBase<E> {
     public SocketWrapperBase(E socket, AbstractEndpoint<E,?> endpoint) {
         this.socket = socket;
         this.endpoint = endpoint;
-        if (endpoint.getUseAsyncIO() || needSemaphores()) {
-            readPending = new Semaphore(1);
-            writePending = new Semaphore(1);
-        } else {
-            readPending = null;
-            writePending = null;
-        }
+        readPending = new Semaphore(1);
+        writePending = new Semaphore(1);
         connectionId = Long.toHexString(connectionIdGenerator.getAndIncrement());
     }
 
@@ -1423,25 +1418,6 @@ public abstract class SocketWrapperBase<E> {
                 }
             }
         }
-    }
-
-    /**
-     * Allows using NIO2 style read/write.
-     *
-     * @return {@code true} if the connector has the capability enabled
-     */
-    public boolean hasAsyncIO() {
-        // The semaphores are only created if async IO is enabled
-        return (readPending != null);
-    }
-
-    /**
-     * Allows indicating if the connector needs semaphores.
-     *
-     * @return This default implementation always returns {@code false}
-     */
-    public boolean needSemaphores() {
-        return false;
     }
 
     /**

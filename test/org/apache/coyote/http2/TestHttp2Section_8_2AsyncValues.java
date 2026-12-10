@@ -27,8 +27,8 @@ import org.junit.runners.Parameterized;
 @RunWith(Parameterized.class)
 public class TestHttp2Section_8_2AsyncValues extends Http2Section_8_2BaseTest {
 
-    @Parameterized.Parameters(name = "{index}: {0} {1} {2} {3} {4}")
+    @Parameterized.Parameters(name = "{index}: {0} {1} {2} {3}")
     public static Collection<Object[]> parameters() {
-        return parameters(true, false);
+        return parameters(false);
     }
 }

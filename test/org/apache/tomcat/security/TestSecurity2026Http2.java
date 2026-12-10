@@ -133,7 +133,7 @@ public class TestSecurity2026Http2 extends Http2TestBase {
         for (String r : foreignReads) {
             System.out.println("LEAK: /upload worker (attacker's request, attacker's connection long gone) read: " + r);
         }
-        Assert.assertFalse("[reset-during-service] useAsyncIO=" + useAsyncIO + ": VULNERABLE", injected);
+        Assert.assertFalse("[reset-during-service] : VULNERABLE", injected);
     }
 
 

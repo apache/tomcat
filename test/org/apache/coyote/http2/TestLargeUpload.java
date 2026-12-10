@@ -46,30 +46,30 @@ import org.apache.tomcat.util.net.TesterSupport;
 @RunWith(Parameterized.class)
 public class TestLargeUpload extends Http2TestBase {
 
-    @Parameters(name = "{0}: {1} {2}]")
+    @Parameters(name = "{0}: {1}")
     public static Collection<Object[]> parameters() {
         Collection<Object[]> baseData = data();
 
         List<Object[]> parameterSets = new ArrayList<>();
         for (Object[] base : baseData) {
-            parameterSets.add(new Object[] { base[0], base[1], "JSSE", Boolean.FALSE,
+            parameterSets.add(new Object[] { base[0], "JSSE", Boolean.FALSE,
                     "org.apache.tomcat.util.net.jsse.JSSEImplementation" });
-            parameterSets.add(new Object[] { base[0], base[1], "OpenSSL", Boolean.TRUE,
+            parameterSets.add(new Object[] { base[0], "OpenSSL", Boolean.TRUE,
                     "org.apache.tomcat.util.net.openssl.OpenSSLImplementation" });
-            parameterSets.add(new Object[] { base[0], base[1], "OpenSSL-FFM", Boolean.TRUE,
+            parameterSets.add(new Object[] { base[0], "OpenSSL-FFM", Boolean.TRUE,
                     "org.apache.tomcat.util.net.openssl.panama.OpenSSLImplementation" });
         }
 
         return parameterSets;
     }
 
-    @Parameter(2)
+    @Parameter(1)
     public String connectorName;
 
-    @Parameter(3)
+    @Parameter(2)
     public boolean useOpenSSL;
 
-    @Parameter(4)
+    @Parameter(3)
     public String sslImplementationName;
 
 

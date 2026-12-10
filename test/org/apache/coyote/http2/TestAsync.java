@@ -55,7 +55,7 @@ public class TestAsync extends Http2TestBase {
 
     private static final int BLOCK_SIZE = 0x8000;
 
-    @Parameterized.Parameters(name = "{index}: loop[{0}], useAsyncIO[{1}], expandConnectionFirst[{1}], " +
+    @Parameterized.Parameters(name = "{index}: loop[{0}], expandConnectionFirst[{1}], " +
             "connectionUnlimited[{2}], streamUnlimited[{3}], useNonContainerThreadForWrite[{4}]," +
             "largeInitialWindow[{5}]")
     public static Collection<Object[]> parameters() {
@@ -69,7 +69,7 @@ public class TestAsync extends Http2TestBase {
                         for (Boolean useNonContainerThreadForWrite : booleans) {
                             for (Boolean largeInitialWindow : booleans) {
                                 parameterSets.add(
-                                        new Object[] { base[0], base[1], expandConnectionFirst, connectionUnlimited,
+                                        new Object[] { base[0], expandConnectionFirst, connectionUnlimited,
                                                 streamUnlimited, useNonContainerThreadForWrite, largeInitialWindow });
                             }
                         }
@@ -81,19 +81,19 @@ public class TestAsync extends Http2TestBase {
     }
 
 
-    @Parameter(2)
+    @Parameter(1)
     public boolean expandConnectionFirst;
 
-    @Parameter(3)
+    @Parameter(2)
     public boolean connectionUnlimited;
 
-    @Parameter(4)
+    @Parameter(3)
     public boolean streamUnlimited;
 
-    @Parameter(5)
+    @Parameter(4)
     public boolean useNonContainerThreadForWrite;
 
-    @Parameter(6)
+    @Parameter(5)
     public boolean largeInitialWindow;
 
 

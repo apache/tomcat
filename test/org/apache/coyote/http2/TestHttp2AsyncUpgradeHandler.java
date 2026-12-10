@@ -34,7 +34,7 @@ public class TestHttp2AsyncUpgradeHandler {
      */
     @Test
     public void testWorkspaceExpansionIsCapped() throws Exception {
-        Class<?> clazz = Class.forName("org.apache.coyote.http2.Http2AsyncUpgradeHandler$AsyncHeaderFrameBuffers");
+        Class<?> clazz = Class.forName("org.apache.coyote.http2.Http2UpgradeHandler$AsyncHeaderFrameBuffers");
         Constructor<?> constructor = clazz.getDeclaredConstructor(int.class, int.class);
         constructor.setAccessible(true);
         int workspaceLimit = 2 * ConnectionSettingsBase.MAX_MAX_FRAME_SIZE;

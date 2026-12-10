@@ -162,7 +162,7 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
             // Request body, if any, has been read and buffered
             state.receivedEndOfStream();
         }
-        this.coyoteRequest.setSendfile(handler.hasAsyncIO() && handler.getProtocol().getUseSendfile());
+        this.coyoteRequest.setSendfile(handler.getProtocol().getUseSendfile());
         http2OutputBuffer = new Http2OutputBuffer(this.coyoteResponse, streamOutputBuffer);
         this.coyoteResponse.setOutputBuffer(http2OutputBuffer);
         this.coyoteRequest.setResponse(coyoteResponse);
@@ -1573,7 +1573,7 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
             // Increment client-side flow control windows by the number of bytes
             // read. Replayed bytes were never sent again by the client so are excluded.
             if (windowUpdateSize > 0) {
-                handler.writeWindowUpdate(Stream.this, windowUpdateSize, true);
+                handler.writeWindowUpdate(Stream.this, windowUpdateSize);
             }
 
             return written;

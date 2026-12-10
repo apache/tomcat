@@ -409,7 +409,6 @@ public class TestHttp2QueuedStreams extends Http2TestBase {
     private void enableHttp2WithHandlerCapture() {
         Tomcat tomcat = getTomcatInstance();
         Connector connector = tomcat.getConnector();
-        Assert.assertTrue(connector.setProperty("useAsyncIO", Boolean.toString(useAsyncIO)));
         http2Protocol = new Http2Protocol() {
             @Override
             public String getHttpUpgradeName(boolean isSSLEnabled) {

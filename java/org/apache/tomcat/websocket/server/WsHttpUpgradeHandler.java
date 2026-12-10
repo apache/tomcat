@@ -213,7 +213,6 @@ public class WsHttpUpgradeHandler implements InternalHttpUpgradeHandler {
                 }
                 return SocketState.CLOSED;
             case OPEN_WRITE:
-                wsRemoteEndpointServer.onWritePossible(false);
                 break;
             case STOP:
                 CloseReason cr =

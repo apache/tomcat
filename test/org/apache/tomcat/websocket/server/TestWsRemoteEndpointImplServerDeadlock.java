@@ -59,24 +59,19 @@ import org.apache.tomcat.websocket.WsSession;
 @RunWith(Parameterized.class)
 public class TestWsRemoteEndpointImplServerDeadlock extends WebSocketBaseTest {
 
-    @Parameterized.Parameters(name = "{index}: useAsyncIO[{0}], sendOnContainerThread[{1}]")
+    @Parameterized.Parameters(name = "{index}: sendOnContainerThread[{0}]")
     public static Collection<Object[]> parameters() {
 
         List<Object[]> parameterSets = new ArrayList<>();
 
-        for (Boolean useAsyncIO : booleans) {
-            for (Boolean sendOnContainerThread : booleans) {
-                parameterSets.add(new Object[] { useAsyncIO, sendOnContainerThread });
-            }
+        for (Boolean sendOnContainerThread : booleans) {
+            parameterSets.add(new Object[] { sendOnContainerThread });
         }
 
         return parameterSets;
     }
 
     @Parameter(0)
-    public Boolean useAsyncIO;
-
-    @Parameter(1)
     public Boolean sendOnContainerThread;
 
     /*
@@ -102,7 +97,6 @@ public class TestWsRemoteEndpointImplServerDeadlock extends WebSocketBaseTest {
         CountDownLatch clientReceiveLatch = initialClientReceiveLatch;
 
         Tomcat tomcat = getTomcatInstance();
-        Assert.assertTrue(tomcat.getConnector().setProperty("useAsyncIO", useAsyncIO.toString()));
 
         // No file system docBase required
         Context ctx = getProgrammaticRootContext();

@@ -78,15 +78,13 @@ import org.apache.tomcat.util.net.TesterSupport;
 @RunWith(Parameterized.class)
 public abstract class Http2TestBase extends TomcatBaseTest {
 
-    @Parameters(name = "{index}: loop [{0}], useAsyncIO[{1}]")
+    @Parameters(name = "{index}: loop [{0}]")
     public static Collection<Object[]> data() {
         int loopCount = Integer.getInteger("tomcat.test.http2.loopCount", 1).intValue();
         List<Object[]> parameterSets = new ArrayList<>();
 
         for (int loop = 0; loop < loopCount; loop++) {
-            for (Boolean useAsyncIO : booleans) {
-                parameterSets.add(new Object[] { Integer.valueOf(loop), useAsyncIO });
-            }
+            parameterSets.add(new Object[] { Integer.valueOf(loop) });
         }
 
         return parameterSets;
@@ -94,9 +92,6 @@ public abstract class Http2TestBase extends TomcatBaseTest {
 
     @Parameter(0)
     public int loop;
-
-    @Parameter(1)
-    public boolean useAsyncIO;
 
     // Nothing special about this date apart from it being the date I ran the
     // test that demonstrated that most HTTP/2 tests were failing because the
@@ -658,7 +653,6 @@ public abstract class Http2TestBase extends TomcatBaseTest {
             long keepAliveTimeout, long streamReadTimout, long streamWriteTimeout) {
         Tomcat tomcat = getTomcatInstance();
         Connector connector = tomcat.getConnector();
-        Assert.assertTrue(connector.setProperty("useAsyncIO", Boolean.toString(useAsyncIO)));
         http2Protocol = createHttp2Protocol();
         // Short timeouts for now. May need to increase these for CI systems.
         http2Protocol.setReadTimeout(readTimeout);
@@ -727,15 +721,6 @@ public abstract class Http2TestBase extends TomcatBaseTest {
      */
     protected boolean isCommonTls() {
         return false;
-    }
-
-
-    /**
-     * {@code useAsyncIO} is the only parameter that changes the server configuration.
-     */
-    @Override
-    protected Object getSharedTomcatKey() {
-        return Boolean.valueOf(useAsyncIO);
     }
 
 

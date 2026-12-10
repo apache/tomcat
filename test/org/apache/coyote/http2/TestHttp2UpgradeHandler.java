@@ -46,7 +46,7 @@ public class TestHttp2UpgradeHandler extends Http2TestBase {
 
     @Test
     public void testLargeCompressedHeader() throws Exception {
-        HeaderWriteTest test = new HeaderWriteTest(useAsyncIO, ConnectionSettingsBase.MAX_MAX_FRAME_SIZE);
+        HeaderWriteTest test = new HeaderWriteTest(ConnectionSettingsBase.MAX_MAX_FRAME_SIZE);
         String value = "a".repeat(ConnectionSettingsBase.MAX_MAX_FRAME_SIZE);
 
         test.write(value);
@@ -83,7 +83,7 @@ public class TestHttp2UpgradeHandler extends Http2TestBase {
     @Test
     public void testHeaderPayloadAtMaximumSize() throws Exception {
         int limit = ConnectionSettingsBase.MAX_MAX_FRAME_SIZE;
-        HeaderWriteTest test = new HeaderWriteTest(useAsyncIO, limit);
+        HeaderWriteTest test = new HeaderWriteTest(limit);
         // 'X' does not benefit from Huffman encoding. The literal representation uses one byte for its type, two
         // bytes for the name and five bytes for the value length at this size.
         test.write("X".repeat(limit - 8));
@@ -94,7 +94,7 @@ public class TestHttp2UpgradeHandler extends Http2TestBase {
     @Test
     public void testHeaderPayloadExceedsMaximumSize() throws Exception {
         int limit = ConnectionSettingsBase.MAX_MAX_FRAME_SIZE;
-        HeaderWriteTest test = new HeaderWriteTest(useAsyncIO, limit);
+        HeaderWriteTest test = new HeaderWriteTest(limit);
         Assert.assertThrows(IllegalStateException.class, () -> test.write("X".repeat(limit)));
         test.assertConnectionClosedWithInternalError();
         // Encoding must reach the larger workspace so the actual payload, rather than the uncompressed estimate,
@@ -106,7 +106,7 @@ public class TestHttp2UpgradeHandler extends Http2TestBase {
     @Test
     public void testHeaderPayloadAtPeerMaximumSize() throws Exception {
         int limit = ConnectionSettingsBase.MIN_MAX_FRAME_SIZE;
-        HeaderWriteTest test = new HeaderWriteTest(useAsyncIO, limit);
+        HeaderWriteTest test = new HeaderWriteTest(limit);
         // At this size the value length occupies three bytes, giving six bytes of overhead in total.
         test.write("X".repeat(limit - 6));
         Assert.assertEquals(limit, test.buffers.maxPayloadSize);
@@ -115,7 +115,7 @@ public class TestHttp2UpgradeHandler extends Http2TestBase {
 
     @Test
     public void testHeaderPayloadExceedsPeerMaximumSize() throws Exception {
-        HeaderWriteTest test = new HeaderWriteTest(useAsyncIO, ConnectionSettingsBase.MIN_MAX_FRAME_SIZE);
+        HeaderWriteTest test = new HeaderWriteTest(ConnectionSettingsBase.MIN_MAX_FRAME_SIZE);
         Assert.assertThrows(IllegalStateException.class,
                 () -> test.write("X".repeat(ConnectionSettingsBase.MIN_MAX_FRAME_SIZE)));
         test.assertConnectionClosedWithInternalError();
@@ -125,7 +125,7 @@ public class TestHttp2UpgradeHandler extends Http2TestBase {
     @Test
     public void testHeaderBlockExceedsPeerMaximumAfterWorkspaceExpansion() throws Exception {
         int limit = ConnectionSettingsBase.MIN_MAX_FRAME_SIZE;
-        HeaderWriteTest test = new HeaderWriteTest(useAsyncIO, limit);
+        HeaderWriteTest test = new HeaderWriteTest(limit);
         MimeHeaders headers = new MimeHeaders();
         /*
          * The first field needs more workspace than the peer's frame size limit (its uncompressed length is reserved
@@ -214,7 +214,7 @@ public class TestHttp2UpgradeHandler extends Http2TestBase {
     @Test
     public void testIndexedHeaderAfterFrameSizeReduction() throws Exception {
         int tableSize = ConnectionSettingsBase.MAX_HEADER_TABLE_SIZE;
-        HeaderWriteTest test = new HeaderWriteTest(useAsyncIO, tableSize);
+        HeaderWriteTest test = new HeaderWriteTest(tableSize);
         test.handler.getRemoteSettings().set(Setting.HEADER_TABLE_SIZE, tableSize);
         String value = "X".repeat(40000);
 
@@ -238,7 +238,7 @@ public class TestHttp2UpgradeHandler extends Http2TestBase {
 
     @Test
     public void testHeaderWorkspaceExpansionIsCapped() throws Exception {
-        HeaderWriteTest test = new HeaderWriteTest(useAsyncIO, ConnectionSettingsBase.MAX_MAX_FRAME_SIZE);
+        HeaderWriteTest test = new HeaderWriteTest(ConnectionSettingsBase.MAX_MAX_FRAME_SIZE);
         HeaderFrameBuffers buffers = test.handler.getHeaderFrameBuffers(ConnectionSettingsBase.MAX_MAX_FRAME_SIZE);
         buffers.startFrame();
         buffers.expandPayload();
@@ -253,7 +253,7 @@ public class TestHttp2UpgradeHandler extends Http2TestBase {
         private RecordingHeaderFrameBuffers buffers;
         private volatile Http2Exception closeException;
 
-        HeaderWriteTest(boolean async, int payloadLimit) throws ConnectionException {
+        HeaderWriteTest(int payloadLimit) throws ConnectionException {
             SocketWrapperBase<?> socket = EasyMock.createNiceMock(SocketWrapperBase.class);
             ServletConnection connection = EasyMock.createNiceMock(ServletConnection.class);
             EasyMock.expect(socket.getServletConnection("h2c", "")).andStubReturn(connection);
@@ -261,35 +261,19 @@ public class TestHttp2UpgradeHandler extends Http2TestBase {
             EasyMock.replay(socket, connection);
 
             Http2Protocol protocol = new Http2Protocol();
-            if (async) {
-                handler = new Http2AsyncUpgradeHandler(protocol, null, null, socket) {
-                    @Override
-                    protected HeaderFrameBuffers getHeaderFrameBuffers(int initialPayloadSize) {
-                        buffers = new RecordingHeaderFrameBuffers(super.getHeaderFrameBuffers(initialPayloadSize),
-                                getRemoteSettings().getMaxFrameSize());
-                        return buffers;
-                    }
+            handler = new Http2UpgradeHandler(protocol, null, null, socket) {
+                @Override
+                protected HeaderFrameBuffers getHeaderFrameBuffers(int initialPayloadSize) {
+                    buffers = new RecordingHeaderFrameBuffers(super.getHeaderFrameBuffers(initialPayloadSize),
+                            getRemoteSettings().getMaxFrameSize());
+                    return buffers;
+                }
 
-                    @Override
-                    void closeConnection(Http2Exception ce) {
-                        closeException = ce;
-                    }
-                };
-            } else {
-                handler = new Http2UpgradeHandler(protocol, null, null, socket) {
-                    @Override
-                    protected HeaderFrameBuffers getHeaderFrameBuffers(int initialPayloadSize) {
-                        buffers = new RecordingHeaderFrameBuffers(super.getHeaderFrameBuffers(initialPayloadSize),
-                                getRemoteSettings().getMaxFrameSize());
-                        return buffers;
-                    }
-
-                    @Override
-                    void closeConnection(Http2Exception ce) {
-                        closeException = ce;
-                    }
-                };
-            }
+                @Override
+                void closeConnection(Http2Exception ce) {
+                    closeException = ce;
+                }
+            };
             handler.getRemoteSettings().set(Setting.MAX_FRAME_SIZE, payloadLimit);
             stream = new Stream(Integer.valueOf(3), handler);
             stream.state.receivedStartOfHeaders();
