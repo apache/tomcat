@@ -18,20 +18,34 @@ package org.apache.catalina.valves;
 
 import java.io.IOException;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
+import javax.security.auth.Subject;
+import javax.security.auth.callback.CallbackHandler;
+import javax.security.auth.message.AuthException;
+import javax.security.auth.message.AuthStatus;
+import javax.security.auth.message.MessageInfo;
+import javax.security.auth.message.MessagePolicy;
+import javax.security.auth.message.config.AuthConfigFactory;
+import javax.security.auth.message.module.ServerAuthModule;
 import javax.servlet.ServletException;
 import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 
+import org.junit.After;
 import org.junit.Assert;
 import org.junit.Test;
 
 import org.apache.catalina.Context;
 import org.apache.catalina.authenticator.BasicAuthenticator;
+import org.apache.catalina.authenticator.NonLoginAuthenticator;
+import org.apache.catalina.authenticator.jaspic.MessageInfoImpl;
+import org.apache.catalina.authenticator.jaspic.SimpleAuthConfigProvider;
 import org.apache.catalina.connector.Connector;
 import org.apache.catalina.connector.Request;
 import org.apache.catalina.connector.Response;
@@ -438,6 +452,62 @@ public class TestRequestFilterValve extends TomcatBaseTest {
     }
 
 
+    /*
+     * With JASPIC, authentication is forced by marking it as mandatory so that a module that allows anonymous access
+     * when authentication is optional does not allow the denied client to reach the resource.
+     */
+    @Test
+    public void testJaspicDeniedBasic() throws Exception {
+        CountingServlet servlet = doTest(DENY_LOOPBACK, null, true, MandatoryAwareModule.class);
+        Assert.assertEquals(401, getLastStatus());
+        Assert.assertEquals("Denied client must not reach the resource", 0, servlet.getCount());
+        Assert.assertEquals("Authentication must have been mandatory", "true", lastMandatory.get());
+    }
+
+
+    @Test
+    public void testJaspicDeniedNone() throws Exception {
+        CountingServlet servlet = doTest(DENY_LOOPBACK, null, false, MandatoryAwareModule.class);
+        Assert.assertEquals(401, getLastStatus());
+        Assert.assertEquals("Denied client must not reach the resource", 0, servlet.getCount());
+        Assert.assertEquals("Authentication must have been mandatory", "true", lastMandatory.get());
+    }
+
+
+    /*
+     * A module that allows the request without authenticating the user even when authentication is mandatory must not
+     * allow a denied client to reach the resource.
+     */
+    @Test
+    public void testJaspicDeniedModuleDoesNotAuthenticate() throws Exception {
+        CountingServlet servlet = doTest(DENY_LOOPBACK, null, true, NoPrincipalModule.class);
+        Assert.assertEquals(403, getLastStatus());
+        Assert.assertEquals("Denied client must not reach the resource", 0, servlet.getCount());
+        Assert.assertEquals("true", lastMandatory.get());
+    }
+
+
+    @Test
+    public void testJaspicAllowed() throws Exception {
+        CountingServlet servlet = doTest(DENY_OTHER, null, true, MandatoryAwareModule.class);
+        Assert.assertEquals(200, getLastStatus());
+        Assert.assertEquals(1, servlet.getCount());
+        Assert.assertEquals("Authentication must not have been mandatory", "false", lastMandatory.get());
+    }
+
+
+    @After
+    public void removeJaspicRegistration() {
+        if (jaspicRegistrationId != null) {
+            AuthConfigFactory.getFactory().removeRegistration(jaspicRegistrationId);
+            jaspicRegistrationId = null;
+        }
+    }
+
+
+    private String jaspicRegistrationId;
+    private static final AtomicReference<String> lastMandatory = new AtomicReference<>();
+
     private int lastStatus;
 
     private int getLastStatus() {
@@ -446,6 +516,15 @@ public class TestRequestFilterValve extends TomcatBaseTest {
 
 
     private CountingServlet doTest(String deny, String authorizationHeader) throws Exception {
+        return doTest(deny, authorizationHeader, true, null);
+    }
+
+
+    /*
+     * If a JASPIC module is provided it is used for authentication.
+     */
+    private CountingServlet doTest(String deny, String authorizationHeader, boolean basic,
+            Class<? extends ServerAuthModule> module) throws Exception {
         Tomcat tomcat = getTomcatInstance();
 
         // No file system docBase required
@@ -454,14 +533,14 @@ public class TestRequestFilterValve extends TomcatBaseTest {
         ctx.setRealm(new NullRealm());
 
         LoginConfig loginConfig = new LoginConfig();
-        loginConfig.setAuthMethod("BASIC");
+        loginConfig.setAuthMethod(basic ? "BASIC" : "NONE");
         ctx.setLoginConfig(loginConfig);
 
         RemoteCIDRValve valve = new RemoteCIDRValve();
         valve.setDeny(deny);
         valve.setInvalidAuthenticationWhenDeny(true);
         ctx.getPipeline().addValve(valve);
-        ctx.getPipeline().addValve(new BasicAuthenticator());
+        ctx.getPipeline().addValve(basic ? new BasicAuthenticator() : new NonLoginAuthenticator());
 
         // Deliberately no security constraint
         CountingServlet servlet = new CountingServlet();
@@ -469,6 +548,16 @@ public class TestRequestFilterValve extends TomcatBaseTest {
         ctx.addServletMapping("/", "counting");
 
         tomcat.start();
+
+        if (module != null) {
+            Map<String,String> properties = new HashMap<>();
+            properties.put("org.apache.catalina.authenticator.jaspic.ServerAuthModule.1", module.getName());
+            String appContextId =
+                    ctx.getServletContext().getVirtualServerName() + " " + ctx.getServletContext().getContextPath();
+            jaspicRegistrationId = AuthConfigFactory.getFactory().registerConfigProvider(
+                    new SimpleAuthConfigProvider(properties, null), "HttpServlet", appContextId, "test");
+            lastMandatory.set(null);
+        }
 
         Map<String,List<String>> reqHead = null;
         if (authorizationHeader != null) {
@@ -496,6 +585,67 @@ public class TestRequestFilterValve extends TomcatBaseTest {
 
         int getCount() {
             return count.get();
+        }
+    }
+
+
+    /*
+     * Allows the request without authenticating the user if authentication is optional and rejects it if
+     * authentication is mandatory.
+     */
+    public static class MandatoryAwareModule implements ServerAuthModule {
+
+        // Records the value and returns it. The property is not present if authentication is not mandatory.
+        protected static boolean isMandatory(MessageInfo messageInfo) {
+            boolean mandatory = Boolean.parseBoolean((String) messageInfo.getMap().get(MessageInfoImpl.IS_MANDATORY));
+            lastMandatory.set(Boolean.toString(mandatory));
+            return mandatory;
+        }
+
+        @Override
+        public Class<?>[] getSupportedMessageTypes() {
+            return new Class<?>[] { HttpServletRequest.class, HttpServletResponse.class };
+        }
+
+        @Override
+        public void initialize(MessagePolicy requestPolicy, MessagePolicy responsePolicy, CallbackHandler handler,
+                @SuppressWarnings("rawtypes") Map options) throws AuthException {
+            // NO-OP
+        }
+
+        @Override
+        public AuthStatus validateRequest(MessageInfo messageInfo, Subject clientSubject, Subject serviceSubject)
+                throws AuthException {
+            boolean mandatory = isMandatory(messageInfo);
+            if (mandatory) {
+                ((HttpServletResponse) messageInfo.getResponseMessage()).setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                return AuthStatus.SEND_FAILURE;
+            }
+            return AuthStatus.SUCCESS;
+        }
+
+        @Override
+        public AuthStatus secureResponse(MessageInfo messageInfo, Subject serviceSubject) throws AuthException {
+            return AuthStatus.SEND_SUCCESS;
+        }
+
+        @Override
+        public void cleanSubject(MessageInfo messageInfo, Subject subject) throws AuthException {
+            // NO-OP
+        }
+    }
+
+
+    /*
+     * Reports success without authenticating the user whether authentication is mandatory or not.
+     */
+    public static class NoPrincipalModule extends MandatoryAwareModule {
+
+        @Override
+        public AuthStatus validateRequest(MessageInfo messageInfo, Subject clientSubject, Subject serviceSubject)
+                throws AuthException {
+            isMandatory(messageInfo);
+            return AuthStatus.SUCCESS;
         }
     }
 }
