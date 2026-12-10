@@ -4110,6 +4110,22 @@ Configured for ${release.asfusername} to release Tomcat ${version.major}.${versi
     <sequential>
       <local name="name" />
       <basename property="name" file="@{name}" />
+      <!-- Fail closed: verification may only be skipped by explicitly disabling it. An unset or misspelled property
+           reference would otherwise be taken as "not enabled" and the download would be silently left unverified. -->
+      <fail message="Invalid value [@{enabled}] for whether to verify the checksum of ${name}. Expected true or false. Check that the property is defined.">
+        <condition>
+          <not>
+            <or>
+              <equals arg1="@{enabled}" arg2="true" casesensitive="false" />
+              <equals arg1="@{enabled}" arg2="yes" casesensitive="false" />
+              <equals arg1="@{enabled}" arg2="on" casesensitive="false" />
+              <equals arg1="@{enabled}" arg2="false" casesensitive="false" />
+              <equals arg1="@{enabled}" arg2="no" casesensitive="false" />
+              <equals arg1="@{enabled}" arg2="off" casesensitive="false" />
+            </or>
+          </not>
+        </condition>
+      </fail>
       <sequential if:true="@{enabled}">
         <local name="check.md5" />
         <local name="check.sha1" />
