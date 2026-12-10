@@ -116,6 +116,156 @@ public class TestTLSClientHelloExtractor {
     }
 
 
+    @Test
+    public void testSniHostNameAfterOtherNameType() throws IOException {
+        // Only host_name is defined but other types are allowed. They are skipped.
+        byte[] names = concat(serverName(1, "other"), serverName(0, "good.example"));
+        Assert.assertEquals("good.example", extractSni(extension(0, vector16(names))));
+    }
+
+
+    @Test
+    public void testSniHostNameBeforeOtherNameType() throws IOException {
+        byte[] names = concat(serverName(0, "good.example"), serverName(1, "other"));
+        Assert.assertEquals("good.example", extractSni(extension(0, vector16(names))));
+    }
+
+
+    @Test
+    public void testSniOtherNameTypeOnly() throws IOException {
+        // Not a host name so no host name is present
+        Assert.assertNull(extractSni(extension(0, vector16(serverName(1, "other")))));
+    }
+
+
+    @Test(expected = IOException.class)
+    public void testSniDuplicateHostName() throws IOException {
+        byte[] names = concat(serverName(0, "good.example"), serverName(0, "evil.example"));
+        extractSni(extension(0, vector16(names)));
+    }
+
+
+    @Test(expected = IOException.class)
+    public void testSniEmptyList() throws IOException {
+        extractSni(extension(0, vector16(new byte[0])));
+    }
+
+
+    @Test(expected = IOException.class)
+    public void testSniNameLongerThanList() throws IOException {
+        // The name claims to be longer than the list that contains it
+        byte[] name = concat(new byte[] { 0 }, new byte[] { 0, 20 }, "good.example".getBytes(StandardCharsets.US_ASCII));
+        extractSni(extension(0, vector16(name)));
+    }
+
+
+    @Test(expected = IOException.class)
+    public void testSniListShorterThanExtension() throws IOException {
+        // Data in the extension after the list
+        byte[] data = concat(vector16(serverName(0, "good.example")), new byte[] { 0, 0, 0, 0 });
+        extractSni(extension(0, data));
+    }
+
+
+    @Test(expected = IOException.class)
+    public void testSniListLongerThanExtension() throws IOException {
+        // The extension is too short for the list it contains
+        byte[] data = vector16(serverName(0, "good.example"));
+        extractSni(extensionWithLength(0, 4, data));
+    }
+
+
+    @Test(expected = IOException.class)
+    public void testExtensionSizeLessThanContent() throws IOException {
+        byte[] groups = extensionWithLength(10, 2, vector16(new byte[] { 0, 0x1D }));
+        extractSni(extension(0, vector16(serverName(0, "good.example"))), groups);
+    }
+
+
+    @Test(expected = IOException.class)
+    public void testExtensionSizeGreaterThanContent() throws IOException {
+        byte[] groups = extensionWithLength(10, 8, vector16(new byte[] { 0, 0x1D }));
+        extractSni(extension(0, vector16(serverName(0, "good.example"))), groups);
+    }
+
+
+    @Test(expected = IOException.class)
+    public void testUnknownExtensionExtendsBeyondExtensions() throws IOException {
+        // The extension claims to extend beyond the end of the extensions in the client hello
+        extractSni(extensionWithLength(0x1234, 100, new byte[4]));
+    }
+
+
+    @Test(expected = IOException.class)
+    public void testDuplicateKnownExtension() throws IOException {
+        byte[] alpn = extension(16, vector16(new byte[] { 2, 'h', '2' }));
+        extractSni(alpn, alpn);
+    }
+
+
+    @Test(expected = IOException.class)
+    public void testDuplicateSniExtension() throws IOException {
+        byte[] sni = extension(0, vector16(serverName(0, "good.example")));
+        extractSni(sni, sni);
+    }
+
+
+    @Test(expected = IOException.class)
+    public void testDuplicateUnknownExtension() throws IOException {
+        extractSni(extension(0x1234, new byte[2]), extension(0x1234, new byte[3]));
+    }
+
+
+    @Test
+    public void testDifferentUnknownExtensions() throws IOException {
+        // GREASE values (RFC 8701) are different types
+        Assert.assertEquals("good.example", extractSni(extension(0x0A0A, new byte[0]),
+                extension(0, vector16(serverName(0, "good.example"))), extension(0x1A1A, new byte[1])));
+    }
+
+
+    @Test(expected = IOException.class)
+    public void testExtensionsLongerThanClientHello() throws IOException {
+        byte[] extensions = extension(0, vector16(serverName(0, "good.example")));
+        byte[] body = concat(new byte[] { 3, 3 }, new byte[32], new byte[] { 0 }, vector16(new byte[] { 0x13, 0x01 }),
+                new byte[] { 1, 0 }, concat(new byte[] { (byte) ((extensions.length + 8) >> 8),
+                        (byte) (extensions.length + 8) }, extensions));
+        byte[] handshake = concat(new byte[] { 1, 0, (byte) (body.length >> 8), (byte) body.length }, body);
+        byte[] record = concat(new byte[] { 22, 3, 1 }, vector16(handshake));
+
+        ByteBuffer testInput = ByteBuffer.allocate(1024);
+        testInput.put(record);
+        // More data after the client hello that the extensions must not be allowed to read
+        testInput.put(new byte[8]);
+        new TLSClientHelloExtractor(testInput);
+    }
+
+
+    private String extractSni(byte[]... extensions) throws IOException {
+        byte[] body = concat(new byte[] { 3, 3 }, new byte[32], new byte[] { 0 }, vector16(new byte[] { 0x13, 0x01 }),
+                new byte[] { 1, 0 }, vector16(concat(extensions)));
+        byte[] handshake = concat(new byte[] { 1, 0, (byte) (body.length >> 8), (byte) body.length }, body);
+        byte[] record = concat(new byte[] { 22, 3, 1 }, vector16(handshake));
+
+        ByteBuffer testInput = ByteBuffer.allocate(1024);
+        testInput.put(record);
+        TLSClientHelloExtractor extractor = new TLSClientHelloExtractor(testInput);
+
+        Assert.assertEquals(ExtractorResult.COMPLETE, extractor.getResult());
+        return extractor.getSNIValue();
+    }
+
+
+    private static byte[] serverName(int type, String name) {
+        return concat(new byte[] { (byte) type }, vector16(name.getBytes(StandardCharsets.US_ASCII)));
+    }
+
+
+    private static byte[] extensionWithLength(int type, int length, byte[] data) {
+        return concat(new byte[] { (byte) (type >> 8), (byte) type, (byte) (length >> 8), (byte) length }, data);
+    }
+
+
     private static byte[] extension(int type, byte[] data) {
         return concat(new byte[] { (byte) (type >> 8), (byte) type }, vector16(data));
     }
