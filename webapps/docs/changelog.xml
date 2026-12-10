@@ -183,6 +183,10 @@
         increments in the HTTP/2 overhead calculation. (markt)
       </fix>
       <fix>
+        Include unsolicited HTTP/2 <code>PING</code> acknowledgements in the
+        HTTP/2 overhead calculation. (markt)
+      </fix>
+      <fix>
         <bug>70366</bug>: When using HTTP/2, determine the content length of a
         request once the request headers have been received rather than reading
         the request headers while the container thread may be modifying them.

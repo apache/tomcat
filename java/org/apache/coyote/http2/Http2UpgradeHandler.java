@@ -2654,7 +2654,8 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
                     pingRecord = inflightPings.poll();
                 }
                 if (pingRecord == null) {
-                    // Unexpected ACK. Log it.
+                    // Unexpected ACK. Count it as overhead so a flood of unsolicited ACKs is eventually rejected.
+                    increaseOverheadCount(FrameType.PING);
                 } else {
                     long roundTripTime = System.nanoTime() - pingRecord.getSentNanoTime();
                     roundTripTimes.add(Long.valueOf(roundTripTime));
