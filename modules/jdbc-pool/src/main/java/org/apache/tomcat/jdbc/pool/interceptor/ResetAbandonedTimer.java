@@ -430,7 +430,7 @@ public class ResetAbandonedTimer extends AbstractQueryReport implements ResetAba
                 // reach the driver's own object, and a driver's cursor type is
                 // such an object, so what it hands back stays the driver's object
                 // even where that object implements ResultSet.
-                if (result instanceof ResultSet && method.getDeclaringClass() != Wrapper.class) {
+                if (result instanceof ResultSet && method.getDeclaringClass() != Wrapper.class && method.getReturnType().isAssignableFrom(ResultSet.class)) {
                     try {
                         return getConstructor(RESULTSET_IDX, ResultSet.class)
                                 .newInstance(new Object[] { new TimerResultSetProxy(result, proxy) });
@@ -582,7 +582,7 @@ public class ResetAbandonedTimer extends AbstractQueryReport implements ResetAba
                 // of this for the statement proxy's reason: unwrap() is the
                 // documented way to reach the driver's own object, and a
                 // driver's cursor type is such an object.
-                if (result instanceof ResultSet && method.getDeclaringClass() != Wrapper.class) {
+                if (result instanceof ResultSet && method.getDeclaringClass() != Wrapper.class && method.getReturnType().isAssignableFrom(ResultSet.class)) {
                     try {
                         return getConstructor(RESULTSET_IDX, ResultSet.class)
                                 .newInstance(new Object[] { new TimerResultSetProxy(result, stmt) });

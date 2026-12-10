@@ -567,6 +567,14 @@
   </subsection>
   <subsection name="jdbc-pool">
     <changelog>
+      <fix>
+        Do not seal a result handed out under a declared type the result
+        set proxy cannot satisfy. <code>ResultSet.getMetaData()</code>
+        declares <code>ResultSetMetaData</code>, and drivers may return
+        the result set object itself, so sealing it in a ResultSet-only
+        proxy made the call fail with a
+        <code>ClassCastException</code>. (mbullin)
+      </fix>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
     </changelog>
   </subsection>
