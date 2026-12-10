@@ -42,14 +42,9 @@ rem ---------------------------------------------------------------------------
 
 setlocal
 
-rem Guess CATALINA_HOME if not defined
-set "CURRENT_DIR=%cd%"
+rem Guess CATALINA_HOME if not defined based on the location of this script.
 if not "%CATALINA_HOME%" == "" goto gotHome
-set "CATALINA_HOME=%CURRENT_DIR%"
-if exist "%CATALINA_HOME%\bin\tool-wrapper.bat" goto okHome
-cd ..
-set "CATALINA_HOME=%cd%"
-cd "%CURRENT_DIR%"
+for %%I in ("%~dp0..") do set "CATALINA_HOME=%%~fI"
 :gotHome
 if exist "%CATALINA_HOME%\bin\tool-wrapper.bat" goto okHome
 echo The CATALINA_HOME environment variable is not defined correctly

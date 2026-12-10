@@ -130,14 +130,9 @@ exit /B %RETVAL%
 :mainEntry
 del /Q "%TEMP%\%~nx0.run" >NUL 2>&1
 
-rem Guess CATALINA_HOME if not defined
-set "CURRENT_DIR=%cd%"
+rem Guess CATALINA_HOME if not defined based on the location of this script.
 if not "%CATALINA_HOME%" == "" goto gotHome
-set "CATALINA_HOME=%CURRENT_DIR%"
-if exist "%CATALINA_HOME%\bin\catalina.bat" goto okHome
-cd ..
-set "CATALINA_HOME=%cd%"
-cd "%CURRENT_DIR%"
+for %%I in ("%~dp0..") do set "CATALINA_HOME=%%~fI"
 :gotHome
 
 if exist "%CATALINA_HOME%\bin\catalina.bat" goto okHome
