@@ -306,6 +306,16 @@
       </fix>
     </changelog>
   </subsection>
+  <subsection name="jdbc-pool">
+    <changelog>
+      <fix>
+        Fix a <code>ClassCastException</code> from
+        <code>ResultSet.getMetaData()</code> when the driver's result set is
+        also its own metadata, as with sqlite-jdbc. Pull request
+        <pr>1297</pr> provided by WebGENWorX. (abernal)
+      </fix>
+    </changelog>
+  </subsection>
   <subsection name="Jasper">
     <changelog>
       <fix>

@@ -336,7 +336,7 @@ public class StatementFacade extends AbstractCreateStatementInterceptor {
                 // stays the driver's object even when that object implements
                 // ResultSet. ResultSetProxy mirrors this rule for the result
                 // sets a result set itself hands out.
-                if (result instanceof ResultSet && method.getDeclaringClass() != Wrapper.class) {
+                if (result instanceof ResultSet && method.getDeclaringClass() != Wrapper.class && method.getReturnType().isAssignableFrom(ResultSet.class)) {
                     return wrapResultSet(result, proxy);
                 }
             } catch (Throwable t) {
@@ -475,7 +475,7 @@ public class StatementFacade extends AbstractCreateStatementInterceptor {
                 // as the statement proxy parents its result sets, so that
                 // getStatement() keeps answering a Statement; the Wrapper
                 // carve-out is the statement proxy's, for its reason there.
-                if (result instanceof ResultSet && method.getDeclaringClass() != Wrapper.class) {
+                if (result instanceof ResultSet && method.getDeclaringClass() != Wrapper.class && method.getReturnType().isAssignableFrom(ResultSet.class)) {
                     return wrapResultSet(result, parent);
                 }
             } catch (Throwable t) {
