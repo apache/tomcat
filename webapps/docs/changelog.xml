@@ -444,6 +444,12 @@
         insensitively so a <code>100 (Continue)</code> response is sent for
         <code>Expect: 100-Continue</code>. (abernal)
       </fix>
+      <fix>
+        When using HTTP/2, do not send a <code>RST_STREAM</code> frame for a
+        stream that the client has already reset. RFC 9113 does not permit any
+        frame other than <code>PRIORITY</code> to be sent on a stream after a
+        <code>RST_STREAM</code> has been received for it. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">

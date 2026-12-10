@@ -65,4 +65,41 @@ public class TestStreamStateMachine {
             Assert.assertEquals(Http2Error.STREAM_CLOSED, ce.getError());
         }
     }
+
+
+    /*
+     * RFC 9113 section 5.1: nothing other than PRIORITY may be sent on a stream that has been closed by a received
+     * RST_STREAM so a reset must not be sent in response to one.
+     */
+    @Test
+    public void sendResetAfterResetReceived() {
+        StreamStateMachine state = new StreamStateMachine(CONNECTION_ID, STREAM_ID);
+
+        state.receivedStartOfHeaders();
+        state.receivedReset();
+
+        Assert.assertFalse(state.sendReset());
+    }
+
+
+    @Test
+    public void sendResetAfterResetSent() {
+        StreamStateMachine state = new StreamStateMachine(CONNECTION_ID, STREAM_ID);
+
+        state.receivedStartOfHeaders();
+
+        // The first reset is sent. Any further reset is not.
+        Assert.assertTrue(state.sendReset());
+        Assert.assertFalse(state.sendReset());
+    }
+
+
+    @Test
+    public void sendResetOnOpenStream() {
+        StreamStateMachine state = new StreamStateMachine(CONNECTION_ID, STREAM_ID);
+
+        state.receivedStartOfHeaders();
+
+        Assert.assertTrue(state.sendReset());
+    }
 }
