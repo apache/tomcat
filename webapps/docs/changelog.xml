@@ -572,6 +572,11 @@
         Manager: Remove unnecessary HTML escaping from the sub-title. As per the
         documentation, HTML markup is permitted here. (markt)
       </fix>
+      <fix>
+        Examples: Update the WebSocket examples to only accept a connection if
+        the <code>Origin</code> header, when present, has the same host and port
+        as the <code>Host</code> header of the request. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Tribes">
