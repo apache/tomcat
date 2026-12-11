@@ -225,6 +225,14 @@
         attributes of the same name on the Connector apply to the request URI.
         (markt)
       </docs>
+      <fix>
+        When the <code>DefaultServlet</code>, <code>FormAuthenticator</code> or
+        <code>LoadBalancerDrainingValve</code> redirect to a request URI, treat
+        a leading <code>\</code> the same as a leading <code>/</code> when
+        collapsing leading slashes so that, if the connector is configured with
+        <code>allowBackslash</code> set to <code>true</code>, the redirect
+        cannot be to a different host. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
