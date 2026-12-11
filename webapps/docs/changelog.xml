@@ -222,6 +222,13 @@
       </fix>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
       <fix>
+        Set a default umask of <code>0027</code> in <code>makebase.sh</code>, as
+        is already done in <code>catalina.sh</code>, so, unless the parent
+        directory has a default ACL, the directories and files it creates are
+        not accessible to users outside the owning group. The umask may be
+        overridden with the <code>UMASK</code> environment variable. (markt)
+      </fix>
+      <fix>
         Include unsolicited HTTP/2 <code>PING</code> acknowledgements in the
         HTTP/2 overhead calculation. (markt)
       </fix>
