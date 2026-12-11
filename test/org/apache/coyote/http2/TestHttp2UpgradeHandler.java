@@ -254,6 +254,40 @@ public class TestHttp2UpgradeHandler extends Http2TestBase {
         return sb.toString();
     }
 
+    /*
+     * A header block that is split across multiple frames must not carry flags defined only for
+     * the first frame onto the CONTINUATION frames. END_STREAM belongs on the first HEADERS frame
+     * (RFC 9113, section 6.2); CONTINUATION frames define only END_HEADERS (RFC 9113, section
+     * 6.10) and unused flags MUST be left unset when sending (RFC 9113, section 4.1). The frame
+     * header array is reused for every frame, so its flags byte must be reset for each frame.
+     */
+    @Test
+    public void testEndOfStreamNotLeakedOntoContinuationFrames() throws Exception {
+        HeaderWriteTest test = new HeaderWriteTest(useAsyncIO, ConnectionSettingsBase.MAX_MAX_FRAME_SIZE);
+        // The encoded block is larger than the 1024 byte workspace, so it is split across frames
+        MimeHeaders headers = new MimeHeaders();
+        headers.addValue("x").setString("X".repeat(3000));
+        test.write(headers, true);
+
+        List<Integer> frameTypes = test.buffers.frameTypes;
+        List<Integer> frameFlags = test.buffers.frameFlags;
+        Assert.assertTrue("The header block was not split across frames", frameTypes.size() >= 2);
+        // The first frame is a HEADERS frame with END_STREAM and without END_HEADERS
+        Assert.assertEquals(Integer.valueOf(FrameType.HEADERS.getId()), frameTypes.get(0));
+        Assert.assertEquals(Integer.valueOf(Http2UpgradeHandler.FLAG_END_OF_STREAM & 0xFF), frameFlags.get(0));
+        // Any intermediate CONTINUATION frames carry no flags
+        for (int i = 1; i < frameTypes.size() - 1; i++) {
+            Assert.assertEquals(Integer.valueOf(FrameType.CONTINUATION.getId()), frameTypes.get(i));
+            Assert.assertEquals("Unexpected flags on intermediate CONTINUATION frame",
+                    Integer.valueOf(0), frameFlags.get(i));
+        }
+        // The final CONTINUATION frame carries END_HEADERS and not END_STREAM
+        Assert.assertEquals(Integer.valueOf(FrameType.CONTINUATION.getId()), frameTypes.getLast());
+        Assert.assertEquals("Unexpected flags on the final CONTINUATION frame",
+                Integer.valueOf(Http2UpgradeHandler.FLAG_END_OF_HEADERS & 0xFF), frameFlags.getLast());
+        Assert.assertTrue(test.buffers.endOfHeadersWritten);
+    }
+
 
     private static class HeaderWriteTest {
         private final Http2UpgradeHandler handler;
@@ -313,7 +347,11 @@ public class TestHttp2UpgradeHandler extends Http2TestBase {
         }
 
         void write(MimeHeaders headers) throws IOException {
-            handler.doWriteHeaders(stream, 0, headers, false, Constants.DEFAULT_HEADERS_FRAME_SIZE);
+            write(headers, false);
+        }
+
+        void write(MimeHeaders headers, boolean endOfStream) throws IOException {
+            handler.doWriteHeaders(stream, 0, headers, endOfStream, Constants.DEFAULT_HEADERS_FRAME_SIZE);
         }
     }
 
@@ -336,6 +374,8 @@ public class TestHttp2UpgradeHandler extends Http2TestBase {
         private final HeaderFrameBuffers delegate;
         private final int payloadLimit;
         private final List<ByteBuffer> payloads = new ArrayList<>();
+        private final List<Integer> frameTypes = new ArrayList<>();
+        private final List<Integer> frameFlags = new ArrayList<>();
         private int maxWorkspaceSize;
         private int maxPayloadSize;
         private boolean endOfHeadersWritten;
@@ -357,6 +397,8 @@ public class TestHttp2UpgradeHandler extends Http2TestBase {
             Assert.assertEquals(payload.remaining(), ByteUtil.getThreeBytes(getHeader(), 0));
             maxPayloadSize = Math.max(maxPayloadSize, payload.remaining());
             endOfHeadersWritten |= (getHeader()[4] & Http2UpgradeHandler.FLAG_END_OF_HEADERS) != 0;
+            frameTypes.add(getHeader()[3] & 0xFF);
+            frameFlags.add(getHeader()[4] & 0xFF);
             payloads.add(payload.asReadOnlyBuffer());
             delegate.endFrame();
         }
