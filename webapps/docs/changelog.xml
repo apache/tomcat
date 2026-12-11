@@ -573,6 +573,10 @@
         the <code>ServletOutputStream</code> with data still to write no longer
         truncates and resets the response. (abernal)
       </fix>
+      <fix>
+        When using HTTP/2, do not close the connection if the client sends
+        trailer fields for a stream that the server has reset. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
