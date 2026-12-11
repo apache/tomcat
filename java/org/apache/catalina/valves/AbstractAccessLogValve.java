@@ -646,6 +646,8 @@ public abstract class AbstractAccessLogValve extends ValveBase implements Access
      * @param pattern The new pattern
      */
     public void setPattern(String pattern) {
+        String oldPattern = this.pattern;
+        boolean oldTlsAttributeRequired = tlsAttributeRequired;
         if (pattern == null) {
             this.pattern = "";
         } else if (pattern.equals(Constants.AccessLog.COMMON_ALIAS)) {
@@ -655,7 +657,14 @@ public abstract class AbstractAccessLogValve extends ValveBase implements Access
         } else {
             this.pattern = pattern;
         }
-        logElements = createLogElements();
+        try {
+            logElements = createLogElements();
+        } catch (RuntimeException re) {
+            // Don't leave the valve configured with a pattern that was rejected
+            this.pattern = oldPattern;
+            tlsAttributeRequired = oldTlsAttributeRequired;
+            throw re;
+        }
         if (logElements != null) {
             cachedElements = createCachedElements(logElements);
         }
@@ -1280,6 +1289,18 @@ public abstract class AbstractAccessLogValve extends ValveBase implements Access
                 } else {
                     type = FormatType.SDF;
                     format = tidyFormat(format);
+                    // Validate the pattern by creating a SimpleDateFormat now. Without this
+                    // check an invalid pattern is only detected when the first request is
+                    // logged, at which point the resulting IllegalArgumentException would
+                    // break request processing and silently disable the access log. Note that
+                    // whether a pattern is valid or not does not depend on the locale so it
+                    // doesn't matter which locale is used for the check.
+                    try {
+                        new SimpleDateFormat(format, Locale.US);
+                    } catch (IllegalArgumentException iae) {
+                        throw new IllegalArgumentException(
+                                sm.getString("accessLogValve.invalidDateFormat", sdf, iae.getMessage()), iae);
+                    }
                 }
             }
             this.format = format;
