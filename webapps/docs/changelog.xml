@@ -271,6 +271,13 @@
         prevents sessions from being passivated out of memory and lost when the
         database is temporarily unavailable. (remm)
       </fix>
+      <fix>
+        Fix the merging of web application fragments that declare identical
+        <code>error-page</code> elements. <code>ErrorPage</code> did not
+        override <code>equals()</code> and <code>hashCode()</code>, so two
+        fragments declaring the same error page were reported as defined
+        inconsistently and the application failed to deploy. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
