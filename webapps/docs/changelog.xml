@@ -379,6 +379,14 @@
         fallback to cached credentials is now applied only in the default mode.
         (remm)
       </fix>
+      <fix>
+        The date format of the <code>%{xxx}t</code> access log pattern element
+        is now validated when the pattern is configured. Previously an invalid
+        <code>SimpleDateFormat</code> pattern was only detected when the first
+        request was logged, causing an <code>IllegalArgumentException</code> on
+        every request that broke request processing and meant that no access
+        log entries were written at all. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
