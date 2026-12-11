@@ -225,6 +225,16 @@ precedence: parentheses, the <code>!</code> operator, the comparison operators
 <code>&lt;=</code>, <code>&gt;=</code>), <code>&amp;&amp;</code> and finally
 <code>||</code>. For example, <code>$a || $b &amp;&amp; $c</code> is evaluated as
 <code>$a || ($b &amp;&amp; $c)</code>.
+A value on the right hand side of <code>=</code> or <code>!=</code> that is written
+in the expression between <code>/</code> characters, such as
+<code>/Monday/</code>, is treated as a regular expression and the left hand
+side is tested to see if it matches. Whether a value is a regular expression is
+determined by the text of the expression and not by the value of any variable it
+contains, so a variable whose value starts and ends with <code>/</code> is
+compared as a string. Variables referenced within a regular expression written
+in the expression, such as <code>/^${prefix}/</code>, are replaced before the
+regular expression is compiled so, if the value of such a variable is
+controlled by the client, the client controls part of the regular expression.
 </li>
 </ul>
 <p>
