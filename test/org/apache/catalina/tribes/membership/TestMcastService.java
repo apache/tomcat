@@ -17,8 +17,10 @@
 package org.apache.catalina.tribes.membership;
 
 import java.io.ByteArrayInputStream;
+import java.lang.reflect.Field;
 import java.net.BindException;
 import java.util.Properties;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.Assert;
 import org.junit.Test;
@@ -95,6 +97,51 @@ public class TestMcastService {
         service.stop(Channel.MBR_TX_SEQ);
 
         Assert.assertNull("the membership implementation must be released on stop", service.impl);
+    }
+
+    /*
+     * A receiver or sender thread that reaches the recovery threshold after a full stop has
+     * detached the channel must not break recovery: the recovery thread name is built from
+     * the channel, and a failure after the running flag has been claimed would otherwise
+     * leave the flag set for the lifetime of the JVM, permanently disabling recovery for
+     * every cluster.
+     */
+    @Test(timeout = 60000)
+    public void testRecoveryAfterFullStopDoesNotDisableRecovery() throws Exception {
+        StringBuilder properties = new StringBuilder();
+        properties.append("mcastAddress=228.0.0.4\n");
+        properties.append("tcpListenHost=127.0.0.1\n");
+        properties.append("tcpListenPort=").append(0).append("\n");
+        properties.append("tcpSecurePort=0\n");
+        properties.append("udpListenPort=0\n");
+        properties.append("mcastFrequency=100\n");
+        properties.append("memberDropTime=3000\n");
+        properties.append("recoveryEnabled=true\n");
+        properties.append("recoveryCounter=10\n");
+        properties.append("recoverySleepTime=3000\n");
+
+        Properties props = new Properties();
+        props.load(new ByteArrayInputStream(properties.toString().getBytes("UTF-8")));
+        McastService service = startService(props);
+        McastServiceImpl impl = service.impl;
+        Assert.assertNotNull(impl);
+
+        // A full stop detaches the channel while the old threads may still be alive
+        service.stop(Channel.MBR_RX_SEQ | Channel.MBR_TX_SEQ);
+        Assert.assertNull("The channel must be detached by a full stop", impl.getChannel());
+
+        // Recovery must still be schedulable: no exception, and the running flag must be
+        // reset once the recovery thread has finished
+        McastServiceImpl.RecoveryThread.recover(impl);
+
+        Field runningField = McastServiceImpl.RecoveryThread.class.getDeclaredField("running");
+        runningField.setAccessible(true);
+        AtomicBoolean running = (AtomicBoolean) runningField.get(null);
+        long deadline = System.currentTimeMillis() + 30000;
+        while (running.get() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(50);
+        }
+        Assert.assertFalse("The running flag must be reset after the recovery attempt", running.get());
     }
 
     /*
