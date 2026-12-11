@@ -333,6 +333,11 @@
         the <code>Origin</code> header, when present, has the same host and port
         as the <code>Host</code> header of the request. (markt)
       </fix>
+      <fix>
+        Examples: Update the Cookies example to only create a cookie in
+        response to a <code>POST</code> request and to refuse to create a cookie
+        with the same name as the session cookie. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Tribes">

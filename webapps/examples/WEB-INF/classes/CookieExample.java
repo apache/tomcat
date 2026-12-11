@@ -42,10 +42,17 @@ public class CookieExample extends HttpServlet {
         String cookieName = request.getParameter("cookiename");
         String cookieValue = request.getParameter("cookievalue");
         Cookie aCookie = null;
-        if (cookieName != null && cookieValue != null) {
-            aCookie = new Cookie(cookieName, cookieValue);
-            aCookie.setPath(request.getContextPath() + "/");
-            response.addCookie(aCookie);
+        boolean reservedName = false;
+        // Only create cookies in response to a POST request
+        if (cookieName != null && cookieValue != null && "POST".equals(request.getMethod())) {
+            if (isSessionCookieName(request, response, cookieName)) {
+                // Do not allow the session cookie to be created or replaced
+                reservedName = true;
+            } else {
+                aCookie = new Cookie(cookieName, cookieValue);
+                aCookie.setPath(request.getContextPath() + "/");
+                response.addCookie(aCookie);
+            }
         }
 
         response.setContentType("text/html");
@@ -96,6 +103,12 @@ public class CookieExample extends HttpServlet {
             out.print(rb.getString("cookies.value") + "  " + HTMLFilter.filter(cookieValue));
         }
 
+        if (reservedName) {
+            out.println("<P>");
+            out.println(rb.getString("cookies.reserved") + "<br>");
+            out.print(rb.getString("cookies.name") + "  " + HTMLFilter.filter(cookieName) + "<br>");
+        }
+
         out.println("<P>");
         out.println(rb.getString("cookies.make-cookie") + "<br>");
         out.print("<form action=\"");
@@ -109,6 +122,46 @@ public class CookieExample extends HttpServlet {
 
         out.println("</body>");
         out.println("</html>");
+    }
+
+    /**
+     * Determines if the provided name is the name of the session cookie. The name configured via the Servlet API may
+     * be overridden by the <code>sessionCookieName</code> attribute of the Context, which is not visible to the Servlet
+     * API, so the name is also compared with the names of the cookies that currently carry the ID of the session.
+     */
+    private boolean isSessionCookieName(HttpServletRequest request, HttpServletResponse response, String name) {
+        // Name configured via the Servlet API or the default defined by the Servlet specification
+        String configuredName = getServletContext().getSessionCookieConfig().getName();
+        if (configuredName == null) {
+            configuredName = "JSESSIONID";
+        }
+        if (configuredName.equalsIgnoreCase(name)) {
+            return true;
+        }
+
+        // Make sure there is a session so the name used for its cookie can be determined
+        String sessionId = request.getSession(true).getId();
+
+        // The session cookie sent by the browser
+        Cookie[] cookies = request.getCookies();
+        if (cookies != null) {
+            for (Cookie cookie : cookies) {
+                if (sessionId.equals(cookie.getValue()) && cookie.getName().equalsIgnoreCase(name)) {
+                    return true;
+                }
+            }
+        }
+
+        // The session cookie that is about to be sent to the browser
+        for (String header : response.getHeaders("Set-Cookie")) {
+            int equals = header.indexOf('=');
+            if (equals > 0 && header.substring(0, equals).trim().equalsIgnoreCase(name) &&
+                    header.substring(equals + 1).startsWith(sessionId)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     @Override
