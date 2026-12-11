@@ -302,6 +302,16 @@
         the semaphore, clearing its attributes and marking it invalid
         mid-processing. (remm)
       </fix>
+      <fix>
+        Fix the <code>ssoReauthenticationMode</code> setting of
+        <code>full</code> for an Authenticator. When the SSO Valve required
+        re-authentication, a request carrying only an SSO cookie could still be
+        re-authenticated from the user name and password cached in the SSO
+        entry, even though <code>full</code> mode is documented to perform only
+        a normal authentication and to effectively ignore the SSO Valve. The
+        fallback to cached credentials is now applied only in the default mode.
+        (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
