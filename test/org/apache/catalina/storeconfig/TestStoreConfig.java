@@ -27,6 +27,7 @@ import java.nio.file.Files;
 import javax.xml.parsers.SAXParserFactory;
 
 import org.junit.Assert;
+import org.junit.Assume;
 import org.junit.Test;
 
 import org.apache.catalina.Context;
@@ -714,6 +715,53 @@ public class TestStoreConfig extends TomcatBaseTest {
 
         storeConfig.setServer(server);
         Assert.assertThrows(IllegalStateException.class, storeConfig::storeConfig);
+        Assert.assertEquals(original, Files.readString(serverXml.toPath(), StandardCharsets.UTF_8));
+    }
+
+    /**
+     * Verify that a failed write of the new configuration file is reported and that the existing configuration file
+     * is not replaced. PrintWriter swallows the IOException from the underlying stream, so the error flag has to be
+     * checked before the new file is promoted over the live one.
+     *
+     * @throws Exception if the test experiences an unexpected error
+     */
+    @Test
+    public void testStoreServerWriteFailure() throws Exception {
+        Assume.assumeTrue("/dev/full is required for this test", new File("/dev/full").canWrite());
+        Tomcat tomcat = getTomcatInstance();
+        StoreConfigLifecycleListener storeConfigListener = new StoreConfigLifecycleListener();
+        tomcat.getServer().addLifecycleListener(storeConfigListener);
+
+        // Use a storable realm. The default embedded realm (Tomcat.SimpleRealm) is an inner class that the store
+        // path cannot instantiate a default instance of.
+        tomcat.getEngine().setRealm(new LockOutRealm());
+
+        File conf = new File(getTemporaryDirectory(), "conf");
+        if (!conf.mkdirs()) {
+            Assert.fail("Unable to create conf directory");
+        }
+        addDeleteOnTearDown(conf);
+        File serverXml = new File(conf, "server.xml");
+        String original = String.join("\n",
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+                "<!-- Store failure test -->",
+                "<Server port=\"8005\" shutdown=\"SHUTDOWN\">",
+                "</Server>",
+                "");
+        Files.writeString(serverXml.toPath(), original, StandardCharsets.UTF_8);
+
+        tomcat.start();
+
+        IStoreConfig storeConfig = storeConfigListener.getStoreConfig();
+
+        // Make the write of the new configuration file fail: every write to /dev/full fails with ENOSPC
+        File serverXmlNew = new File(conf, "server.xml.new");
+        Files.createSymbolicLink(serverXmlNew.toPath(), new File("/dev/full").toPath());
+
+        Assert.assertThrows(IllegalStateException.class, storeConfig::storeConfig);
+
+        // The existing configuration file must not have been replaced
+        Assert.assertFalse(Files.isSymbolicLink(serverXml.toPath()));
         Assert.assertEquals(original, Files.readString(serverXml.toPath(), StandardCharsets.UTF_8));
     }
 
