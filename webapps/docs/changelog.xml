@@ -671,6 +671,14 @@
         secure sends are now also reported as <code>ChannelException</code>s.
         (remm)
       </fix>
+      <fix>
+        When a large message was fragmented, every fragment was built by cloning
+        the whole message and then discarding the copy, so sending a message
+        retained one full-size copy per fragment until the fragments had been
+        sent. A 10 MB message with the default fragment size retained about a
+        gigabyte and could exhaust the heap, stalling or crashing the node.
+        Each fragment is now built directly from its slice of the payload. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Other">
