@@ -602,6 +602,14 @@
         that were copied from Apache Commons IO with the code in Apache Commons
         IO 2.19.0. (markt)
       </update>
+      <fix>
+        A <code>FileHandler</code> that failed to open its log file, for example
+        because of a transient file system error, now retries the open on the
+        next record. Previously the failure was reported once and the handler
+        never attempted to open the file again, so all further records were
+        discarded until the next date change for rotatable handlers, or
+        permanently for non-rotatable handlers. (remm)
+      </fix>
     </changelog>
   </subsection>
 </section>
