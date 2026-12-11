@@ -282,7 +282,21 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
         stateMachine.textStart();
         TextMessageSendHandler tmsh = new TextMessageSendHandler(handler, CharBuffer.wrap(text), true, encoder,
                 encoderBuffer, this, getAsyncSendTimeoutExpiry());
-        tmsh.write();
+        try {
+            tmsh.write();
+        } catch (RuntimeException re) {
+            if (tmsh.notified) {
+                // The send was processed and the handler has already been notified, so re is
+                // the handler's own exception. Don't notify the handler a second time and
+                // don't touch the state machine.
+                throw re;
+            }
+            // The text could not be encoded. Report the failure through the handler as required
+            // by the asynchronous contract and clean up the endpoint state.
+            handleSendFailure(true, re.getMessage());
+            handler.onResult(new SendResult(getSession(), re));
+            return;
+        }
         // TextMessageSendHandler will update stateMachine when it completes
     }
 
@@ -329,17 +343,50 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
 
     private void sendMessageBlock(CharBuffer part, boolean last, long timeoutExpiry) throws IOException {
         boolean isDone = false;
-        while (!isDone) {
-            encoderBuffer.clear();
-            CoderResult cr = encoder.encode(part, encoderBuffer, true);
-            if (cr.isError()) {
-                throw new IllegalArgumentException(sm.getString("wsRemoteEndpoint.encoderError", cr));
+        try {
+            while (!isDone) {
+                encoderBuffer.clear();
+                CoderResult cr = encoder.encode(part, encoderBuffer, true);
+                if (cr.isError()) {
+                    throw new IllegalArgumentException(sm.getString("wsRemoteEndpoint.encoderError", cr));
+                }
+                isDone = !cr.isOverflow();
+                encoderBuffer.flip();
+                sendMessageBlockInternal(Constants.OPCODE_TEXT, encoderBuffer, last && isDone, timeoutExpiry);
             }
-            isDone = !cr.isOverflow();
-            encoderBuffer.flip();
-            sendMessageBlockInternal(Constants.OPCODE_TEXT, encoderBuffer, last && isDone, timeoutExpiry);
+        } catch (IOException | RuntimeException e) {
+            handleSendFailure(last, e.getMessage());
+            throw e;
         }
         stateMachine.complete(last);
+    }
+
+
+    /**
+     * Handle a failed send. If part of a message has already been written to the wire, that
+     * message can never be completed, so the session is closed, as the other send failures do.
+     * Otherwise the state machine is restored so that the endpoint can be used again.
+     *
+     * @param last    whether the failed send was the last fragment of its message
+     * @param message the failure message to use when closing the session
+     */
+    private void handleSendFailure(boolean last, String message) {
+        if (fragmented) {
+            closeSession(message);
+        } else {
+            stateMachine.complete(last);
+        }
+    }
+
+
+    /**
+     * Close the session, as the send failures that leave the connection in an unusable state do.
+     *
+     * @param message the close reason message
+     */
+    private void closeSession(String message) {
+        wsSession.doClose(new CloseReason(CloseCodes.GOING_AWAY, message),
+                new CloseReason(CloseCodes.CLOSED_ABNORMALLY, message), true);
     }
 
 
@@ -1003,6 +1050,10 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
         private final ByteBuffer buffer;
         private final WsRemoteEndpointImplBase endpoint;
         private volatile boolean isDone = false;
+        private volatile boolean partialOnWire = false;
+        // Set when the user's handler is about to be notified, so that a failure of the
+        // notification itself can be distinguished from a failure of the send
+        private volatile boolean notified = false;
 
         TextMessageSendHandler(SendHandler handler, CharBuffer message, boolean isLast, CharsetEncoder encoder,
                 ByteBuffer encoderBuffer, WsRemoteEndpointImplBase endpoint, long writeTimeoutExpiry) {
@@ -1022,6 +1073,12 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
                 throw new IllegalArgumentException(cr.toString());
             }
             isDone = !cr.isOverflow();
+            if (isDone) {
+                // The last chunk. Capture the wire state before startMessage updates it: if
+                // earlier chunks have been written, part of this message is already on the
+                // wire and a failure of this chunk will leave that partial message there.
+                partialOnWire = endpoint.fragmented;
+            }
             buffer.flip();
             endpoint.startMessage(Constants.OPCODE_TEXT, buffer, isDone && isLast, this, writeTimeoutExpiry);
         }
@@ -1029,16 +1086,47 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
         @Override
         public void onResult(SendResult result) {
             if (isDone) {
-                endpoint.stateMachine.complete(isLast);
+                if (result.isOK() || !partialOnWire) {
+                    // The send completed, or it failed before any of the message reached the
+                    // wire, so the endpoint can be used again
+                    endpoint.stateMachine.complete(isLast);
+                } else {
+                    // The last chunk failed after earlier chunks had been written, so part of
+                    // this message is on the wire and can never be completed. Close the session
+                    // rather than leave the endpoint able to frame the next message as part of
+                    // the abandoned one.
+                    endpoint.closeSession(result.getException().getMessage());
+                }
+                notified = true;
                 handler.onResult(result);
             } else if (!result.isOK()) {
+                // The message could not be sent in full. Handle the failure, then report it.
+                endpoint.handleSendFailure(true, result.getException().getMessage());
+                notified = true;
                 handler.onResult(result);
             } else if (closed) {
                 SendResult sr = new SendResult(getSession(),
                         new IOException(sm.getString("wsRemoteEndpoint.closedDuringMessage")));
+                endpoint.handleSendFailure(true, sr.getException().getMessage());
+                notified = true;
                 handler.onResult(sr);
             } else {
-                write();
+                try {
+                    write();
+                } catch (RuntimeException re) {
+                    if (notified) {
+                        // The send was processed and the handler has already been notified, so
+                        // re is the handler's own exception. Don't notify the handler a second
+                        // time and don't touch the state machine.
+                        throw re;
+                    }
+                    // The next chunk could not be encoded. The write completion runs on a
+                    // container thread, so the failure has to be handled here: report it
+                    // through the handler and clean up the endpoint state.
+                    endpoint.handleSendFailure(true, re.getMessage());
+                    notified = true;
+                    handler.onResult(new SendResult(getSession(), re));
+                }
             }
         }
     }
@@ -1450,9 +1538,9 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
     private record StateUpdateSendHandler(SendHandler handler, StateMachine stateMachine) implements SendHandler {
         @Override
         public void onResult(SendResult result) {
-            if (result.isOK()) {
-                stateMachine.complete(true);
-            }
+            // Complete the state machine whether the send succeeded or failed so that a failed
+            // send does not leave the endpoint stuck in a writing state
+            stateMachine.complete(true);
             handler.onResult(result);
         }
     }
