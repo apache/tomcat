@@ -1037,7 +1037,8 @@ public abstract class AuthenticatorBase extends ValveBase implements Authenticat
                 checkPassword = true;
             }
         } else if (ssoId != null && (ssoReauthenticationMode == SsoReauthenticationMode.PASSWORD ||
-                sso.getRequireReauthentication() && useSsoCachedUserAndPassword)) {
+                (ssoReauthenticationMode == SsoReauthenticationMode.DEFAULT &&
+                        sso.getRequireReauthentication() && useSsoCachedUserAndPassword))) {
             checkPassword = true;
         }
 
