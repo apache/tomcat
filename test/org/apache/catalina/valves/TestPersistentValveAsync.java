@@ -45,8 +45,12 @@ import org.apache.catalina.Store;
 import org.apache.catalina.Wrapper;
 import org.apache.catalina.core.StandardContext;
 import org.apache.catalina.session.PersistentManager;
+import org.apache.catalina.session.StandardManager;
+import org.apache.catalina.session.StandardSession;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.startup.TomcatBaseTest;
+import org.apache.tomcat.unittest.TesterContext;
+import org.apache.tomcat.unittest.TesterServletContext;
 import org.apache.tomcat.util.buf.ByteChunk;
 
 public class TestPersistentValveAsync extends TomcatBaseTest {
@@ -159,6 +163,76 @@ public class TestPersistentValveAsync extends TomcatBaseTest {
 
         assertSemaphoreHeldUntilAsyncRequestCompletes("/async-timeout", asyncStarted, null,
                 HttpServletResponse.SC_INTERNAL_SERVER_ERROR, null);
+    }
+
+
+    @Test
+    public void testRejectedRequestDoesNotCorruptConcurrentHoldersSession() throws Exception {
+        CountDownLatch asyncStarted = new CountDownLatch(1);
+        CountDownLatch allowAsyncComplete = new CountDownLatch(1);
+
+        Tomcat tomcat = getTomcatInstance();
+        StandardContext context = (StandardContext) getProgrammaticRootContext();
+        context.setDistributable(true);
+
+        Tomcat.addServlet(context, "session", new SessionServlet());
+        context.addServletMapping("/session", "session");
+
+        Wrapper blockWrapper = Tomcat.addServlet(context, "async-block",
+                new BlockingAsyncServlet(asyncStarted, allowAsyncComplete));
+        blockWrapper.setAsyncSupported(true);
+        context.addServletMapping("/async-block", "async-block");
+
+        TesterStore store = new TesterStore();
+
+        // Pre-populate the store with a valid session so that the session
+        // persistence code of the rejected request would find the session
+        // that the first request has in use
+        StandardManager creator = new StandardManager();
+        TesterContext testerContext = new TesterContext();
+        testerContext.setServletContext(new TesterServletContext());
+        creator.setContext(testerContext);
+        StandardSession storedSession = (StandardSession) creator.createSession(TEST_SESSION_ID);
+        storedSession.setAttribute("prePopulated", Boolean.TRUE);
+        store.putSession(TEST_SESSION_ID, storedSession);
+
+        PersistentManager manager = new PersistentManager();
+        manager.setStore(store);
+        manager.setMaxIdleBackup(0);
+        manager.setSessionActivityCheck(true);
+        context.setManager(manager);
+
+        PersistentValve persistentValve = new PersistentValve();
+        persistentValve.setSemaphoreBlockOnAcquire(false);
+        context.addValve(persistentValve);
+
+        tomcat.start();
+
+        Map<String,List<String>> requestHeaders = cookieHeaders(TEST_SESSION_ID);
+
+        AsyncRequest asyncRequest = new AsyncRequest("/async-block", requestHeaders);
+        asyncRequest.start();
+
+        Assert.assertTrue(asyncStarted.await(10, TimeUnit.SECONDS));
+
+        // The second request is rejected while the first one holds the
+        // semaphore and is processing the session
+        assertSessionRequestRejected(requestHeaders);
+
+        // The rejected request must not corrupt the session of the request
+        // holding the semaphore: the session must still be in the manager,
+        // valid and with its attributes intact
+        Session inUseSession = manager.findSession(TEST_SESSION_ID);
+        Assert.assertNotNull(
+                "The session of the semaphore holder was removed by the rejected request", inUseSession);
+        Assert.assertTrue(
+                "The session of the semaphore holder was recycled by the rejected request",
+                inUseSession.isValid());
+        Assert.assertEquals(Boolean.TRUE, ((StandardSession) inUseSession).getAttribute("prePopulated"));
+
+        allowAsyncComplete.countDown();
+        asyncRequest.await();
+        asyncRequest.assertResponse(HttpServletResponse.SC_OK, TEST_SESSION_ID);
     }
 
 
@@ -510,6 +584,10 @@ public class TestPersistentValveAsync extends TomcatBaseTest {
 
         private List<String> getSavedIds() {
             return savedIds;
+        }
+
+        private void putSession(String id, Session session) {
+            sessions.put(id, session);
         }
 
         @Override

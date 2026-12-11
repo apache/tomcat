@@ -243,6 +243,16 @@ public class PersistentValve extends ValveBase {
     private void storeSession(Request request, Context context, String originalSessionId,
             UsageCountingSemaphore semaphore, boolean mustReleaseSemaphore) {
         try {
+            /*
+             * Only persist the session if this request acquired the per-session semaphore (or if no
+             * semaphore was required). A request that was rejected because the semaphore could not be
+             * acquired must not touch the session: the request holding the semaphore is processing it
+             * concurrently, and saving, removing or recycling the session here would corrupt the state
+             * that request is working with.
+             */
+            if (semaphore != null && !mustReleaseSemaphore) {
+                return;
+            }
             Manager manager = context.getManager();
             Session hsess;
             try {
