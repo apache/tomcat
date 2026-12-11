@@ -538,6 +538,83 @@ public class TestWebXml {
 
 
     @Test
+    public void testMergeErrorPagesIdentical() {
+        WebXml main = new WebXml();
+        WebXml fragmentA = new WebXml();
+        WebXml fragmentB = new WebXml();
+
+        ErrorPage errorPageA = new ErrorPage();
+        errorPageA.setErrorCode(404);
+        errorPageA.setLocation("/404.html");
+        ErrorPage errorPageB = new ErrorPage();
+        errorPageB.setErrorCode(404);
+        errorPageB.setLocation("/404.html");
+        fragmentA.addErrorPage(errorPageA);
+        fragmentB.addErrorPage(errorPageB);
+
+        Set<WebXml> fragments = new HashSet<>();
+        fragments.add(fragmentA);
+        fragments.add(fragmentB);
+
+        // Identical error pages declared in different fragments must not be
+        // reported as a merge conflict
+        Assert.assertTrue(main.merge(fragments));
+        Assert.assertEquals(1, main.getErrorPages().size());
+        Assert.assertEquals("/404.html", main.getErrorPages().get("404").getLocation());
+    }
+
+
+    @Test
+    public void testMergeErrorPagesIdenticalExceptionType() {
+        WebXml main = new WebXml();
+        WebXml fragmentA = new WebXml();
+        WebXml fragmentB = new WebXml();
+
+        ErrorPage errorPageA = new ErrorPage();
+        errorPageA.setExceptionType("java.lang.IllegalArgumentException");
+        errorPageA.setLocation("/iae.html");
+        ErrorPage errorPageB = new ErrorPage();
+        errorPageB.setExceptionType("java.lang.IllegalArgumentException");
+        errorPageB.setLocation("/iae.html");
+        fragmentA.addErrorPage(errorPageA);
+        fragmentB.addErrorPage(errorPageB);
+
+        Set<WebXml> fragments = new HashSet<>();
+        fragments.add(fragmentA);
+        fragments.add(fragmentB);
+
+        Assert.assertTrue(main.merge(fragments));
+        Assert.assertEquals(1, main.getErrorPages().size());
+        Assert.assertEquals("/iae.html",
+                main.getErrorPages().get("java.lang.IllegalArgumentException").getLocation());
+    }
+
+
+    @Test
+    public void testMergeErrorPagesConflict() {
+        WebXml main = new WebXml();
+        WebXml fragmentA = new WebXml();
+        WebXml fragmentB = new WebXml();
+
+        ErrorPage errorPageA = new ErrorPage();
+        errorPageA.setErrorCode(404);
+        errorPageA.setLocation("/404-a.html");
+        ErrorPage errorPageB = new ErrorPage();
+        errorPageB.setErrorCode(404);
+        errorPageB.setLocation("/404-b.html");
+        fragmentA.addErrorPage(errorPageA);
+        fragmentB.addErrorPage(errorPageB);
+
+        Set<WebXml> fragments = new HashSet<>();
+        fragments.add(fragmentA);
+        fragments.add(fragmentB);
+
+        // Genuinely different error pages for the same key must still conflict
+        Assert.assertFalse(main.merge(fragments));
+    }
+
+
+    @Test
     public void testToXml01() throws Exception {
         // Empty web.xml
         doTestToXml("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
