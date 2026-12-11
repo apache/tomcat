@@ -16,6 +16,7 @@
  */
 package org.apache.catalina.core;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintWriter;
@@ -24,6 +25,7 @@ import java.lang.reflect.Proxy;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -65,10 +67,13 @@ import org.junit.Test;
 import static org.apache.catalina.startup.SimpleHttpClient.CRLF;
 import org.apache.catalina.Context;
 import org.apache.catalina.Wrapper;
+import org.apache.catalina.authenticator.BasicAuthenticator;
 import org.apache.catalina.connector.Request;
 import org.apache.catalina.connector.Response;
 import org.apache.catalina.connector.TestCoyoteAdapter;
+import org.apache.catalina.servlets.DefaultServlet;
 import org.apache.catalina.startup.SimpleHttpClient;
+import org.apache.catalina.startup.TesterMapRealm;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.startup.TomcatBaseTest;
 import org.apache.catalina.valves.TesterAccessLogValve;
@@ -79,6 +84,9 @@ import org.apache.tomcat.util.buf.ByteChunk;
 import org.apache.tomcat.util.buf.EncodedSolidusHandling;
 import org.apache.tomcat.util.collections.CaseInsensitiveKeyMap;
 import org.apache.tomcat.util.descriptor.web.ErrorPage;
+import org.apache.tomcat.util.descriptor.web.LoginConfig;
+import org.apache.tomcat.util.descriptor.web.SecurityCollection;
+import org.apache.tomcat.util.descriptor.web.SecurityConstraint;
 import org.apache.tomcat.util.scan.StandardJarScanner;
 import org.easymock.EasyMock;
 
@@ -3104,6 +3112,135 @@ public class TestAsyncContextImpl extends TomcatBaseTest {
     }
 
 
+    /*
+     * The request is mapped using the Connector's handling of encoded separators. The dispatch is mapped using the
+     * Context's. If the Connector passes an encoded separator through but the Context would decode it, the dispatch
+     * would be to a different resource from the one the request was mapped to so the dispatch must fail.
+     */
+    @Test
+    public void testAsyncDispatchEncodedReverseSolidusPassThroughContextDecode() throws Exception {
+        doTestAsyncDispatchPaths(new String[][] { { "/test/semicolon/foo%5cbar", "" } }, "reject", "passthrough",
+                "reject", "decode", 500);
+    }
+
+
+    @Test
+    public void testAsyncDispatchEncodedSolidusPassThroughContextDecode() throws Exception {
+        doTestAsyncDispatchPaths(new String[][] { { "/test/semicolon/foo%2fbar", "" } }, "passthrough", "reject",
+                "decode", "reject", 500);
+    }
+
+
+    /*
+     * The mismatch is only a problem if there is an encoded separator that would be decoded. Other paths, and encoded
+     * separators in path parameters (which are removed before decoding), are not affected.
+     */
+    @Test
+    public void testAsyncDispatchPassThroughContextDecodeNoEncodedSeparator() throws Exception {
+        doTestAsyncDispatchPaths(
+                new String[][] { { "/test/semicolon/foo", "/foo|/foo" }, { "/test/semicolon/foo;v=%5cx", "/foo|/foo" },
+                        { "/test/semicolon/foo;v=%2fx", "/foo|/foo" } },
+                "passthrough", "passthrough", "decode", "decode", 200);
+    }
+
+
+    /*
+     * The constraint check is applied to the path as the Connector sees it, with the encoded reverse solidus passed
+     * through. If the dispatch decoded it, the dispatch would reach a constrained servlet that was never checked.
+     */
+    @Test
+    public void testAsyncDispatchEncodedReverseSolidusDoesNotBypassConstraint() throws Exception {
+        // The Context default is to decode the encoded reverse solidus
+        doTestAsyncDispatchDoesNotBypassChecks("reject", "passthrough", "reject", "decode", "/app/admin/x", 401,
+                "/app/async/pub%5c..%5c..%5cadmin%5cx", "ADMIN-REACHED");
+    }
+
+
+    @Test
+    public void testAsyncDispatchEncodedSolidusDoesNotBypassConstraint() throws Exception {
+        doTestAsyncDispatchDoesNotBypassChecks("passthrough", "reject", "decode", "reject", "/app/admin/x", 401,
+                "/app/async/pub%2f..%2f..%2fadmin%2fx", "ADMIN-REACHED");
+    }
+
+
+    /*
+     * Direct requests for resources under /WEB-INF are blocked when the request arrives. That check uses the path as
+     * the Connector sees it. A dispatch is not subject to it so the dispatch must not reach /WEB-INF either.
+     */
+    @Test
+    public void testAsyncDispatchEncodedReverseSolidusDoesNotBypassWebInfCheck() throws Exception {
+        doTestAsyncDispatchDoesNotBypassChecks("reject", "passthrough", "reject", "decode", "/app/WEB-INF/secret.txt",
+                404, "/app/async/pub%5c..%5c..%5cWEB-INF%5csecret.txt", WEB_INF_CONTENT);
+    }
+
+
+    @Test
+    public void testAsyncDispatchEncodedSolidusDoesNotBypassWebInfCheck() throws Exception {
+        doTestAsyncDispatchDoesNotBypassChecks("passthrough", "reject", "decode", "reject", "/app/WEB-INF/secret.txt",
+                404, "/app/async/pub%2f..%2f..%2fWEB-INF%2fsecret.txt", WEB_INF_CONTENT);
+    }
+
+
+    private static final String WEB_INF_CONTENT = "SECRET-WEB-INF-CONTENT";
+
+
+    /*
+     * The Connector passes an encoded separator through and the Context would decode it. A direct request for the
+     * resource that the decoded path refers to is refused, so a dispatch to that resource must be as well.
+     */
+    private void doTestAsyncDispatchDoesNotBypassChecks(String connectorSolidus, String connectorReverseSolidus,
+            String contextSolidus, String contextReverseSolidus, String directPath, int directStatus,
+            String attackPath, String forbiddenContent) throws Exception {
+        File docBase = new File(getTemporaryDirectory(), "asyncDispatchBypass");
+        File webInf = new File(docBase, "WEB-INF");
+        Assert.assertTrue(webInf.isDirectory() || webInf.mkdirs());
+        Files.write(new File(webInf, "secret.txt").toPath(), WEB_INF_CONTENT.getBytes(StandardCharsets.UTF_8));
+
+        Tomcat tomcat = getTomcatInstance();
+        tomcat.getConnector().setEncodedSolidusHandling(connectorSolidus);
+        tomcat.getConnector().setEncodedReverseSolidusHandling(connectorReverseSolidus);
+        Context context = tomcat.addContext("/app", docBase.getAbsolutePath());
+        context.setEncodedSolidusHandling(contextSolidus);
+        context.setEncodedReverseSolidusHandling(contextReverseSolidus);
+        // Disable class path scanning - it slows the tests down by almost an order of magnitude
+        ((StandardJarScanner) context.getJarScanner()).setScanClassPath(false);
+
+        Wrapper pub = Tomcat.addServlet(context, "pub", new AsyncDispatchPublicServlet());
+        pub.setAsyncSupported(true);
+        context.addServletMapping("/async/*", "pub");
+        Tomcat.addServlet(context, "admin", new AsyncDispatchAdminServlet());
+        context.addServletMapping("/admin/*", "admin");
+        Wrapper defaultServlet = Tomcat.addServlet(context, "default", new DefaultServlet());
+        defaultServlet.setAsyncSupported(true);
+        context.addServletMapping("/", "default");
+
+        SecurityConstraint constraint = new SecurityConstraint();
+        SecurityCollection collection = new SecurityCollection();
+        collection.addPattern("/admin/*");
+        constraint.addCollection(collection);
+        constraint.addAuthRole("admin");
+        context.addConstraint(constraint);
+        LoginConfig loginConfig = new LoginConfig();
+        loginConfig.setAuthMethod("BASIC");
+        context.setLoginConfig(loginConfig);
+        context.getPipeline().addValve(new BasicAuthenticator());
+        context.setRealm(new TesterMapRealm());
+        tomcat.start();
+
+        // The check is enforced for a direct request
+        ByteChunk direct = new ByteChunk();
+        Assert.assertEquals(directStatus, getUrl("http://localhost:" + getPort() + directPath, direct, null));
+
+        // The dispatch must not get around it
+        ByteChunk attack = new ByteChunk();
+        int rc = getUrl("http://localhost:" + getPort() + attackPath, attack, null);
+        // An error response may have no body
+        String body = String.valueOf(attack.toString());
+        Assert.assertEquals(body, 500, rc);
+        Assert.assertFalse(body, body.contains(forbiddenContent));
+    }
+
+
     private void doTestAsyncDispatchPaths(String[][] cases, String encodedSolidusHandling,
             String encodedReverseSolidusHandling, String contextEncodedSolidusHandling,
             String contextEncodedReverseSolidusHandling, int expectedStatus)
@@ -3174,6 +3311,35 @@ public class TestAsyncContextImpl extends TomcatBaseTest {
 
         Assert.assertEquals(200, rc);
         Assert.assertEquals("/foo|/foo", responseBody.toString());
+    }
+
+
+    private static class AsyncDispatchPublicServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+            if (req.getDispatcherType() == DispatcherType.ASYNC) {
+                resp.setContentType("text/plain");
+                resp.getWriter().print("PUBLIC-DISPATCH");
+            } else {
+                AsyncContext ac = req.startAsync();
+                ac.dispatch();
+            }
+        }
+    }
+
+
+    private static class AsyncDispatchAdminServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+            resp.setContentType("text/plain");
+            resp.getWriter().print("ADMIN-REACHED");
+        }
     }
 
 

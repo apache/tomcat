@@ -19,6 +19,7 @@ package org.apache.catalina.core;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -39,13 +40,16 @@ import org.apache.catalina.Context;
 import org.apache.catalina.Globals;
 import org.apache.catalina.Host;
 import org.apache.catalina.Valve;
+import org.apache.catalina.connector.Connector;
 import org.apache.catalina.connector.Request;
+import org.apache.catalina.util.RequestUtil;
 import org.apache.coyote.ActionCode;
 import org.apache.coyote.AsyncContextCallback;
 import org.apache.coyote.RequestInfo;
 import org.apache.juli.logging.Log;
 import org.apache.juli.logging.LogFactory;
 import org.apache.tomcat.util.ExceptionUtils;
+import org.apache.tomcat.util.buf.EncodedSolidusHandling;
 import org.apache.tomcat.util.res.StringManager;
 
 /**
@@ -255,12 +259,46 @@ public class AsyncContextImpl implements AsyncContext, AsyncContextCallback {
          */
         try {
             uriEncoded.set(Boolean.TRUE);
+            checkEncodedSeparators(request, path);
             dispatch(path);
         } catch (UnsupportedOperationException | IllegalArgumentException e) {
             failDispatch(e);
             throw e;
         } finally {
             uriEncoded.set(Boolean.FALSE);
+        }
+    }
+
+
+    /**
+     * The path for a dispatch of the original request path is derived from the request URI. The request was mapped (and
+     * the security constraints applied) using the Connector's handling of encoded solidus and reverse solidus. The
+     * dispatch is mapped using the Context's handling. If the Connector passed an encoded separator through unchanged
+     * but the Context would decode it, the dispatch would be to a different resource from the one the request was
+     * mapped to and for which the security constraints were checked. Do not allow that.
+     *
+     * @param request The request being dispatched
+     * @param path    The path that will be used for the dispatch
+     *
+     * @throws IllegalArgumentException if the configuration of the Connector and the Context would result in the
+     *                                      dispatch path being interpreted differently
+     */
+    private void checkEncodedSeparators(Request request, String path) {
+        Context context = request.getContext();
+        // Path parameters are removed before the path is decoded so any encoded separators in them are not decoded
+        String candidate = RequestUtil.stripPathParams(path, null).toLowerCase(Locale.ROOT);
+        Connector connector = request.getConnector();
+        if (connector.getEncodedSolidusHandlingInternal() == EncodedSolidusHandling.PASS_THROUGH &&
+                context.getEncodedSolidusHandlingEnum() == EncodedSolidusHandling.DECODE &&
+                candidate.contains("%2f")) {
+            throw new IllegalArgumentException(
+                    sm.getString("asyncContextImpl.encodedSeparatorMismatch", path, "%2f", "encodedSolidusHandling"));
+        }
+        if (connector.getEncodedReverseSolidusHandlingInternal() == EncodedSolidusHandling.PASS_THROUGH &&
+                context.getEncodedReverseSolidusHandlingEnum() == EncodedSolidusHandling.DECODE &&
+                candidate.contains("%5c")) {
+            throw new IllegalArgumentException(sm.getString("asyncContextImpl.encodedSeparatorMismatch", path, "%5c",
+                    "encodedReverseSolidusHandling"));
         }
     }
 

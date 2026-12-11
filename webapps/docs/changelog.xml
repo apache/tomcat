@@ -205,6 +205,20 @@
         only treat <code>GET</code> and <code>HEAD</code> requests as the
         redirect back to the original resource. (markt)
       </fix>
+      <fix>
+        A call to <code>AsyncContext.dispatch()</code> with no arguments now
+        fails if the request URI contains an encoded solidus or encoded reverse
+        solidus that the Connector is configured to pass through unchanged but
+        the Context is configured to decode, since the dispatch would otherwise
+        be mapped differently from the request. (markt)
+      </fix>
+      <docs>
+        Clarify that the <code>encodedSolidusHandling</code> and
+        <code>encodedReverseSolidusHandling</code> attributes of the Context
+        apply to paths used to obtain a request dispatcher and that the
+        attributes of the same name on the Connector apply to the request URI.
+        (markt)
+      </docs>
     </changelog>
   </subsection>
   <subsection name="Coyote">

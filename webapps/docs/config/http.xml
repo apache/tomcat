@@ -129,6 +129,17 @@
       path with also be processed with the <code>%25</code> sequence unchanged
       to avoid potential corruption and/or decoding failure when the path is
       subsequently <code>%nn</code> decoded by the application.</p>
+      <p>This attribute only applies to the request URI received from the
+      client. It does not apply to paths used to obtain a
+      <code>RequestDispatcher</code>. Those are controlled by the
+      <code>encodedReverseSolidusHandling</code> attribute of the
+      <a href="context.html">Context</a>.</p>
+      <p>If <code>passthrough</code> is used, the attribute of the same name on
+      the <a href="context.html">Context</a> should also be set to
+      <code>passthrough</code>. Otherwise a call to
+      <code>AsyncContext.dispatch()</code> with no arguments will fail if the
+      request URI contains a <code>%5c</code> sequence as the dispatch path
+      would be decoded differently from the request path.</p>
       <p>If not specified, the default value is <code>decode</code>.</p>
     </attribute>
 
@@ -147,6 +158,17 @@
       path with also be processed with the <code>%25</code> sequence unchanged
       to avoid potential corruption and/or decoding failure when the path is
       subsequently <code>%nn</code> decoded by the application.</p>
+      <p>This attribute only applies to the request URI received from the
+      client. It does not apply to paths used to obtain a
+      <code>RequestDispatcher</code>. Those are controlled by the
+      <code>encodedSolidusHandling</code> attribute of the
+      <a href="context.html">Context</a>.</p>
+      <p>If <code>passthrough</code> is used, the attribute of the same name on
+      the <a href="context.html">Context</a> should also be set to
+      <code>passthrough</code>. Otherwise a call to
+      <code>AsyncContext.dispatch()</code> with no arguments will fail if the
+      request URI contains a <code>%2f</code> sequence as the dispatch path
+      would be decoded differently from the request path.</p>
       <p>If not specified the default value is <code>reject</code>. This default
       may be modified if the deprecated <a href="systemprops.html">system
       property</a>
