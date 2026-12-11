@@ -2545,51 +2545,52 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
             } finally {
                 getHpackDecoder().getStreamEmitterLock().unlock();
             }
-
-            int made;
-            original.windowAllocationLock.lock();
-            try {
-                windowAllocationLock.lock();
-                try {
-                    /*
-                     * If the stream being replaced is still in the backlog (usually because it has been reset) remove
-                     * the stream from the backlog along with its allocation request
-                     */
-                    if (backLogStreams.remove(original)) {
-                        // Remove unallocated request from the backlog
-                        backLogSize -= original.getConnectionAllocationRequested();
-                        // Not strictly necessary, but set for consistency
-                        original.setConnectionAllocationRequested(0);
-                    }
-                    made = original.getConnectionAllocationMade();
-                    // Not strictly necessary, but set for consistency
-                    original.setConnectionAllocationMade(0);
-                } finally {
-                    windowAllocationLock.unlock();
-                }
-            } finally {
-                original.windowAllocationLock.unlock();
-            }
-
-            /*
-             * If the stream had received an allocation but not used it, return that allocation to the connection
-             * window.
-             */
-            if (made > 0) {
-                try {
-                    incrementWindowSize(made);
-                } catch (Http2Exception e) {
-                    /*
-                     * Should not happen in normal usage. The exception only occurs if the Window size is increased
-                     * beyond 2^31-1. If a client tries hard enough, it will be able to break its own connection.
-                     */
-                    throw new IllegalStateException(e);
-                }
-            }
         } else {
             if (log.isTraceEnabled()) {
                 log.trace(
                         sm.getString("upgradeHandler.replace.duplicate", getConnectionId(), original.getIdAsString()));
+            }
+        }
+
+        int made;
+        original.windowAllocationLock.lock();
+        try {
+            windowAllocationLock.lock();
+            try {
+                /*
+                 * If the stream being replaced is still in the backlog (usually because it has been reset) remove the
+                 * stream from the backlog along with its allocation request. This must be done even if the stream has
+                 * already been removed from the stream map (e.g. by pruning) otherwise the stream and its allocation
+                 * request will be retained until the connection closes or the backlog is cleared.
+                 */
+                if (backLogStreams.remove(original)) {
+                    // Remove unallocated request from the backlog
+                    backLogSize -= original.getConnectionAllocationRequested();
+                    // Not strictly necessary, but set for consistency
+                    original.setConnectionAllocationRequested(0);
+                }
+                made = original.getConnectionAllocationMade();
+                // Not strictly necessary, but set for consistency
+                original.setConnectionAllocationMade(0);
+            } finally {
+                windowAllocationLock.unlock();
+            }
+        } finally {
+            original.windowAllocationLock.unlock();
+        }
+
+        /*
+         * If the stream had received an allocation but not used it, return that allocation to the connection window.
+         */
+        if (made > 0) {
+            try {
+                incrementWindowSize(made);
+            } catch (Http2Exception e) {
+                /*
+                 * Should not happen in normal usage. The exception only occurs if the Window size is increased beyond
+                 * 2^31-1. If a client tries hard enough, it will be able to break its own connection.
+                 */
+                throw new IllegalStateException(e);
             }
         }
     }
