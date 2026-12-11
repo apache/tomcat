@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.Set;
 
 import org.apache.tomcat.util.buf.HexUtils;
+import org.apache.tomcat.util.http.parser.HttpParser;
 import org.apache.tomcat.util.res.StringManager;
 
 /**
@@ -108,10 +109,10 @@ public class DigestAuthenticator extends Authenticator {
         StringBuilder challenge = new StringBuilder();
 
         challenge.append("Digest ");
-        challenge.append("username=\"").append(userName).append("\",");
-        challenge.append("realm=\"").append(realm).append("\",");
-        challenge.append("nonce=\"").append(nonce).append("\",");
-        challenge.append("uri=\"").append(requestUri).append("\",");
+        challenge.append("username=").append(HttpParser.quote(userName)).append(",");
+        challenge.append("realm=").append(HttpParser.quote(realm)).append(",");
+        challenge.append("nonce=").append(HttpParser.quote(nonce)).append(",");
+        challenge.append("uri=").append(HttpParser.quote(requestUri)).append(",");
 
         try {
             challenge.append("response=\"");
@@ -126,7 +127,7 @@ public class DigestAuthenticator extends Authenticator {
 
         challenge.append("algorithm=").append(algorithm).append(",");
         if (opaque != null) {
-            challenge.append("opaque=\"").append(opaque).append("\",");
+            challenge.append("opaque=").append(HttpParser.quote(opaque)).append(",");
         }
 
         challenge.append("qop=\"").append(qop).append("\"");
