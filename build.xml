@@ -1678,6 +1678,17 @@
       </fileset>
     </txt2html>
 
+    <txt2html todir="${tomcat.build}/webapps/examples/servlets">
+      <fileset dir="webapps/examples/WEB-INF/classes">
+        <include name="CookieExample.java"/>
+        <include name="HelloWorldExample.java"/>
+        <include name="RequestHeaderExample.java"/>
+        <include name="RequestInfoExample.java"/>
+        <include name="RequestParamExample.java"/>
+        <include name="SessionExample.java"/>
+      </fileset>
+    </txt2html>
+
     <txt2html todir="${tomcat.build}/webapps/examples/jsp/jsptoserv">
       <fileset dir="webapps/examples/WEB-INF/classes">
         <include name="ServletToJsp.java"/>
