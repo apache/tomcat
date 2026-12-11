@@ -523,6 +523,17 @@
       </fix>
     </changelog>
   </subsection>
+  <subsection name="Cluster">
+    <changelog>
+      <fix>
+        When a stopped <code>SimpleTcpCluster</code> is started again, the
+        default cluster valves are recreated. Stopping the cluster destroyed
+        the valves registered in the container pipeline and they were never
+        recreated on the subsequent start, leaving the cluster running without
+        session replication or jvmRoute binding. (remm)
+      </fix>
+    </changelog>
+  </subsection>
   <subsection name="Other">
     <changelog>
       <update>
