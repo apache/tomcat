@@ -148,6 +148,11 @@ class StreamStateMachine {
     }
 
 
+    final synchronized boolean isReset() {
+        return state == State.CLOSED_RST_TX || state == State.CLOSED_RST_RX;
+    }
+
+
     final synchronized boolean canRead() {
         return state.canRead();
     }
