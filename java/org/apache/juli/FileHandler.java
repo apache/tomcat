@@ -258,6 +258,12 @@ public class FileHandler extends Handler {
                         closeWriter();
                         date = tsDate;
                         openWriter();
+                        if (writer == null) {
+                            // Open failed. Reset the date so that the next record retries
+                            // the open instead of the handler remaining closed until the
+                            // next date change (rotatable) or permanently (not rotatable).
+                            date = null;
+                        }
                         clean();
                     }
                 } finally {
