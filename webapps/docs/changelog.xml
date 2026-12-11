@@ -547,6 +547,14 @@
         <code>NullPointerException</code> during a later TLS handshake which,
         with the FFM OpenSSL implementation, can abort the JVM. (remm)
       </fix>
+      <fix>
+        When using HTTP/2 with non-blocking IO, apply the read timeout to a
+        frame that has only been partially read. Previously a frame read that
+        had started but not completed was not time bounded while a stream was
+        active, allowing a client that stalled part way through a frame to
+        hold the connection open indefinitely. This matches the behaviour of
+        the HTTP/2 parser used with blocking IO. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="jdbc-pool">
