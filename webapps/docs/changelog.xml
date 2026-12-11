@@ -233,6 +233,12 @@
         <code>allowBackslash</code> set to <code>true</code>, the redirect
         cannot be to a different host. (markt)
       </fix>
+      <fix>
+        When evaluating an SSI conditional expression, only treat the right
+        hand side of a comparison as a regular expression if it is written as
+        one in the expression. A variable with a value that starts and ends
+        with <code>/</code> is now compared as a string. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">

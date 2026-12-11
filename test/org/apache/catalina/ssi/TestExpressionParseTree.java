@@ -116,6 +116,68 @@ public class TestExpressionParseTree {
 
 
     @Test
+    public void testVariableValueNotTreatedAsRegularExpression1() throws Exception {
+        // The value of a variable on the right hand side that looks like a
+        // regular expression must be compared as a string
+        SSIExternalResolver r = new TesterSSIExternalResolver();
+        r.setVariableValue("QUERY_STRING", "a");
+        r.setVariableValue("PATTERN", "/a/");
+        SSIMediator mediator = new SSIMediator(r, LAST_MODIFIED);
+        ExpressionParseTree ept = new ExpressionParseTree("$QUERY_STRING = $PATTERN", mediator);
+        Assert.assertFalse(ept.evaluateTree());
+    }
+
+
+    @Test
+    public void testVariableValueNotTreatedAsRegularExpression2() throws Exception {
+        SSIExternalResolver r = new TesterSSIExternalResolver();
+        r.setVariableValue("QUERY_STRING", "/a/");
+        r.setVariableValue("PATTERN", "/a/");
+        SSIMediator mediator = new SSIMediator(r, LAST_MODIFIED);
+        ExpressionParseTree ept = new ExpressionParseTree("$QUERY_STRING = $PATTERN", mediator);
+        Assert.assertTrue(ept.evaluateTree());
+    }
+
+
+    @Test
+    public void testVariableValueNotTreatedAsRegularExpression3() throws Exception {
+        // Invalid regular expression value that must not be compiled
+        SSIExternalResolver r = new TesterSSIExternalResolver();
+        r.setVariableValue("QUERY_STRING", "(");
+        r.setVariableValue("PATTERN", "/(/");
+        SSIMediator mediator = new SSIMediator(r, LAST_MODIFIED);
+        ExpressionParseTree ept = new ExpressionParseTree("$QUERY_STRING != $PATTERN", mediator);
+        Assert.assertTrue(ept.evaluateTree());
+    }
+
+
+    @Test
+    public void testVariableValueNotTreatedAsRegularExpression4() throws Exception {
+        // Match groups must not be populated from a variable value
+        SSIExternalResolver r = new TesterSSIExternalResolver();
+        r.setVariableValue("QUERY_STRING", "abc");
+        r.setVariableValue("PATTERN", "/(b)/");
+        SSIMediator mediator = new SSIMediator(r, LAST_MODIFIED);
+        ExpressionParseTree ept = new ExpressionParseTree("$QUERY_STRING = $PATTERN", mediator);
+        Assert.assertFalse(ept.evaluateTree());
+        Assert.assertNull(mediator.getVariableValue("1"));
+    }
+
+
+    @Test
+    public void testRegularExpressionLiteralWithVariable() throws Exception {
+        // A regular expression written in the expression may still include
+        // variables
+        SSIExternalResolver r = new TesterSSIExternalResolver();
+        r.setVariableValue("QUERY_STRING", "abc");
+        r.setVariableValue("PREFIX", "ab");
+        SSIMediator mediator = new SSIMediator(r, LAST_MODIFIED);
+        ExpressionParseTree ept = new ExpressionParseTree("$QUERY_STRING = /^${PREFIX}/", mediator);
+        Assert.assertTrue(ept.evaluateTree());
+    }
+
+
+    @Test
     public void testBug55176a() throws Exception {
         SSIExternalResolver r = new TesterSSIExternalResolver();
         r.setVariableValue("QUERY_STRING", "a=");
