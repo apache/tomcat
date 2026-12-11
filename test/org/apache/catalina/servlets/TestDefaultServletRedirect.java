@@ -38,6 +38,7 @@ import org.junit.runners.Parameterized.Parameter;
 
 import org.apache.catalina.Context;
 import org.apache.catalina.Wrapper;
+import org.apache.catalina.startup.SimpleHttpClient;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.startup.TomcatBaseTest;
 import org.apache.tomcat.util.buf.ByteChunk;
@@ -111,6 +112,51 @@ public class TestDefaultServletRedirect extends TomcatBaseTest {
         int rc = getUrl("http://localhost:" + getPort() + "/test/include", out, headers);
 
         Assert.assertEquals("Unexpected status code", HttpServletResponse.SC_OK, rc);
+    }
+
+
+    @Test
+    public void testRedirectBackslashNotProtocolRelative() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        tomcat.setAddDefaultWebXmlToWebapp(false);
+        tomcat.getConnector().setAllowBackslash(true);
+        // Raw backslashes are rejected by the HTTP parser unless explicitly relaxed
+        tomcat.getConnector().setProperty("relaxedPathChars", "\\");
+
+        File appDir = new File("test/webapp");
+        Context ctx = tomcat.addWebapp(null, "", appDir.getAbsolutePath());
+        Wrapper defaultServlet = Tomcat.addServlet(ctx, "default", new DefaultServlet());
+        defaultServlet.addMapping("/");
+
+        defaultServlet.addInitParameter("directoryRedirectStatusCode", Integer.toString(redirectStatus));
+
+        tomcat.start();
+
+        // Raw request as the URL class would not allow the backslash
+        RedirectClient client = new RedirectClient(getPort());
+        String request = "GET //\\jsp HTTP/1.1" + SimpleHttpClient.CRLF + "Host: localhost:" + getPort() +
+                SimpleHttpClient.CRLF + "Connection: close" + SimpleHttpClient.CRLF + SimpleHttpClient.CRLF;
+        client.setRequest(new String[] { request });
+        client.connect();
+        client.processRequest(false);
+
+        Assert.assertEquals(Integer.toString(redirectStatus), client.getResponseLine().split(" ")[1]);
+        Assert.assertTrue(client.getResponseHeaders().toString(),
+                client.getResponseHeaders().contains("Location: /jsp/"));
+    }
+
+
+    private static class RedirectClient extends SimpleHttpClient {
+
+        RedirectClient(int port) {
+            setPort(port);
+        }
+
+        @Override
+        public boolean isResponseBodyOK() {
+            return true;
+        }
     }
 
 

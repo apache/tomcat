@@ -222,6 +222,14 @@
       </fix>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
       <fix>
+        When the <code>DefaultServlet</code>, <code>FormAuthenticator</code> or
+        <code>LoadBalancerDrainingValve</code> redirect to a request URI, treat
+        a leading <code>\</code> the same as a leading <code>/</code> when
+        collapsing leading slashes so that, if the connector is configured with
+        <code>allowBackslash</code> set to <code>true</code>, the redirect
+        cannot be to a different host. (markt)
+      </fix>
+      <fix>
         Set a default umask of <code>0027</code> in <code>makebase.sh</code>, as
         is already done in <code>catalina.sh</code>, so, unless the parent
         directory has a default ACL, the directories and files it creates are
