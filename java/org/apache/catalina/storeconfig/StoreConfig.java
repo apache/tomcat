@@ -16,6 +16,7 @@
  */
 package org.apache.catalina.storeconfig;
 
+import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.net.URL;
@@ -219,6 +220,13 @@ public class StoreConfig implements IStoreConfig {
                 store(new PrintWriter(buffer), -2, aServer);
                 writer.write(XMLFormatPreserver.preserve(mover.getConfigOld(), buffer.toString(),
                         getRegistry().getEncoding()));
+                // PrintWriter swallows the IOExceptions from the underlying stream, so the
+                // error flag has to be checked explicitly before the new configuration file
+                // is promoted over the existing one
+                if (writer.checkError()) {
+                    throw new IOException(sm.getString("config.storeServerWriteError",
+                            mover.getConfigNew().getAbsolutePath()));
+                }
             }
             mover.move();
             return true;

@@ -342,6 +342,13 @@
         every request that broke request processing and meant that no access
         log entries were written at all. (remm)
       </fix>
+      <fix>
+        When writing the new configuration file fails, for example because of a
+        disk full error, the existing <code>server.xml</code> is no longer
+        replaced by the truncated or empty new file. The write error is now
+        detected and logged, and the store operation reports failure instead of
+        success. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
