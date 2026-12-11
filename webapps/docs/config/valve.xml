@@ -2716,24 +2716,57 @@ RequestHeader unset SSL_CLIENT_ESCAPED_CERT</source>
         <code>java.util.regex</code>.</p>
       </attribute>
 
+      <attribute name="semaphoreAcquireTime" required="false">
+        <p>The maximum time, in milliseconds, that a request will wait to acquire
+        the per session Semaphore if it is held by another request. If the
+        Semaphore can not be acquired in that time, the request is rejected
+        with a 429 (Too Many Requests) response. A value of <code>0</code> means
+        that the request will not wait. A value of <code>-1</code> means that
+        the request will wait for as long as it takes. If not specified, the
+        default value of <code>0</code> will be used unless the deprecated
+        <strong>semaphoreBlockOnAcquire</strong> attribute has been specified,
+        in which case a value of <code>true</code> is equivalent to
+        <code>-1</code> and a value of <code>false</code> is equivalent to
+        <code>0</code>. If both attributes are specified, this attribute takes
+        precedence.</p>
+        <p>A request that is processed asynchronously holds the Semaphore until
+        asynchronous processing completes and completing asynchronous
+        processing requires a container thread. If all of the container threads
+        are waiting for a Semaphore that is held by a request that is waiting
+        for a container thread to complete, none of those requests can make
+        progress. Waiting without a time limit is therefore not recommended,
+        particularly if the application uses asynchronous processing. Note that
+        a request that waits uses a container thread while it waits so a long
+        wait time reduces the capacity available to other requests.</p>
+      </attribute>
+
       <attribute name="semaphoreAcquireUninterruptibly" required="false">
-        <p>Flag to determine if a thread that blocks waiting for the per session
-        Semaphore should do so uninterruptibly. Has no effect if
-        <strong>semaphoreBlockOnAcquire</strong> is <code>false</code>. If not
-        specified, the default value of <code>true</code> will be used.</p>
+        <p>Flag to determine if a thread that waits for the per session
+        Semaphore should do so uninterruptibly. Only used if
+        <strong>semaphoreAcquireTime</strong> is <code>-1</code> (wait for as
+        long as it takes). Ignored for any other value. If not specified, the
+        default value of <code>true</code> will be used.</p>
       </attribute>
 
       <attribute name="semaphoreBlockOnAcquire" required="false">
+        <p><strong>Deprecated.</strong> Use <strong>semaphoreAcquireTime</strong>
+        instead. This attribute will be removed in Tomcat 13 onwards.</p>
         <p>Flag to determine if a thread that wishes to acquire the per session
         Semaphore when it is held by another thread should block until it can
-        acquire the Semaphore or if the waiting request be rejected. If not
-        specified, the default value of <code>true</code> will be used.</p>
+        acquire the Semaphore or if the waiting request be rejected. A value of
+        <code>true</code> is equivalent to a <strong>semaphoreAcquireTime</strong>
+        of <code>-1</code> and a value of <code>false</code> is equivalent to a
+        <strong>semaphoreAcquireTime</strong> of <code>0</code>.
+        <strong>semaphoreAcquireTime</strong> takes precedence if both are
+        specified. If neither is specified, the request will not wait (the
+        equivalent of <strong>semaphoreAcquireTime</strong> being
+        <code>0</code>).</p>
       </attribute>
 
       <attribute name="semaphoreFairness" required="false">
         <p>Flag to determine if the per session Semaphore will grant requests
         for the Semaphore in the same order they were received. Has no effect if
-        <strong>semaphoreBlockOnAcquire</strong> is <code>false</code>. If not
+        <strong>semaphoreAcquireTime</strong> is <code>0</code>. If not
         specified, the default value of <code>true</code> will be used.</p>
       </attribute>
 
