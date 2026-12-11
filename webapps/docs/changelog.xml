@@ -258,6 +258,13 @@
         are evaluated correctly when a resource has no lock or several locks.
         (abernal)
       </fix>
+      <fix>
+        When a database connection cannot be obtained, the
+        <code>DataSourceStore</code> session store operations now fail with an
+        <code>IOException</code> instead of silently reporting success. This
+        prevents sessions from being passivated out of memory and lost when the
+        database is temporarily unavailable. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">

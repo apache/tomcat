@@ -19,6 +19,7 @@ package org.apache.catalina.session;
 import java.io.IOException;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -189,6 +190,41 @@ public class TestPersistentManagerDataSourceStore extends TomcatBaseTest {
         } finally {
             store.clear();
             store.stop();
+        }
+    }
+
+    @Test
+    public void testUnavailableDatabase() throws Exception {
+        StandardManager manager = new StandardManager();
+        TesterContext testerContext = new TesterContext();
+        testerContext.setServletContext(new TesterServletContext());
+        manager.setContext(testerContext);
+
+        UnavailableDataSourceStore store = new UnavailableDataSourceStore();
+        store.setManager(manager);
+        store.start();
+        try {
+            StandardSession session = (StandardSession) manager.createSession("unavailable-db");
+            session.setManager(manager);
+
+            // All operations must fail with an IOException rather than
+            // silently reporting success or an empty store
+            Assert.assertThrows(IOException.class, () -> store.save(session));
+            Assert.assertThrows(IOException.class, () -> store.load(session.getId()));
+            Assert.assertThrows(IOException.class, () -> store.keys());
+            Assert.assertThrows(IOException.class, () -> store.expiredKeys());
+            Assert.assertThrows(IOException.class, () -> store.getSize());
+            Assert.assertThrows(IOException.class, () -> store.remove(session.getId()));
+            Assert.assertThrows(IOException.class, () -> store.clear());
+        } finally {
+            store.stop();
+        }
+    }
+
+    private static class UnavailableDataSourceStore extends DataSourceStore {
+        @Override
+        protected Connection open() throws SQLException {
+            throw new SQLException("Test database unavailable");
         }
     }
 

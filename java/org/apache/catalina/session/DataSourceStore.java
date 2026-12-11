@@ -380,7 +380,7 @@ public class DataSourceStore extends StoreBase {
             }
         });
 
-        return keys == null ? new String[0] : keys;
+        return keys;
     }
 
     @Override
@@ -400,7 +400,7 @@ public class DataSourceStore extends StoreBase {
             }
         });
 
-        return size == null ? 0 : size.intValue();
+        return size.intValue();
     }
 
     @Override
@@ -549,13 +549,14 @@ public class DataSourceStore extends StoreBase {
     // --------------------------------------------------------- Protected Methods
 
     /**
-     * Check the connection associated with this store, if it's <code>null</code> or closed try to reopen it. Returns
-     * <code>null</code> if the connection could not be established.
+     * Check the connection associated with this store, if it's <code>null</code> or closed try to reopen it.
      *
      * @return <code>Connection</code> if the connection succeeded
+     *
+     * @throws IOException if a connection could not be established
      */
-    protected Connection getConnection() {
-        Connection conn = null;
+    protected Connection getConnection() throws IOException {
+        Connection conn;
         try {
             conn = open();
             if (conn == null || conn.isClosed()) {
@@ -566,7 +567,11 @@ public class DataSourceStore extends StoreBase {
                 }
             }
         } catch (SQLException ex) {
-            manager.getContext().getLogger().error(sm.getString("dataSourceStore.checkConnectionSQLException"), ex);
+            throw new IOException(sm.getString("dataSourceStore.checkConnectionSQLException"), ex);
+        }
+
+        if (conn == null) {
+            throw new IOException(sm.getString("dataSourceStore.checkConnectionDBReOpenFail"));
         }
 
         return conn;
@@ -672,16 +677,7 @@ public class DataSourceStore extends StoreBase {
 
         int numberOfTries = 2;
         while (numberOfTries > 0) {
-            /*
-             * TODO: To further improve consistency, consider refactoring getConnection so an IOException is thrown here
-             * with a nested SQLException if a connection cannot be obtained. This would also allow some of the null
-             * handling on return to be removed.
-             */
             Connection _conn = getConnection();
-            if (_conn == null) {
-                return null;
-            }
-
             try {
                 return operation.execute(_conn);
             } catch (SQLException e) {
