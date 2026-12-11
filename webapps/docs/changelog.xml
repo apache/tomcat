@@ -309,6 +309,13 @@
         escalates the failure into an HTTP 500 response for a request that was
         processed successfully. (remm)
       </fix>
+      <fix>
+        When the log file cannot be opened, for example because of a transient
+        I/O error when a new file is opened after a date rollover, the
+        <code>AccessLogValve</code> now retries the open on a subsequent
+        rotation check instead of silently discarding every access log entry
+        until the next date change or restart. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
