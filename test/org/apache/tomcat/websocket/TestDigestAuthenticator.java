@@ -42,6 +42,33 @@ public class TestDigestAuthenticator {
         doTestAuthorization("auth-int");
     }
 
+    @Test
+    public void testAuthorizationRealmWithQuotedPairs() throws Exception {
+        // Note: Java escaped. The realm as the server sees it is CORP\Intranet "Test"
+        String escapedRealm = "CORP\\\\Intranet \\\"Test\\\"";
+        String realm = "CORP\\Intranet \"Test\"";
+        String nonce = "0000f844a605d5c0cb0270f1e2f10ca0";
+
+        String authenticateHeader = "Digest realm=\"" + escapedRealm + "\", qop=\"auth\", nonce=\"" + nonce +
+                "\", algorithm=MD5";
+
+        DigestAuthenticator authenticator = new DigestAuthenticator();
+        String authorization =
+                authenticator.getAuthorization("GET", "/ws/echo", authenticateHeader, "user", "password", null);
+
+        // The realm must be sent back escaped
+        Assert.assertTrue(authorization, authorization.contains("realm=\"" + escapedRealm + "\","));
+
+        // The digest must be calculated using the unescaped realm
+        String response = extract(RESPONSE_PATTERN, authorization);
+        String cnonce = extract(CNONCE_PATTERN, authorization);
+        String nc = extract(NC_PATTERN, authorization);
+        String a1 = "user:" + realm + ":password";
+        String a2 = "GET:/ws/echo";
+        Assert.assertEquals(
+                encode(encode(a1) + ":" + nonce + ":" + nc + ":" + cnonce + ":auth:" + encode(a2)), response);
+    }
+
     @Test(expected = AuthenticationException.class)
     public void testAuthorizationMissingRealm() throws Exception {
         String authenticateHeader =

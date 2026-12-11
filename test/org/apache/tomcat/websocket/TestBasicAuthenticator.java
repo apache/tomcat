@@ -54,6 +54,16 @@ public class TestBasicAuthenticator {
         Assert.assertEquals(" Basic " + encode("user:password", StandardCharsets.UTF_8), authorization);
     }
 
+    @Test
+    public void testAuthorizationRealmWithQuotedPairs() throws Exception {
+        // Note: Java escaped. The configured realm is CORP\Intranet "Test"
+        BasicAuthenticator authenticator = new BasicAuthenticator();
+        String authorization = authenticator.getAuthorization("GET", "/ws/echo",
+                "Basic realm=\"CORP\\\\Intranet \\\"Test\\\"\"", "user", "password",
+                "CORP\\Intranet \"Test\"");
+        Assert.assertEquals(" Basic " + encode("user:password", StandardCharsets.UTF_8), authorization);
+    }
+
     @Test(expected = AuthenticationException.class)
     public void testAuthorizationCharsetIso88592() throws Exception {
         // RFC 7617 section 2.1: UTF-8 is the only permitted value

@@ -305,6 +305,11 @@
         <code>WWW-Authenticate</code> header. (abernal)
       </fix>
       <fix>
+        Quote the opaque value in DIGEST authentication challenges so that a
+        value containing a quote or a backslash produces a valid
+        <code>WWW-Authenticate</code> header. (markt)
+      </fix>
+      <fix>
         Include the <code>Vary</code> header in a 304 response from the
         <code>DefaultServlet</code> for a resource that has a precompressed
         variant. (abernal)
@@ -574,6 +579,11 @@
         <code>Writer</code> and <code>OutputStream</code>. (markt)
       </fix>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
+      <fix>
+        Correctly handle quoted-pairs in the quoted-string values of BASIC and
+        DIGEST authentication challenges in the WebSocket client and escape the
+        values sent in the DIGEST authorization header. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">
