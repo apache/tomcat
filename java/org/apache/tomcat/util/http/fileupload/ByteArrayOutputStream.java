@@ -26,21 +26,23 @@ import java.util.List;
  * written into a byte array. The buffer automatically grows as data
  * is written to it.
  * <p>
- * The data can be retrieved using <code>toByteArray()</code> and
- * <code>toString()</code>.
- * <p>
- * Closing a {@code ByteArrayOutputStream} has no effect. The methods in
+ * The data can be retrieved using {@code toByteArray()} and
+ * {@code toString()}.
+ * Closing a {@link ByteArrayOutputStream} has no effect. The methods in
  * this class can be called after the stream has been closed without
- * generating an {@code IOException}.
+ * generating an {@link IOException}.
+ * </p>
  * <p>
  * This is an alternative implementation of the {@link java.io.ByteArrayOutputStream}
  * class. The original implementation only allocates 32 bytes at the beginning.
- * As this class is designed for heavy duty it starts at 1024 bytes. In contrast
- * to the original it doesn't reallocate the whole memory block but allocates
- * additional buffers. This way no buffers need to be garbage collected and
- * the contents don't have to be copied to the new buffer. This class is
- * designed to behave exactly like the original. The only exception is the
- * deprecated toString(int) method that has been ignored.
+ * As this class is designed for heavy duty it starts at {@value #DEFAULT_SIZE} bytes. In contrast to the original it
+ * doesn't reallocate the whole memory block but allocates additional buffers. This
+ * way no buffers need to be garbage collected and the contents don't have
+ * to be copied to the new buffer. This class is designed to behave exactly
+ * like the original. The only exception is the deprecated
+ * {@link java.io.ByteArrayOutputStream#toString(int)} method that has been
+ * ignored.
+ * </p>
  */
 public class ByteArrayOutputStream extends OutputStream {
 
@@ -61,15 +63,15 @@ public class ByteArrayOutputStream extends OutputStream {
     private int count;
 
     /**
-     * Creates a new byte array output stream. The buffer capacity is
-     * initially 1024 bytes, though its size increases if necessary.
+     * Constructs a new byte array output stream. The buffer capacity is
+     * initially {@value #DEFAULT_SIZE} bytes, though its size increases if necessary.
      */
     public ByteArrayOutputStream() {
         this(DEFAULT_SIZE);
     }
 
     /**
-     * Creates a new byte array output stream, with a buffer capacity of
+     * Constructs a new byte array output stream, with a buffer capacity of
      * the specified size, in bytes.
      *
      * @param size  the initial size
@@ -77,8 +79,7 @@ public class ByteArrayOutputStream extends OutputStream {
      */
     public ByteArrayOutputStream(final int size) {
         if (size < 0) {
-            throw new IllegalArgumentException(
-                "Negative initial size: " + size);
+            throw new IllegalArgumentException("Negative initial size: " + size);
         }
         synchronized (this) {
             needNewBuffer(size);
@@ -89,25 +90,23 @@ public class ByteArrayOutputStream extends OutputStream {
      * Makes a new buffer available either by allocating
      * a new one or re-cycling an existing one.
      *
-     * @param newcount  the size of the buffer if one is created
+     * @param newCount  the size of the buffer if one is created
      */
-    private void needNewBuffer(final int newcount) {
+    private void needNewBuffer(final int newCount) {
         if (currentBufferIndex < buffers.size() - 1) {
-            //Recycling old buffer
+            // Recycling old buffer
             filledBufferSum += currentBuffer.length;
 
             currentBufferIndex++;
             currentBuffer = buffers.get(currentBufferIndex);
         } else {
-            //Creating new buffer
-            int newBufferSize;
+            // Creating new buffer
+            final int newBufferSize;
             if (currentBuffer == null) {
-                newBufferSize = newcount;
+                newBufferSize = newCount;
                 filledBufferSum = 0;
             } else {
-                newBufferSize = Math.max(
-                    currentBuffer.length << 1,
-                    newcount - filledBufferSum);
+                newBufferSize = Math.max(currentBuffer.length << 1, newCount - filledBufferSum);
                 filledBufferSum += currentBuffer.length;
             }
 
@@ -118,24 +117,25 @@ public class ByteArrayOutputStream extends OutputStream {
     }
 
     /**
-     * Write the bytes to byte array.
+     * Writes the bytes to the byte array.
      * @param b the bytes to write
      * @param off The start offset
      * @param len The number of bytes to write
      */
     @Override
     public void write(final byte[] b, final int off, final int len) {
-        if ((off < 0)
-                || (off > b.length)
-                || (len < 0)
-                || ((off + len) > b.length)
-                || ((off + len) < 0)) {
+        if (off < 0
+                || off > b.length
+                || len < 0
+                || off + len > b.length
+                || off + len < 0) {
             throw new IndexOutOfBoundsException();
-        } else if (len == 0) {
+        }
+        if (len == 0) {
             return;
         }
         synchronized (this) {
-            final int newcount = count + len;
+            final int newCount = count + len;
             int remaining = len;
             int inBufferPos = count - filledBufferSum;
             while (remaining > 0) {
@@ -143,16 +143,16 @@ public class ByteArrayOutputStream extends OutputStream {
                 System.arraycopy(b, off + len - remaining, currentBuffer, inBufferPos, part);
                 remaining -= part;
                 if (remaining > 0) {
-                    needNewBuffer(newcount);
+                    needNewBuffer(newCount);
                     inBufferPos = 0;
                 }
             }
-            count = newcount;
+            count = newCount;
         }
     }
 
     /**
-     * Write a byte to byte array.
+     * Writes a byte to byte array.
      * @param b the byte to write
      */
     @Override
@@ -211,17 +211,17 @@ public class ByteArrayOutputStream extends OutputStream {
         if (remaining == 0) {
             return EMPTY_BYTE_ARRAY;
         }
-        final byte newbuf[] = new byte[remaining];
+        final byte[] newBuf = new byte[remaining];
         int pos = 0;
         for (final byte[] buf : buffers) {
             final int c = Math.min(buf.length, remaining);
-            System.arraycopy(buf, 0, newbuf, pos, c);
+            System.arraycopy(buf, 0, newBuf, pos, c);
             pos += c;
             remaining -= c;
             if (remaining == 0) {
                 break;
             }
         }
-        return newbuf;
+        return newBuf;
     }
 }

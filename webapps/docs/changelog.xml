@@ -378,6 +378,15 @@
       </fix>
     </changelog>
   </subsection>
+  <subsection name="Other">
+    <changelog>
+      <update>
+        Align the classes in the internal fork of Apache Commons FileUpload
+        that were copied from Apache Commons IO with the code in Apache Commons
+        IO 2.19.0. (markt)
+      </update>
+    </changelog>
+  </subsection>
 </section>
 <section name="Tomcat 10.1.63 (schultz)" rtext="2026-12-09">
   <subsection name="Catalina">
