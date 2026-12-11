@@ -548,6 +548,13 @@
         hold the connection open indefinitely. This matches the behaviour of
         the HTTP/2 parser used with blocking IO. (remm)
       </fix>
+      <fix>
+        When a request that used <code>Expect: 100-continue</code> was
+        completed by a protocol upgrade, the unread request body was not
+        swallowed and could be delivered to the upgraded protocol as leftover
+        input instead of being discarded. The request body is now swallowed
+        for upgrades in the same way as for any other request. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="jdbc-pool">
