@@ -427,6 +427,11 @@
   <subsection name="Coyote">
     <changelog>
       <fix>
+        When using HTTP/2, a blocking read of the request body now fails if the
+        stream has been reset because of a malformed request, rather than ending
+        as if the body was complete. (abernal)
+      </fix>
+      <fix>
         Use the <code>certificateChainFile</code> only if the PEM certificate
         file (all TLS implementations) or the PKCS#12 bundle (OpenSSL FFM
         implementation) contains the server certificate alone. If it already

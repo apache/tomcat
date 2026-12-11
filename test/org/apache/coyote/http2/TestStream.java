@@ -598,6 +598,90 @@ public class TestStream extends Http2TestBase {
     }
 
 
+    @Test
+    public void testBlockingReadAfterStreamError() throws Exception {
+        enableHttp2();
+
+        Tomcat tomcat = getTomcatInstance();
+        Context ctxt = getProgrammaticRootContext();
+        Tomcat.addServlet(ctxt, "simple", new SimpleServlet());
+        ctxt.addServletMapping("/simple", "simple");
+        ReadResult readResult = new ReadResult();
+        Tomcat.addServlet(ctxt, "readResult", readResult);
+        ctxt.addServletMapping("/readResult", "readResult");
+        tomcat.start();
+
+        openClientConnection();
+        doHttpUpgrade();
+        sendClientPreface();
+        validateHttp2InitialResponse();
+
+        byte[] headersFrameHeader = new byte[9];
+        ByteBuffer headersPayload = ByteBuffer.allocate(128);
+        MimeHeaders headers = new MimeHeaders();
+        headers.addValue(":method").setString(Method.POST);
+        headers.addValue(":scheme").setString("http");
+        headers.addValue(":path").setString("/readResult");
+        headers.addValue(":authority").setString("localhost:" + getPort());
+        headers.addValue("content-length").setLong(100);
+        hpackEncoder.encode(headers, headersPayload);
+        headersPayload.flip();
+        ByteUtil.setThreeBytes(headersFrameHeader, 0, headersPayload.limit());
+        headersFrameHeader[3] = FrameType.HEADERS.getIdByte();
+        // Flags. end of headers (0x04)
+        headersFrameHeader[4] = 0x04;
+        ByteUtil.set31Bits(headersFrameHeader, 5, 3);
+        writeFrame(headersFrameHeader, headersPayload);
+
+        // Let the servlet block in read()
+        Assert.assertTrue(readResult.reading.await(10, TimeUnit.SECONDS));
+        Thread.sleep(200);
+
+        // Less data than the declared content length
+        byte[] dataFrameHeader = new byte[9];
+        ByteBuffer dataPayload = ByteBuffer.allocate(60);
+        while (dataPayload.hasRemaining()) {
+            dataPayload.put((byte) 'x');
+        }
+        dataPayload.flip();
+        ByteUtil.setThreeBytes(dataFrameHeader, 0, dataPayload.limit());
+        // Flags. end of stream (0x01)
+        dataFrameHeader[4] = 0x01;
+        ByteUtil.set31Bits(dataFrameHeader, 5, 3);
+        writeFrame(dataFrameHeader, dataPayload);
+
+        Assert.assertTrue(readResult.done.await(10, TimeUnit.SECONDS));
+        Assert.assertEquals("IOException", readResult.result.get());
+    }
+
+
+    private static final class ReadResult extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        private final transient CountDownLatch reading = new CountDownLatch(1);
+        private final transient CountDownLatch done = new CountDownLatch(1);
+        private final transient AtomicReference<String> result = new AtomicReference<>();
+
+        @Override
+        protected void doPost(HttpServletRequest request, HttpServletResponse response)
+                throws ServletException, IOException {
+            reading.countDown();
+            try {
+                long count = 0;
+                while (request.getInputStream().read() != -1) {
+                    count++;
+                }
+                result.set("complete " + count);
+            } catch (IOException ioe) {
+                result.set("IOException");
+            } finally {
+                done.countDown();
+            }
+        }
+    }
+
+
     private static final class ReadBody extends HttpServlet {
 
         private static final long serialVersionUID = 1L;
