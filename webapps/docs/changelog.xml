@@ -278,6 +278,13 @@
         fragments declaring the same error page were reported as defined
         inconsistently and the application failed to deploy. (remm)
       </fix>
+      <fix>
+        Do not report a merge conflict for identical <code>display-name</code>
+        declarations when merging web application fragments. The display-name
+        merge failed whenever more than one fragment defined a display-name,
+        even when all the values were the same, so valid applications failed to
+        deploy. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
