@@ -258,6 +258,12 @@
         variable can no longer add to or alter the arguments of the command.
         (markt)
       </fix>
+      <fix>
+        Evaluate WebDAV <code>If</code> header conditions against all the lock
+        tokens of a resource so that <code>Not</code> conditions and entity tags
+        are evaluated correctly when a resource has no lock or several locks.
+        (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
