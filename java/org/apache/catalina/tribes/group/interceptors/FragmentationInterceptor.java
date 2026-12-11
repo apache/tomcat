@@ -26,6 +26,7 @@ import org.apache.catalina.tribes.ChannelMessage;
 import org.apache.catalina.tribes.Member;
 import org.apache.catalina.tribes.group.ChannelInterceptorBase;
 import org.apache.catalina.tribes.group.InterceptorPayload;
+import org.apache.catalina.tribes.io.ChannelData;
 import org.apache.catalina.tribes.io.XByteBuffer;
 import org.apache.catalina.tribes.util.StringManager;
 import org.apache.juli.logging.Log;
@@ -205,25 +206,31 @@ public class FragmentationInterceptor extends ChannelInterceptorBase implements 
         }
         ChannelMessage[] messages = new ChannelMessage[count];
         int remaining = size;
+        byte[] data = msg.getMessage().getBytesDirect();
         for (int i = 0; i < count; i++) {
-            ChannelMessage tmp = (ChannelMessage) msg.clone();
             int offset = (i * maxSize);
             int length = Math.min(remaining, maxSize);
-            tmp.getMessage().clear();
-            tmp.getMessage().append(msg.getMessage().getBytesDirect(), offset, length);
+            // Build the fragment directly. Cloning the message for every fragment would
+            // retain count full-size copies of the payload (O(count × size) bytes of memory
+            // and the same amount of copying) until the send loop completes. The fragment is
+            // the payload slice plus the message nr, the total number of messages and the
+            // frag flag.
+            XByteBuffer fragment = new XByteBuffer(length + 9, false);
+            fragment.append(data, offset, length);
             // add the msg nr
-            // tmp.getMessage().append(XByteBuffer.toBytes(i),0,4);
-            tmp.getMessage().append(i);
+            fragment.append(i);
             // add the total nr of messages
-            // tmp.getMessage().append(XByteBuffer.toBytes(count),0,4);
-            tmp.getMessage().append(count);
+            fragment.append(count);
             // add true as the frag flag
-            // byte[] flag = XByteBuffer.toBytes(true);
-            // tmp.getMessage().append(flag,0,flag.length);
-            tmp.getMessage().append(true);
+            fragment.append(true);
+            ChannelData tmp = new ChannelData(false);
+            tmp.setUniqueId(msg.getUniqueId());
+            tmp.setAddress(msg.getAddress());
+            tmp.setOptions(msg.getOptions());
+            tmp.setTimestamp(msg.getTimestamp());
+            tmp.setMessage(fragment);
             messages[i] = tmp;
             remaining -= length;
-
         }
         for (ChannelMessage message : messages) {
             super.sendMessage(destination, message, payload);

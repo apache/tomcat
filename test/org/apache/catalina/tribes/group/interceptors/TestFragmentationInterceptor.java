@@ -71,6 +71,17 @@ public class TestFragmentationInterceptor {
         }
     }
 
+    private static class RetainingSender extends ChannelInterceptorBase {
+
+        private final List<ChannelMessage> captured = new ArrayList<>();
+
+        @Override
+        public void sendMessage(Member[] destination, ChannelMessage msg, InterceptorPayload payload)
+                throws ChannelException {
+            captured.add(msg);
+        }
+    }
+
     private static ChannelData createMessage(byte[] payload, Member source) {
         return createMessage(payload, source, UUIDGenerator.randomUUID(false));
     }
@@ -231,6 +242,41 @@ public class TestFragmentationInterceptor {
         Assert.assertNotNull("Assembled message was not delivered", delivery.delivered);
         Assert.assertArrayEquals("Assembled message does not match the original payload",
                 payload, bytesOf(delivery.delivered));
+    }
+
+    /*
+     * Each fragment must retain only its slice of the payload, not a full copy of the message.
+     * Cloning the message for every fragment retained count full-size copies (O(count × size)
+     * bytes of memory and copying) until the send loop completed.
+     */
+    @Test
+    public void testFragmentsDoNotRetainFullMessageCopies() throws Exception {
+        Member destination = new MemberImpl("localhost", 4000, -1);
+        byte[] uniqueId = UUIDGenerator.randomUUID(false);
+        byte[] payload = new byte[64 * 1024];
+        Arrays.fill(payload, (byte) 'x');
+        ChannelData original = createMessage(payload, destination, uniqueId);
+        original.setOptions(7);
+        original.setTimestamp(123456789L);
+
+        FragmentationInterceptor sender = new FragmentationInterceptor();
+        sender.setMaxSize(1024);
+        RetainingSender capture = new RetainingSender();
+        sender.setChannel(new GroupChannel());
+        sender.setNext(capture);
+        sender.sendMessage(new Member[] { destination }, original, null);
+
+        Assert.assertEquals(64, capture.captured.size());
+        for (ChannelMessage fragment : capture.captured) {
+            // Each fragment buffer holds only the payload slice plus the 9 byte trailer
+            Assert.assertTrue("Fragment retains a full-size copy of the message",
+                    fragment.getMessage().getBytesDirect().length <= 1024 + 9);
+            // The metadata needed to reassemble and deliver the message is preserved
+            Assert.assertArrayEquals(uniqueId, fragment.getUniqueId());
+            Assert.assertSame(destination, fragment.getAddress());
+            Assert.assertEquals(7, fragment.getOptions());
+            Assert.assertEquals(123456789L, fragment.getTimestamp());
+        }
     }
 
     @Test
