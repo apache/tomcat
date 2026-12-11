@@ -1026,9 +1026,13 @@ public class Http11InputBuffer implements InputBuffer, ApplicationBufferHandler 
                     break;
                 } else {
                     // Copying one extra space in the buffer (since there must
-                    // be at least one space inserted between the lines)
-                    byteBuffer.put(headerData.realPos, Constants.SP);
-                    headerData.realPos++;
+                    // be at least one space inserted between the lines). A fold
+                    // before the value is leading whitespace, which is not part
+                    // of the field value (RFC 9110 section 5.5).
+                    if (headerData.realPos > headerData.start) {
+                        byteBuffer.put(headerData.realPos, Constants.SP);
+                        headerData.realPos++;
+                    }
                     headerParsePos = HeaderParsePosition.HEADER_VALUE_START;
                 }
             }
