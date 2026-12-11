@@ -759,6 +759,15 @@
         gigabyte and could exhaust the heap, stalling or crashing the node.
         Each fragment is now built directly from its slice of the payload. (remm)
       </fix>
+      <fix>
+        A failure while scheduling membership recovery no longer disables recovery
+        permanently for the whole JVM. Previously, when a receiver or sender thread
+        reached the recovery threshold after the service had been stopped, the
+        recovery could fail after the flag that only one recovery may run at a time
+        had been claimed, leaving the flag set for the lifetime of the JVM so that
+        no further recovery was ever attempted. The flag is now reset when
+        scheduling fails. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="jdbc-pool">
