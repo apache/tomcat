@@ -19,12 +19,15 @@ package org.apache.tomcat.util.http.fileupload;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.util.Objects;
 
 
 /**
  * General file manipulation utilities.
  * <p>
  * Facilities are provided in the following areas:
+ * </p>
  * <ul>
  * <li>writing to a file
  * <li>reading from a file
@@ -38,11 +41,15 @@ import java.io.IOException;
  * <li>calculating a checksum
  * </ul>
  * <p>
- * Note that a specific charset should be specified whenever possible.
- * Relying on the platform default means that the code is Locale-dependent.
- * Only use the default if the files are known to always use the platform default.
+ * Note that a specific charset should be specified whenever possible. Relying on the platform default means that the
+ * code is Locale-dependent. Only use the default if the files are known to always use the platform default.
+ * </p>
  * <p>
- * Origin of code: Excalibur, Alexandria, Commons-Utils
+ * {@link SecurityException} are not documented in the Javadoc.
+ * </p>
+ * <p>
+ * Provenance: Excalibur, Alexandria, Commons-Utils
+ * </p>
  */
 public class FileUtils {
 
@@ -53,52 +60,17 @@ public class FileUtils {
         super();
     }
 
-    //-----------------------------------------------------------------------
-    /**
-     * Deletes a directory recursively.
-     *
-     * @param directory directory to delete
-     * @throws IOException              in case deletion is unsuccessful
-     * @throws IllegalArgumentException if {@code directory} does not exist or is not a directory
-     */
-    public static void deleteDirectory(final File directory) throws IOException {
-        if (!directory.exists()) {
-            return;
-        }
-
-        if (!isSymlink(directory)) {
-            cleanDirectory(directory);
-        }
-
-        if (!directory.delete()) {
-            final String message =
-                    "Unable to delete directory " + directory + ".";
-            throw new IOException(message);
-        }
-    }
-
     /**
      * Cleans a directory without deleting it.
      *
      * @param directory directory to clean
-     * @throws IOException              in case cleaning is unsuccessful
-     * @throws IllegalArgumentException if {@code directory} does not exist or is not a directory
+     * @throws NullPointerException if the given {@link File} is {@code null}.
+     * @throws IllegalArgumentException if the {@code directory} does not exist or is not a directory.
+     * @throws IOException if an I/O error occurs.
+     * @see #forceDelete(File)
      */
     public static void cleanDirectory(final File directory) throws IOException {
-        if (!directory.exists()) {
-            final String message = directory + " does not exist";
-            throw new IllegalArgumentException(message);
-        }
-
-        if (!directory.isDirectory()) {
-            final String message = directory + " is not a directory";
-            throw new IllegalArgumentException(message);
-        }
-
-        final File[] files = directory.listFiles();
-        if (files == null) {  // null if security restricted
-            throw new IOException("Failed to list contents of " + directory);
-        }
+        final File[] files = listFiles(directory);
 
         IOException exception = null;
         for (File file : files) {
@@ -114,21 +86,65 @@ public class FileUtils {
         }
     }
 
-    //-----------------------------------------------------------------------
     /**
-     * Deletes a file. If file is a directory, delete it and all sub-directories.
+     * Cleans a directory without deleting it.
+     *
+     * @param directory directory to clean, must not be {@code null}
+     * @throws NullPointerException if the given {@link File} is {@code null}.
+     * @throws IllegalArgumentException if the {@code directory} does not exist or is not a directory.
+     * @throws IOException if an I/O error occurs.
+     * @see #forceDeleteOnExit(File)
+     */
+    private static void cleanDirectoryOnExit(final File directory) throws IOException {
+        final File[] files = listFiles(directory);
+
+        IOException exception = null;
+        for (final File file : files) {
+            try {
+                forceDeleteOnExit(file);
+            } catch (final IOException ioe) {
+                exception = ioe;
+            }
+        }
+
+        if (null != exception) {
+            throw exception;
+        }
+    }
+
+    /**
+     * Deletes a directory recursively.
+     *
+     * @param directory directory to delete
+     * @throws IOException              in case deletion is unsuccessful
+     * @throws NullPointerException     if the parameter is {@code null}
+     * @throws IllegalArgumentException if {@code directory} is not a directory
+     */
+    public static void deleteDirectory(final File directory) throws IOException {
+        Objects.requireNonNull(directory, "directory");
+        if (!directory.exists()) {
+            return;
+        }
+        if (!isSymlink(directory)) {
+            cleanDirectory(directory);
+        }
+        Files.delete(directory.toPath());
+    }
+
+    /**
+     * Deletes a file or directory. For a directory, delete it and all subdirectories.
      * <p>
      * The difference between File.delete() and this method are:
+     * </p>
      * <ul>
-     * <li>A directory to be deleted does not have to be empty.</li>
-     * <li>You get exceptions when a file or directory cannot be deleted.
-     * (java.io.File methods returns a boolean)</li>
+     * <li>The directory does not have to be empty.</li>
+     * <li>You get an exception when a file or directory cannot be deleted.</li>
      * </ul>
      *
-     * @param file file or directory to delete, must not be {@code null}
-     * @throws NullPointerException  if the directory is {@code null}
-     * @throws FileNotFoundException if the file was not found
-     * @throws IOException           in case deletion is unsuccessful
+     * @param file file or directory to delete, must not be {@code null}.
+     * @throws NullPointerException  if the file is {@code null}.
+     * @throws FileNotFoundException if the file was not found.
+     * @throws IOException           in case deletion is unsuccessful.
      */
     public static void forceDelete(final File file) throws IOException {
         if (file.isDirectory()) {
@@ -148,13 +164,14 @@ public class FileUtils {
 
     /**
      * Schedules a file to be deleted when JVM exits.
-     * If file is directory delete it and all sub-directories.
+     * If file is directory delete it and all subdirectories.
      *
-     * @param file file or directory to delete, must not be {@code null}
-     * @throws NullPointerException if the file is {@code null}
-     * @throws IOException          in case deletion is unsuccessful
+     * @param file file or directory to delete, must not be {@code null}.
+     * @throws NullPointerException if the file is {@code null}.
+     * @throws IOException          in case deletion is unsuccessful.
      */
     public static void forceDeleteOnExit(final File file) throws IOException {
+        Objects.requireNonNull(file, "file");
         if (file.isDirectory()) {
             deleteDirectoryOnExit(file);
         } else {
@@ -181,129 +198,83 @@ public class FileUtils {
     }
 
     /**
-     * Cleans a directory without deleting it.
+     * Creates all directories for a File object, including any necessary but non-existent parent directories. If the
+     * {@code directory} already exists or is null, nothing happens.
+     * <p>
+     * Calls {@link File#mkdirs()} and throws an {@link IOException} on failure.
+     * </p>
      *
-     * @param directory directory to clean, must not be {@code null}
-     * @throws NullPointerException if the directory is {@code null}
-     * @throws IOException          in case cleaning is unsuccessful
-     */
-    private static void cleanDirectoryOnExit(final File directory) throws IOException {
-        if (!directory.exists()) {
-            String message = directory + " does not exist";
-            throw new IllegalArgumentException(message);
-        }
-
-        if (!directory.isDirectory()) {
-            String message = directory + " is not a directory";
-            throw new IllegalArgumentException(message);
-        }
-
-        File[] files = directory.listFiles();
-        if (files == null) {  // null if security restricted
-            throw new IOException("Failed to list contents of " + directory);
-        }
-
-        IOException exception = null;
-        for (File file : files) {
-            try {
-                forceDeleteOnExit(file);
-            } catch (IOException ioe) {
-                exception = ioe;
-            }
-        }
-
-        if (null != exception) {
-            throw exception;
-        }
-    }
-
-    /**
-     * Makes a directory, including any necessary but nonexistent parent
-     * directories. If a file already exists with specified name but it is
-     * not a directory then an IOException is thrown.
-     * If the directory cannot be created (or does not already exist)
-     * then an IOException is thrown.
-     *
-     * @param directory directory to create, must not be {@code null}
-     * @throws NullPointerException if the directory is {@code null}
-     * @throws IOException          if the directory cannot be created or the file already exists but is not a directory
+     * @param directory the receiver for {@code mkdirs()}. If the {@code directory} already exists or is null, nothing
+     *                  happens.
+     * @throws IOException       if the directory was not created along with all its parent directories.
+     * @throws IOException       if the given file object is not a directory.
+     * @throws SecurityException See {@link File#mkdirs()}.
+     * @see File#mkdirs()
      */
     public static void forceMkdir(final File directory) throws IOException {
-        if (directory.exists()) {
-            if (!directory.isDirectory()) {
-                final String message =
-                        "File "
-                                + directory
-                                + " exists and is "
-                                + "not a directory. Unable to create directory.";
-                throw new IOException(message);
-            }
-        } else {
-            if (!directory.mkdirs()) {
-                // Double-check that some other thread or process hasn't made
-                // the directory in the background
-                if (!directory.isDirectory()) {
-                    final String message =
-                            "Unable to create directory " + directory;
-                    throw new IOException(message);
-                }
-            }
+        if (directory != null && !directory.mkdirs() && !directory.isDirectory()) {
+            throw new IOException("Cannot create directory '" + directory + "'.");
         }
     }
 
     /**
-     * Makes any necessary but nonexistent parent directories for a given File. If the parent directory cannot be
-     * created then an IOException is thrown.
+     * Creates all directories for a File object, including any necessary but non-existent parent directories. If the
+     * parent directory already exists or is null, nothing happens.
+     * <p>
+     * Calls {@link File#mkdirs()} for the parent of {@code file}.
+     * </p>
      *
-     * @param file file with parent to create, must not be {@code null}
-     * @throws NullPointerException if the file is {@code null}
-     * @throws IOException          if the parent directory cannot be created
+     * @param file file with parents to create, must not be {@code null}.
+     * @throws NullPointerException if the file is {@code null}.
+     * @throws IOException          if the directory was not created along with all its parent directories.
+     * @throws SecurityException    See {@link File#mkdirs()}.
+     * @see File#mkdirs()
      * @since IO 2.5
      */
     public static void forceMkdirParent(final File file) throws IOException {
-        final File parent = file.getParentFile();
-        if (parent == null) {
-            return;
-        }
-        forceMkdir(parent);
+        forceMkdir(Objects.requireNonNull(file, "file").getParentFile());
     }
 
+    /**
+     * Tests whether the specified file is a symbolic link rather than an actual file.
+     * <p>
+     * This method delegates to {@link Files#isSymbolicLink(java.nio.file.Path path)}
+     * </p>
+     *
+     * @param file the file to test.
+     * @return true if the file is a symbolic link, see {@link Files#isSymbolicLink(java.nio.file.Path path)}.
+     * @since IO 2.0
+     * @see Files#isSymbolicLink(java.nio.file.Path)
+     */
+    public static boolean isSymlink(final File file) {
+        return file != null && Files.isSymbolicLink(file.toPath());
+    }
 
     /**
-     * Determines whether the specified file is a Symbolic Link rather than an actual file.
-     * <p>
-     * Will not return true if there is a Symbolic Link anywhere in the path,
-     * only if the specific file is.
-     * <p>
-     * <b>Note:</b> the current implementation always returns {@code false} if
-     * the system is detected as Windows using
-     * {@link File#separatorChar} == '\\'
+     * Lists files in a directory, asserting that the supplied directory exists and is a directory.
      *
-     * @param file the file to check
-     * @return true if the file is a Symbolic Link
-     * @throws IOException if an IO error occurs while checking the file
-     * @since IO 2.0
+     * @param directory The directory to list.
+     * @return The files in the directory, never {@code null}.
+     * @throws NullPointerException     if the {@code directory} is {@code null}.
+     * @throws IllegalArgumentException if the {@code directory} does not exist or is not a directory.
+     * @throws IOException              if an I/O error occurs per {@link File#listFiles()}.
+     * @throws SecurityException        If a security manager exists and its {@link SecurityManager#checkRead(String)}
+     *                                  method denies read access to the directory.
      */
-    public static boolean isSymlink(File file) throws IOException {
-        if (file == null) {
-            throw new NullPointerException("File must not be null");
+    private static File[] listFiles(final File directory) throws IOException {
+        Objects.requireNonNull(directory, "directory");
+        if (!directory.exists()) {
+            throw new IllegalArgumentException("File system element for parameter 'directory' does not exist: '" +
+                    directory + "'");
         }
-        //FilenameUtils.isSystemWindows()
-        if (File.separatorChar == '\\') {
-            return false;
+        if (!directory.isDirectory()) {
+            throw new IllegalArgumentException("Parameter 'directory' is not a directory: '" + directory + "'");
         }
-        File fileInCanonicalDir = null;
-        if (file.getParent() == null) {
-            fileInCanonicalDir = file;
-        } else {
-            File canonicalDir = file.getParentFile().getCanonicalFile();
-            fileInCanonicalDir = new File(canonicalDir, file.getName());
+        final File[] files = directory.listFiles();
+        if (files == null) {
+            // null if the directory does not denote a directory, or if an I/O error occurs.
+            throw new IOException("Unknown I/O error listing contents of directory: " + directory);
         }
-
-        if (fileInCanonicalDir.getCanonicalFile().equals(fileInCanonicalDir.getAbsoluteFile())) {
-            return false;
-        } else {
-            return true;
-        }
+        return files;
     }
 }

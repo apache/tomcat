@@ -631,6 +631,11 @@
         report when the build is run with code coverage enabled. (dsoumis)
       </add>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
+      <update>
+        Align the classes in the internal fork of Apache Commons FileUpload
+        that were copied from Apache Commons IO with the code in Apache Commons
+        IO 2.19.0. (markt)
+      </update>
     </changelog>
   </subsection>
 </section>
