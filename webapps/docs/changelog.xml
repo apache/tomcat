@@ -222,6 +222,13 @@
       </fix>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
       <fix>
+        When processing an SSI <code>exec</code> directive with a
+        <code>cmd</code> parameter, split the command into arguments before
+        substituting variables rather than after so that the value of a
+        variable can no longer add to or alter the arguments of the command.
+        (markt)
+      </fix>
+      <fix>
         When evaluating an SSI conditional expression, only treat the right
         hand side of a comparison as a regular expression if it is written as
         one in the expression. A variable with a value that starts and ends
