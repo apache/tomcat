@@ -903,6 +903,10 @@
         DIGEST authentication challenges in the WebSocket client and escape the
         values sent in the DIGEST authorization header. (markt)
       </fix>
+      <fix>
+        Do not allow the WebSocket client to follow a redirect from a
+        <code>wss</code> URI to a <code>ws</code> URI. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">

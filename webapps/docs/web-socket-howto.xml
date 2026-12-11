@@ -171,6 +171,16 @@
    <code>org.apache.tomcat.websocket.MAX_HTTP_RESPONSE_HEADER_BYTES</code>. The
    default is 8192 (8KB).</p>
 
+<p>When using the WebSocket client to connect to server endpoints, the client
+   will not follow an HTTP redirect from a <code>wss</code> URI to a
+   <code>ws</code> URI. The
+   <code>javax.websocket.ClientEndpointConfig.Configurator</code> is called for
+   each request, including those that follow a redirect, and the
+   <code>Host</code> header will be present in the headers passed to
+   <code>beforeRequest()</code>. Configurators that add credentials to the
+   request should check the <code>Host</code> header and only add the
+   credentials if the request is to a host that should receive them.</p>
+
 <p>When using the WebSocket client to connect to a server endpoint that requires
    BASIC or DIGEST authentication, the following user properties must be set:
    </p>

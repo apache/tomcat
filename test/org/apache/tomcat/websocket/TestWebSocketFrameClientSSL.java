@@ -24,10 +24,14 @@ import java.util.Queue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
+import javax.servlet.http.HttpServlet;
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
 import javax.websocket.ClientEndpointConfig;
 import javax.websocket.CloseReason;
 import javax.websocket.CloseReason.CloseCodes;
 import javax.websocket.ContainerProvider;
+import javax.websocket.DeploymentException;
 import javax.websocket.MessageHandler;
 import javax.websocket.Session;
 import javax.websocket.WebSocketContainer;
@@ -42,6 +46,7 @@ import org.apache.catalina.Context;
 import org.apache.catalina.servlets.DefaultServlet;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.tomcat.util.net.TesterSupport;
+import org.apache.tomcat.util.res.StringManager;
 import org.apache.tomcat.websocket.TesterMessageCountClient.BasicText;
 import org.apache.tomcat.websocket.TesterMessageCountClient.SleepingText;
 import org.apache.tomcat.websocket.TesterMessageCountClient.TesterProgrammaticEndpoint;
@@ -164,6 +169,41 @@ public class TestWebSocketFrameClientSSL extends WebSocketBaseTest {
         CloseReason cr = new CloseReason(CloseCodes.CLOSED_ABNORMALLY, "");
         ((WsSession) wsSession).doClose(cr, cr, true);
     }
+
+    @Test
+    public void testRedirectDowngradeRefused() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        // No file system docBase required
+        Context ctx = getProgrammaticRootContext();
+        Tomcat.addServlet(ctx, "redirect", new HttpServlet() {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            protected void doGet(HttpServletRequest req, HttpServletResponse resp) {
+                // Redirect from wss to ws (the request was made over TLS)
+                resp.setStatus(HttpServletResponse.SC_FOUND);
+                resp.setHeader("Location", "http://localhost:" + getPort() + "/target");
+            }
+        });
+        ctx.addServletMapping("/redirect", "redirect");
+
+        tomcat.start();
+
+        WebSocketContainer wsContainer = ContainerProvider.getWebSocketContainer();
+        ClientEndpointConfig clientEndpointConfig = ClientEndpointConfig.Builder.create().build();
+        clientEndpointConfig.getUserProperties().put(Constants.SSL_TRUSTSTORE_PROPERTY, TesterSupport.CA_JKS);
+
+        try {
+            wsContainer.connectToServer(TesterProgrammaticEndpoint.class, clientEndpointConfig,
+                    new URI("wss://localhost:" + getPort() + "/redirect"));
+            Assert.fail("Expected DeploymentException");
+        } catch (DeploymentException e) {
+            Assert.assertEquals(StringManager.getManager(WsWebSocketContainer.class).getString(
+                    "wsWebSocketContainer.redirectDowngrade", "wss://localhost:" + getPort() + "/redirect",
+                    "ws://localhost:" + getPort() + "/target"), e.getMessage());
+        }
+    }
+
 
     @Override
     public void setUp() throws Exception {
