@@ -21,6 +21,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -2681,7 +2682,11 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
 
         @Override
         public void startFrame() {
-            // NO-OP
+            // The header array is reused for every frame of the block and the flags byte is only
+            // assigned for the first frame and added to for the last one, so without the reset a
+            // flag set on an earlier frame (e.g. END_STREAM) would leak onto the following
+            // CONTINUATION frames, which do not define it.
+            Arrays.fill(header, (byte) 0);
         }
 
 

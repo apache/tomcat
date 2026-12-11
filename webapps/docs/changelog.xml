@@ -589,6 +589,16 @@
         corrupting the headers of the subsequent requests on that connection.
         (remm)
       </fix>
+      <fix>
+        When a connector not using non-blocking IO sent a body-less response whose
+        encoded headers exceeded the 1024 byte frame workspace, the header block
+        was split across HEADERS and CONTINUATION frames and the END_STREAM flag
+        of the first HEADERS frame leaked onto the subsequent CONTINUATION frames.
+        That is not valid HTTP/2 framing and could cause strict peers to reset the
+        stream or connection. The flags of each frame are now reset before the
+        frame is serialised, matching the behaviour of the non-blocking IO path.
+        (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
