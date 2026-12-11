@@ -287,6 +287,15 @@
         using this common base-class pattern failed to deploy with a
         <code>NameNotFoundException</code>. (remm)
       </fix>
+      <fix>
+        When stopping or reloading a web application, the wait for in-flight
+        requests to complete no longer hangs if a small <code>unloadDelay</code>
+        of less than 20 ms truncates the wait to zero, and a negative
+        <code>unloadDelay</code> no longer throws an
+        <code>IllegalArgumentException</code> that left the wrapper stuck in
+        the unloading state. The wait is now always at least 1 ms and negative
+        values are rejected by the setter. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">

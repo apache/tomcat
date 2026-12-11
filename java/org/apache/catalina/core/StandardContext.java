@@ -2392,11 +2392,17 @@ public class StandardContext extends ContainerBase implements Context, Notificat
     /**
      * Set the value of the unloadDelay flag, which represents the amount of ms that the container will wait when
      * unloading servlets. Setting this to a small value may cause more requests to fail to complete when stopping a web
-     * application.
+     * application. The value must not be negative.
      *
      * @param unloadDelay The new value
+     *
+     * @throws IllegalArgumentException if the unloadDelay is negative
      */
     public void setUnloadDelay(long unloadDelay) {
+        if (unloadDelay < 0) {
+            throw new IllegalArgumentException(
+                    sm.getString("standardContext.unloadDelay.negative", Long.toString(unloadDelay)));
+        }
 
         long oldUnloadDelay = this.unloadDelay;
         this.unloadDelay = unloadDelay;
