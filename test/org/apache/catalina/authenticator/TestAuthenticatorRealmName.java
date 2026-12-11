@@ -49,17 +49,28 @@ public class TestAuthenticatorRealmName extends TomcatBaseTest {
 
     @Test
     public void testBasic() throws Exception {
-        doTest(HttpServletRequest.BASIC_AUTH, new BasicAuthenticator(), "Basic " + QUOTED_REALM_NAME);
+        doTest(HttpServletRequest.BASIC_AUTH, new BasicAuthenticator(), "Basic " + QUOTED_REALM_NAME, null);
     }
 
 
     @Test
     public void testDigest() throws Exception {
-        doTest(HttpServletRequest.DIGEST_AUTH, new DigestAuthenticator(), "Digest " + QUOTED_REALM_NAME + ",");
+        doTest(HttpServletRequest.DIGEST_AUTH, new DigestAuthenticator(), "Digest " + QUOTED_REALM_NAME + ",", null);
     }
 
 
-    private void doTest(String authMethod, Valve authenticator, String expectedStart) throws Exception {
+    @Test
+    public void testDigestOpaque() throws Exception {
+        DigestAuthenticator authenticator = new DigestAuthenticator();
+        // Note: Java escaped
+        authenticator.setOpaque("op\\aque\"value");
+        doTest(HttpServletRequest.DIGEST_AUTH, authenticator, "Digest " + QUOTED_REALM_NAME + ",",
+                "opaque=\"op\\\\aque\\\"value\"");
+    }
+
+
+    private void doTest(String authMethod, Valve authenticator, String expectedStart, String expectedContains)
+            throws Exception {
         Tomcat tomcat = getTomcatInstance();
 
         // No file system docBase required
@@ -95,6 +106,9 @@ public class TestAuthenticatorRealmName extends TomcatBaseTest {
         Assert.assertNotNull(challenges);
         for (String challenge : challenges) {
             Assert.assertTrue(challenge, challenge.startsWith(expectedStart));
+            if (expectedContains != null) {
+                Assert.assertTrue(challenge, challenge.contains(expectedContains));
+            }
         }
     }
 }

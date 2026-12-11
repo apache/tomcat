@@ -190,6 +190,11 @@
         <code>WWW-Authenticate</code> header. (abernal)
       </fix>
       <fix>
+        Quote the opaque value in DIGEST authentication challenges so that a
+        value containing a quote or a backslash produces a valid
+        <code>WWW-Authenticate</code> header. (markt)
+      </fix>
+      <fix>
         Include the <code>Vary</code> header in a 304 response from the
         <code>DefaultServlet</code> for a resource that has a precompressed
         variant. (abernal)
@@ -873,6 +878,11 @@
         used with context takeover. Such messages are now decompressed and
         discarded so that later messages are decompressed using the correct
         window. (markt)
+      </fix>
+      <fix>
+        Correctly handle quoted-pairs in the quoted-string values of BASIC and
+        DIGEST authentication challenges in the WebSocket client and escape the
+        values sent in the DIGEST authorization header. (markt)
       </fix>
     </changelog>
   </subsection>

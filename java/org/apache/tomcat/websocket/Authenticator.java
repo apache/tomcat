@@ -38,7 +38,9 @@ public abstract class Authenticator {
 
     private static final StringManager sm = StringManager.getManager(Authenticator.class);
 
-    private static final Pattern pattern = Pattern.compile("(\\w+)\\s*=\\s*(\"([^\"]+)\"|([^,=\"]+))\\s*,?");
+    // Quoted values may contain quoted-pairs (RFC 9110, section 5.6.4)
+    private static final Pattern pattern =
+            Pattern.compile("(\\w+)\\s*=\\s*(\"((?:[^\"\\\\]|\\\\.)+)\"|([^,=\"]+))\\s*,?");
 
 
     /**
@@ -109,11 +111,30 @@ public abstract class Authenticator {
             String qtedValue = m.group(3);
             String value = m.group(4);
 
-            parameterMap.put(key, qtedValue != null ? qtedValue : value.trim());
+            parameterMap.put(key, qtedValue != null ? unescape(qtedValue) : value.trim());
 
         }
 
         return parameterMap;
+    }
+
+
+    /*
+     * Removes the quoted-pair escaping (RFC 9110, section 5.6.4) from the content of a quoted-string.
+     */
+    private static String unescape(String value) {
+        if (value.indexOf('\\') == -1) {
+            return value;
+        }
+        StringBuilder result = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '\\' && i + 1 < value.length()) {
+                c = value.charAt(++i);
+            }
+            result.append(c);
+        }
+        return result.toString();
     }
 
 
