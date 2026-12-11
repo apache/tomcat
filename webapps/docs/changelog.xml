@@ -653,6 +653,21 @@
       </fix>
     </changelog>
   </subsection>
+  <subsection name="WebSocket">
+    <changelog>
+      <fix>
+        A failed send no longer leaves the remote endpoint stuck in a writing
+        state where every later send fails even though the session is still
+        open. For text that cannot be encoded, for example because it contains
+        unpaired surrogates, the endpoint state is now restored after the
+        failure, unless part of a message has already been written to the
+        wire, in which case the session is closed because that message can
+        never be completed. Asynchronous sends that cannot be encoded now
+        report the failure through the <code>SendHandler</code> instead of
+        throwing. (remm)
+      </fix>
+    </changelog>
+  </subsection>
   <subsection name="Other">
     <changelog>
       <update>
