@@ -621,13 +621,15 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
                             }
                         }
 
-                        // Need to know the correct timeout before starting the read
-                        // but that may not be known at this time if one or more
-                        // requests are currently being processed so don't set a
-                        // timeout for the socket...
-                        socketWrapper.setReadTimeout(-1);
-
-                        // ...set a timeout on the connection
+                        // The socket read timeout is managed by the parser for the pending
+                        // frame read and must not be reset here. As with the synchronous
+                        // parser, once a frame read has started the protocol read timeout
+                        // applies until the frame has been completely read, so that a client
+                        // that stalls part way through a frame cannot hold the connection
+                        // open indefinitely. It is cleared again when the next frame read
+                        // starts. Set a timeout on the connection for the case where the
+                        // connection is waiting for a new frame. The number of active streams
+                        // determines whether the keep-alive timeout applies.
                         setConnectionTimeoutForStreamCount(activeRemoteStreamCount.get());
 
                     } catch (Http2Exception ce) {
