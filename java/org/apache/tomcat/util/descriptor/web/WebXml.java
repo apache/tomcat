@@ -2151,7 +2151,7 @@ public class WebXml extends XmlEncodingBase implements DocumentProperties.Charse
                 if (value != null) {
                     if (temp.getDisplayName() == null) {
                         temp.setDisplayName(value);
-                    } else {
+                    } else if (!temp.getDisplayName().equals(value)) {
                         log.error(
                                 sm.getString("webXml.mergeConflictDisplayName", fragment.getName(), fragment.getURL()));
                         return false;

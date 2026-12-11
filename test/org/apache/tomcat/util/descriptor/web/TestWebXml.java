@@ -715,6 +715,44 @@ public class TestWebXml {
 
 
     @Test
+    public void testMergeDisplayNameIdentical() {
+        WebXml main = new WebXml();
+        WebXml fragmentA = new WebXml();
+        WebXml fragmentB = new WebXml();
+
+        fragmentA.setDisplayName("MyLib");
+        fragmentB.setDisplayName("MyLib");
+
+        Set<WebXml> fragments = new HashSet<>();
+        fragments.add(fragmentA);
+        fragments.add(fragmentB);
+
+        // Identical display names declared in different fragments must not be
+        // reported as a merge conflict
+        Assert.assertTrue(main.merge(fragments));
+        Assert.assertEquals("MyLib", main.getDisplayName());
+    }
+
+
+    @Test
+    public void testMergeDisplayNameConflict() {
+        WebXml main = new WebXml();
+        WebXml fragmentA = new WebXml();
+        WebXml fragmentB = new WebXml();
+
+        fragmentA.setDisplayName("LibA");
+        fragmentB.setDisplayName("LibB");
+
+        Set<WebXml> fragments = new HashSet<>();
+        fragments.add(fragmentA);
+        fragments.add(fragmentB);
+
+        // Different display names must still conflict
+        Assert.assertFalse(main.merge(fragments));
+    }
+
+
+    @Test
     public void testToXml01() throws Exception {
         // Empty web.xml
         doTestToXml("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
