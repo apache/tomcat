@@ -393,6 +393,11 @@
         Ignore HTTP/1.1 response header fields whose name is not a token, as is
         already done for HTTP/2, and log a warning. (abernal)
       </fix>
+      <fix>
+        Do not add leading whitespace to an HTTP/1.1 header field value when an
+        obs-fold precedes the first non-whitespace character of the value.
+        (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">
