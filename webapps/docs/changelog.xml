@@ -245,6 +245,13 @@
         <code>semaphoreAcquireUninterruptibly</code> is only used if the
         acquire time is <code>-1</code>. (markt)
       </add>
+      <fix>
+        When processing an SSI <code>exec</code> directive with a
+        <code>cmd</code> parameter, split the command into arguments before
+        substituting variables rather than after so that the value of a
+        variable can no longer add to or alter the arguments of the command.
+        (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
