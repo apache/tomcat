@@ -189,6 +189,11 @@
         realm name with a quote or a backslash produces a valid
         <code>WWW-Authenticate</code> header. (abernal)
       </fix>
+      <fix>
+        Include the <code>Vary</code> header in a 304 response from the
+        <code>DefaultServlet</code> for a resource that has a precompressed
+        variant. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
