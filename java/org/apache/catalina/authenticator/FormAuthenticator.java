@@ -549,6 +549,14 @@ public class FormAuthenticator extends AuthenticatorBase {
             }
         }
 
+        // The redirect issued after a successful login is always followed with
+        // GET (or HEAD). A request using any other method (e.g. OPTIONS) can't
+        // be that redirect so must not consume or apply the saved request.
+        String method = request.getMethod();
+        if (!Method.GET.equals(method) && !Method.HEAD.equals(method)) {
+            return false;
+        }
+
         // Does the request URI match?
         String decodedRequestURI = request.getDecodedRequestURI();
         if (decodedRequestURI == null) {

@@ -194,6 +194,11 @@
         <code>DefaultServlet</code> for a resource that has a precompressed
         variant. (abernal)
       </fix>
+      <fix>
+        When matching a saved request after a successful FORM authentication,
+        only treat <code>GET</code> and <code>HEAD</code> requests as the
+        redirect back to the original resource. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
