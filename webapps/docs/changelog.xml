@@ -631,6 +631,12 @@
         response to a <code>POST</code> request and to refuse to create a cookie
         with the same name as the session cookie. (markt)
       </fix>
+      <fix>
+        Examples: The source code pages for the servlet examples were out of
+        date. Link to source pages generated from the current code, as is
+        already done for the JSP examples, rather than using hand-written
+        listings. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Tribes">
