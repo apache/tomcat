@@ -468,44 +468,6 @@
         When using HTTP/2, do not close the connection if the client sends
         trailer fields for a stream that the server has reset. (abernal)
       </fix>
-    </changelog>
-  </subsection>
-  <subsection name="Web applications">
-    <changelog>
-      <fix>
-        Manager: Remove unnecessary HTML escaping from the sub-title. As per the
-        documentation, HTML markup is permitted here. (markt)
-      </fix>
-      <fix>
-        Examples: Update the WebSocket examples to only accept a connection if
-        the <code>Origin</code> header, when present, has the same host and port
-        as the <code>Host</code> header of the request. (markt)
-      </fix>
-      <fix>
-        Examples: Update the Cookies example to only create a cookie in
-        response to a <code>POST</code> request and to refuse to create a cookie
-        with the same name as the session cookie. (markt)
-      </fix>
-      <fix>
-        Examples: The source code pages for the servlet examples were out of
-        date. Link to source pages generated from the current code, as is
-        already done for the JSP examples, rather than using hand-written
-        listings. (markt)
-      </fix>
-    </changelog>
-  </subsection>
-  <subsection name="Tribes">
-    <changelog>
-      <fix>
-        When using secure sends with <code>ParallelNioSender</code>, accept a
-        task for every destination. The executor previously had a maximum pool
-        size based on the number of available processors, so a secure send to
-        more members than that could be rejected with a
-        <code>RejectedExecutionException</code>, escaping as an unchecked
-        exception and leaving some members without the message. Errors during
-        secure sends are now also reported as <code>ChannelException</code>s.
-        (remm)
-      </fix>
       <fix>
         When using HTTP/2, remove any connection-specific header fields from
         early hints responses and do not allow the <code>Keep-Alive</code> and
@@ -574,6 +536,52 @@
       </fix>
     </changelog>
   </subsection>
+  <subsection name="Web applications">
+    <changelog>
+      <fix>
+        Manager: Remove unnecessary HTML escaping from the sub-title. As per the
+        documentation, HTML markup is permitted here. (markt)
+      </fix>
+      <fix>
+        Examples: Update the WebSocket examples to only accept a connection if
+        the <code>Origin</code> header, when present, has the same host and port
+        as the <code>Host</code> header of the request. (markt)
+      </fix>
+      <fix>
+        Examples: Update the Cookies example to only create a cookie in
+        response to a <code>POST</code> request and to refuse to create a cookie
+        with the same name as the session cookie. (markt)
+      </fix>
+      <fix>
+        Examples: The source code pages for the servlet examples were out of
+        date. Link to source pages generated from the current code, as is
+        already done for the JSP examples, rather than using hand-written
+        listings. (markt)
+      </fix>
+    </changelog>
+  </subsection>
+  <subsection name="Tribes">
+    <changelog>
+      <fix>
+        When using secure sends with <code>ParallelNioSender</code>, accept a
+        task for every destination. The executor previously had a maximum pool
+        size based on the number of available processors, so a secure send to
+        more members than that could be rejected with a
+        <code>RejectedExecutionException</code>, escaping as an unchecked
+        exception and leaving some members without the message. Errors during
+        secure sends are now also reported as <code>ChannelException</code>s.
+        (remm)
+      </fix>
+      <fix>
+        When a large message was fragmented, every fragment was built by cloning
+        the whole message and then discarding the copy, so sending a message
+        retained one full-size copy per fragment until the fragments had been
+        sent. A 10 MB message with the default fragment size retained about a
+        gigabyte and could exhaust the heap, stalling or crashing the node.
+        Each fragment is now built directly from its slice of the payload. (remm)
+      </fix>
+    </changelog>
+  </subsection>
   <subsection name="jdbc-pool">
     <changelog>
       <fix>
@@ -632,6 +640,20 @@
         never be completed. Asynchronous sends that cannot be encoded now
         report the failure through the <code>SendHandler</code> instead of
         throwing. (remm)
+      </fix>
+    </changelog>
+  </subsection>
+  <subsection name="Tribes">
+    <changelog>
+      <fix>
+        When using secure sends with <code>ParallelNioSender</code>, accept a
+        task for every destination. The executor previously had a maximum pool
+        size based on the number of available processors, so a secure send to
+        more members than that could be rejected with a
+        <code>RejectedExecutionException</code>, escaping as an unchecked
+        exception and leaving some members without the message. Errors during
+        secure sends are now also reported as <code>ChannelException</code>s.
+        (remm)
       </fix>
     </changelog>
   </subsection>
