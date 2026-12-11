@@ -480,9 +480,8 @@ public class DigestAuthenticator extends AuthenticatorBase {
             authenticateHeader.append(QOP);
             authenticateHeader.append("\", nonce=\"");
             authenticateHeader.append(nonce);
-            authenticateHeader.append("\", opaque=\"");
-            authenticateHeader.append(getOpaque());
-            authenticateHeader.append("\"");
+            authenticateHeader.append("\", opaque=");
+            authenticateHeader.append(HttpParser.quote(getOpaque()));
             if (isNonceStale) {
                 authenticateHeader.append(", stale=true");
             }
