@@ -677,6 +677,11 @@ public class SimpleTcpCluster extends LifecycleMBeanBase
                     valve.setCluster(null);
                 }
             }
+            // Removing a valve from the pipeline also destroys it, so the
+            // instances in this list can never be started again. Clear the
+            // list so that checkDefaults() creates new instances for the next
+            // start.
+            valves.clear();
         }
     }
 
