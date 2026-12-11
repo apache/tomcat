@@ -347,6 +347,13 @@
         the unloading state. The wait is now always at least 1 ms and negative
         values are rejected by the setter. (remm)
       </fix>
+      <fix>
+        Isolate failures between the access logs wrapped by an
+        <code>AccessLogAdapter</code>. A failing access log no longer prevents
+        the remaining access logs from logging the request and no longer
+        escalates the failure into an HTTP 500 response for a request that was
+        processed successfully. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
