@@ -22,11 +22,22 @@ import java.util.Objects;
 import org.apache.catalina.AccessLog;
 import org.apache.catalina.connector.Request;
 import org.apache.catalina.connector.Response;
+import org.apache.juli.logging.Log;
+import org.apache.juli.logging.LogFactory;
+import org.apache.tomcat.util.ExceptionUtils;
+import org.apache.tomcat.util.res.StringManager;
 
 /**
  * A helper class that wraps several AccessLog instances.
  */
 public class AccessLogAdapter implements AccessLog {
+
+    /**
+     * The string resources for this package.
+     */
+    protected static final StringManager sm = StringManager.getManager(AccessLogAdapter.class);
+
+    private static final Log log = LogFactory.getLog(AccessLogAdapter.class);
 
     private AccessLog[] logs;
 
@@ -54,8 +65,17 @@ public class AccessLogAdapter implements AccessLog {
 
     @Override
     public void log(Request request, Response response, long time) {
-        for (AccessLog log : logs) {
-            log.log(request, response, time);
+        for (AccessLog accessLog : logs) {
+            try {
+                accessLog.log(request, response, time);
+            } catch (Throwable t) {
+                ExceptionUtils.handleThrowable(t);
+                // Isolate the failure so that one failing access log does not
+                // prevent the remaining access logs from logging the request
+                // and does not escalate the failure into request processing
+                log.error(sm.getString("accessLogAdapter.logException",
+                        accessLog.getClass().getName()), t);
+            }
         }
     }
 
@@ -73,9 +93,9 @@ public class AccessLogAdapter implements AccessLog {
 
     @Override
     public boolean getRequestAttributesEnabled() {
-        for (AccessLog log : logs) {
+        for (AccessLog accessLog : logs) {
             // Return true if any AccessLog is going to use the attributes
-            if (log.getRequestAttributesEnabled()) {
+            if (accessLog.getRequestAttributesEnabled()) {
                 return true;
             }
         }
