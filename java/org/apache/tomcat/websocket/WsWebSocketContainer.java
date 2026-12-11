@@ -401,6 +401,12 @@ public class WsWebSocketContainer implements WebSocketContainer, BackgroundProce
                                 redirectLocation.getQuery(), redirectLocation.getFragment());
                     }
 
+                    // Do not allow a redirect to silently downgrade from TLS to cleartext
+                    if (secure && !"wss".equals(redirectLocation.getScheme().toLowerCase(Locale.ENGLISH))) {
+                        throw new DeploymentException(sm.getString("wsWebSocketContainer.redirectDowngrade",
+                                serverEndpointUri, redirectLocation));
+                    }
+
                     if (!redirectSet.add(redirectLocation) || redirectSet.size() > maxRedirects) {
                         throw new DeploymentException(
                                 sm.getString("wsWebSocketContainer.redirectThreshold", redirectLocation,
