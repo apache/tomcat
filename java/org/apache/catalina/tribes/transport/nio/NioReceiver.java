@@ -456,16 +456,16 @@ public class NioReceiver extends ReceiverBase implements Runnable, NioReceiverMB
     }
 
     /**
-     * Timestamp of the last socket timeout check.
+     * Timestamp of the last socket timeout check, measured with {@link System#nanoTime()}.
      */
-    protected long lastCheck = System.currentTimeMillis();
+    protected long lastCheck = System.nanoTime();
 
     /**
      * Checks for socket timeouts and handles expired connections.
      */
     protected void socketTimeouts() {
-        long now = System.currentTimeMillis();
-        if ((now - lastCheck) < getSelectorTimeout()) {
+        long now = System.nanoTime();
+        if (TimeUnit.NANOSECONDS.toMillis(now - lastCheck) < getSelectorTimeout()) {
             return;
         }
         // timeout
@@ -490,11 +490,12 @@ public class NioReceiver extends ReceiverBase implements Runnable, NioReceiverMB
                     ObjectReader ka = (ObjectReader) key.attachment();
                     if (ka != null) {
                         long delta = now - ka.getLastAccess();
-                        if (delta > getTimeout() && (!ka.isAccessed())) {
+                        if (delta > TimeUnit.MILLISECONDS.toNanos(getTimeout()) && (!ka.isAccessed())) {
                             if (log.isWarnEnabled()) {
                                 log.warn(sm.getString("nioReceiver.threadsExhausted", Integer.valueOf(getTimeout()),
                                         Boolean.valueOf(ka.isCancelled()), key,
-                                        new java.sql.Timestamp(ka.getLastAccess())));
+                                        new java.sql.Timestamp(System.currentTimeMillis() -
+                                                TimeUnit.NANOSECONDS.toMillis(now - ka.getLastAccess()))));
                             }
                             ka.setLastAccess(now);
                             // key.interestOps(SelectionKey.OP_READ);
@@ -507,7 +508,7 @@ public class NioReceiver extends ReceiverBase implements Runnable, NioReceiverMB
                 cancelledKey(key);
             }
         }
-        lastCheck = System.currentTimeMillis();
+        lastCheck = System.nanoTime();
     }
 
 

@@ -361,7 +361,7 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
         if (timeout < 0) {
             return Long.MAX_VALUE;
         } else {
-            return System.currentTimeMillis() + timeout;
+            return System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout);
         }
     }
 
@@ -433,7 +433,8 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
      * Acquire the semaphore that allows a message part to be written.
      *
      * @param opCode        The OPCODE for the message to be written
-     * @param timeoutExpiry The time when the attempt to acquire the semaphore should expire
+     * @param timeoutExpiry The time when the attempt to acquire the semaphore should expire, as returned by
+     *                          {@link System#nanoTime()}, or {@link Long#MAX_VALUE} for no timeout
      *
      * @return {@code true} if the semaphore is obtained, otherwise {@code false}.
      *
@@ -441,8 +442,13 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
      */
     protected boolean acquireMessagePartInProgressSemaphore(byte opCode, long timeoutExpiry)
             throws InterruptedException {
-        long timeout = timeoutExpiry - System.currentTimeMillis();
-        return messagePartInProgress.tryAcquire(timeout, TimeUnit.MILLISECONDS);
+        long timeout;
+        if (timeoutExpiry == Long.MAX_VALUE) {
+            timeout = Long.MAX_VALUE;
+        } else {
+            timeout = timeoutExpiry - System.nanoTime();
+        }
+        return messagePartInProgress.tryAcquire(timeout, TimeUnit.NANOSECONDS);
     }
 
 
@@ -664,7 +670,7 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
         if (timeout <= 0) {
             return Long.MAX_VALUE;
         }
-        return System.currentTimeMillis() + timeout;
+        return System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout);
     }
 
 
@@ -916,7 +922,8 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
      * Writes data to the underlying connection.
      * @param handler            the send handler
      * @param blocking           whether the write is blocking
-     * @param writeTimeoutExpiry the timeout expiry time
+     * @param writeTimeoutExpiry the timeout expiry time, as returned by {@link System#nanoTime()}, or
+     *                               {@link Long#MAX_VALUE} for no timeout
      * @param data               the data buffers to write
      */
     protected abstract void doWrite(SendHandler handler, boolean blocking, long writeTimeoutExpiry, ByteBuffer... data);
@@ -1195,7 +1202,7 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
         private final Object closeLock = new Object();
         private volatile boolean closed = false;
         private volatile boolean used = false;
-        private long timeoutExpiry = 0;
+        private long timeoutExpiry = Long.MIN_VALUE;
 
         WsOutputStream(WsRemoteEndpointImplBase endpoint) {
             this.endpoint = endpoint;
@@ -1271,7 +1278,7 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
 
         private void doWrite(boolean last) throws IOException {
             if (used) {
-                if (timeoutExpiry == 0) {
+                if (timeoutExpiry == Long.MIN_VALUE) {
                     timeoutExpiry = endpoint.getTimeoutExpiry(endpoint.getBlockingSendTimeout());
                 }
                 buffer.flip();
@@ -1290,7 +1297,7 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
         private final Object closeLock = new Object();
         private volatile boolean closed = false;
         private volatile boolean used = false;
-        private long timeoutExpiry = 0;
+        private long timeoutExpiry = Long.MIN_VALUE;
 
         WsWriter(WsRemoteEndpointImplBase endpoint) {
             this.endpoint = endpoint;
@@ -1353,7 +1360,7 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
 
         private void doWrite(boolean last) throws IOException {
             if (used) {
-                if (timeoutExpiry == 0) {
+                if (timeoutExpiry == Long.MIN_VALUE) {
                     timeoutExpiry = endpoint.getTimeoutExpiry(endpoint.getBlockingSendTimeout());
                 }
                 buffer.flip();

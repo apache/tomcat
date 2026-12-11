@@ -309,6 +309,20 @@
         <code>DefaultServlet</code> for a resource that has a precompressed
         variant. (abernal)
       </fix>
+      <fix>
+        Improve robustness of the Catalina security and monitoring timers to
+        system clock jumps. The lock-out realm now resets the failure count as
+        soon as the lock-out time has elapsed rather than only after a further
+        second. The last failure time of <code>LockOutRealm.LockRecord</code>
+        is now a <code>System.nanoTime()</code> value. (dsoumis)
+      </fix>
+      <fix>
+        Improve robustness of the Catalina session expiry, deployment timing
+        and web resource caching to system clock jumps. The
+        <code>ManagerBase</code> session timing records and the
+        <code>CachedResource</code> next check time now hold
+        <code>System.nanoTime()</code> values. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
@@ -473,6 +487,19 @@
         is rejected. A name of a type other than host name is no longer treated
         as the host name. (markt)
       </fix>
+      <fix>
+        Improve robustness of the HTTP/2 and asynchronous timeouts to system
+        clock jumps. The time passed to <code>Processor.timeoutAsync()</code>
+        and <code>InternalHttpUpgradeHandler.timeoutAsync()</code> is now a
+        <code>System.nanoTime()</code> value, and <code>Long.MIN_VALUE</code>
+        rather than any negative value forces the timeout. (dsoumis)
+      </fix>
+      <fix>
+        Improve robustness of the NIO endpoint and thread pool timers to
+        system clock jumps. The <code>NioSocketWrapper</code> last read and
+        last write times are now <code>System.nanoTime()</code> values.
+        (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
@@ -533,11 +560,29 @@
         source files, TLDs and tag files that is written to comments in the
         generated Java source. (markt)
       </fix>
+      <fix>
+        Improve robustness of the Jasper compile and idle timers to system
+        clock jumps. The <code>JspServletWrapper</code> last modification test
+        and last usage times and the <code>JspRuntimeContext</code> last JSP
+        queue update time are now <code>System.nanoTime()</code> values.
+        (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Cluster">
     <changelog>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
+      <fix>
+        Improve robustness of the cluster session replication and
+        deployment to system clock jumps. The start times passed to the
+        <code>sendReplicationMessage()</code> and <code>updateStats()</code>
+        methods of <code>ReplicationValve</code> and to
+        <code>DeltaManager.waitForSendAllSessions()</code>, and the
+        <code>FileMessageFactory</code> last modified time, are now
+        <code>System.nanoTime()</code> values, and the total request and send
+        times that <code>ReplicationValve</code> accumulates are now in
+        nanoseconds. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="WebSocket">
@@ -569,6 +614,16 @@
         <code>Writer</code> and <code>OutputStream</code>. (markt)
       </fix>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
+      <fix>
+        Improve robustness of the WebSocket timeouts to system clock jumps.
+        The timeout expiry passed to
+        <code>WsRemoteEndpointImplBase.doWrite()</code> and
+        <code>WsRemoteEndpointImplBase.acquireMessagePartInProgressSemaphore()</code>,
+        and the one used by the <code>getTimeoutExpiry()</code> and
+        <code>onTimeout()</code> methods of
+        <code>WsRemoteEndpointImplServer</code>, is now a
+        <code>System.nanoTime()</code> value. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">
@@ -607,6 +662,27 @@
         secure sends are now also reported as <code>ChannelException</code>s.
         (remm)
       </fix>
+      <fix>
+        Improve robustness of the Tribes membership and transport code to
+        system clock jumps. The <code>ObjectReader</code> last access time,
+        the <code>NioReceiver</code> last check time and the
+        <code>TcpFailureDetector</code> suspect tables now hold
+        <code>System.nanoTime()</code> values, and the
+        <code>Membership.MbrEntry</code> last heard from field is renamed to
+        <code>lastHeardFromNanos</code>. (dsoumis)
+      </fix>
+      <fix>
+        Improve robustness of the Tribes interceptors to system clock jumps.
+        The arrival times that <code>TwoPhaseCommitInterceptor</code> keeps in
+        its <code>MapEntry</code> records and early confirmations are now
+        <code>System.nanoTime()</code> values. (dsoumis)
+      </fix>
+      <fix>
+        Improve robustness of the Tribes replicated maps to system clock
+        jumps. The access times in the <code>AbstractReplicatedMap</code>
+        <code>mapMembers</code> table are now <code>System.nanoTime()</code>
+        values. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="jdbc-pool">
@@ -617,6 +693,12 @@
         <code>ResultSet.getMetaData()</code> when the driver's result set is
         also its own metadata, as with sqlite-jdbc. Pull request
         <pr>1297</pr> provided by WebGENWorX. (abernal)
+      </fix>
+      <fix>
+        Improve robustness of the jdbc-pool connection tracking to system
+        clock jumps. The times passed to
+        <code>ConnectionPool.shouldReleaseIdle()</code> are now
+        <code>System.nanoTime()</code> values. (dsoumis)
       </fix>
     </changelog>
   </subsection>
@@ -646,6 +728,10 @@
         that were copied from Apache Commons IO with the code in Apache Commons
         IO 2.19.0. (markt)
       </update>
+      <fix>
+        Improve robustness of the user data log suppression and string
+        cache statistics to system clock jumps. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
 </section>

@@ -22,6 +22,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
@@ -1485,7 +1486,8 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
         // them. Only modified while synchronized on inBuffer (or before inBuffer is published).
         private volatile int replayedBytes;
         private volatile boolean readInterest;
-        // If readInterest is true, data must be available to read no later than this time.
+        // If readInterest is true, data must be available to read no later than this time, measured with
+        // System.nanoTime().
         private volatile long readTimeoutExpiry;
         private volatile boolean closed;
         private volatile boolean resetReceived;
@@ -1610,13 +1612,15 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
                     if (available() > 0) {
                         return true;
                     }
-                    readInterest = true;
                     long readTimeout = handler.getProtocol().getStreamReadTimeout();
+                    // Set the deadline before the read interest, so that a concurrent timeout check that sees the
+                    // interest also sees the deadline that belongs to it rather than one left by an earlier read
                     if (readTimeout > 0) {
-                        readTimeoutExpiry = System.currentTimeMillis() + readTimeout;
+                        readTimeoutExpiry = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(readTimeout);
                     } else {
                         readTimeoutExpiry = Long.MAX_VALUE;
                     }
+                    readInterest = true;
                 }
 
                 return false;
@@ -1824,7 +1828,7 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
 
         @Override
         protected boolean timeoutRead(long now) {
-            return readInterest && now > readTimeoutExpiry;
+            return readInterest && readTimeoutExpiry != Long.MAX_VALUE && readTimeoutExpiry - now < 0;
         }
     }
 

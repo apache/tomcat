@@ -35,6 +35,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ConcurrentNavigableMap;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.ConcurrentSkipListSet;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -189,9 +190,9 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
     private volatile int newStreamsSinceLastPrune = 0;
     private final Set<Stream> backLogStreams = new HashSet<>();
     private long backLogSize = 0;
-    // The time at which the connection will timeout unless data arrives before
-    // then. -1 means no timeout.
-    private volatile long connectionTimeout = -1;
+    // The time, measured with System.nanoTime(), at which the connection will timeout unless data arrives before
+    // then. Long.MIN_VALUE means no timeout.
+    private volatile long connectionTimeoutNanos = Long.MIN_VALUE;
 
     // Stream concurrency control
     private AtomicInteger streamConcurrency = null;
@@ -581,7 +582,7 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
                     }
                     try {
                         // Disable the connection timeout while frames are processed
-                        setConnectionTimeout(-1);
+                        setConnectionTimeout(Long.MIN_VALUE);
                         while (true) {
                             try {
                                 if (!parser.readFrame()) {
@@ -702,27 +703,28 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
             // timeout for the connection.
             long keepAliveTimeout = protocol.getKeepAliveTimeout();
             if (keepAliveTimeout == -1) {
-                setConnectionTimeout(-1);
+                setConnectionTimeout(Long.MIN_VALUE);
             } else {
-                setConnectionTimeout(System.currentTimeMillis() + keepAliveTimeout);
+                setConnectionTimeout(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(keepAliveTimeout));
             }
         } else {
             // Streams currently active. Individual streams have
             // timeouts so keep the connection open.
-            setConnectionTimeout(-1);
+            setConnectionTimeout(Long.MIN_VALUE);
         }
     }
 
 
-    private void setConnectionTimeout(long connectionTimeout) {
-        this.connectionTimeout = connectionTimeout;
+    private void setConnectionTimeout(long connectionTimeoutNanos) {
+        this.connectionTimeoutNanos = connectionTimeoutNanos;
     }
 
 
     @Override
     public void timeoutAsync(long now) {
-        long connectionTimeout = this.connectionTimeout;
-        if (now == -1 || connectionTimeout > -1 && now > connectionTimeout) {
+        long connectionTimeoutNanos = this.connectionTimeoutNanos;
+        if (now == Long.MIN_VALUE ||
+                (connectionTimeoutNanos != Long.MIN_VALUE && connectionTimeoutNanos - now < 0)) {
             // Have to dispatch as this will be executed from a non-container
             // thread.
             socketWrapper.processSocket(SocketEvent.TIMEOUT, true);
@@ -773,7 +775,10 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
 
     void checkPauseState() throws IOException {
         if (connectionState.get() == ConnectionState.PAUSING) {
-            if (pausedNanoTime + pingManager.getRoundTripTimeNano() + drainTimeout < System.nanoTime()) {
+            // The round trip time plus an extreme drain timeout would overflow their sum, so the
+            // comparison is written in the difference form, which gives the same result whenever the sum
+            // does not overflow
+            if (pingManager.getRoundTripTimeNano() < System.nanoTime() - pausedNanoTime - drainTimeout) {
                 connectionState.compareAndSet(ConnectionState.PAUSING, ConnectionState.PAUSED);
                 writeGoAwayFrame(maxProcessedStreamId, Http2Error.NO_ERROR.getCode(), null);
             }

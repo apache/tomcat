@@ -44,9 +44,9 @@ public class ObjectReader {
     private XByteBuffer buffer;
 
     /**
-     * Timestamp of the last access.
+     * Timestamp of the last access, measured with {@link System#nanoTime()}.
      */
-    protected long lastAccess = System.currentTimeMillis();
+    protected long lastAccess = System.nanoTime();
 
     /**
      * Whether this reader is currently being accessed.
@@ -93,7 +93,7 @@ public class ObjectReader {
      */
     public synchronized void access() {
         this.accessed = true;
-        this.lastAccess = System.currentTimeMillis();
+        this.lastAccess = System.nanoTime();
     }
 
     /**
@@ -101,7 +101,7 @@ public class ObjectReader {
      */
     public synchronized void finish() {
         this.accessed = false;
-        this.lastAccess = System.currentTimeMillis();
+        this.lastAccess = System.nanoTime();
     }
 
     /**
@@ -208,7 +208,7 @@ public class ObjectReader {
     /**
      * Returns the timestamp of the last access.
      *
-     * @return The last access timestamp
+     * @return The last access timestamp, measured with {@link System#nanoTime()}
      */
     public synchronized long getLastAccess() {
         return lastAccess;
@@ -226,7 +226,7 @@ public class ObjectReader {
     /**
      * Sets the timestamp of the last access.
      *
-     * @param lastAccess The last access timestamp
+     * @param lastAccess The last access timestamp, measured with {@link System#nanoTime()}
      */
     public synchronized void setLastAccess(long lastAccess) {
         this.lastAccess = lastAccess;

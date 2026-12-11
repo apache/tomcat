@@ -29,6 +29,7 @@ import java.security.Principal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
@@ -78,9 +79,16 @@ public class DeltaSession extends StandardSession implements Externalizable, Clu
     private transient DeltaRequest deltaRequest = null;
 
     /**
-     * Last time the session was replicated, used for distributed expiring of session
+     * Last time the session was replicated, used for distributed expiring of session, in epoch milliseconds as
+     * required by the {@link ReplicatedMapEntry} contract.
      */
-    private transient long lastTimeReplicated = System.currentTimeMillis();
+    private transient volatile long lastTimeReplicated = System.currentTimeMillis();
+
+    /**
+     * Last time the session was replicated, measured with {@link System#nanoTime()}. The checks that decide when access
+     * replication is due measure from it.
+     */
+    private transient volatile long lastTimeReplicatedNanos = System.nanoTime();
 
 
     /**
@@ -273,9 +281,9 @@ public class DeltaSession extends StandardSession implements Externalizable, Clu
 
     @Override
     public boolean isAccessReplicate() {
-        long replDelta = System.currentTimeMillis() - getLastTimeReplicated();
+        long replDelta = System.nanoTime() - lastTimeReplicatedNanos;
         int maxInactiveInterval = getMaxInactiveInterval();
-        return maxInactiveInterval > 0 && replDelta > (maxInactiveInterval * 1000L);
+        return maxInactiveInterval > 0 && replDelta > TimeUnit.SECONDS.toNanos(maxInactiveInterval);
     }
 
     @Override
@@ -1085,7 +1093,19 @@ public class DeltaSession extends StandardSession implements Externalizable, Clu
 
     @Override
     public void setLastTimeReplicated(long lastTimeReplicated) {
+        // Preserve the age of the supplied timestamp in the monotonic time used by the access replication checks
+        this.lastTimeReplicatedNanos =
+                System.nanoTime() - TimeUnit.MILLISECONDS.toNanos(System.currentTimeMillis() - lastTimeReplicated);
         this.lastTimeReplicated = lastTimeReplicated;
+    }
+
+    /**
+     * Returns the time the session was last replicated, measured with {@link System#nanoTime()}.
+     *
+     * @return the time of the last replication, as returned by {@link System#nanoTime()}
+     */
+    long getLastTimeReplicatedNanos() {
+        return lastTimeReplicatedNanos;
     }
 
     @Override

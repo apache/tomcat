@@ -252,7 +252,9 @@ public class Cache {
     protected void backgroundProcess() {
         // Create an ordered set of all cached resources with the least recently
         // used first. This is a background process so we can afford to take the
-        // time to order the elements first
+        // time to order the elements first. The raw nanoTime based next check
+        // times are only used for ordering here; the eviction decision itself
+        // compares the elapsed time.
         TreeSet<CachedResource> orderedResources = new TreeSet<>(
                 Comparator.comparingLong(CachedResource::getNextCheck).thenComparingLong(CachedResource::getUniqueId));
         orderedResources.addAll(resourceCache.values());
@@ -278,7 +280,7 @@ public class Cache {
 
     private long evict(long targetSize, Iterator<CachedResource> iter) {
 
-        long now = System.currentTimeMillis();
+        long now = System.nanoTime();
 
         long newSize = size.get();
 
@@ -286,7 +288,7 @@ public class Cache {
             CachedResource resource = iter.next();
 
             // Don't expire anything that has been checked within the TTL
-            if (resource.getNextCheck() > now) {
+            if (resource.getNextCheck() - now > 0) {
                 continue;
             }
 

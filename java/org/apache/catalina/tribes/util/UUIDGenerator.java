@@ -18,6 +18,7 @@ package org.apache.catalina.tribes.util;
 
 import java.security.SecureRandom;
 import java.util.Random;
+import java.util.concurrent.TimeUnit;
 
 import org.apache.juli.logging.Log;
 import org.apache.juli.logging.LogFactory;
@@ -65,11 +66,11 @@ public class UUIDGenerator {
     protected static final Random rand = new Random();
 
     static {
-        long start = System.currentTimeMillis();
+        long start = System.nanoTime();
         secrand = new SecureRandom();
         // seed the generator
         secrand.nextInt();
-        long time = System.currentTimeMillis() - start;
+        long time = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
         if (time > 100) {
             log.info(sm.getString("uuidGenerator.createRandom", secrand.getAlgorithm(), Long.valueOf(time)));
         }

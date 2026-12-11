@@ -184,7 +184,7 @@ public class NioReplicationTask extends AbstractRxTask {
         }
         ObjectReader reader = (ObjectReader) key.attachment();
         if (reader != null) {
-            reader.setLastAccess(System.currentTimeMillis());
+            reader.setLastAccess(System.nanoTime());
         }
         this.key = key;
         key.interestOps(key.interestOps() & (~SelectionKey.OP_READ));

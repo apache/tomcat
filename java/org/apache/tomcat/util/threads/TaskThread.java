@@ -28,6 +28,7 @@ public class TaskThread extends Thread {
     private static final Log log = LogFactory.getLog(TaskThread.class);
     private static final StringManager sm = StringManager.getManager(TaskThread.class);
     private final long creationTime;
+    private final long creationTimeNanos;
 
     /**
      * Creates a new TaskThread with the specified parameters.
@@ -39,6 +40,7 @@ public class TaskThread extends Thread {
     public TaskThread(ThreadGroup group, Runnable target, String name) {
         super(group, new WrappingRunnable(target), name);
         this.creationTime = System.currentTimeMillis();
+        this.creationTimeNanos = System.nanoTime();
     }
 
     /**
@@ -52,6 +54,7 @@ public class TaskThread extends Thread {
     public TaskThread(ThreadGroup group, Runnable target, String name, long stackSize) {
         super(group, new WrappingRunnable(target), name, stackSize);
         this.creationTime = System.currentTimeMillis();
+        this.creationTimeNanos = System.nanoTime();
     }
 
     /**
@@ -61,6 +64,15 @@ public class TaskThread extends Thread {
      */
     public final long getCreationTime() {
         return creationTime;
+    }
+
+    /**
+     * Returns the time at which this thread was created, measured with {@link System#nanoTime()}.
+     *
+     * @return the creation time
+     */
+    public final long getCreationTimeNanos() {
+        return creationTimeNanos;
     }
 
     /**

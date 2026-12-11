@@ -16,6 +16,8 @@
  */
 package org.apache.catalina.session;
 
+import java.util.concurrent.TimeUnit;
+
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -32,10 +34,10 @@ public class TestManagerBase {
     public void testSessionRateWithSpanOverIntMax() {
         StandardManager manager = new StandardManager();
 
-        long now = System.currentTimeMillis();
+        long now = System.nanoTime();
 
         manager.sessionCreationTiming.clear();
-        manager.sessionCreationTiming.add(new SessionTiming(now - (1L << 32), 100));
+        manager.sessionCreationTiming.add(new SessionTiming(now - TimeUnit.MILLISECONDS.toNanos(1L << 32), 100));
 
         // Before the fix the delta was cast to int, yielding zero (division by
         // zero) or a small garbage value for spans that are a multiple of
@@ -47,10 +49,11 @@ public class TestManagerBase {
     public void testSessionRateWithSpanOverflowingToNegative() {
         StandardManager manager = new StandardManager();
 
-        long now = System.currentTimeMillis();
+        long now = System.nanoTime();
 
-        // A span just under 2^32 casts to a negative int
-        long span = (1L << 32) - 3000;
+        // A span of about 52 days whose low 32 bits are 2^30 under 2^32, so it casts to a negative int, and still
+        // does with the time that passes before the rate is calculated added to it
+        long span = (1L << 52) - (1L << 30);
 
         manager.sessionCreationTiming.clear();
         for (int i = 0; i < 100; i++) {

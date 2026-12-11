@@ -19,6 +19,7 @@ package org.apache.tomcat.jdbc.pool;
 import java.lang.reflect.Field;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Assertions;
@@ -62,6 +63,11 @@ abstract class PooledConnectionConfigurationReadsBase extends JdbcPoolBaseTest {
         Field field = PooledConnection.class.getDeclaredField("lastConnected");
         field.setAccessible(true);
         field.setLong(connection, value);
+        // The expiry is measured on the monotonic connect time, so age it the same way as the supplied timestamp
+        Field nanos = PooledConnection.class.getDeclaredField("lastConnectedNanos");
+        nanos.setAccessible(true);
+        nanos.setLong(connection,
+                System.nanoTime() - TimeUnit.MILLISECONDS.toNanos(System.currentTimeMillis() - value));
     }
 
     @Test

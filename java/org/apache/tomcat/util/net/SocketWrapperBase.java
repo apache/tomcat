@@ -1619,6 +1619,29 @@ public abstract class SocketWrapperBase<E> {
 
 
     /**
+     * Converts a duration to milliseconds, rounding up, so that a duration of less than a millisecond is not
+     * truncated to zero and does not disable the socket timeout. Extreme values saturate rather than overflow.
+     *
+     * @param duration the duration to convert
+     * @param unit     the unit of the duration
+     *
+     * @return the duration in milliseconds, rounded up
+     */
+    private static long toMillisRoundUp(long duration, TimeUnit unit) {
+        long nanos = unit.toNanos(duration);
+        if (nanos == Long.MAX_VALUE || nanos == Long.MIN_VALUE) {
+            // The conversion saturated, so the rounding below could overflow
+            return unit.toMillis(duration);
+        }
+        long millis = nanos / 1_000_000;
+        if (nanos > 0 && nanos % 1_000_000 != 0) {
+            millis++;
+        }
+        return millis;
+    }
+
+
+    /**
      * Vectored operation. The completion handler will be called once the operation is complete or an error occurred. If
      * a CompletionCheck object has been provided, the completion handler will only be called if the callHandler method
      * returned true. If no CompletionCheck object has been provided, the default NIO2 behavior is used: the completion
@@ -1651,12 +1674,14 @@ public abstract class SocketWrapperBase<E> {
         if (timeout == -1) {
             timeout = AbstractEndpoint.toTimeout(read ? getReadTimeout() : getWriteTimeout());
             unit = TimeUnit.MILLISECONDS;
-        } else if (!hasPerOperationTimeout() &&
-                (unit.toMillis(timeout) != (read ? getReadTimeout() : getWriteTimeout()))) {
-            if (read) {
-                setReadTimeout(unit.toMillis(timeout));
-            } else {
-                setWriteTimeout(unit.toMillis(timeout));
+        } else if (!hasPerOperationTimeout()) {
+            long timeoutMillis = toMillisRoundUp(timeout, unit);
+            if (timeoutMillis != (read ? getReadTimeout() : getWriteTimeout())) {
+                if (read) {
+                    setReadTimeout(timeoutMillis);
+                } else {
+                    setWriteTimeout(timeoutMillis);
+                }
             }
         }
         if (block == BlockingMode.BLOCK || block == BlockingMode.SEMI_BLOCK) {
@@ -1699,11 +1724,15 @@ public abstract class SocketWrapperBase<E> {
                 if (state.state == CompletionState.PENDING) {
                     try {
                         long timeoutExpiry = System.nanoTime() + unit.toNanos(timeout);
-                        long timeoutMillis = unit.toMillis(timeout);
-                        // Spurious wake-ups are possible. Keep waiting until state changes or timeout expires.
-                        while (state.state == CompletionState.PENDING && timeoutMillis > 0) {
-                            state.wait(unit.toMillis(timeout));
-                            timeoutMillis = (timeoutExpiry - System.nanoTime()) / 1_000_000;
+                        // Spurious wake-ups are possible. Keep waiting until state changes or timeout expires. The
+                        // remaining time is passed to wait() at nanosecond precision so that a remaining time of
+                        // less than a millisecond is not truncated to zero and timed out early.
+                        while (state.state == CompletionState.PENDING) {
+                            long remainingNanos = timeoutExpiry - System.nanoTime();
+                            if (remainingNanos <= 0) {
+                                break;
+                            }
+                            state.wait(remainingNanos / 1_000_000, (int) (remainingNanos % 1_000_000));
                         }
                         if (state.state == CompletionState.PENDING) {
                             if (handler != null) {

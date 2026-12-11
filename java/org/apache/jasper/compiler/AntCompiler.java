@@ -23,6 +23,7 @@ import java.io.IOException;
 import java.io.PrintStream;
 import java.util.Map;
 import java.util.StringTokenizer;
+import java.util.concurrent.TimeUnit;
 
 import org.apache.jasper.Constants;
 import org.apache.jasper.JasperException;
@@ -150,7 +151,7 @@ public class AntCompiler extends Compiler {
 
         long t1 = 0;
         if (log.isDebugEnabled()) {
-            t1 = System.currentTimeMillis();
+            t1 = System.nanoTime();
         }
 
         String javaEncoding = ctxt.getOptions().getJavaEncoding();
@@ -282,8 +283,9 @@ public class AntCompiler extends Compiler {
         }
 
         if (log.isDebugEnabled()) {
-            long t2 = System.currentTimeMillis();
-            log.debug(Localizer.getMessage("jsp.compiled", ctxt.getServletJavaFileName(), Long.valueOf(t2 - t1)));
+            long t2 = System.nanoTime();
+            log.debug(Localizer.getMessage("jsp.compiled", ctxt.getServletJavaFileName(),
+                    Long.valueOf(TimeUnit.NANOSECONDS.toMillis(t2 - t1))));
         }
 
         logger = null;
