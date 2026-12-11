@@ -186,7 +186,7 @@ public class TestPersistentValveAsync extends TomcatBaseTest {
 
         TesterStore store = new TesterStore();
         PersistentValve persistentValve = new PersistentValve();
-        persistentValve.setSemaphoreBlockOnAcquire(false);
+        persistentValve.setSemaphoreAcquireTime(0);
         configurePersistentManager(context, store, persistentValve);
 
         return context;
