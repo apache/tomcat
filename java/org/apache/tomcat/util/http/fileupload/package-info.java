@@ -17,7 +17,7 @@
 
 /**
  * <p><b>NOTE:</b> This code has been copied from commons-fileupload
- * 1.x and commons-io 1.4 and package renamed to avoid clashes with
+ * 1.x and commons-io 2.19.0 and package renamed to avoid clashes with
  * any web apps that may wish to use these libraries.
  * </p>
  * <p>
