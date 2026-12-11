@@ -39,6 +39,7 @@ src/main/java/org/apache/bcel
 The SHA1 ID / tag for the most recent commit to be merged to Tomcat is:
 rel/commons-bcel-6.14.1 (2026-11-30)
 
+
 FileUpload
 ----------
 Unused code is removed
@@ -48,8 +49,17 @@ src/main/java/org/apache/commons/fileupload
 The SHA1 ID / tag for the most recent commit to be merged to Tomcat is:
 rel/commons-fileupload-1.6.0 (2025-06-05)
 
-Note: Tomcat's copy of fileupload also includes classes copied manually from
-      Commons IO.
+Note: Tomcat's copy of fileupload also includes the following classes copied
+      manually from Commons IO.
+      The most recent source version copied to Tomcat is:
+      rel/commons-io-2.19.0 (2025-04-12)
+         (the version commons-fileupload-1.6.0 depends on)
+      - IOUtils
+      - FileUtils
+      - ByteArrayOutputStream
+      - ThresholdingOutputStream
+      - DeferredFileOutputStream
+
 
 DBCP
 ----
