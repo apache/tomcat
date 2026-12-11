@@ -460,9 +460,16 @@ public class NamingContext implements Context {
     }
 
 
+    /**
+     * {@inheritDoc}
+     * <p>
+     * Closing a context does not modify the naming environment, so closing a read-only context is a no-op rather than
+     * a failed write. Jakarta EE requires a container to reject only the methods of {@link javax.naming.Context} that
+     * modify the environment naming context.
+     */
     @Override
     public void close() throws NamingException {
-        if (!checkWritable()) {
+        if (!isWritable()) {
             return;
         }
         env.clear();
