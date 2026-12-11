@@ -60,7 +60,18 @@
     readable and the group does not have write access. On Unix like operating
     systems, Tomcat runs with a default umask of <code>0027</code> to maintain
     these permissions for files created while Tomcat is running (e.g. log files,
-    expanded WARs, etc.).</p>
+    expanded WARs, etc.). The <code>makebase.sh</code> script that creates a
+    new <code>CATALINA_BASE</code> also uses a default umask of
+    <code>0027</code>. Files copied from the <code>CATALINA_HOME</code>
+    <code>conf</code> directory have the umask applied to the permissions of
+    the originals. The umask does not apply if the parent directory has a
+    default ACL. In that case the ACL determines the permissions of the new
+    directories and may also grant additional users access to the files created
+    or copied into them. Any
+    additional files, such as keystores, that are added to a
+    <code>CATALINA_BASE</code> should be given suitably restricted permissions.
+    On Windows, the permissions of a <code>CATALINA_BASE</code> created with
+    <code>makebase.bat</code> must be restricted manually.</p>
     <p>Taking the Tomcat instances at the ASF as an example (where
     auto-deployment is disabled and web applications are deployed as exploded
     directories), the standard configuration is to have all Tomcat files owned

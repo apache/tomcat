@@ -111,6 +111,13 @@
   <subsection name="Catalina">
     <changelog>
       <fix>
+        Set a default umask of <code>0027</code> in <code>makebase.sh</code>, as
+        is already done in <code>catalina.sh</code>, so, unless the parent
+        directory has a default ACL, the directories and files it creates are
+        not accessible to users outside the owning group. The umask may be
+        overridden with the <code>UMASK</code> environment variable. (markt)
+      </fix>
+      <fix>
         Prevent a partial PUT to the <code>DefaultServlet</code> from creating
         a much larger file than the data sent. The complete length in the
         <code>Content-Range</code> header is no longer used to extend the file

@@ -23,6 +23,14 @@
 # If the file $CATALINA_HOME/bin/setenv.sh exists then it is copied to
 # the target directory as well.
 #
+# The directories and files created by this script are not accessible to
+# users outside the owning group (the group has read access but not write
+# access) unless the UMASK environment variable is set to override the default
+# umask of 0027 (the same default that catalina.sh uses). This does not apply
+# if the parent directory has a default ACL. In that case the ACL determines
+# the permissions of the new directories and may also grant additional users
+# access to the files created or copied into them.
+#
 # Usage: makebase <path-to-target-directory> [-w | --webapps]
 
 # resolve links - $0 may be a softlink
@@ -64,6 +72,12 @@ while [ "$1" != "" ]; do
     esac
     shift
 done
+
+# Set UMASK unless it has been overridden
+if [ -z "$UMASK" ]; then
+    UMASK="0027"
+fi
+umask $UMASK
 
 if [ -d "$BASE_TGT" ]; then
   # target directory exists
