@@ -330,6 +330,14 @@
         even when all the values were the same, so valid applications failed to
         deploy. (remm)
       </fix>
+      <fix>
+        Register naming resources for <code>@Resource</code> annotated fields
+        and setters that web application components inherit from superclasses.
+        Annotation processing only scanned the component class itself while the
+        runtime injection engine injects inherited members, so applications
+        using this common base-class pattern failed to deploy with a
+        <code>NameNotFoundException</code>. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
