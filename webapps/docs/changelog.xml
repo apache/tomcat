@@ -321,6 +321,10 @@
         When using HTTP/2, do not send a second <code>RST_STREAM</code> frame
         for a stream that has already been reset. (abernal)
       </fix>
+      <fix>
+        Fix a leak in the HTTP/2 backlog tracking when a stream is reset and
+        removed from the stream map before it is replaced. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">
