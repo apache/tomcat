@@ -672,7 +672,9 @@ public class McastServiceImpl extends MembershipProviderBase {
                         } catch (Exception ignore) {
                             // Ignore
                         }
-                        if ((++errorCounter) >= recoveryCounter) {
+                        // Re-check the flag after the sleep: the service may have been
+                        // stopped while sleeping and must not be recovered
+                        if (doRunReceiver && (++errorCounter) >= recoveryCounter) {
                             errorCounter = 0;
                             RecoveryThread.recover(McastServiceImpl.this);
                         }
@@ -763,14 +765,23 @@ public class McastServiceImpl extends MembershipProviderBase {
                 return;
             }
 
-            Thread t = new RecoveryThread(parent);
-            String channelName = "";
-            if (parent.channel.getName() != null) {
-                channelName = "[" + parent.channel.getName() + "]";
+            try {
+                Thread t = new RecoveryThread(parent);
+                String channelName = "";
+                Channel ch = parent.channel;
+                if (ch != null && ch.getName() != null) {
+                    channelName = "[" + ch.getName() + "]";
+                }
+                t.setName("Tribes-MembershipRecovery" + channelName);
+                t.setDaemon(true);
+                t.start();
+            } catch (RuntimeException e) {
+                // The recovery thread has not been started so its run() method will never
+                // reset the running flag. Reset it here so that a failure does not
+                // permanently disable recovery for the whole JVM.
+                running.set(false);
+                throw e;
             }
-            t.setName("Tribes-MembershipRecovery" + channelName);
-            t.setDaemon(true);
-            t.start();
         }
 
 
