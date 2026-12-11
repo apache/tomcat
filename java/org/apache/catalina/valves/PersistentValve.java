@@ -95,11 +95,7 @@ public class PersistentValve extends ValveBase {
 
     private boolean semaphoreFairness = true;
 
-    // null if not explicitly configured
-    private Long semaphoreAcquireTime = null;
-
-    // null if not explicitly configured. Deprecated in favour of semaphoreAcquireTime
-    private Boolean semaphoreBlockOnAcquire = null;
+    private long semaphoreAcquireTime = 0;
 
     private boolean semaphoreAcquireUninterruptibly = true;
 
@@ -159,7 +155,7 @@ public class PersistentValve extends ValveBase {
                 if (sessionId != null) {
                     semaphore = sessionToSemaphoreMap.compute(sessionId, (k,
                             v) -> v == null ? new UsageCountingSemaphore(semaphoreFairness) : v.incrementUsageCount());
-                    long acquireTime = getSemaphoreAcquireTime();
+                    long acquireTime = semaphoreAcquireTime;
                     boolean acquired;
                     if (acquireTime < 0) {
                         // Wait for as long as it takes
@@ -468,28 +464,17 @@ public class PersistentValve extends ValveBase {
     /**
      * Obtain the maximum time that a request will wait to acquire the per session Semaphore when it is held by another
      * request.
-     * <p>
-     * If the time has not been configured explicitly, it is derived from the deprecated
-     * {@link #setSemaphoreBlockOnAcquire(boolean)} if that has been configured and is {@code 0} (do not wait) if it
-     * has not.
      *
      * @return The time in milliseconds. {@code -1} means wait for as long as it takes and {@code 0} means do not wait.
      */
     public long getSemaphoreAcquireTime() {
-        if (semaphoreAcquireTime != null) {
-            return semaphoreAcquireTime.longValue();
-        }
-        if (semaphoreBlockOnAcquire != null) {
-            return semaphoreBlockOnAcquire.booleanValue() ? -1 : 0;
-        }
-        return 0;
+        return semaphoreAcquireTime;
     }
 
 
     /**
      * Configure the maximum time that a request will wait to acquire the per session Semaphore when it is held by
-     * another request. If the Semaphore can not be acquired in that time, the request is rejected. This takes
-     * precedence over {@link #setSemaphoreBlockOnAcquire(boolean)}.
+     * another request. If the Semaphore can not be acquired in that time, the request is rejected.
      * <p>
      * A request that is processed asynchronously holds the Semaphore until asynchronous processing completes, which
      * requires a container thread. If waiting requests can use all of the container threads, asynchronous processing
@@ -499,37 +484,7 @@ public class PersistentValve extends ValveBase {
      *                                 long as it takes and {@code 0} means do not wait.
      */
     public void setSemaphoreAcquireTime(long semaphoreAcquireTime) {
-        this.semaphoreAcquireTime = Long.valueOf(Math.max(semaphoreAcquireTime, -1));
-    }
-
-
-    /**
-     * If a thread attempts to acquire the per session Semaphore while it is being used by another request, should the
-     * thread block to wait for the Semaphore or should the request be rejected?
-     *
-     * @return {@code true} if the thread should block, otherwise {@code false} to reject the concurrent request
-     *
-     * @deprecated Use {@link #getSemaphoreAcquireTime()}. Will be removed in Tomcat 13 onwards.
-     */
-    @Deprecated
-    public boolean isSemaphoreBlockOnAcquire() {
-        return getSemaphoreAcquireTime() != 0;
-    }
-
-
-    /**
-     * Configure whether a thread should block and wait for the per session Semaphore or reject the request if the
-     * Semaphore is being used by another request. {@code true} is equivalent to a Semaphore acquire time of {@code -1}
-     * and {@code false} is equivalent to a Semaphore acquire time of {@code 0}. This is ignored if the Semaphore acquire
-     * time has been configured.
-     *
-     * @param semaphoreBlockOnAcquire {@code true} to block, otherwise {@code false}
-     *
-     * @deprecated Use {@link #setSemaphoreAcquireTime(long)}. Will be removed in Tomcat 13 onwards.
-     */
-    @Deprecated
-    public void setSemaphoreBlockOnAcquire(boolean semaphoreBlockOnAcquire) {
-        this.semaphoreBlockOnAcquire = Boolean.valueOf(semaphoreBlockOnAcquire);
+        this.semaphoreAcquireTime = Math.max(semaphoreAcquireTime, -1);
     }
 
 

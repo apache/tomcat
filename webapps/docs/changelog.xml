@@ -361,8 +361,7 @@
         as it takes and <code>0</code> does not wait). The default is not to
         wait, so a request that arrives while another request is using the same
         session is now rejected with a 429 response by default. Previously,
-        such a request waited. The <code>semaphoreBlockOnAcquire</code>
-        attribute is deprecated in favour of the new attribute.
+        such a request waited.
         <code>semaphoreAcquireUninterruptibly</code> is only used if the
         acquire time is <code>-1</code>. (markt)
       </add>

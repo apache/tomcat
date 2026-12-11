@@ -212,42 +212,6 @@ public class TestPersistentValve {
     }
 
 
-    @SuppressWarnings("deprecation")
-    @Test
-    public void testBlockOnAcquireMapsToAcquireTime() {
-        PersistentValve pv = new PersistentValve();
-        pv.setSemaphoreBlockOnAcquire(true);
-        Assert.assertEquals(-1, pv.getSemaphoreAcquireTime());
-        Assert.assertTrue(pv.isSemaphoreBlockOnAcquire());
-
-        pv = new PersistentValve();
-        pv.setSemaphoreBlockOnAcquire(false);
-        Assert.assertEquals(0, pv.getSemaphoreAcquireTime());
-        Assert.assertFalse(pv.isSemaphoreBlockOnAcquire());
-    }
-
-
-    @SuppressWarnings("deprecation")
-    @Test
-    public void testAcquireTimeTakesPrecedenceOverBlockOnAcquire() {
-        // The result must not depend on the order in which the attributes are set
-        PersistentValve pv = new PersistentValve();
-        pv.setSemaphoreBlockOnAcquire(true);
-        pv.setSemaphoreAcquireTime(0);
-        Assert.assertEquals(0, pv.getSemaphoreAcquireTime());
-
-        pv = new PersistentValve();
-        pv.setSemaphoreAcquireTime(500);
-        pv.setSemaphoreBlockOnAcquire(true);
-        Assert.assertEquals(500, pv.getSemaphoreAcquireTime());
-
-        pv = new PersistentValve();
-        pv.setSemaphoreAcquireTime(-1);
-        pv.setSemaphoreBlockOnAcquire(false);
-        Assert.assertEquals(-1, pv.getSemaphoreAcquireTime());
-    }
-
-
     @Test
     public void testDefaultDoesNotWait() throws Exception {
         ConcurrentRequests result = doTestConcurrentRequests(null, 1000);
