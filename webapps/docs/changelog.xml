@@ -184,6 +184,11 @@
         from the location of the script rather than from the current working
         directory. (markt)
       </fix>
+      <fix>
+        Quote the realm in BASIC and DIGEST authentication challenges so that a
+        realm name with a quote or a backslash produces a valid
+        <code>WWW-Authenticate</code> header. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
