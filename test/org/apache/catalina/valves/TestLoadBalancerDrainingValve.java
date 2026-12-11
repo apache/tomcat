@@ -46,7 +46,7 @@ public class TestLoadBalancerDrainingValve {
 
         String[] jkActivations = new String[] { "ACT", "DIS" };
         Boolean[] booleans = new Boolean[] { Boolean.TRUE, Boolean.FALSE };
-        Integer[] integers = new Integer[] { Integer.valueOf(0), Integer.valueOf(1), Integer.valueOf(2) };
+        String[] leadingSlashesValues = new String[] { "", "/", "//", "/\\", "\\/", "//\\\\", "\\\\" };
         String[] queryStrings = new String[] { null, "foo=bar" };
         // The states with a missing requested session id or a missing context
         // are only meaningful for the draining of a request with an invalid
@@ -59,7 +59,7 @@ public class TestLoadBalancerDrainingValve {
                 for (Boolean enableIgnore : booleans) {
                     Boolean expectInvokeNext = Boolean.valueOf(
                             "ACT".equals(jkActivation) || enableIgnore.booleanValue() || validSessionId.booleanValue());
-                    for (Integer leadingSlashes : integers) {
+                    for (String leadingSlashes : leadingSlashesValues) {
                         for (String queryString : queryStrings) {
                             for (Boolean secureRequest : booleans) {
                                 for (Boolean secureSessionConfig : booleans) {
@@ -94,7 +94,7 @@ public class TestLoadBalancerDrainingValve {
     public boolean enableIgnore;
 
     @Parameter(4)
-    public Integer leadingSlashes;
+    public String leadingSlashes;
 
     @Parameter(5)
     public String queryString;
@@ -155,8 +155,7 @@ public class TestLoadBalancerDrainingValve {
 
             EasyMock.expect(request.getRequestedSessionId())
                     .andStubReturn("idPresent".equals(sessionState) ? sessionId : null);
-            EasyMock.expect(request.getRequestURI()).andStubReturn(
-                    (new String(new char[leadingSlashes.intValue()])).replace("\0" ,  "/") + requestURI);
+            EasyMock.expect(request.getRequestURI()).andStubReturn(leadingSlashes + requestURI);
             EasyMock.expect(request.getCookies()).andStubReturn(cookies.toArray(new Cookie[0]));
             EasyMock.expect(request.getContext())
                     .andStubReturn("contextAbsent".equals(sessionState) ? null : ctx);
