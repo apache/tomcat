@@ -533,6 +533,14 @@
         is rejected. A name of a type other than host name is no longer treated
         as the host name. (markt)
       </fix>
+      <fix>
+        Fail fast when a pre-shared key is misconfigured. A pre-shared key with
+        a missing identity or a missing or empty key now causes the SSL host
+        configuration to fail at startup with a clear error message, instead of
+        the configuration being accepted and causing a
+        <code>NullPointerException</code> during a later TLS handshake which,
+        with the FFM OpenSSL implementation, can abort the JVM. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
