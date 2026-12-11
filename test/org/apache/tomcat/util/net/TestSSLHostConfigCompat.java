@@ -19,6 +19,7 @@ package org.apache.tomcat.util.net;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
+import java.net.URI;
 import java.nio.file.Files;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateFactory;
@@ -32,6 +33,7 @@ import java.util.logging.Level;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
 
+import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.TrustManager;
@@ -178,6 +180,27 @@ public class TestSSLHostConfigCompat extends TomcatBaseTest {
         clientSSLSocketFactory.setCipher(new String[] {"TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384"});
 
         doTest(false);
+    }
+
+
+    /*
+     * With honorCipherOrder and TLS 1.3 the first configured certificate the client supports is used, whatever the
+     * client's order of signature schemes. Which order differs from the client's preference depends on the client, so
+     * both are tested.
+     */
+    @Test
+    public void testHostRSAandECHonorCipherOrderTls13() throws Exception {
+        configureHostRSA();
+        configureHostEC();
+        doTestHonorCipherOrderTls13("RSA");
+    }
+
+
+    @Test
+    public void testHostECandRSAHonorCipherOrderTls13() throws Exception {
+        configureHostEC();
+        configureHostRSA();
+        doTestHonorCipherOrderTls13("EC");
     }
 
 
@@ -644,6 +667,29 @@ public class TestSSLHostConfigCompat extends TomcatBaseTest {
     private void doTest() throws Exception {
         // Use the default client TLS config
         doTest(true);
+    }
+
+
+    private void doTestHonorCipherOrderTls13(String expectedKeyAlgorithm) throws Exception {
+        Assume.assumeTrue(TesterSupport.TLSV13_AVAILABLE);
+
+        SSLHostConfig sslHostConfig = getSSLHostConfig();
+        sslHostConfig.setProtocols(Constants.SSL_PROTO_TLSv1_3);
+        sslHostConfig.setHonorCipherOrder(true);
+        TesterSupport.configureClientSsl();
+
+        Tomcat tomcat = getTomcatInstance();
+        tomcat.start();
+
+        HttpsURLConnection connection =
+                (HttpsURLConnection) new URI("https://localhost:" + getPort() + "/").toURL().openConnection();
+        try {
+            Assert.assertEquals(200, connection.getResponseCode());
+            Assert.assertEquals(expectedKeyAlgorithm,
+                    connection.getServerCertificates()[0].getPublicKey().getAlgorithm());
+        } finally {
+            connection.disconnect();
+        }
     }
 
 

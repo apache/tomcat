@@ -809,15 +809,21 @@ public abstract class AbstractEndpoint<S, U> {
                 sslHostConfig.getProtocols().contains(Constants.SSL_PROTO_TLSv1_3)) {
             // The public keys are only looked up if required and then only once
             Map<SSLHostConfigCertificate,Optional<PublicKey>> publicKeys = new HashMap<>();
-            for (SignatureScheme signatureScheme : clientSignatureSchemes) {
+            if (sslHostConfig.getHonorCipherOrder()) {
+                // Server preference: the order in which the certificates are configured
                 for (SSLHostConfigCertificate certificate : certificates) {
-                    /*
-                     * The certificate type only identifies the family of key (RSA, EC etc.). A scheme is also tied to
-                     * details of the key, such as the curve, so check that the key is able to use the scheme.
-                     */
-                    if (certificate.getType().isCompatibleWith(signatureScheme) && signatureScheme.isUsableWith(
-                            publicKeys.computeIfAbsent(certificate, c -> getPublicKey(c)).orElse(null))) {
-                        return certificate;
+                    for (SignatureScheme signatureScheme : clientSignatureSchemes) {
+                        if (isUsable(certificate, signatureScheme, publicKeys)) {
+                            return certificate;
+                        }
+                    }
+                }
+            } else {
+                for (SignatureScheme signatureScheme : clientSignatureSchemes) {
+                    for (SSLHostConfigCertificate certificate : certificates) {
+                        if (isUsable(certificate, signatureScheme, publicKeys)) {
+                            return certificate;
+                        }
                     }
                 }
             }
@@ -845,6 +851,17 @@ public abstract class AbstractEndpoint<S, U> {
         // No matches. Just return the first certificate. The handshake will
         // then fail due to no matching ciphers.
         return certificates.iterator().next();
+    }
+
+
+    /*
+     * The certificate type only identifies the family of key (RSA, EC etc.). A scheme is also tied to details of the
+     * key, such as the curve, so check that the key is able to use the scheme.
+     */
+    private boolean isUsable(SSLHostConfigCertificate certificate, SignatureScheme signatureScheme,
+            Map<SSLHostConfigCertificate,Optional<PublicKey>> publicKeys) {
+        return certificate.getType().isCompatibleWith(signatureScheme) && signatureScheme.isUsableWith(
+                publicKeys.computeIfAbsent(certificate, c -> getPublicKey(c)).orElse(null));
     }
 
 
