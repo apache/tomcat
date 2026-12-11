@@ -483,6 +483,10 @@
         is rejected. A name of a type other than host name is no longer treated
         as the host name. (markt)
       </fix>
+      <fix>
+        Fix a leak in the HTTP/2 backlog tracking when a stream is reset and
+        removed from the stream map before it is replaced. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
