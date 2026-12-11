@@ -142,6 +142,30 @@ public class TestContextConfig extends TomcatBaseTest {
     }
 
     @Test
+    public void testInheritedResourceAnnotations() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        File appDir = new File("test/webapp-fragments");
+        Context context = tomcat.addWebapp(null, "/test",
+                appDir.getAbsolutePath());
+
+        Tomcat.addServlet(context, "TestServlet",
+                "org.apache.catalina.startup.TesterServletInheritedResources");
+        context.addServletMapping("/testServlet", "TestServlet");
+
+        tomcat.enableNaming();
+
+        tomcat.start();
+
+        // The @Resource annotated members are declared by the superclass and
+        // inherited by the servlet. They must be registered while processing
+        // the annotations, otherwise the runtime injection fails with a
+        // NameNotFoundException and the servlet is never loaded.
+        assertPageContains("/test/testServlet",
+                "inheritedEnvEntry1: 0 inheritedEnvEntry2: 0");
+    }
+
+    @Test
     public void testBug55210() throws Exception {
         Tomcat tomcat = getTomcatInstance();
 

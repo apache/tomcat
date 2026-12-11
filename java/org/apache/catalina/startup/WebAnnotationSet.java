@@ -207,14 +207,20 @@ public class WebAnnotationSet {
      */
     protected static void loadFieldsAnnotation(Context context, Class<?> clazz) {
         // Initialize the annotations
-        Field[] fields = Introspection.getDeclaredFields(clazz);
-        if (fields != null && fields.length > 0) {
-            for (Field field : fields) {
-                Resource annotation = field.getAnnotation(Resource.class);
-                if (annotation != null) {
-                    String defaultName = clazz.getName() + SEPARATOR + field.getName();
-                    Class<?> defaultType = field.getType();
-                    addResource(context, annotation, defaultName, defaultType);
+        // The runtime injection engine (DefaultInstanceManager) matches injection targets across the
+        // whole class hierarchy, so the whole hierarchy is scanned here. The declaring class is used
+        // for the default JNDI name, exactly as the injection engine derives the lookup name for
+        // members without an explicit name.
+        for (Class<?> c = clazz; c != null; c = c.getSuperclass()) {
+            Field[] fields = Introspection.getDeclaredFields(c);
+            if (fields != null && fields.length > 0) {
+                for (Field field : fields) {
+                    Resource annotation = field.getAnnotation(Resource.class);
+                    if (annotation != null) {
+                        String defaultName = c.getName() + SEPARATOR + field.getName();
+                        Class<?> defaultType = field.getType();
+                        addResource(context, annotation, defaultName, defaultType);
+                    }
                 }
             }
         }
@@ -229,19 +235,22 @@ public class WebAnnotationSet {
      */
     protected static void loadMethodsAnnotation(Context context, Class<?> clazz) {
         // Initialize the annotations
-        Method[] methods = Introspection.getDeclaredMethods(clazz);
-        if (methods != null && methods.length > 0) {
-            for (Method method : methods) {
-                Resource annotation = method.getAnnotation(Resource.class);
-                if (annotation != null) {
-                    if (!Introspection.isValidSetter(method)) {
-                        throw new IllegalArgumentException(sm.getString("webAnnotationSet.invalidInjection"));
+        // See loadFieldsAnnotation(): the whole class hierarchy is scanned
+        for (Class<?> c = clazz; c != null; c = c.getSuperclass()) {
+            Method[] methods = Introspection.getDeclaredMethods(c);
+            if (methods != null && methods.length > 0) {
+                for (Method method : methods) {
+                    Resource annotation = method.getAnnotation(Resource.class);
+                    if (annotation != null) {
+                        if (!Introspection.isValidSetter(method)) {
+                            throw new IllegalArgumentException(sm.getString("webAnnotationSet.invalidInjection"));
+                        }
+
+                        String defaultName = c.getName() + SEPARATOR + Introspection.getPropertyName(method);
+
+                        Class<?> defaultType = (method.getParameterTypes()[0]);
+                        addResource(context, annotation, defaultName, defaultType);
                     }
-
-                    String defaultName = clazz.getName() + SEPARATOR + Introspection.getPropertyName(method);
-
-                    Class<?> defaultType = (method.getParameterTypes()[0]);
-                    addResource(context, annotation, defaultName, defaultType);
                 }
             }
         }
