@@ -570,6 +570,14 @@
         input instead of being discarded. The request body is now swallowed
         for upgrades in the same way as for any other request. (remm)
       </fix>
+      <fix>
+        When a header block is abandoned because of a header validation error,
+        any undecoded bytes left at the end of the block are now discarded.
+        Previously they remained in the parser's header read buffer and were
+        decoded as part of the next header block on the same connection,
+        corrupting the headers of the subsequent requests on that connection.
+        (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="jdbc-pool">
