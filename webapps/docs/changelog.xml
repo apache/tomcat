@@ -316,6 +316,14 @@
         rotation check instead of silently discarding every access log entry
         until the next date change or restart. (remm)
       </fix>
+      <fix>
+        Do not persist, remove from the manager, or recycle the session for
+        requests rejected by the <code>PersistentValve</code> because the
+        per-session semaphore could not be acquired. The rejected request
+        could otherwise corrupt the session of the concurrent request holding
+        the semaphore, clearing its attributes and marking it invalid
+        mid-processing. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
