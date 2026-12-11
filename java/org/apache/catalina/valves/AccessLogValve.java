@@ -650,6 +650,12 @@ public class AccessLogValve extends AbstractAccessLogValve {
         } catch (IOException ioe) {
             writer = null;
             currentLogFile = null;
+            // Reset the date stamp so that the next rotation check retries
+            // opening the log file. Without this, the valve would keep a null
+            // writer and silently discard every log entry until the next date
+            // change (or restart), even when the cause of the failure was
+            // transient.
+            dateStamp = "";
             log.error(sm.getString("accessLogValve.openFail", pathname, System.getProperty("user.name")), ioe);
         }
         // Rotating a log file will always trigger a new file to be opened so

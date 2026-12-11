@@ -170,6 +170,82 @@ public class TestAccessLogValveFile extends TomcatBaseTest {
 
 
     @Test
+    public void testOpenFailureRetriedAfterTransientFailure() throws Exception {
+        AccessLogValve valve = createValve("access_retry", "%s");
+        valve.setRotatable(true);
+        // Constant "date" stamp so that the log file name is deterministic
+        valve.setFileDateFormat("'blocked'");
+
+        // Make opening the log file fail: a directory exists where the log
+        // file would be created
+        File blocker = new File(logDir, "access_retryblocked.log");
+        Assert.assertTrue(blocker.mkdirs());
+
+        getTomcatInstance().start();
+
+        // The valve started but could not open the log file. Remove the
+        // blocker; the next request must be logged. The failed open must not
+        // strand the valve with a null writer until the next date change.
+        Assert.assertTrue(blocker.delete());
+
+        getUrl("http://localhost:" + getPort());
+
+        File logFile = new File(logDir, "access_retryblocked.log");
+        awaitFile(logFile);
+        // %s is the HTTP status code of the response
+        String content = Files.readString(logFile.toPath());
+        Assert.assertTrue(content.contains("200"));
+    }
+
+
+    @Test
+    public void testCheckExistsReopenFailureRetriedAfterTransientFailure() throws Exception {
+        Assume.assumeFalse("This test cannot pass on Windows due to locking of open files.", JrePlatform.IS_WINDOWS);
+
+        AccessLogValve valve = createValve("access_retry2", "%s");
+        valve.setRotatable(true);
+        valve.setCheckExists(true);
+        // Constant "date" stamp so that the log file name is deterministic
+        valve.setFileDateFormat("'blocked'");
+
+        getTomcatInstance().start();
+
+        getUrl("http://localhost:" + getPort());
+        File logFile = new File(logDir, "access_retry2blocked.log");
+        awaitFile(logFile);
+
+        // Simulate an external deletion of the log file
+        Assert.assertTrue(logFile.delete());
+
+        // Point the valve at a directory path that cannot be created (it is
+        // below a regular file) so that the checkExists recovery re-open
+        // fails
+        File notADirectory = new File(getTemporaryDirectory(), "access_retry2_not_a_directory");
+        Assert.assertTrue(notADirectory.createNewFile());
+        addDeleteOnTearDown(notADirectory);
+        valve.setDirectory(notADirectory.getAbsolutePath() + File.separator + "logs");
+
+        // The checkExists recovery detects the missing file, closes the valve
+        // and tries to re-open it, which fails
+        getUrl("http://localhost:" + getPort());
+
+        // Restore the log directory. The failed re-open must not strand the
+        // valve with a null writer until the next date change, so wait for
+        // the rotation check throttle (at most once per second) and then send
+        // another request, which must be logged.
+        valve.setDirectory(logDir.getAbsolutePath());
+        Thread.sleep(1100);
+
+        getUrl("http://localhost:" + getPort());
+
+        awaitFile(logFile);
+        // %s is the HTTP status code of the response
+        String content = Files.readString(logFile.toPath());
+        Assert.assertTrue(content.contains("200"));
+    }
+
+
+    @Test
     public void testCustomEncoding() throws Exception {
         AccessLogValve valve = createValve("access_iso", "%s");
         valve.setEncoding("ISO-8859-1");
