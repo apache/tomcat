@@ -324,6 +324,10 @@
         When using HTTP/2, treat a connection preface whose first frame is not a
         <code>SETTINGS</code> frame as a connection error. (abernal)
       </fix>
+      <fix>
+        Ignore HTTP/1.1 response header fields whose name is not a token, as is
+        already done for HTTP/2, and log a warning. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">
