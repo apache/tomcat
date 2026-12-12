@@ -402,6 +402,11 @@
         <bug>70405</bug>: When using HTTP/2 with async IO, ensure that only one
         thread reads frames when a new connection starts. (abernal)
       </fix>
+      <fix>
+        When using HTTP/2, end the stream for a response to a <code>HEAD</code>
+        request, or a 204, 205 or 304 response, even if the application set
+        trailer fields. Previously the response never completed. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">

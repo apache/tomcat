@@ -89,6 +89,7 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
     private final StreamOutputBuffer streamOutputBuffer = new StreamOutputBuffer();
     private final Http2OutputBuffer http2OutputBuffer;
     private final AtomicBoolean removedFromActiveCount = new AtomicBoolean(false);
+    private volatile boolean noContent = false;
 
     // State machine would be too much overhead
     private int headerState = HEADER_STATE_START;
@@ -565,6 +566,7 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
         addOutputFilter(new VoidOutputFilter());
         // Prevent further writes by the application
         streamOutputBuffer.closed = true;
+        noContent = true;
     }
 
     private void parseAuthority(String value) {
@@ -705,7 +707,9 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
 
 
     final void writeHeaders() throws IOException {
-        boolean endOfStream = streamOutputBuffer.hasNoBody() && coyoteResponse.getTrailerFields() == null;
+        // A response that cannot have content cannot have trailer fields either
+        boolean endOfStream =
+                streamOutputBuffer.hasNoBody() && (noContent || coyoteResponse.getTrailerFields() == null);
         handler.writeHeaders(this, coyoteResponse.getMimeHeaders(), endOfStream, Constants.DEFAULT_HEADERS_FRAME_SIZE);
     }
 
