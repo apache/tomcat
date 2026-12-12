@@ -111,6 +111,13 @@
   <subsection name="Catalina">
     <changelog>
       <fix>
+        A depth 0 WebDAV lock on a collection now protects its internal members.
+        Adding (including with a <code>LOCK</code> request), removing or
+        renaming members requires the lock token, in addition to the token of
+        the member if it is locked separately, as required by RFC 4918 section
+        7.4. (abernal)
+      </fix>
+      <fix>
         Set a default umask of <code>0027</code> in <code>makebase.sh</code>, as
         is already done in <code>catalina.sh</code>, so, unless the parent
         directory has a default ACL, the directories and files it creates are
