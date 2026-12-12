@@ -422,6 +422,13 @@
         detected and logged, and the store operation reports failure instead of
         success. (remm)
       </fix>
+      <fix>
+        A depth 0 WebDAV lock on a collection now protects its internal members.
+        Adding (including with a <code>LOCK</code> request), removing or
+        renaming members requires the lock token, in addition to the token of
+        the member if it is locked separately, as required by RFC 4918 section
+        7.4. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
