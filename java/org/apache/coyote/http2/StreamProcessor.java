@@ -90,6 +90,7 @@ class StreamProcessor extends AbstractProcessor implements NonPipeliningProcesso
     private SendfileData sendfileData = null;
     private SendfileState sendfileState = null;
     private boolean responseFinished = false;
+    private boolean swallowResponse = false;
 
     static {
         H2_PSEUDO_HEADERS_REQUEST.add(":method");
@@ -366,6 +367,10 @@ class StreamProcessor extends AbstractProcessor implements NonPipeliningProcesso
             return;
         }
         responseFinished = true;
+        if (swallowResponse) {
+            // Do not end the stream normally so that it is reset when it is closed
+            return;
+        }
         sendfileState = handler.processSendfile(sendfileData);
         if (!(sendfileState == SendfileState.PENDING)) {
             stream.getOutputBuffer().end();
@@ -423,7 +428,7 @@ class StreamProcessor extends AbstractProcessor implements NonPipeliningProcesso
 
     @Override
     protected final void setSwallowResponse() {
-        // NO-OP
+        swallowResponse = true;
     }
 
 
