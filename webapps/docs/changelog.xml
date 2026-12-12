@@ -662,6 +662,11 @@
         frame is serialised, matching the behaviour of the non-blocking IO path.
         (remm)
       </fix>
+      <fix>
+        Do not add <code>Transfer-Encoding: chunked</code> to an HTTP/1.1 1xx,
+        204, 205 or 304 response when the application set trailer fields. A 205
+        response was left incomplete. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">

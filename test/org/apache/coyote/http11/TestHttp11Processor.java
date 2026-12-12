@@ -2321,6 +2321,79 @@ public class TestHttp11Processor extends TomcatBaseTest {
     }
 
 
+    @Test
+    public void testNoContentWithTrailerFields204() throws Exception {
+        doTestNoContentWithTrailerFields(204);
+    }
+
+
+    @Test
+    public void testNoContentWithTrailerFields205() throws Exception {
+        doTestNoContentWithTrailerFields(205);
+    }
+
+
+    @Test
+    public void testNoContentWithTrailerFields304() throws Exception {
+        doTestNoContentWithTrailerFields(304);
+    }
+
+
+    private void doTestNoContentWithTrailerFields(int status) throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        Context ctxt = getProgrammaticRootContext();
+        Tomcat.addServlet(ctxt, "noContent", new NoContentTrailerServlet(status));
+        ctxt.addServletMapping("/noContent", "noContent");
+        Tomcat.addServlet(ctxt, "ok", new TesterServlet());
+        ctxt.addServletMapping("/ok", "ok");
+
+        tomcat.start();
+
+        String response;
+        try (Socket socket = new Socket("localhost", getPort())) {
+            socket.setSoTimeout(10000);
+            OutputStream os = socket.getOutputStream();
+            os.write(("GET /noContent HTTP/1.1" + CRLF + "Host: localhost" + CRLF + CRLF +
+                    "GET /ok HTTP/1.1" + CRLF + "Host: localhost" + CRLF + "Connection: close" + CRLF + CRLF)
+                            .getBytes(StandardCharsets.ISO_8859_1));
+            os.flush();
+            response = new String(socket.getInputStream().readAllBytes(), StandardCharsets.ISO_8859_1);
+        }
+
+        int secondResponse = response.indexOf("HTTP/1.1 200");
+        Assert.assertTrue(response, secondResponse > 0);
+        String first = response.substring(0, secondResponse);
+        Assert.assertTrue(first, first.startsWith("HTTP/1.1 " + status));
+        // Nothing may follow the header section of the first response
+        Assert.assertEquals(first, first.length() - 4, first.indexOf(CRLF + CRLF));
+        Assert.assertFalse(first, first.contains("Transfer-Encoding"));
+        if (status == 205) {
+            Assert.assertTrue(first, first.contains("Content-Length: 0"));
+        } else {
+            Assert.assertFalse(first, first.contains("Content-Length"));
+        }
+    }
+
+
+    private static class NoContentTrailerServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        private final int status;
+
+        NoContentTrailerServlet(int status) {
+            this.status = status;
+        }
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+            resp.setTrailerFields(() -> Map.of("x-trailer", "value"));
+            resp.setStatus(status);
+        }
+    }
+
+
     private static final class AltSvcClient extends SimpleHttpClient {
 
         AltSvcClient(int port) {
