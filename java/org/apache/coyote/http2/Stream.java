@@ -1308,6 +1308,15 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
                     }
                 }
 
+                if (!dataLeft && closed && !endOfStreamSent && reset == null) {
+                    // All the data has been written so end the stream, with the trailer fields if there are any
+                    if (coyoteResponse.getTrailerFields() == null) {
+                        flush(false, block);
+                    } else {
+                        writeTrailers();
+                    }
+                }
+
                 return dataLeft;
             } finally {
                 writeLock.unlock();
@@ -1354,8 +1363,9 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
                             return true;
                         }
                         // Do the write
-                        if (!handler.writeBody(Stream.this, buffer, connectionReservation, !writeInProgress && closed &&
-                                left == connectionReservation && coyoteResponse.getTrailerFields() == null)) {
+                        if (!handler.writeBody(Stream.this, buffer, connectionReservation,
+                                !writeInProgress && closed && writeBuffer.isEmpty() && left == connectionReservation &&
+                                        coyoteResponse.getTrailerFields() == null)) {
                             handler.releaseConnectionAllocation(connectionReservation);
                         }
                         streamReservation -= connectionReservation;
@@ -1394,8 +1404,8 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
             }
             if (!closed) {
                 closed = true;
-                flush(true);
-                writeTrailers();
+                // In non-blocking mode do not block. Any data left is written by flushBufferedWrite().
+                flush(coyoteResponse.getWriteListener() == null);
             }
         }
 
