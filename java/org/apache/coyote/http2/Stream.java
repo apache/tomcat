@@ -1504,6 +1504,15 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
         private volatile boolean resetReceived;
         private volatile boolean resetErrorDispatched;
 
+        private int endOfInput() throws IOException {
+            // Closed or reset while the application is still reading is not a clean end of input
+            if (closed || state.isReset()) {
+                throw new IOException(sm.getString("stream.inputBuffer.reset"));
+            }
+            return -1;
+        }
+
+
         @Override
         public final int doRead(ApplicationBufferHandler applicationBufferHandler) throws IOException {
 
@@ -1518,12 +1527,12 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
             // ensure we don't get any NPEs reported.
             ByteBuffer tmpInBuffer = inBuffer;
             if (tmpInBuffer == null) {
-                return -1;
+                return endOfInput();
             }
             // Ensure that only one thread accesses inBuffer at a time
             synchronized (tmpInBuffer) {
                 if (inBuffer == null) {
-                    return -1;
+                    return endOfInput();
                 }
                 boolean canRead = false;
                 while (inBuffer.position() == 0 && (canRead = isActive() && !isInputFinished())) {
@@ -1574,7 +1583,7 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
                     windowUpdateSize = written - Math.min(replayedBytes, written);
                     replayedBytes = 0;
                 } else if (!canRead) {
-                    return -1;
+                    return endOfInput();
                 } else {
                     // Should never happen
                     throw new IllegalStateException();
