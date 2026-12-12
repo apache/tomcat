@@ -275,9 +275,9 @@ public class TestHttp2UpgradeHandler extends Http2TestBase {
                     Integer.valueOf(0), frameFlags.get(i));
         }
         // The final CONTINUATION frame carries END_HEADERS and not END_STREAM
-        Assert.assertEquals(Integer.valueOf(FrameType.CONTINUATION.getId()), frameTypes.getLast());
+        Assert.assertEquals(Integer.valueOf(FrameType.CONTINUATION.getId()), frameTypes.get(frameTypes.size() - 1));
         Assert.assertEquals("Unexpected flags on the final CONTINUATION frame",
-                Integer.valueOf(Http2UpgradeHandler.FLAG_END_OF_HEADERS & 0xFF), frameFlags.getLast());
+                Integer.valueOf(Http2UpgradeHandler.FLAG_END_OF_HEADERS & 0xFF), frameFlags.get(frameFlags.size() - 1));
         Assert.assertTrue(test.buffers.endOfHeadersWritten);
     }
 
