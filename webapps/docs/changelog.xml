@@ -422,6 +422,17 @@
         detected and logged, and the store operation reports failure instead of
         success. (remm)
       </fix>
+      <fix>
+        <bug>70315</bug>: <code>NetMaskSet</code>, used for the CIDR
+        <code>internalProxies</code> and <code>trustedProxies</code> of the
+        <code>RemoteIpValve</code> and <code>RemoteIpFilter</code>, no longer
+        resolves host names. The <code>RemoteCIDRValve</code> and
+        <code>RemoteCIDRFilter</code> no longer resolve a remote address that
+        is not an IP address literal, and the <code>enableLookups</code> host
+        name lookup of the <code>RemoteIpValve</code> and
+        <code>RemoteIpFilter</code> no longer resolves names either. Only IP
+        address literals are matched. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
