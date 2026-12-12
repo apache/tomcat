@@ -56,6 +56,7 @@ import org.apache.catalina.WebResource;
 import org.apache.catalina.WebResourceRoot;
 import org.apache.catalina.connector.RequestFacade;
 import org.apache.catalina.util.IOTools;
+import org.apache.catalina.util.RequestUtil;
 import org.apache.juli.logging.Log;
 import org.apache.juli.logging.LogFactory;
 import org.apache.tomcat.util.compat.JrePlatform;
@@ -1068,6 +1069,11 @@ public final class CGIServlet extends HttpServlet {
                 if (envHttpHeadersPattern.matcher(header).matches()) {
                     envp.put("HTTP_" + header.replace('-', '_'), req.getHeader(header));
                 }
+            }
+            // HTTP/2 uses :authority rather than a host header
+            if (!envp.containsKey("HTTP_HOST") && "HTTP/2.0".equals(req.getProtocol()) &&
+                    envHttpHeadersPattern.matcher("HOST").matches()) {
+                envp.put("HTTP_HOST", RequestUtil.getHost(req));
             }
 
             File fCGIFullPath = new File(sCGIFullPath);
