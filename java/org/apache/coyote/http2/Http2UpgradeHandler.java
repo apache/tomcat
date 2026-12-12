@@ -545,6 +545,9 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
             log.trace(sm.getString("upgradeHandler.upgradeDispatch.entry", connectionId, status));
         }
 
+        // With async IO, the preface read for a new connection starts reading frames itself
+        boolean newAsyncConnection = socketWrapper.hasAsyncIO() && connectionState.get() == ConnectionState.NEW;
+
         // WebConnection is not used so passing null here is fine
         // Might not be necessary. init() will handle that.
         init(null);
@@ -554,15 +557,10 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
         try {
             switch (status) {
                 case OPEN_READ:
-                    if (!prefaceReceived) {
+                    if (!prefaceReceived || newAsyncConnection) {
                         /*
-                         * The connection preface is being read asynchronously (a direct HTTP/2 connection or a
-                         * connection that used ALPN) and has not been received yet. The read for it is already
-                         * pending and, once it has completed, frame processing will be started by a further call to
-                         * this method.
-                         *
-                         * Do not start reading frames now. Starting a read here would replace the read timeout that
-                         * applies while waiting for the preface.
+                         * The preface read starts frame processing once it completes, so do not start a second
+                         * reader here. It would replace the preface read timeout or process frames out of order.
                          */
                         result = SocketState.ASYNC_IO;
                         break;
