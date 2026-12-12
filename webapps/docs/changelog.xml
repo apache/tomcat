@@ -386,6 +386,10 @@
         obs-fold precedes the first non-whitespace character of the value.
         (abernal)
       </fix>
+      <fix>
+        <bug>70405</bug>: When using HTTP/2 with async IO, ensure that only one
+        thread reads frames when a new connection starts. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">
