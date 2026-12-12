@@ -90,6 +90,7 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
     private final StreamOutputBuffer streamOutputBuffer = new StreamOutputBuffer();
     private final Http2OutputBuffer http2OutputBuffer;
     private final AtomicBoolean removedFromActiveCount = new AtomicBoolean(false);
+    private volatile boolean noContent = false;
 
     // State machine would be too much overhead
     private int headerState = HEADER_STATE_START;
@@ -566,6 +567,7 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
         addOutputFilter(new VoidOutputFilter());
         // Prevent further writes by the application
         streamOutputBuffer.closed = true;
+        noContent = true;
     }
 
     private void parseAuthority(String value) {
@@ -706,7 +708,9 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
 
 
     final void writeHeaders() throws IOException {
-        boolean endOfStream = streamOutputBuffer.hasNoBody() && coyoteResponse.getTrailerFields() == null;
+        // A response that cannot have content cannot have trailer fields either
+        boolean endOfStream =
+                streamOutputBuffer.hasNoBody() && (noContent || coyoteResponse.getTrailerFields() == null);
         handler.writeHeaders(this, coyoteResponse.getMimeHeaders(), endOfStream, Constants.DEFAULT_HEADERS_FRAME_SIZE);
     }
 
@@ -1305,6 +1309,15 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
                     }
                 }
 
+                if (!dataLeft && closed && !endOfStreamSent && reset == null) {
+                    // All the data has been written so end the stream, with the trailer fields if there are any
+                    if (coyoteResponse.getTrailerFields() == null) {
+                        flush(false, block);
+                    } else {
+                        writeTrailers();
+                    }
+                }
+
                 return dataLeft;
             } finally {
                 writeLock.unlock();
@@ -1351,8 +1364,9 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
                             return true;
                         }
                         // Do the write
-                        if (!handler.writeBody(Stream.this, buffer, connectionReservation, !writeInProgress && closed &&
-                                left == connectionReservation && coyoteResponse.getTrailerFields() == null)) {
+                        if (!handler.writeBody(Stream.this, buffer, connectionReservation,
+                                !writeInProgress && closed && writeBuffer.isEmpty() && left == connectionReservation &&
+                                        coyoteResponse.getTrailerFields() == null)) {
                             handler.releaseConnectionAllocation(connectionReservation);
                         }
                         streamReservation -= connectionReservation;
@@ -1391,8 +1405,8 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
             }
             if (!closed) {
                 closed = true;
-                flush(true);
-                writeTrailers();
+                // In non-blocking mode do not block. Any data left is written by flushBufferedWrite().
+                flush(coyoteResponse.getWriteListener() == null);
             }
         }
 

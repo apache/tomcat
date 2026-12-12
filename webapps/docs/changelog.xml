@@ -222,6 +222,34 @@
       </fix>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
       <fix>
+        When processing an SSI <code>exec</code> directive with a
+        <code>cmd</code> parameter, split the command into arguments before
+        substituting variables rather than after so that the value of a
+        variable can no longer add to or alter the arguments of the command.
+        (markt)
+      </fix>
+      <fix>
+        When evaluating an SSI conditional expression, only treat the right
+        hand side of a comparison as a regular expression if it is written as
+        one in the expression. A variable with a value that starts and ends
+        with <code>/</code> is now compared as a string. (markt)
+      </fix>
+      <fix>
+        When the <code>DefaultServlet</code>, <code>FormAuthenticator</code> or
+        <code>LoadBalancerDrainingValve</code> redirect to a request URI, treat
+        a leading <code>\</code> the same as a leading <code>/</code> when
+        collapsing leading slashes so that, if the connector is configured with
+        <code>allowBackslash</code> set to <code>true</code>, the redirect
+        cannot be to a different host. (markt)
+      </fix>
+      <fix>
+        Set a default umask of <code>0027</code> in <code>makebase.sh</code>, as
+        is already done in <code>catalina.sh</code>, so, unless the parent
+        directory has a default ACL, the directories and files it creates are
+        not accessible to users outside the owning group. The umask may be
+        overridden with the <code>UMASK</code> environment variable. (markt)
+      </fix>
+      <fix>
         Include unsolicited HTTP/2 <code>PING</code> acknowledgements in the
         HTTP/2 overhead calculation. (markt)
       </fix>
@@ -448,6 +476,10 @@
         follow the SNI, ALPN and supported versions extensions. (abernal)
       </fix>
       <fix>
+        <bug>70405</bug>: When using HTTP/2 with async IO, ensure that only one
+        thread reads frames when a new connection starts. (abernal)
+      </fix>
+      <fix>
         When an HTTP/2 request is rejected before any of its body has been
         received, ignore the DATA frames the client has already sent rather
         than resetting the stream again for each one, which could result in the
@@ -557,6 +589,37 @@
         name is found when other name types are present and a second host name
         is rejected. A name of a type other than host name is no longer treated
         as the host name. (markt)
+      </fix>
+      <fix>
+        Fix a leak in the HTTP/2 backlog tracking when a stream is reset and
+        removed from the stream map before it is replaced. (markt)
+      </fix>
+      <fix>
+        When using HTTP/2, treat a connection preface whose first frame is not a
+        <code>SETTINGS</code> frame as a connection error. (abernal)
+      </fix>
+      <fix>
+        Ignore HTTP/1.1 response header fields whose name is not a token, as is
+        already done for HTTP/2, and log a warning. (abernal)
+      </fix>
+      <fix>
+        Do not add leading whitespace to an HTTP/1.1 header field value when an
+        obs-fold precedes the first non-whitespace character of the value.
+        (abernal)
+      </fix>
+      <fix>
+        When using HTTP/2, end the stream for a response to a <code>HEAD</code>
+        request, or a 204, 205 or 304 response, even if the application set
+        trailer fields. Previously the response never completed. (abernal)
+      </fix>
+      <fix>
+        When using HTTP/2 and non-blocking I/O, calling <code>close()</code> on
+        the <code>ServletOutputStream</code> with data still to write no longer
+        truncates and resets the response. (abernal)
+      </fix>
+      <fix>
+        When using HTTP/2, do not close the connection if the client sends
+        trailer fields for a stream that the server has reset. (abernal)
       </fix>
       <fix>
         Fail fast when a pre-shared key is misconfigured. A pre-shared key with
@@ -703,6 +766,15 @@
       </fix>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
       <fix>
+        Correctly handle quoted-pairs in the quoted-string values of BASIC and
+        DIGEST authentication challenges in the WebSocket client and escape the
+        values sent in the DIGEST authorization header. (markt)
+      </fix>
+      <fix>
+        Do not allow the WebSocket client to follow a redirect from a
+        <code>wss</code> URI to a <code>ws</code> URI. (markt)
+      </fix>
+      <fix>
         A failed send no longer leaves the remote endpoint stuck in a writing
         state where every later send fails even though the session is still
         open. For text that cannot be encoded, for example because it contains
@@ -735,6 +807,17 @@
         Examples: Update the WebSocket examples to only accept a connection if
         the <code>Origin</code> header, when present, has the same host and port
         as the <code>Host</code> header of the request. (markt)
+      </fix>
+      <fix>
+        Examples: Update the Cookies example to only create a cookie in
+        response to a <code>POST</code> request and to refuse to create a cookie
+        with the same name as the session cookie. (markt)
+      </fix>
+      <fix>
+        Examples: The source code pages for the servlet examples were out of
+        date. Link to source pages generated from the current code, as is
+        already done for the JSP examples, rather than using hand-written
+        listings. (markt)
       </fix>
     </changelog>
   </subsection>

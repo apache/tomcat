@@ -430,6 +430,21 @@
         also be processed with the <code>%25</code> sequence unchanged
         to avoid potential corruption and/or decoding failure when the path is
         subsequently <code>%nn</code> decoded by the application.</p>
+        <p>This attribute only applies to paths used to obtain a
+        <code>RequestDispatcher</code>. It does not affect how the request
+        URI received from the client is processed. That is controlled by the
+        <code>encodedReverseSolidusHandling</code> attribute of the
+        <a href="http.html">Connector</a>.</p>
+        <p>A call to <code>AsyncContext.dispatch()</code> with no arguments
+        dispatches to a path that is derived from the request URI. If the
+        <code>encodedReverseSolidusHandling</code> attribute of the Connector is
+        <code>passthrough</code>, this attribute is <code>decode</code> and that
+        path contains a <code>%5c</code> sequence, the request was mapped (and
+        any security constraints applied) with the sequence unchanged but the
+        dispatch would decode it and be mapped to a different resource. The
+        dispatch therefore fails with an <code>IllegalArgumentException</code>.
+        To permit such a dispatch, set this attribute to
+        <code>passthrough</code> so that it matches the Connector.</p>
         <p>If not specified, the default value is <code>decode</code>.</p>
       </attribute>
 
@@ -449,6 +464,21 @@
         also be processed with the <code>%25</code> sequence unchanged
         to avoid potential corruption and/or decoding failure when the path is
         subsequently <code>%nn</code> decoded by the application.</p>
+        <p>This attribute only applies to paths used to obtain a
+        <code>RequestDispatcher</code>. It does not affect how the request
+        URI received from the client is processed. That is controlled by the
+        <code>encodedSolidusHandling</code> attribute of the
+        <a href="http.html">Connector</a>.</p>
+        <p>A call to <code>AsyncContext.dispatch()</code> with no arguments
+        dispatches to a path that is derived from the request URI. If the
+        <code>encodedSolidusHandling</code> attribute of the Connector is
+        <code>passthrough</code>, this attribute is <code>decode</code> and that
+        path contains a <code>%2f</code> sequence, the request was mapped (and
+        any security constraints applied) with the sequence unchanged but the
+        dispatch would decode it and be mapped to a different resource. The
+        dispatch therefore fails with an <code>IllegalArgumentException</code>.
+        To permit such a dispatch, set this attribute to
+        <code>passthrough</code> so that it matches the Connector.</p>
         <p>If not specified, the default value is <code>reject</code>.</p>
       </attribute>
 

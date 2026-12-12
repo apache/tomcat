@@ -42,6 +42,7 @@ import org.apache.tomcat.util.buf.MessageBytes;
 import org.apache.tomcat.util.descriptor.web.LoginConfig;
 import org.apache.tomcat.util.http.Method;
 import org.apache.tomcat.util.http.MimeHeaders;
+import org.apache.tomcat.util.http.RequestUtil;
 
 /**
  * An <b>Authenticator</b> and <b>Valve</b> implementation of FORM BASED Authentication, as described in the Servlet API
@@ -549,6 +550,14 @@ public class FormAuthenticator extends AuthenticatorBase {
             }
         }
 
+        // The redirect issued after a successful login is always followed with
+        // GET (or HEAD). A request using any other method (e.g. OPTIONS) can't
+        // be that redirect so must not consume or apply the saved request.
+        String method = request.getMethod();
+        if (!Method.GET.equals(method) && !Method.HEAD.equals(method)) {
+            return false;
+        }
+
         // Does the request URI match?
         String decodedRequestURI = request.getDecodedRequestURI();
         if (decodedRequestURI == null) {
@@ -773,10 +782,6 @@ public class FormAuthenticator extends AuthenticatorBase {
         }
 
         // Avoid protocol relative redirects
-        while (sb.length() > 1 && sb.charAt(1) == '/') {
-            sb.deleteCharAt(0);
-        }
-
-        return sb.toString();
+        return RequestUtil.collapseLeadingSlashes(sb.toString());
     }
 }

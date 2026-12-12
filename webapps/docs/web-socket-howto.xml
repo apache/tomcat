@@ -131,9 +131,16 @@
    HTTP redirects that the client will follow is controlled by the
    <code>userProperties</code> of the provided
    <code>jakarta.websocket.ClientEndpointConfig</code>. The property is
-   <ocde>org.apache.tomcat.websocket.MAX_REDIRECTIONS</ocde>. The default value
+   <code>org.apache.tomcat.websocket.MAX_REDIRECTIONS</code>. The default value
    is 20. Redirection support can be disabled by configuring a value of zero.
-   </p>
+   The client will not follow a redirect from a <code>wss</code> URI to a
+   <code>ws</code> URI. The
+   <code>jakarta.websocket.ClientEndpointConfig.Configurator</code> is called
+   for each request, including those that follow a redirect, and the
+   <code>Host</code> header will be present in the headers passed to
+   <code>beforeRequest()</code>. Configurators that add credentials to the
+   request should check the <code>Host</code> header and only add the
+   credentials if the request is to a host that should receive them.</p>
 
 <p>When using the WebSocket client to connect to a server endpoint that requires
    BASIC or DIGEST authentication, the following user properties must be set:

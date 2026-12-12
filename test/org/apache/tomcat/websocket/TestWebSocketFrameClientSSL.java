@@ -31,10 +31,14 @@ import java.util.concurrent.TimeUnit;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManagerFactory;
 
+import jakarta.servlet.http.HttpServlet;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.websocket.ClientEndpointConfig;
 import jakarta.websocket.CloseReason;
 import jakarta.websocket.CloseReason.CloseCodes;
 import jakarta.websocket.ContainerProvider;
+import jakarta.websocket.DeploymentException;
 import jakarta.websocket.MessageHandler;
 import jakarta.websocket.Session;
 import jakarta.websocket.WebSocketContainer;
@@ -49,6 +53,7 @@ import org.apache.catalina.Context;
 import org.apache.catalina.servlets.DefaultServlet;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.tomcat.util.net.TesterSupport;
+import org.apache.tomcat.util.res.StringManager;
 import org.apache.tomcat.websocket.TesterMessageCountClient.BasicText;
 import org.apache.tomcat.websocket.TesterMessageCountClient.SleepingText;
 import org.apache.tomcat.websocket.TesterMessageCountClient.TesterProgrammaticEndpoint;
@@ -196,6 +201,51 @@ public class TestWebSocketFrameClientSSL extends WebSocketBaseTest {
         // Cast so we can force the session to be closed quickly.
         CloseReason cr = new CloseReason(CloseCodes.CLOSED_ABNORMALLY, "");
         ((WsSession) wsSession).doClose(cr, cr, true);
+    }
+
+
+    @Test
+    public void testRedirectDowngradeRefused() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        // No file system docBase required
+        Context ctx = getProgrammaticRootContext();
+        Tomcat.addServlet(ctx, "redirect", new HttpServlet() {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            protected void doGet(HttpServletRequest req, HttpServletResponse resp) {
+                // Redirect from wss to ws (the request was made over TLS)
+                resp.setStatus(HttpServletResponse.SC_FOUND);
+                resp.setHeader("Location", "http://localhost:" + getPort() + "/target");
+            }
+        });
+        ctx.addServletMapping("/redirect", "redirect");
+
+        tomcat.start();
+
+        WebSocketContainer wsContainer = ContainerProvider.getWebSocketContainer();
+
+        SSLContext sslContext = SSLContext.getInstance("TLS");
+        KeyStore ks = KeyStore.getInstance("JKS");
+        try (InputStream is = new FileInputStream(new File(TesterSupport.CA_JKS))) {
+            ks.load(is, TesterSupport.JKS_PASS.toCharArray());
+        }
+        TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+        tmf.init(ks);
+        sslContext.init(null, tmf.getTrustManagers(), null);
+
+        ClientEndpointConfig clientEndpointConfig = ClientEndpointConfig.Builder.create().sslContext(sslContext)
+                .build();
+
+        try {
+            wsContainer.connectToServer(TesterProgrammaticEndpoint.class, clientEndpointConfig,
+                    new URI("wss://localhost:" + getPort() + "/redirect"));
+            Assert.fail("Expected DeploymentException");
+        } catch (DeploymentException e) {
+            Assert.assertEquals(StringManager.getManager(WsWebSocketContainer.class).getString(
+                    "wsWebSocketContainer.redirectDowngrade", "wss://localhost:" + getPort() + "/redirect",
+                    "ws://localhost:" + getPort() + "/target"), e.getMessage());
+        }
     }
 
 

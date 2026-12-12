@@ -162,7 +162,15 @@ NOTE: Using an encoding other than <strong>entity</strong> can lead to security 
 </li>
 <li>
 <strong>exec</strong> - <code>&lt;!--#exec cmd=&quot;file-name&quot; --&gt;</code>
-Used to run commands on the host system.
+Used to run commands on the host system. The command is not run by a shell.
+The value is split into the command and its arguments, using white space as the
+separator and honouring single and double quotes, before any variables are
+replaced. Variables are then replaced within each argument individually so the
+value of a variable, even if it contains white space or quote characters, is
+always passed as part of a single argument and can not add to or alter the
+arguments written in the directive. Use the <code>${name}</code> form to
+reference a variable that is not followed by white space, such as
+<code>cmd="prog '${name}'"</code>.
 </li>
 <li>
 <strong>exec</strong> - <code>&lt;!--#exec cgi=&quot;file-name&quot; --&gt;</code>
@@ -225,6 +233,16 @@ precedence: parentheses, the <code>!</code> operator, the comparison operators
 <code>&lt;=</code>, <code>&gt;=</code>), <code>&amp;&amp;</code> and finally
 <code>||</code>. For example, <code>$a || $b &amp;&amp; $c</code> is evaluated as
 <code>$a || ($b &amp;&amp; $c)</code>.
+A value on the right hand side of <code>=</code> or <code>!=</code> that is written
+in the expression between <code>/</code> characters, such as
+<code>/Monday/</code>, is treated as a regular expression and the left hand
+side is tested to see if it matches. Whether a value is a regular expression is
+determined by the text of the expression and not by the value of any variable it
+contains, so a variable whose value starts and ends with <code>/</code> is
+compared as a string. Variables referenced within a regular expression written
+in the expression, such as <code>/^${prefix}/</code>, are replaced before the
+regular expression is compiled so, if the value of such a variable is
+controlled by the client, the client controls part of the regular expression.
 </li>
 </ul>
 <p>
