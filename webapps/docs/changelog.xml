@@ -228,6 +228,10 @@
         variable can no longer add to or alter the arguments of the command.
         (markt)
       </fix>
+      <update>
+        Increase the default value of the <code>maxLocaleCount</code> attribute
+        of the <code>Connector</code> from 10 to 20.
+      </update>
       <fix>
         When evaluating an SSI conditional expression, only treat the right
         hand side of a comparison as a regular expression if it is written as
