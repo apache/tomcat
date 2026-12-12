@@ -662,6 +662,11 @@
         frame is serialised, matching the behaviour of the non-blocking IO path.
         (remm)
       </fix>
+      <fix>
+        Compare the value of the HTTP/2 <code>te</code> request header to
+        <code>trailers</code> case-insensitively, rather than resetting the
+        stream when the value is not in lower case. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
