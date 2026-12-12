@@ -539,6 +539,10 @@
         204, 205 or 304 response when the application set trailer fields. A 205
         response was left incomplete. (abernal)
       </fix>
+      <fix>
+        Ignore AJP response header fields whose name is not a token, as is
+        already done for HTTP/1.1 and HTTP/2, and log a warning. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">
