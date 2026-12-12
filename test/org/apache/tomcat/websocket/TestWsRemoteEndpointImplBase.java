@@ -28,10 +28,10 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 
-import jakarta.websocket.CloseReason;
-import jakarta.websocket.Extension;
-import jakarta.websocket.SendHandler;
-import jakarta.websocket.SendResult;
+import javax.websocket.CloseReason;
+import javax.websocket.Extension;
+import javax.websocket.SendHandler;
+import javax.websocket.SendResult;
 
 import org.junit.Assert;
 import org.junit.Test;

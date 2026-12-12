@@ -76,7 +76,9 @@ public class TestHttp2Parser {
         // block, the bytes of the truncated field are prepended to it.
         output.emitter.emitted.clear();
         Assert.assertTrue(parser.readFrame());
-        Assert.assertEquals(List.of(5), output.headersEndCalls);
+        List<Integer> list = new ArrayList<>();
+        list.add(Integer.valueOf(5));
+        Assert.assertEquals(list, output.headersEndCalls);
         Assert.assertEquals(validBlockHeaders(), output.emitter.emitted);
     }
 
@@ -115,7 +117,9 @@ public class TestHttp2Parser {
 
         output.emitter.emitted.clear();
         Assert.assertTrue(parser.readFrame());
-        Assert.assertEquals(List.of(5), output.headersEndCalls);
+        List<Integer> list = new ArrayList<>();
+        list.add(Integer.valueOf(5));
+        Assert.assertEquals(list, output.headersEndCalls);
         Assert.assertEquals(validBlockHeaders(), output.emitter.emitted);
     }
 
@@ -128,11 +132,12 @@ public class TestHttp2Parser {
     }
 
     private static List<List<String>> validBlockHeaders() {
-        return List.of(
-                Arrays.asList(":method", "POST"),
-                Arrays.asList(":scheme", "http"),
-                Arrays.asList(":path", "/two"),
-                Arrays.asList(":authority", "localhost"));
+        List<List<String>> list = new ArrayList<>();
+        list.add(Arrays.asList(":method", "POST"));
+        list.add(Arrays.asList(":scheme", "http"));
+        list.add(Arrays.asList(":path", "/two"));
+        list.add(Arrays.asList(":authority", "localhost"));
+        return list;
     }
 
     /**

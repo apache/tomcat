@@ -754,7 +754,7 @@ public class TestStoreConfig extends TomcatBaseTest {
                 "<Server port=\"8005\" shutdown=\"SHUTDOWN\">",
                 "</Server>",
                 "");
-        Files.writeString(serverXml.toPath(), original, StandardCharsets.UTF_8);
+        Files.write(serverXml.toPath(), original.getBytes(StandardCharsets.UTF_8));
 
         tomcat.start();
 
@@ -768,7 +768,7 @@ public class TestStoreConfig extends TomcatBaseTest {
 
         // The existing configuration file must not have been replaced
         Assert.assertFalse(Files.isSymbolicLink(serverXml.toPath()));
-        Assert.assertEquals(original, Files.readString(serverXml.toPath(), StandardCharsets.UTF_8));
+        Assert.assertEquals(original, fileRead(serverXml));
     }
 
     private static String storeToString(StoreDescription desc, Object element) throws Exception {

@@ -18,8 +18,8 @@ package org.apache.catalina.startup;
 
 import java.io.PrintWriter;
 
-import jakarta.annotation.Resource;
-import jakarta.servlet.http.HttpServlet;
+import javax.annotation.Resource;
+import javax.servlet.http.HttpServlet;
 
 /**
  * Base class with {@code @Resource} annotated members that are inherited by

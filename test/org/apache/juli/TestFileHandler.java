@@ -268,7 +268,7 @@ public class TestFileHandler {
             File logFile = new File(logDir, "retry.log");
             Assert.assertTrue("The log file was not created after the failed open was retried",
                     logFile.isFile());
-            Assert.assertTrue(Files.readString(logFile.toPath()).contains("found"));
+            Assert.assertTrue(new String(Files.readAllBytes(logFile.toPath())).contains("found"));
         } finally {
             handler.close();
             // Clean up so that tearDown() can delete logsDir

@@ -266,7 +266,7 @@ public class TestHttp2UpgradeHandler extends Http2TestBase {
         HeaderWriteTest test = new HeaderWriteTest(useAsyncIO, ConnectionSettingsBase.MAX_MAX_FRAME_SIZE);
         // The encoded block is larger than the 1024 byte workspace, so it is split across frames
         MimeHeaders headers = new MimeHeaders();
-        headers.addValue("x").setString("X".repeat(3000));
+        headers.addValue("x").setString(repeat("X", 3000));
         test.write(headers, true);
 
         List<Integer> frameTypes = test.buffers.frameTypes;

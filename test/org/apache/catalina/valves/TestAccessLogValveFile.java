@@ -193,7 +193,7 @@ public class TestAccessLogValveFile extends TomcatBaseTest {
         File logFile = new File(logDir, "access_retryblocked.log");
         awaitFile(logFile);
         // %s is the HTTP status code of the response
-        String content = Files.readString(logFile.toPath());
+        String content = new String(Files.readAllBytes(logFile.toPath()));
         Assert.assertTrue(content.contains("200"));
     }
 
@@ -240,7 +240,7 @@ public class TestAccessLogValveFile extends TomcatBaseTest {
 
         awaitFile(logFile);
         // %s is the HTTP status code of the response
-        String content = Files.readString(logFile.toPath());
+        String content = new String(Files.readAllBytes(logFile.toPath()));
         Assert.assertTrue(content.contains("200"));
     }
 

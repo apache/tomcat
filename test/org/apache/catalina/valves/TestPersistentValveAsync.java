@@ -198,7 +198,6 @@ public class TestPersistentValveAsync extends TomcatBaseTest {
         PersistentManager manager = new PersistentManager();
         manager.setStore(store);
         manager.setMaxIdleBackup(0);
-        manager.setSessionActivityCheck(true);
         context.setManager(manager);
 
         PersistentValve persistentValve = new PersistentValve();
