@@ -107,4 +107,20 @@ public class TestAbstractEndpointCertificateSelection {
         // The RSA certificate does not have an RSASSA-PSS key so the rsa_pss_pss scheme is not usable. The EC one is.
         Assert.assertEquals(Type.EC, select(SignatureScheme.rsa_pss_pss_sha256, SignatureScheme.ecdsa_secp256r1_sha256));
     }
+
+
+    @Test
+    public void testHonorCipherOrderUsesConfiguredOrder() {
+        sslHostConfig.setHonorCipherOrder(true);
+        // Both certificates are usable. The configured order wins over the order of the client's schemes.
+        Assert.assertEquals(Type.RSA, select(SignatureScheme.ecdsa_secp256r1_sha256, SignatureScheme.rsa_pss_rsae_sha256));
+    }
+
+
+    @Test
+    public void testHonorCipherOrderSkipsUnusableCertificate() {
+        sslHostConfig.setHonorCipherOrder(true);
+        // The first configured certificate (RSA) has no key that can use the offered schemes
+        Assert.assertEquals(Type.EC, select(SignatureScheme.rsa_pss_pss_sha256, SignatureScheme.ecdsa_secp256r1_sha256));
+    }
 }

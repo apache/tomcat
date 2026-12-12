@@ -1442,6 +1442,12 @@
       <p>Set to <code>true</code> to enforce the server's cipher order
       (from the <code>ciphers</code> setting) instead of allowing
       the client to choose the cipher. The default is <code>false</code>.</p>
+      <p>When more than one <strong>Certificate</strong> is configured and
+      TLSv1.3 is used, setting this to <code>true</code> also makes the server
+      use the first configured <strong>Certificate</strong> that the client
+      supports, rather than following the client's order of signature
+      schemes. The preferred <strong>Certificate</strong> should therefore be
+      configured first.</p>
     </attribute>
 
     <attribute name="hostName" required="false">

@@ -662,6 +662,12 @@
         frame is serialised, matching the behaviour of the non-blocking IO path.
         (remm)
       </fix>
+      <update>
+        <bug>70400</bug>: When <code>honorCipherOrder</code> is
+        <code>true</code> and TLSv1.3 is used, select the certificate in the
+        order the certificates are configured rather than in the client's order
+        of signature schemes. (abernal)
+      </update>
     </changelog>
   </subsection>
   <subsection name="Jasper">
