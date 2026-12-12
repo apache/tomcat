@@ -825,6 +825,15 @@
     <changelog>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
       <fix>
+        When no namespace is set in the environment, the Kubernetes membership
+        provider now reads the namespace of the pod from the service account
+        namespace file that Kubernetes mounts in every pod, rather than using
+        the <code>tomcat</code> namespace. Previously, a cluster deployed in
+        another namespace without <code>KUBERNETES_NAMESPACE</code> could not
+        list its pods and its nodes never found each other. Patch provided by
+        Rajendra Alahari.
+      </fix>
+      <fix>
         When using secure sends with <code>ParallelNioSender</code>, accept a
         task for every destination. The executor previously had a maximum pool
         size based on the number of available processors, so a secure send to
