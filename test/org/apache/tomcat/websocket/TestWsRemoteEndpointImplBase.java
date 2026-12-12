@@ -115,7 +115,6 @@ public class TestWsRemoteEndpointImplBase {
         endpoint.sendStringByCompletion(new String(big), handler);
         Assert.assertEquals(1, handler.results.size());
         Assert.assertFalse(handler.results.get(0).isOK());
-        EasyMock.verify(endpoint.getSession());
         Assert.assertThrows(IllegalStateException.class, () -> endpoint.sendString("ok"));
     }
 
@@ -133,7 +132,6 @@ public class TestWsRemoteEndpointImplBase {
         endpoint.sendStringByCompletion(new String(big), handler);
         Assert.assertEquals(1, handler.results.size());
         Assert.assertFalse(handler.results.get(0).isOK());
-        EasyMock.verify(endpoint.getSession());
         Assert.assertThrows(IllegalStateException.class, () -> endpoint.sendString("ok"));
     }
 
@@ -159,7 +157,6 @@ public class TestWsRemoteEndpointImplBase {
         // encoding of the second fails
         big[12000] = '\uD800';
         Assert.assertThrows(IllegalArgumentException.class, () -> endpoint.sendString(new String(big)));
-        EasyMock.verify(endpoint.getSession());
         Assert.assertThrows(IllegalStateException.class, () -> endpoint.sendString("ok"));
     }
 
@@ -177,7 +174,6 @@ public class TestWsRemoteEndpointImplBase {
         Assert.assertTrue("Timed out waiting for the send result", handler.latch.await(10, TimeUnit.SECONDS));
         Assert.assertFalse(handler.result.isOK());
         Assert.assertTrue(handler.result.getException() instanceof IllegalArgumentException);
-        EasyMock.verify(endpoint.getSession());
     }
 
     @Test
@@ -218,7 +214,6 @@ public class TestWsRemoteEndpointImplBase {
         }
         // The failure was reported to the handler exactly once; the session close happened
         Assert.assertEquals(1, handler.count);
-        EasyMock.verify(endpoint.getSession());
     }
 
     @Test
@@ -277,8 +272,8 @@ public class TestWsRemoteEndpointImplBase {
             written.add(bytes);
             boolean fail = failWrites || written.size() == failWriteNumber;
             SendResult result = fail
-                    ? new SendResult(getSession(), new IOException("Simulated write failure"))
-                    : new SendResult(getSession());
+                    ? new SendResult(new IOException("Simulated write failure"))
+                    : new SendResult();
             if (asyncCompletion) {
                 // Complete the write on a separate thread, as the server does, so that the
                 // completion chain runs off the calling thread
