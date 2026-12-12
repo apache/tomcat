@@ -2166,6 +2166,18 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
         try {
             Stream stream = getStream(streamId, false);
             if (stream == null) {
+                AbstractNonZeroStream closedStream = getAbstractNonZeroStream(streamId);
+                // Push streams are server initiated so only client initiated (odd) streams can receive trailers
+                if (closedStream != null && streamId % 2 == 1 &&
+                        closedStream.state.isFrameTypePermitted(FrameType.HEADERS)) {
+                    // Trailers sent before the client saw the reset. Decode them for the HPACK state and discard.
+                    increaseOverheadCount(FrameType.HEADERS);
+                    getHpackDecoder().setMaxHeaderCount(getProtocol().getMaxTrailerCount());
+                    getHpackDecoder().setMaxHeaderSize(getProtocol().getMaxTrailerSize());
+                    getHpackDecoder().setHeaderEmitter(new ResetStreamHeaderSink());
+                    return;
+                }
+
                 // New stream
 
                 /*
@@ -2256,6 +2268,12 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
 
     @Override
     public void headersEnd(int streamId, boolean endOfStream) throws Http2Exception {
+        HpackDecoder.HeaderEmitter emitter = getHpackDecoder().getHeaderEmitter();
+        if (emitter instanceof ResetStreamHeaderSink && ((ResetStreamHeaderSink) emitter).pseudoHeaderSeen) {
+            // Trailers do not have pseudo-headers so this is a new request re-using the stream ID
+            throw new ConnectionException(sm.getString("upgradeHandler.stream.old", Integer.valueOf(streamId),
+                    Integer.valueOf(maxProcessedStreamId)), Http2Error.PROTOCOL_ERROR);
+        }
         AbstractNonZeroStream abstractNonZeroStream =
                 getAbstractNonZeroStream(streamId, connectionState.get().isNewStreamAllowed());
         if (abstractNonZeroStream instanceof Stream) {
@@ -2796,6 +2814,20 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
                         sm.getString("upgradeHandler.headerWorkspaceTooBig", Integer.toString(workspaceLimit)));
             }
             payload = ByteBuffer.allocate(Integer.min(payload.capacity() * 2, workspaceLimit));
+        }
+    }
+
+
+    // Discards the headers for a stream the server has reset but notes any pseudo-header
+    private static class ResetStreamHeaderSink extends HeaderSink {
+
+        private boolean pseudoHeaderSeen = false;
+
+        @Override
+        public void emitHeader(String name, String value) {
+            if (name.startsWith(":")) {
+                pseudoHeaderSeen = true;
+            }
         }
     }
 }

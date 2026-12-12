@@ -395,6 +395,10 @@
         the application set trailer fields. Previously the response never
         completed. (abernal)
       </fix>
+      <fix>
+        When using HTTP/2, do not close the connection if the client sends
+        trailer fields for a stream that the server has reset. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">
