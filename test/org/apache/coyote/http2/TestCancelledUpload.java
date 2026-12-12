@@ -167,6 +167,8 @@ public class TestCancelledUpload extends Http2TestBase {
         }
 
         Assert.assertFalse(output.getTrace(), output.getTrace().contains("0-Goaway-"));
+        // The discarded trailers must not trigger another reset
+        Assert.assertFalse(output.getTrace(), output.getTrace().contains("3-RST-"));
 
         // The connection, including the HPACK state, is still usable
         output.clearTrace();
