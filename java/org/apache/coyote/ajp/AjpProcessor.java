@@ -50,6 +50,7 @@ import org.apache.tomcat.util.buf.ByteChunk;
 import org.apache.tomcat.util.buf.MessageBytes;
 import org.apache.tomcat.util.http.Method;
 import org.apache.tomcat.util.http.MimeHeaders;
+import org.apache.tomcat.util.http.parser.HttpParser;
 import org.apache.tomcat.util.net.AbstractEndpoint.Handler.SocketState;
 import org.apache.tomcat.util.net.ApplicationBufferHandler;
 import org.apache.tomcat.util.net.SSLSupport;
@@ -999,9 +1000,19 @@ public class AjpProcessor extends AbstractProcessor {
             needAjpMessageHeader = false;
 
             for (int i = 0; i < numHeaders; i++) {
+                // RFC 9110, section 5.1 requires a field name to be a token
+                String name = headers.getName(i).toString();
+                if (!HttpParser.isToken(name)) {
+                    log.warn(sm.getString("ajpprocessor.response.invalidHeader", name, headers.getValue(i)));
+                    headers.removeHeader(i);
+                    numHeaders--;
+                    // Restart writing of AJP message
+                    needAjpMessageHeader = true;
+                    break;
+                }
                 try {
                     MessageBytes hN = headers.getName(i);
-                    int hC = Constants.getResponseAjpIndex(hN.toString());
+                    int hC = Constants.getResponseAjpIndex(name);
                     // Calculate the number of bytes the header name and value
                     // will occupy in the AJP message
                     int headerSize;
