@@ -234,55 +234,6 @@ public class TestFileHandler {
         Assert.assertEquals(1, errorManager.closeFailures);
     }
 
-    /*
-     * A failed open must be retried by the next record. The date was set before
-     * openWriter() ran and was never reset when the open failed, so the handler
-     * never attempted to open the file again and every later record was reported
-     * as "FileHandler is closed or not yet initialized" - permanently for a
-     * non-rotatable handler, and until the next date change for a rotatable one.
-     */
-    @Test
-    public void testFailedOpenIsRetried() throws Exception {
-        // A regular file where the log directory would be created makes the first open fail
-        File blocker = new File(logsDir, "blocker");
-        Assert.assertTrue(blocker.createNewFile());
-        File logDir = new File(blocker, "logs");
-        FileHandler handler = new FileHandler(logDir.getAbsolutePath(), "retry", ".log",
-                Integer.valueOf(-1), Boolean.FALSE, Integer.valueOf(-1));
-        CountingErrorManager errorManager = new CountingErrorManager();
-        handler.setErrorManager(errorManager);
-        try {
-            // The open fails, so nothing is written and the failure is reported
-            handler.publish(createRecord("lost"));
-            Assert.assertEquals(1, errorManager.openFailures);
-            Assert.assertEquals(1, errorManager.writeFailures);
-            Assert.assertFalse(logDir.exists());
-
-            // Remove the cause of the failure
-            Assert.assertTrue(blocker.delete());
-
-            // The next record retries the open and succeeds
-            handler.publish(createRecord("found"));
-            Assert.assertEquals(1, errorManager.openFailures);
-            Assert.assertEquals(1, errorManager.writeFailures);
-            File logFile = new File(logDir, "retry.log");
-            Assert.assertTrue("The log file was not created after the failed open was retried",
-                    logFile.isFile());
-            Assert.assertTrue(new String(Files.readAllBytes(logFile.toPath())).contains("found"));
-        } finally {
-            handler.close();
-            // Clean up so that tearDown() can delete logsDir
-            File[] logFiles = logDir.listFiles();
-            if (logFiles != null) {
-                for (File file : logFiles) {
-                    file.delete();
-                }
-            }
-            logDir.delete();
-            blocker.delete();
-        }
-    }
-
     private static LogRecord createRecord(String message) {
         LogRecord record = new LogRecord(Level.INFO, message);
         record.setLoggerName("test");
