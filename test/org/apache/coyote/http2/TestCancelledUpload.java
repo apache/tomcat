@@ -136,6 +136,46 @@ public class TestCancelledUpload extends Http2TestBase {
     }
 
 
+    @Test
+    public void testTrailersAfterReset() throws Exception {
+        http2Connect();
+
+        byte[] headersFrameHeader = new byte[9];
+        ByteBuffer headersPayload = ByteBuffer.allocate(128);
+        byte[] dataFrameHeader = new byte[9];
+        ByteBuffer dataPayload = ByteBuffer.allocate(16);
+        byte[] trailerFrameHeader = new byte[9];
+        ByteBuffer trailerPayload = ByteBuffer.allocate(256);
+
+        buildPostRequest(headersFrameHeader, headersPayload, false, null, -1, "/reject", dataFrameHeader, dataPayload,
+                null, false, 3);
+        buildTrailerHeaders(trailerFrameHeader, trailerPayload, 3);
+        writeFrame(headersFrameHeader, headersPayload);
+
+        // The servlet rejects the request without reading the body so the server resets the stream (NO_ERROR)
+        while (!output.getTrace().contains("3-RST-[0]")) {
+            parser.readFrame();
+        }
+        output.clearTrace();
+
+        // Trailers that were already on their way
+        writeFrame(trailerFrameHeader, trailerPayload);
+        sendPing(0, false, new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 });
+        while (!output.getTrace().contains("0-Ping-Ack-[1,2,3,4,5,6,7,8]") &&
+                !output.getTrace().contains("0-Goaway-")) {
+            parser.readFrame();
+        }
+
+        Assert.assertFalse(output.getTrace(), output.getTrace().contains("0-Goaway-"));
+
+        // The connection, including the HPACK state, is still usable
+        output.clearTrace();
+        sendSimpleGetRequest(5);
+        readSimpleGetResponse();
+        Assert.assertEquals(getSimpleResponseTrace(5), output.getTrace());
+    }
+
+
     /*
      * Looking for a RST frame with error type 3 (flow control error).
      *
