@@ -17,9 +17,12 @@
 package org.apache.tomcat.util.net;
 
 import java.io.File;
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+
+import javax.net.ssl.HttpsURLConnection;
 
 import org.junit.Assert;
 import org.junit.Assume;
@@ -164,6 +167,27 @@ public class TestSSLHostConfigCompat extends TomcatBaseTest {
     }
 
 
+    /*
+     * With honorCipherOrder and TLS 1.3 the first configured certificate the client supports is used, whatever the
+     * client's order of signature schemes. Which order differs from the client's preference depends on the client, so
+     * both are tested.
+     */
+    @Test
+    public void testHostRSAandECHonorCipherOrderTls13() throws Exception {
+        configureHostRSA();
+        configureHostEC();
+        doTestHonorCipherOrderTls13("RSA");
+    }
+
+
+    @Test
+    public void testHostECandRSAHonorCipherOrderTls13() throws Exception {
+        configureHostEC();
+        configureHostRSA();
+        doTestHonorCipherOrderTls13("EC");
+    }
+
+
     @Test
     public void testHostRSAwithRSAClient() throws Exception {
         configureHostRSA();
@@ -283,6 +307,29 @@ public class TestSSLHostConfigCompat extends TomcatBaseTest {
     private void doTest() throws Exception {
         // Use the default client TLS config
         doTest(true);
+    }
+
+
+    private void doTestHonorCipherOrderTls13(String expectedKeyAlgorithm) throws Exception {
+        Assume.assumeTrue(TesterSupport.TLSV13_AVAILABLE);
+
+        SSLHostConfig sslHostConfig = getSSLHostConfig();
+        sslHostConfig.setProtocols(Constants.SSL_PROTO_TLSv1_3);
+        sslHostConfig.setHonorCipherOrder(true);
+        TesterSupport.configureClientSsl();
+
+        Tomcat tomcat = getTomcatInstance();
+        tomcat.start();
+
+        HttpsURLConnection connection =
+                (HttpsURLConnection) new URI("https://localhost:" + getPort() + "/").toURL().openConnection();
+        try {
+            Assert.assertEquals(200, connection.getResponseCode());
+            Assert.assertEquals(expectedKeyAlgorithm,
+                    connection.getServerCertificates()[0].getPublicKey().getAlgorithm());
+        } finally {
+            connection.disconnect();
+        }
     }
 
 
