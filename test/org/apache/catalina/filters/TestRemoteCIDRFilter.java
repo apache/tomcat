@@ -66,6 +66,23 @@ public class TestRemoteCIDRFilter extends TomcatBaseTest {
     }
 
     @Test
+    public void testNameIsNotResolved() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        Context root = tomcat.addContext("", TEMP_DIR);
+        tomcat.start();
+
+        FilterDef filterDef = new FilterDef();
+        filterDef.addInitParameter("allow", "127.0.0.0/8");
+        Filter filter = createTestFilter(filterDef, RemoteCIDRFilter.class, root, "*");
+
+        // localhost would resolve to an allowed address
+        Request request = new TestRemoteIpFilter.MockHttpServletRequest("localhost");
+        TesterResponse response = new TesterResponseWithStatus();
+        filter.doFilter(request, response, new TestRemoteIpFilter.MockFilterChain());
+        Assert.assertEquals(HttpServletResponse.SC_FORBIDDEN, response.getStatus());
+    }
+
+    @Test
     public void testDenyOnly() throws Exception {
         Tomcat tomcat = getTomcatInstance();
         Context root = tomcat.addContext("", TEMP_DIR);

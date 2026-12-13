@@ -355,6 +355,14 @@
         <code>MOVE</code> requests before the destination is deleted, and reject
         a <code>MOVE</code> of a collection with <code>Depth</code> 0. (abernal)
       </fix>
+      <fix>
+        <bug>70315</bug>: The <code>RemoteCIDRValve</code> and
+        <code>RemoteCIDRFilter</code> no longer resolve a remote address that is
+        not an IP address literal, and the <code>enableLookups</code> host name
+        lookup of the <code>RemoteIpValve</code> and <code>RemoteIpFilter</code>
+        no longer resolves names either. Only IP address literals are matched.
+        (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">

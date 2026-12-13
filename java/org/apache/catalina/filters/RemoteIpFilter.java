@@ -45,6 +45,7 @@ import jakarta.servlet.http.PushBuilder;
 import org.apache.catalina.AccessLog;
 import org.apache.catalina.Globals;
 import org.apache.catalina.connector.RequestFacade;
+import org.apache.catalina.util.NetMaskSet;
 import org.apache.catalina.util.RequestUtil;
 import org.apache.juli.logging.Log;
 import org.apache.juli.logging.LogFactory;
@@ -996,7 +997,7 @@ public class RemoteIpFilter extends GenericFilter {
                     // enableLookups is true is seems reasonable that the
                     // hostname will be required so look it up here.
                     try {
-                        InetAddress inetAddress = InetAddress.getByName(remoteIp);
+                        InetAddress inetAddress = NetMaskSet.toInetAddress(remoteIp);
                         // We know we need a DNS look up so use getCanonicalHostName()
                         xRequest.setRemoteHost(inetAddress.getCanonicalHostName());
                     } catch (UnknownHostException e) {
