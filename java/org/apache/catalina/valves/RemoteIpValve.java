@@ -33,6 +33,7 @@ import org.apache.catalina.AccessLog;
 import org.apache.catalina.Globals;
 import org.apache.catalina.connector.Request;
 import org.apache.catalina.connector.Response;
+import org.apache.catalina.util.NetMaskSet;
 import org.apache.catalina.util.RequestUtil;
 import org.apache.juli.logging.Log;
 import org.apache.juli.logging.LogFactory;
@@ -724,7 +725,7 @@ public class RemoteIpValve extends ValveBase {
                     // enableLookups is true it seems reasonable that the
                     // hotsname will be required so look it up here.
                     try {
-                        InetAddress inetAddress = InetAddress.getByName(remoteIp);
+                        InetAddress inetAddress = NetMaskSet.toInetAddress(remoteIp);
                         // We know we need a DNS look up so use getCanonicalHostName()
                         request.setRemoteHost(inetAddress.getCanonicalHostName());
                     } catch (UnknownHostException e) {
