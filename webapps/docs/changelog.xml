@@ -856,12 +856,10 @@
         listings. (markt)
       </fix>
       <fix>
-        Examples: Implement the Servlet 3.1 <code>isReady()</code> and
-        <code>setWriteListener()</code> methods of the compression filter
-        example's <code>CompressionResponseStream</code>. They were left as
-        generated stubs, so <code>isReady()</code> always returned
-        <code>false</code> and any <code>WriteListener</code> was ignored.
-        Pull request <pr>1311</pr> provided by hammad-16.
+        Examples: Fix <code>isReady()</code> in the compression filter
+        example's <code>CompressionResponseStream</code> so that it returns
+        <code>true</code> for blocking IO rather than always returning
+        <code>false</code>. Pull request <pr>1311</pr> provided by hammad-16.
       </fix>
     </changelog>
   </subsection>

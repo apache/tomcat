@@ -276,9 +276,13 @@ public class CompressionResponseStream extends ServletOutputStream {
     }
 
 
+    /**
+     * TODO SERVLET 3.1
+     */
     @Override
     public void setWriteListener(WriteListener listener) {
-        output.setWriteListener(listener);
+        // TODO Auto-generated method stub
+
     }
 
 
