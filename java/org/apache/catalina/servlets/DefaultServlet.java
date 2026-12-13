@@ -1708,6 +1708,12 @@ public class DefaultServlet extends HttpServlet {
         ArrayList<Range> result = new ArrayList<>();
         TreeSet<Range> orderedRanges = new TreeSet<>();
         for (Ranges.Entry entry : ranges.getEntries()) {
+            // RFC 9110, section 14.1.2: skip unsatisfiable range-specs, keep invalid ones so they are rejected
+            boolean invalid = entry.getStart() != -1 && entry.getEnd() != -1 && entry.getEnd() < entry.getStart();
+            boolean satisfiable = entry.getStart() == -1 ? entry.getEnd() > 0 : entry.getStart() < fileLength;
+            if (!invalid && !satisfiable) {
+                continue;
+            }
             Range currentRange = new Range();
             if (entry.getStart() == -1) {
                 currentRange.start = fileLength - entry.getEnd();
@@ -1733,13 +1739,19 @@ public class DefaultServlet extends HttpServlet {
             orderedRanges.add(currentRange);
         }
 
+        if (result.isEmpty()) {
+            response.addHeader("Content-Range", "bytes */" + fileLength);
+            response.sendError(HttpServletResponse.SC_REQUESTED_RANGE_NOT_SATISFIABLE);
+            return null;
+        }
+
         // Short-cut if two ranges or less (can't have more than 2 overlapping ranges)
-        if (ranges.getEntries().size() < 3) {
+        if (result.size() < 3) {
             return result;
         }
 
         // This only detected duplicate ranges. Each duplicate is equivalent to 1 overlap.
-        int overlapCount = ranges.getEntries().size() - orderedRanges.size();
+        int overlapCount = result.size() - orderedRanges.size();
         // Off by one is deliberate. There is 1 more overlapping range than there are overlaps.
         if (overlapCount > 1) {
             response.addHeader("Content-Range", "bytes */" + fileLength);
