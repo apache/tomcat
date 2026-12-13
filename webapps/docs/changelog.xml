@@ -855,6 +855,13 @@
         already done for the JSP examples, rather than using hand-written
         listings. (markt)
       </fix>
+      <fix>
+        Examples: Implement the Servlet 3.1 <code>isReady()</code> and
+        <code>setWriteListener()</code> methods of the compression filter
+        example's <code>CompressionResponseStream</code>. They were left as
+        generated stubs, so <code>isReady()</code> always returned
+        <code>false</code> and any <code>WriteListener</code> was ignored.
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Tribes">
