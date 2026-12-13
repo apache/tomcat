@@ -861,6 +861,7 @@
         example's <code>CompressionResponseStream</code>. They were left as
         generated stubs, so <code>isReady()</code> always returned
         <code>false</code> and any <code>WriteListener</code> was ignored.
+        Pull request <pr>1311</pr> provided by hammad-16.
       </fix>
     </changelog>
   </subsection>
