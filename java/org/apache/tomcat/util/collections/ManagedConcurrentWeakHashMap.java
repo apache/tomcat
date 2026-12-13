@@ -257,6 +257,27 @@ public class ManagedConcurrentWeakHashMap<K, V> extends AbstractMap<K,V> impleme
                                 Objects.requireNonNull(value);
                                 return en.setValue(value);
                             }
+
+                            @Override
+                            public boolean equals(Object obj) {
+                                if (this == obj) {
+                                    return true;
+                                }
+                                if (!(obj instanceof Map.Entry<?,?>)) {
+                                    return false;
+                                }
+                                Map.Entry<?,?> other = (Map.Entry<?,?>) obj;
+                                K key = getKey();
+                                V value = getValue();
+                                return Objects.equals(key, other.getKey()) && Objects.equals(value, other.getValue());
+                            }
+
+                            @Override
+                            public int hashCode() {
+                                K key = getKey();
+                                V value = getValue();
+                                return Objects.hashCode(key) ^ Objects.hashCode(value);
+                            }
                         };
                     }
 
