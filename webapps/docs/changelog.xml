@@ -671,6 +671,11 @@
         Ignore AJP response header fields whose name is not a token, as is
         already done for HTTP/1.1 and HTTP/2, and log a warning. (abernal)
       </fix>
+      <fix>
+        When using HTTP/2, reset the stream if an error occurs after the
+        response has been committed so the client can see that the response is
+        incomplete. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
