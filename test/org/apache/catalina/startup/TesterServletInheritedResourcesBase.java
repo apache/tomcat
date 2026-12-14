@@ -19,12 +19,15 @@ package org.apache.catalina.startup;
 import java.io.PrintWriter;
 
 import jakarta.annotation.Resource;
+import jakarta.annotation.Resources;
 import jakarta.servlet.http.HttpServlet;
 
 /**
  * Base class with {@code @Resource} annotated members that are inherited by
  * subclasses. Used to test the processing of inherited resource annotations.
  */
+@Resource(name = "inheritedClassEnvEntry1", type = String.class)
+@Resources({@Resource(name = "inheritedClassEnvEntry2", type = String.class)})
 public class TesterServletInheritedResourcesBase extends HttpServlet {
 
     private static final long serialVersionUID = 1L;
