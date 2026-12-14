@@ -222,6 +222,11 @@
       </fix>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
       <fix>
+        When a multi-range request contains at least one satisfiable range, skip
+        the unsatisfiable ranges and return a 206 response rather than a 416
+        response, as described in RFC 9110 section 14.2. (abernal)
+      </fix>
+      <fix>
         A depth 0 WebDAV lock on a collection now protects its internal members.
         Adding (including with a <code>LOCK</code> request), removing or
         renaming members requires the lock token, in addition to the token of
