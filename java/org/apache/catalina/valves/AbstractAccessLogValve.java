@@ -1249,7 +1249,7 @@ public abstract class AbstractAccessLogValve extends ValveBase implements Access
          *
          * @param sdf The SimpleDateFormat pattern or special format identifier
          */
-		public DateAndTimeElement(String sdf) {
+        public DateAndTimeElement(String sdf) {
             String format = sdf;
             boolean needsEscaping = false;
             if (sdf != null) {
@@ -1296,8 +1296,8 @@ public abstract class AbstractAccessLogValve extends ValveBase implements Access
                     // whether a pattern is valid or not does not depend on the locale so it
                     // doesn't matter which locale is used for the check.
                     try {
-                    	@SuppressWarnings("unused")
-						SimpleDateFormat unused = new SimpleDateFormat(format, Locale.US);
+                        @SuppressWarnings("unused")
+                        SimpleDateFormat unused = new SimpleDateFormat(format, Locale.US);
                     } catch (IllegalArgumentException iae) {
                         throw new IllegalArgumentException(
                                 sm.getString("accessLogValve.invalidDateFormat", sdf, iae.getMessage()), iae);

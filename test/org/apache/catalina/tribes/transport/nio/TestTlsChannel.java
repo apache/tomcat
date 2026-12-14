@@ -255,7 +255,7 @@ public class TestTlsChannel {
                 try (SocketChannel socket = server.accept()) {
                     socket.socket().setSoTimeout(5000);
                     try (@SuppressWarnings("unused")
-                    		TlsChannel tls = new TlsChannel(socket.socket(), serverContext.createServerEngine())) {
+                            TlsChannel tls = new TlsChannel(socket.socket(), serverContext.createServerEngine())) {
                         return null;
                     } catch (IOException e) {
                         return e;
@@ -275,7 +275,7 @@ public class TestTlsChannel {
                     }
                 } else {
                     try (@SuppressWarnings("unused")
-							TlsChannel tls = new TlsChannel(s, clientContext.createClientEngine())) {
+                            TlsChannel tls = new TlsChannel(s, clientContext.createClientEngine())) {
                         Assert.fail("The handshake should have failed");
                     } catch (IOException e) {
                         clientException = e;
