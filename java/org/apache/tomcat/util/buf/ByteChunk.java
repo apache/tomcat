@@ -553,7 +553,7 @@ public final class ByteChunk extends AbstractChunk {
         int limit = getLimitInternal();
 
         long newSize;
-        long desiredSize = end + count;
+        long desiredSize = (long) end + count;
 
         // Can't grow above the limit
         if (desiredSize > limit) {
