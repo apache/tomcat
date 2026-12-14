@@ -348,7 +348,14 @@ public class TestUpgrade extends TomcatBaseTest {
             handler.connection.getOutputStream().close();
 
             // Closing both streams must close the socket and destroy the handler
-            Assert.assertEquals(-1, reader.read());
+            try {
+                Assert.assertEquals(-1, reader.read());
+            } catch (SocketException se) {
+                /*
+                 * Required for the APR connector. The data the application never read is still pending when APR closes
+                 * the socket so the client sees a connection reset rather than a clean close.
+                 */
+            }
             Assert.assertTrue(handler.destroyed.await(5, TimeUnit.SECONDS));
         }
     }
