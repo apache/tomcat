@@ -224,7 +224,7 @@ public class StandardPipeline extends LifecycleBase implements Pipeline {
                 ((Lifecycle) valve).start();
             } catch (LifecycleException e) {
                 log.error(sm.getString("standardPipeline.basic.start"), e);
-                cleanupValve(valve);
+                cleanupValve(valve, true);
                 return;
             }
         }
@@ -277,7 +277,7 @@ public class StandardPipeline extends LifecycleBase implements Pipeline {
                     ((Lifecycle) valve).start();
                 } catch (LifecycleException e) {
                     log.error(sm.getString("standardPipeline.valve.start"), e);
-                    cleanupValve(valve);
+                    cleanupValve(valve, true);
                     return;
                 }
             }
@@ -344,7 +344,7 @@ public class StandardPipeline extends LifecycleBase implements Pipeline {
     }
 
     @Override
-    public void removeValve(Valve valve) {
+    public void removeValve(Valve valve, boolean destroy) {
 
         Valve current;
         if (first == valve) {
@@ -366,16 +366,17 @@ public class StandardPipeline extends LifecycleBase implements Pipeline {
         }
         // Note: Removing the basic valve is done by replacing it using setBasic
 
-        cleanupValve(valve);
+        cleanupValve(valve, destroy);
 
         container.fireContainerEvent(Container.REMOVE_VALVE_EVENT, valve);
     }
 
 
     /*
-     * Performs any necessary clean-up after a Valve failed to be set/added or is removed
+     * Performs any necessary clean-up after a Valve failed to be set/added or is removed. The Valve is only destroyed if
+     * requested.
      */
-    private void cleanupValve(Valve valve) {
+    private void cleanupValve(Valve valve, boolean destroy) {
         if (valve instanceof Contained) {
             ((Contained) valve).setContainer(null);
         }
@@ -388,10 +389,12 @@ public class StandardPipeline extends LifecycleBase implements Pipeline {
                     log.error(sm.getString("standardPipeline.valve.stop"), e);
                 }
             }
-            try {
-                ((Lifecycle) valve).destroy();
-            } catch (LifecycleException e) {
-                log.error(sm.getString("standardPipeline.valve.destroy"), e);
+            if (destroy) {
+                try {
+                    ((Lifecycle) valve).destroy();
+                } catch (LifecycleException e) {
+                    log.error(sm.getString("standardPipeline.valve.destroy"), e);
+                }
             }
         }
     }
