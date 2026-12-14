@@ -39,7 +39,7 @@ public class TestFullReverseProxy extends HttpdIntegrationBaseTest {
                       LoadModule headers_module modules/mod_headers.so
                       LoadModule ssl_module modules/mod_ssl.so
                       SSLSessionCache none
-                      Listen %{HTTPD_SSL_PORT} https
+                      Listen %{LOOPBACK_ADDRESS}:%{HTTPD_SSL_PORT} https
                       <VirtualHost *:%{HTTPD_SSL_PORT}>
                         ServerName localhost:%{HTTPD_SSL_PORT}
                         SSLEngine on
