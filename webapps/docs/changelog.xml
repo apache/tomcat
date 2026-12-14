@@ -851,6 +851,15 @@
         Improve robustness of the user data log suppression and string
         cache statistics to system clock jumps. (dsoumis)
       </fix>
+      <fix>
+        Fix a regression in 10.1.62 that prevented Tomcat from starting with a
+        <code>SecurityManager</code> because the JULI <code>LogFactory</code>
+        creates a class loader for service discovery. Grant the
+        <code>createClassLoader</code> permission to JULI in the default
+        <code>catalina.policy</code> and, when the permission is not granted,
+        fall back to using the thread context class loader directly.
+        (dsoumis)
+      </fix>
     </changelog>
   </subsection>
 </section>
