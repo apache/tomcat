@@ -234,6 +234,42 @@ public class TestFileHandler {
         Assert.assertEquals(1, errorManager.closeFailures);
     }
 
+    /*
+     * Expired log files may be what has to be removed to free the space needed to open the new log file, so the
+     * clean-up must still run when the open fails.
+     */
+    @Test
+    public void testCleanupRunsAfterFailedOpen() throws Exception {
+        String prefix = "cleanfail.";
+        String suffix = ".log";
+        File expired = new File(logsDir, prefix + LocalDate.now().minusDays(30) + suffix);
+        // A directory with the name of today's log file makes the open fail while the log directory exists
+        File blocker = new File(logsDir, prefix + LocalDate.now() + suffix);
+        Assert.assertTrue(blocker.mkdir());
+
+        FileHandler handler = new FileHandler(logsDir.getAbsolutePath(), prefix, suffix, Integer.valueOf(2),
+                Boolean.TRUE, Integer.valueOf(-1));
+        CountingErrorManager errorManager = new CountingErrorManager();
+        handler.setErrorManager(errorManager);
+        try {
+            // The constructor queues one clean-up. Let it finish before the expired file is created
+            Thread.sleep(500);
+            Assert.assertTrue(expired.createNewFile());
+            for (int i = 0; i < 3; i++) {
+                handler.publish(createRecord("lost"));
+            }
+            Assert.assertEquals(3, errorManager.openFailures);
+            for (int i = 0; i < 50 && expired.exists(); i++) {
+                Thread.sleep(100);
+            }
+            Assert.assertFalse("Clean-up did not run after the failed open", expired.exists());
+        } finally {
+            handler.close();
+            blocker.delete();
+            expired.delete();
+        }
+    }
+
     private static LogRecord createRecord(String message) {
         LogRecord record = new LogRecord(Level.INFO, message);
         record.setLoggerName("test");
