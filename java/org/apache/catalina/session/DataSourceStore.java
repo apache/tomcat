@@ -556,7 +556,7 @@ public class DataSourceStore extends StoreBase {
      * @throws IOException if a connection could not be established
      */
     protected Connection getConnection() throws IOException {
-        Connection conn;
+        Connection conn = null;
         try {
             conn = open();
             if (conn == null || conn.isClosed()) {
@@ -567,6 +567,9 @@ public class DataSourceStore extends StoreBase {
                 }
             }
         } catch (SQLException ex) {
+            if (conn != null) {
+                release(conn);
+            }
             throw new IOException(sm.getString("dataSourceStore.checkConnectionSQLException"), ex);
         }
 

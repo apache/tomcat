@@ -789,24 +789,28 @@ public class CoyoteAdapter implements Adapter {
                     // Find the context associated with the session
                     for (int i = contexts.length; i > 0; i--) {
                         Context ctxt = contexts[i - 1];
-                        if (ctxt.getManager().findSession(sessionID) != null) {
-                            // We found a context. Is it the one that has
-                            // already been mapped?
-                            if (!ctxt.equals(request.getMappingData().context)) {
-                                // Set version so second time through mapping
-                                // the correct context is found
-                                version = ctxt.getWebappVersion();
-                                versionContext = ctxt;
-                                // Reset mapping
-                                request.getMappingData().recycle();
-                                mapRequired = true;
-                                // Recycle cookies and session info in case the
-                                // correct context is configured with different
-                                // settings
-                                request.recycleSessionInfo();
-                                request.recycleCookieInfo(true);
+                        try {
+                            if (ctxt.getManager().findSession(sessionID) != null) {
+                                // We found a context. Is it the one that has
+                                // already been mapped?
+                                if (!ctxt.equals(request.getMappingData().context)) {
+                                    // Set version so second time through mapping
+                                    // the correct context is found
+                                    version = ctxt.getWebappVersion();
+                                    versionContext = ctxt;
+                                    // Reset mapping
+                                    request.getMappingData().recycle();
+                                    mapRequired = true;
+                                    // Recycle cookies and session info in case the
+                                    // correct context is configured with different
+                                    // settings
+                                    request.recycleSessionInfo();
+                                    request.recycleCookieInfo(true);
+                                }
+                                break;
                             }
-                            break;
+                        } catch (IOException ignore) {
+                            // Error looking up session. Treat it as not found.
                         }
                     }
                 }
