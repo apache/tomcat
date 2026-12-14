@@ -68,8 +68,8 @@ public class TestOpenSSLPreSharedKeySelector {
         Set<SSLHostConfigPreSharedKey> psks = new HashSet<>();
         psks.add(psk);
         try {
-        	@SuppressWarnings("unused")
-			OpenSSLPreSharedKeySelector unused = new OpenSSLPreSharedKeySelector(psks);
+            @SuppressWarnings("unused")
+            OpenSSLPreSharedKeySelector unused = new OpenSSLPreSharedKeySelector(psks);
             Assert.fail("Expected IllegalArgumentException");
         } catch (IllegalArgumentException e) {
             // Expected
