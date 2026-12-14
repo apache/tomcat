@@ -299,7 +299,9 @@
         Annotation processing only scanned the component class itself while the
         runtime injection engine injects inherited members, so applications
         using this common base-class pattern failed to deploy with a
-        <code>NameNotFoundException</code>. (remm)
+        <code>NameNotFoundException</code>. Resources declared by
+        <code>@Resource</code> and <code>@Resources</code> annotations on a
+        superclass are now also registered. (remm/markt)
       </fix>
       <fix>
         When stopping or reloading a web application, the wait for in-flight
