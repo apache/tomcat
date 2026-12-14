@@ -238,7 +238,7 @@ public class TestTLSClientHelloExtractor {
         // More data after the client hello that the extensions must not be allowed to read
         testInput.put(new byte[8]);
         @SuppressWarnings("unused")
-		TLSClientHelloExtractor unused = new TLSClientHelloExtractor(testInput);
+        TLSClientHelloExtractor unused = new TLSClientHelloExtractor(testInput);
     }
 
 
