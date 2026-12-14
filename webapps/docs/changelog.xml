@@ -937,6 +937,12 @@
         already done for the JSP examples, rather than using hand-written
         listings. (markt)
       </fix>
+      <fix>
+        Examples: Fix <code>isReady()</code> in the compression filter
+        example's <code>CompressionResponseStream</code> so that it returns
+        <code>true</code> for blocking IO rather than always returning
+        <code>false</code>. Pull request <pr>1311</pr> provided by hammad-16.
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Tribes">
