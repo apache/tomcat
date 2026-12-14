@@ -379,6 +379,23 @@ public abstract class ContainerBase extends LifecycleMBeanBase implements Contai
             }
         }
 
+        // The old cluster has been replaced so it will not be used again. Destroy it so that it releases everything it
+        // holds, such as valves it added to this container's pipeline and their JMX registrations. This must happen
+        // before the new cluster is started. The new cluster may register components, such as valves, using the same
+        // JMX names as the old cluster. Destroying the old cluster after that would unregister the new components.
+        if (oldCluster instanceof Lifecycle) {
+            try {
+                // The old cluster won't have been stopped above if this container isn't running but the cluster
+                // might have been started independently.
+                if (((Lifecycle) oldCluster).getState().isAvailable()) {
+                    ((Lifecycle) oldCluster).stop();
+                }
+                ((Lifecycle) oldCluster).destroy();
+            } catch (LifecycleException e) {
+                log.error(sm.getString("containerBase.cluster.destroy"), e);
+            }
+        }
+
         if (getState().isAvailable() && (cluster instanceof Lifecycle)) {
             try {
                 ((Lifecycle) cluster).start();
