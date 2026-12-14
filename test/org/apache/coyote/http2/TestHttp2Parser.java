@@ -37,7 +37,7 @@ public class TestHttp2Parser {
     private static final byte FRAME_TYPE_CONTINUATION = 0x09;
     private static final int FLAG_END_HEADERS = 0x04;
 
-    /**
+    /*
      * Undecoded bytes left behind by an abandoned header block must not leak into the next
      * header block on the same connection. An HPACK field truncated at the end of a header
      * block, combined with a header validation error, is entirely under client control. If
@@ -76,11 +76,11 @@ public class TestHttp2Parser {
         // block, the bytes of the truncated field are prepended to it.
         output.emitter.emitted.clear();
         Assert.assertTrue(parser.readFrame());
-        Assert.assertEquals(List.of(5), output.headersEndCalls);
+        Assert.assertEquals(List.of(Integer.valueOf(5)), output.headersEndCalls);
         Assert.assertEquals(validBlockHeaders(), output.emitter.emitted);
     }
 
-    /**
+    /*
      * As {@link #testStaleBytesDoNotLeakIntoNextHeaderBlock()}, but the abandoned block ends
      * with a CONTINUATION frame.
      */
@@ -115,7 +115,7 @@ public class TestHttp2Parser {
 
         output.emitter.emitted.clear();
         Assert.assertTrue(parser.readFrame());
-        Assert.assertEquals(List.of(5), output.headersEndCalls);
+        Assert.assertEquals(List.of(Integer.valueOf(5)), output.headersEndCalls);
         Assert.assertEquals(validBlockHeaders(), output.emitter.emitted);
     }
 
@@ -254,7 +254,7 @@ public class TestHttp2Parser {
 
         @Override
         public void headersEnd(int streamId, boolean endOfStream) {
-            headersEndCalls.add(streamId);
+            headersEndCalls.add(Integer.valueOf(streamId));
         }
 
         @Override

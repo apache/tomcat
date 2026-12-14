@@ -117,6 +117,8 @@ public abstract class HttpdIntegrationBaseTest extends TomcatBaseTest {
      * Sub-classes may override this to provide a different deployment. The Tomcat connector is configured with
      * {@link #tomcatPort} before this method is called so sub-classes only need to start Tomcat (if they do so at
      * all).
+     * 
+     * @throws IOException May be thrown by sub-classes 
      */
     protected void setUpTomcat() throws LifecycleException, IOException {
         Tomcat tomcat = getTomcatInstance();

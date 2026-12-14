@@ -51,7 +51,7 @@ import org.apache.tomcat.util.modeler.Registry;
 
 public class TestSimpleTcpCluster extends TomcatBaseTest {
 
-    /**
+    /*
      * Stopping the cluster removes the cluster valves from the container
      * pipeline, which also destroys them. Starting the cluster again must
      * register new valve instances, otherwise session replication and jvmRoute
