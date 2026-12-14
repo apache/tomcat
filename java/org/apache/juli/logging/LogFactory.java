@@ -84,8 +84,20 @@ public class LogFactory {
         // of a usable one, nor the fall back to DirectJDKLog. Class-path
         // providers need a public no-argument constructor; named-module
         // providers may instead use a factory method.
-        ServiceLoader<Log> logLoader = ServiceLoader.load(Log.class,
-                new ServiceLoaderClassLoader(Thread.currentThread().getContextClassLoader()));
+        ClassLoader tccl = Thread.currentThread().getContextClassLoader();
+        ClassLoader serviceClassLoader;
+        boolean lookupFailureRecoverable;
+        try {
+            serviceClassLoader = new ServiceLoaderClassLoader(tccl);
+            lookupFailureRecoverable = true;
+        } catch (SecurityException e) {
+            // A SecurityManager policy that does not grant createClassLoader to JULI. Use the context class loader
+            // directly. A failure obtaining the service files is then not turned into an empty enumeration, so it
+            // would be repeated on every call of hasNext(). Stop the discovery at the first failure instead.
+            serviceClassLoader = tccl;
+            lookupFailureRecoverable = false;
+        }
+        ServiceLoader<Log> logLoader = ServiceLoader.load(Log.class, serviceClassLoader);
         Constructor<? extends Log> m = null;
         Iterator<ServiceLoader.Provider<Log>> providers = logLoader.stream().iterator();
         while (m == null) {
@@ -98,7 +110,10 @@ public class LogFactory {
             } catch (ServiceConfigurationError | SecurityException | LinkageError e) {
                 // An individual service file or provider may be unusable. The resource enumeration has already
                 // advanced past it, so continue with the next file or provider.
-                continue;
+                if (lookupFailureRecoverable) {
+                    continue;
+                }
+                break;
             }
             try {
                 Class<? extends Log> type = provider.type();
