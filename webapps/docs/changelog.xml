@@ -359,7 +359,8 @@
         <code>DataSourceStore</code> session store operations now fail with an
         <code>IOException</code> instead of silently reporting success. This
         prevents sessions from being passivated out of memory and lost when the
-        database is temporarily unavailable. (remm)
+        database is temporarily unavailable. Release acquired connections if
+        checking whether they are closed fails. (remm)
       </fix>
       <fix>
         Fix the merging of web application fragments that declare identical

@@ -23,6 +23,8 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import javax.sql.DataSource;
+
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
@@ -39,6 +41,7 @@ import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.startup.TomcatBaseTest;
 import org.apache.tomcat.unittest.TesterContext;
 import org.apache.tomcat.unittest.TesterServletContext;
+import org.easymock.EasyMock;
 
 public class TestPersistentManagerDataSourceStore extends TomcatBaseTest {
 
@@ -210,6 +213,56 @@ public class TestPersistentManagerDataSourceStore extends TomcatBaseTest {
             Assert.assertThrows(IOException.class, () -> store.getSize());
             Assert.assertThrows(IOException.class, () -> store.remove(session.getId()));
             Assert.assertThrows(IOException.class, () -> store.clear());
+        } finally {
+            store.stop();
+        }
+    }
+
+    @Test
+    public void testConnectionReleasedWhenValidationFails() throws Exception {
+        doTestConnectionReleasedWhenValidationFails(false);
+    }
+
+    @Test
+    public void testReopenedConnectionReleasedWhenValidationFails() throws Exception {
+        doTestConnectionReleasedWhenValidationFails(true);
+    }
+
+    private void doTestConnectionReleasedWhenValidationFails(boolean reopen) throws Exception {
+        StandardManager manager = new StandardManager();
+        TesterContext testerContext = new TesterContext();
+        testerContext.setServletContext(new TesterServletContext());
+        manager.setContext(testerContext);
+
+        SQLException failure = new SQLException("Test connection validation failure");
+        Connection connection = EasyMock.createMock(Connection.class);
+        EasyMock.expect(connection.isClosed()).andThrow(failure);
+        EasyMock.expect(connection.getAutoCommit()).andReturn(true);
+        connection.close();
+        EasyMock.replay(connection);
+
+        DataSource dataSource = EasyMock.createMock(DataSource.class);
+        Connection closedConnection = null;
+        if (reopen) {
+            closedConnection = EasyMock.createMock(Connection.class);
+            EasyMock.expect(closedConnection.isClosed()).andReturn(true);
+            EasyMock.replay(closedConnection);
+            EasyMock.expect(dataSource.getConnection()).andReturn(closedConnection);
+        }
+        EasyMock.expect(dataSource.getConnection()).andReturn(connection);
+        EasyMock.replay(dataSource);
+
+        DataSourceStore store = new DataSourceStore();
+        store.dataSource = dataSource;
+        store.setManager(manager);
+        store.start();
+        try {
+            IOException ioe = Assert.assertThrows(IOException.class, store::clear);
+            Assert.assertSame(failure, ioe.getCause());
+            EasyMock.verify(dataSource, connection);
+            if (closedConnection != null) {
+                EasyMock.verify(closedConnection);
+            }
         } finally {
             store.stop();
         }
