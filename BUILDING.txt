@@ -615,8 +615,10 @@ NOTE: Cobertura is licensed under GPL v2 with parts of it being under
 (7.5) Running httpd integration tests
 
   Tomcat includes integration tests that verify Tomcat's behavior when
-  running behind an Apache HTTP Server (httpd) reverse proxy. These tests
-  require a working httpd installation and are skipped when httpd is not
+  running behind an Apache HTTP Server (httpd) reverse proxy (HTTP and
+  AJP), and the WebSocket client's behavior when connecting via an httpd
+  forward proxy. These tests require a working httpd installation and are
+  skipped when httpd, or an httpd module a test requires, is not
   available.
 
    1. Prerequisites
@@ -626,9 +628,16 @@ NOTE: Cobertura is licensed under GPL v2 with parts of it being under
 
         - mod_proxy
         - mod_proxy_http
+        - mod_proxy_ajp
+        - mod_proxy_connect
         - mod_headers
         - mod_ssl
+        - mod_auth_basic
+        - mod_auth_digest
+        - mod_authn_core
+        - mod_authn_file
         - mod_authz_core
+        - mod_authz_user
         - mod_unixd (Linux and macOS only)
         - mod_mpm_event or mod_mpm_prefork (Linux and macOS)
 
@@ -673,10 +682,10 @@ NOTE: Cobertura is licensed under GPL v2 with parts of it being under
       used to serialize test classes so that only one httpd instance runs
       at a time.
 
-      The base class (HttpdIntegrationBaseTest) handles platform-specific
-      httpd module loading automatically. Test subclasses only need to
-      provide the test-specific httpd directives (proxy rules, extra
-      modules, etc.).
+      The shared support (HttpdTestSupport, used by the base class
+      HttpdIntegrationBaseTest) handles platform-specific httpd module
+      loading automatically. Test subclasses only need to provide the
+      test-specific httpd directives (proxy rules, extra modules, etc.).
 
 
 (8) Source code checks
