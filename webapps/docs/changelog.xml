@@ -952,6 +952,13 @@
         <code>IllegalArgumentException</code> and a truncated message was then
         sent when the writer was closed. (abernal)
       </fix>
+      <fix>
+        Correct the handling of the <code>ByteBuffer</code> passed to an
+        asynchronous WebSocket send when <code>permessage-deflate</code> is in
+        use. The position of an array-backed buffer is now advanced to its limit
+        once the payload has been passed to the compressor, and a buffer with no
+        remaining bytes is treated as an empty message. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">
