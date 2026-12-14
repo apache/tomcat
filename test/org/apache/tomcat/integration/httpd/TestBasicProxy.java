@@ -60,7 +60,9 @@ public class TestBasicProxy extends HttpdIntegrationBaseTest {
         RequestDescriptor requestDesc = SnoopResult.parse(res.toString());
 
         Assert.assertNotNull(requestDesc.getRequestInfo());
-        Assert.assertEquals("127.0.0.1", requestDesc.getRequestInfo("REQUEST-REMOTE-ADDR"));
+        // httpd connects to Tomcat via the loopback address this JVM resolves localhost to
+        Assert.assertEquals(HttpdTestSupport.getLoopbackHostAddress(),
+                requestDesc.getRequestInfo("REQUEST-REMOTE-ADDR"));
         Assert.assertEquals(getHttpdPort(), Integer.valueOf(requestDesc.getRequestInfo("REQUEST-SERVER-PORT")).intValue());
         Assert.assertEquals(getPort(), Integer.valueOf(requestDesc.getRequestInfo("REQUEST-LOCAL-PORT")).intValue());
         // httpd sets X-Forwarded-Proto: https, but without RemoteIpValve Tomcat does not process it.

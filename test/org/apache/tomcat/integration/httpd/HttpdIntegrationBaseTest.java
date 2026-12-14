@@ -18,15 +18,11 @@
 package org.apache.tomcat.integration.httpd;
 
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.PrintWriter;
-import java.net.ServerSocket;
-import java.nio.channels.FileLock;
+import java.util.Arrays;
 import java.util.List;
 
 import org.junit.AfterClass;
-import org.junit.Assume;
 import org.junit.BeforeClass;
 
 import org.apache.catalina.Context;
@@ -34,8 +30,6 @@ import org.apache.catalina.LifecycleException;
 import org.apache.catalina.Valve;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.startup.TomcatBaseTest;
-import org.apache.tomcat.util.compat.JrePlatform;
-import org.apache.tomcat.util.net.TesterSupport;
 
 /**
  * Base class for httpd integration tests.
@@ -43,63 +37,70 @@ import org.apache.tomcat.util.net.TesterSupport;
  */
 public abstract class HttpdIntegrationBaseTest extends TomcatBaseTest {
 
-    private static final String HTTPD_CONFIG =
-               """
-                      Listen %{HTTPD_PORT}
-                      PidFile %{CONF_DIR}/httpd.pid
-                      LoadModule authz_core_module modules/mod_authz_core.so
-                """
-                + (JrePlatform.IS_WINDOWS ?
-                """
-                      ErrorLog "|C:/Windows/System32/more.com"
-                """
-                :
-                """
-                      LoadModule unixd_module modules/mod_unixd.so
-                      LoadModule mpm_event_module modules/mod_mpm_event.so
-                      ErrorLog /dev/stderr
-                """
-                ) +
-                """
-                      LogLevel warn
-                      ServerName localhost:%{HTTPD_PORT}
-                """;
-
-    private static final String SERVLET_NAME = "snoop";
-
-    private static final File lockFile = new File("test/org/apache/tomcat/integration/httpd/httpd-binary.lock");
-    private static FileLock lock = null;
-
     private TesterHttpd httpd;
     private int httpdPort;
     private int httpdSslPort;
+    private int[] additionalPorts = new int[0];
     protected File httpdConfDir;
-
-    private int tomcatPort;
+    protected int tomcatPort;
 
     protected abstract String getHttpdConfig();
     protected abstract List<Valve> getValveConfig();
 
+    /**
+     * Returns the number of additional ports the test requires, beyond the standard httpd, httpd SSL and Tomcat ports.
+     * The ports are allocated, together with the standard ports, before {@link #setUpTomcat()} is called and may be
+     * obtained via {@link #getAdditionalPort(int)}.
+     *
+     * @return The number of additional ports the test requires
+     */
+    protected int getAdditionalPortCount() {
+        return 0;
+    }
+
+    /**
+     * Returns an additional port allocated for this test. Only valid if {@link #getAdditionalPortCount()} returns a
+     * value greater than zero.
+     *
+     * @param index The zero based index of the additional port
+     *
+     * @return The additional port at the given index
+     */
+    protected int getAdditionalPort(int index) {
+        return additionalPorts[index];
+    }
+
     @BeforeClass
     public static void obtainHttpdBinaryLock() throws IOException {
-        @SuppressWarnings("resource")
-        FileOutputStream fos = new FileOutputStream(lockFile);
-        lock = fos.getChannel().lock();
+        HttpdTestSupport.obtainBinaryLock();
     }
 
     @AfterClass
     public static void releaseHttpdBinaryLock() throws IOException {
-        // Should not be null be in case obtaining the lock fails, avoid a second error.
-        if (lock != null) {
-            lock.release();
-        }
+        HttpdTestSupport.releaseBinaryLock();
     }
 
     @Override
     public void setUp() throws Exception {
         super.setUp();
+        allocatePorts();
         setUpTomcat();
         setUpHttpd();
+    }
+
+    /*
+     * Allocates all the ports the test requires with a single, simultaneous allocation so the ports are guaranteed to
+     * be distinct. This includes the port for the Tomcat connector: allocating the proxy ports first and leaving the
+     * connector on the ephemeral default would allow the operating system to hand one of the just released proxy
+     * ports to the connector when Tomcat starts.
+     */
+    private void allocatePorts() throws IOException {
+        int[] ports = HttpdTestSupport.findFreePorts(3 + getAdditionalPortCount());
+        httpdPort = ports[0];
+        httpdSslPort = ports[1];
+        tomcatPort = ports[2];
+        additionalPorts = Arrays.copyOfRange(ports, 3, ports.length);
+        getTomcatInstance().getConnector().setPort(tomcatPort);
     }
 
     @Override
@@ -111,59 +112,32 @@ public abstract class HttpdIntegrationBaseTest extends TomcatBaseTest {
         super.tearDown();
     }
 
-    private void setUpTomcat() throws LifecycleException {
+    /**
+     * Sets up the Tomcat instance that httpd proxies to. The default implementation deploys the standard test servlet.
+     * Sub-classes may override this to provide a different deployment. The Tomcat connector is configured with
+     * {@link #tomcatPort} before this method is called so sub-classes only need to start Tomcat (if they do so at
+     * all).
+     */
+    protected void setUpTomcat() throws LifecycleException, IOException {
         Tomcat tomcat = getTomcatInstance();
         Context ctx = getProgrammaticRootContext();
         for (Valve valve : getValveConfig()) {
             ctx.getPipeline().addValve(valve);
         }
-        Tomcat.addServlet(ctx, SERVLET_NAME, new SnoopServlet());
-        ctx.addServletMapping("/" + SERVLET_NAME, SERVLET_NAME);
+        Tomcat.addServlet(ctx, HttpdTestSupport.SERVLET_NAME, new SnoopServlet());
+        ctx.addServletMapping("/" + HttpdTestSupport.SERVLET_NAME, HttpdTestSupport.SERVLET_NAME);
         tomcat.start();
-        tomcatPort = getPort();
     }
 
     private void setUpHttpd() throws IOException {
-        httpdPort = findFreePort();
-        httpdSslPort = findFreePort();
         httpdConfDir = getTemporaryDirectory();
         generateHttpdConfig(getHttpdConfig());
 
-        httpd = new TesterHttpd(httpdConfDir, httpdPort);
-        try {
-            httpd.start();
-        } catch (IOException | InterruptedException ioe) {
-            httpd = null;
-        } catch (IllegalStateException ise) {
-            httpd = null;
-            Assume.assumeFalse("Required httpd module not available: " + ise.getMessage(), ise.getMessage() != null && ise.getMessage().contains("Cannot load modules"));
-            throw ise;
-        }
-    }
-
-    private static int findFreePort() throws IOException {
-        try (ServerSocket socket = new ServerSocket(0)) {
-            return socket.getLocalPort();
-        }
+        httpd = HttpdTestSupport.startHttpd(httpdConfDir, httpdPort);
     }
 
     public void generateHttpdConfig(String httpdConf) throws IOException {
-
-        httpdConf = HTTPD_CONFIG + httpdConf;
-
-        httpdConf = httpdConf.replace("%{HTTPD_PORT}", Integer.toString(httpdPort))
-                             .replace("%{TOMCAT_PORT}", Integer.toString(tomcatPort))
-                             .replace("%{SERVLET_NAME}", SERVLET_NAME)
-                             .replace("%{CONF_DIR}", httpdConfDir.getAbsolutePath())
-                             .replace("%{HTTPD_SSL_PORT}", Integer.toString(httpdSslPort))
-                             .replace("%{SSL_CERT_FILE}", new File(TesterSupport.LOCALHOST_RSA_CERT_PEM).getAbsolutePath())
-                             .replace("%{SSL_KEY_FILE}", new File(TesterSupport.LOCALHOST_RSA_KEY_PEM).getAbsolutePath())
-                             .replace("%{SSL_CA_CERT_FILE}", new File(TesterSupport.CA_CERT_PEM).getAbsolutePath());
-
-        try (PrintWriter writer = new PrintWriter(new File(httpdConfDir, "httpd.conf"))) {
-            writer.write(httpdConf);
-        }
-
+        HttpdTestSupport.generateHttpdConfig(httpdConfDir, httpdConf, httpdPort, httpdSslPort, tomcatPort);
     }
 
     public int getHttpdPort() {
