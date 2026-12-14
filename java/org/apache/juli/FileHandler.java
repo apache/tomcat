@@ -33,6 +33,7 @@ import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
@@ -214,6 +215,11 @@ public class FileHandler extends Handler {
      */
     private Pattern pattern;
 
+    /**
+     * Whether a clean-up of expired log files has been queued and has not yet started.
+     */
+    private final AtomicBoolean cleanPending = new AtomicBoolean();
+
 
     // --------------------------------------------------------- Public Methods
 
@@ -264,6 +270,9 @@ public class FileHandler extends Handler {
                             // next date change (rotatable) or permanently (not rotatable).
                             date = null;
                         }
+                        // Clean up even if the open failed. Expired log files may be what is
+                        // needed to free the space the new file could not be created in. Every
+                        // failed record retries the open, so clean() coalesces its requests.
                         clean();
                     }
                 } finally {
@@ -564,16 +573,31 @@ public class FileHandler extends Handler {
         if (maxDays.intValue() <= 0 || Files.notExists(getDirectoryAsPath())) {
             return;
         }
-        DELETE_FILES_SERVICE.submit(() -> {
-            try (DirectoryStream<Path> files = streamFilesForDelete()) {
-                for (Path file : files) {
-                    Files.delete(file);
-                }
-            } catch (IOException ioe) {
-                reportError("Unable to delete log files older than [" + maxDays + "] days", null,
-                        ErrorManager.GENERIC_FAILURE);
+        // Only queue a clean-up if one is not already waiting. The clean-up executor is shared and unbounded, so
+        // without this a handler that retries a failed open for every record could queue an unbounded backlog of
+        // directory scans. A request made while a scan is running is still honoured, because the flag is cleared
+        // before the scan starts.
+        if (!cleanPending.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            DELETE_FILES_SERVICE.submit(this::deleteExpiredFiles);
+        } catch (RuntimeException e) {
+            cleanPending.set(false);
+            throw e;
+        }
+    }
+
+    private void deleteExpiredFiles() {
+        cleanPending.set(false);
+        try (DirectoryStream<Path> files = streamFilesForDelete()) {
+            for (Path file : files) {
+                Files.delete(file);
             }
-        });
+        } catch (IOException ioe) {
+            reportError("Unable to delete log files older than [" + maxDays + "] days", null,
+                    ErrorManager.GENERIC_FAILURE);
+        }
     }
 
     private DirectoryStream<Path> streamFilesForDelete() throws IOException {
