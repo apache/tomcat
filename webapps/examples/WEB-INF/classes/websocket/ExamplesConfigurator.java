@@ -31,8 +31,8 @@ import jakarta.websocket.server.ServerEndpointConfig;
  * only accepts requests with no Origin header (non-browser clients) or with an Origin that has the same host and port
  * as the Host header of the request, which is what the example pages use.
  * <p>
- * {@link ServerEndpointConfig.Configurator#checkOrigin(String)} is not passed the request so the Host header is made
- * available via {@link RequestListener} which must be configured for the web application.
+ * {@link #checkOrigin(String)} is not passed the request so the Host header is made available via
+ * {@link RequestListener} which must be configured for the web application.
  */
 public class ExamplesConfigurator extends ServerEndpointConfig.Configurator {
 

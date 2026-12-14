@@ -70,7 +70,7 @@ public class TestNetMaskSet {
      * resolver to an address that is in the set so it would match if the value were resolved.
      */
     @Test
-    public void testContainsDoesNotResolveNames() throws UnknownHostException {
+    public void testContainsDoesNotResolveNames() {
         NetMaskSet nms = new NetMaskSet();
         nms.addAll("127.0.0.0/8, ::1");
 
