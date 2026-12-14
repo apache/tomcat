@@ -166,23 +166,27 @@ public class WebAnnotationSet {
      * Process the annotations on a context for a given className.
      *
      * @param context The context which will have its annotations processed
-     * @param clazz   The class to examine for Servlet annotations
+     * @param clazz   The class to examine for Servlet annotations. The Resource and Resources annotations are also
+     *                    processed for all of its superclasses.
      */
     protected static void loadClassAnnotation(Context context, Class<?> clazz) {
         /*
-         * Process Resource annotation. Ref JSR 250
+         * Process Resource and Resources annotations. Ref JSR 250
+         *
+         * Neither annotation is inherited so, as for the annotated fields and methods (see loadFieldsAnnotation()),
+         * the whole class hierarchy is scanned. Without this, a resource declared on a class annotation of a
+         * superclass would not be registered for a component that extends that class.
          */
-        Resource resourceAnnotation = clazz.getAnnotation(Resource.class);
-        if (resourceAnnotation != null) {
-            addResource(context, resourceAnnotation);
-        }
-        /*
-         * Process Resources annotation. Ref JSR 250
-         */
-        Resources resourcesAnnotation = clazz.getAnnotation(Resources.class);
-        if (resourcesAnnotation != null && resourcesAnnotation.value() != null) {
-            for (Resource resource : resourcesAnnotation.value()) {
-                addResource(context, resource);
+        for (Class<?> c = clazz; c != null; c = c.getSuperclass()) {
+            Resource resourceAnnotation = c.getAnnotation(Resource.class);
+            if (resourceAnnotation != null) {
+                addResource(context, resourceAnnotation);
+            }
+            Resources resourcesAnnotation = c.getAnnotation(Resources.class);
+            if (resourcesAnnotation != null && resourcesAnnotation.value() != null) {
+                for (Resource resource : resourcesAnnotation.value()) {
+                    addResource(context, resource);
+                }
             }
         }
         /*

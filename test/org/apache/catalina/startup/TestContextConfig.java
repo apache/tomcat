@@ -166,6 +166,29 @@ public class TestContextConfig extends TomcatBaseTest {
     }
 
     @Test
+    public void testInheritedClassResourceAnnotations() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        File appDir = new File("test/webapp-fragments");
+        Context context = tomcat.addWebapp(null, "/test",
+                appDir.getAbsolutePath());
+
+        Tomcat.addServlet(context, "TestServlet",
+                "org.apache.catalina.startup.TesterServletInheritedResources");
+        context.addServletMapping("/testServlet", "TestServlet");
+
+        tomcat.enableNaming();
+
+        tomcat.start();
+
+        // The class level @Resource and @Resources annotations are declared by
+        // the superclass. They are not inherited by the Java language but the
+        // resources they declare are part of the environment of the servlet.
+        Assert.assertNotNull(context.getNamingResources().findEnvironment("inheritedClassEnvEntry1"));
+        Assert.assertNotNull(context.getNamingResources().findEnvironment("inheritedClassEnvEntry2"));
+    }
+
+    @Test
     public void testBug55210() throws Exception {
         Tomcat tomcat = getTomcatInstance();
 
