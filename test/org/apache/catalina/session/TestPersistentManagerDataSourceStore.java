@@ -236,8 +236,8 @@ public class TestPersistentManagerDataSourceStore extends TomcatBaseTest {
 
         SQLException failure = new SQLException("Test connection validation failure");
         Connection connection = EasyMock.createMock(Connection.class);
-        EasyMock.expect(connection.isClosed()).andThrow(failure);
-        EasyMock.expect(connection.getAutoCommit()).andReturn(true);
+        EasyMock.expect(Boolean.valueOf(connection.isClosed())).andThrow(failure);
+        EasyMock.expect(Boolean.valueOf(connection.getAutoCommit())).andReturn(Boolean.TRUE);
         connection.close();
         EasyMock.replay(connection);
 
@@ -245,7 +245,7 @@ public class TestPersistentManagerDataSourceStore extends TomcatBaseTest {
         Connection closedConnection = null;
         if (reopen) {
             closedConnection = EasyMock.createMock(Connection.class);
-            EasyMock.expect(closedConnection.isClosed()).andReturn(true);
+            EasyMock.expect(Boolean.valueOf(closedConnection.isClosed())).andReturn(Boolean.TRUE);
             EasyMock.replay(closedConnection);
             EasyMock.expect(dataSource.getConnection()).andReturn(closedConnection);
         }

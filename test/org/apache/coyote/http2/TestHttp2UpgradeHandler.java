@@ -392,8 +392,8 @@ public class TestHttp2UpgradeHandler extends Http2TestBase {
             Assert.assertEquals(payload.remaining(), ByteUtil.getThreeBytes(getHeader(), 0));
             maxPayloadSize = Math.max(maxPayloadSize, payload.remaining());
             endOfHeadersWritten |= (getHeader()[4] & Http2UpgradeHandler.FLAG_END_OF_HEADERS) != 0;
-            frameTypes.add(getHeader()[3] & 0xFF);
-            frameFlags.add(getHeader()[4] & 0xFF);
+            frameTypes.add(Integer.valueOf(getHeader()[3] & 0xFF));
+            frameFlags.add(Integer.valueOf(getHeader()[4] & 0xFF));
             payloads.add(payload.asReadOnlyBuffer());
             delegate.endFrame();
         }
