@@ -41,7 +41,7 @@ public class TestSessionWithProxy extends HttpdIntegrationBaseTest {
                     "SSLSessionCache none\n" +
                     "ProxyPass /endpoint http://localhost:%{TOMCAT_PORT}/%{SERVLET_NAME}\n" +
                     "ProxyPassReverse /endpoint http://localhost:%{TOMCAT_PORT}/%{SERVLET_NAME}\n" +
-                    "Listen %{HTTPD_SSL_PORT} https\n" +
+                    "Listen %{LOOPBACK_ADDRESS}:%{HTTPD_SSL_PORT} https\n" +
                     "<VirtualHost *:%{HTTPD_SSL_PORT}>\n" +
                       "ServerName localhost:%{HTTPD_SSL_PORT}\n" +
                       "SSLEngine on\n" +

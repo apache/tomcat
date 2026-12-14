@@ -38,7 +38,7 @@ public class TestSSLValveWithProxy01 extends HttpdIntegrationBaseTest {
                       "LoadModule headers_module modules/mod_headers.so\n" +
                       "LoadModule ssl_module modules/mod_ssl.so\n" +
                       "SSLSessionCache none\n" +
-                      "Listen %{HTTPD_SSL_PORT} https\n" +
+                      "Listen %{LOOPBACK_ADDRESS}:%{HTTPD_SSL_PORT} https\n" +
                       "<VirtualHost *:%{HTTPD_SSL_PORT}>\n" +
                         "ServerName localhost:%{HTTPD_SSL_PORT}\n" +
                         "SSLEngine on\n" +
