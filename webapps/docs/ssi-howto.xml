@@ -188,6 +188,17 @@ is being used, and IS NOT a &quot;virtual&quot; path relative to either the cont
 inserts the contents. The path is interpreted as a &quot;virtual&quot; path which is
 relative to either the context root or the server root (depending on the <strong>isVirtualWebappRelative</strong>
 parameter).
+<br/>
+NOTE: Both forms of the <strong>include</strong> directive (and
+<strong>exec cgi</strong>) obtain the content using a
+<code>RequestDispatcher</code>. As with any other use of a
+<code>RequestDispatcher</code>, security constraints are not applied to the
+included resource and resources located under <code>/WEB-INF</code> and
+<code>/META-INF</code> may be included. If the path contains a variable whose
+value is controlled by the client, such as <code>QUERY_STRING</code>, the
+client can select any resource in the web application for inclusion,
+including those it can not request directly. Do not use such variables to
+construct the path.
 </li>
 <li>
 <strong>flastmod</strong> - <code>&lt;!--#flastmod file=&quot;filename.shtml&quot; --&gt;</code>
