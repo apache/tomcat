@@ -371,6 +371,12 @@
         <code>CachedResource</code> next check time now hold
         <code>System.nanoTime()</code> values. (dsoumis)
       </fix>
+      <add>
+        Add a <code>removeValve(Valve, boolean)</code> method to
+        <code>Pipeline</code> that allows a valve to be removed from the
+        pipeline without being destroyed so that it can be added to a pipeline
+        again. (markt)
+      </add>
     </changelog>
   </subsection>
   <subsection name="Coyote">
@@ -721,10 +727,15 @@
     <changelog>
       <fix>
         When a stopped <code>SimpleTcpCluster</code> is started again, the
-        default cluster valves are recreated. Stopping the cluster destroyed
-        the valves registered in the container pipeline and they were never
-        recreated on the subsequent start, leaving the cluster running without
-        session replication or jvmRoute binding. (remm)
+        cluster valves are added to the container pipeline again. Stopping the
+        cluster destroyed the valves registered in the container pipeline and
+        they were never recreated on the subsequent start, leaving the cluster
+        running without session replication or jvmRoute binding. Stopping the
+        cluster now removes the valves from the pipeline without destroying
+        them so that the same valves, including any configured valves and their
+        configuration, are used when the cluster is started again. The valves
+        are destroyed when the cluster is destroyed. A cluster that is replaced
+        on a container is now destroyed after it has been stopped. (remm/markt)
       </fix>
       <fix>
         Improve robustness of the cluster session replication and

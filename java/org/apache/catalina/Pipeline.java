@@ -88,7 +88,8 @@ public interface Pipeline extends Contained {
     /**
      * Remove the specified Valve from the pipeline associated with this Container, if it is found; otherwise, do
      * nothing. If the Valve is found and removed, the Valve's <code>setContainer(null)</code> method will be called if
-     * it implements <code>Contained</code>.
+     * it implements <code>Contained</code>. If the Valve implements <code>Lifecycle</code> it will be stopped and
+     * destroyed.
      * <p>
      * Implementation note: Implementations are expected to trigger the {@link Container#REMOVE_VALVE_EVENT} for the
      * associated container if this call is successful.
@@ -96,7 +97,31 @@ public interface Pipeline extends Contained {
      *
      * @param valve Valve to be removed
      */
-    void removeValve(Valve valve);
+    default void removeValve(Valve valve) {
+        removeValve(valve, true);
+    }
+
+
+    /**
+     * Remove the specified Valve from the pipeline associated with this Container, if it is found; otherwise, do
+     * nothing. If the Valve is found and removed, the Valve's <code>setContainer(null)</code> method will be called if
+     * it implements <code>Contained</code>. If the Valve implements <code>Lifecycle</code> it will be stopped.
+     * <p>
+     * A Valve that has been destroyed cannot be used again. If the caller intends to add the Valve to a pipeline
+     * again, for example because the component that owns the Valve is stopped and then started again, it must
+     * request that the Valve is not destroyed. In that case, the caller becomes responsible for destroying the Valve
+     * when it is no longer required.
+     * </p>
+     * <p>
+     * Implementation note: Implementations are expected to trigger the {@link Container#REMOVE_VALVE_EVENT} for the
+     * associated container if this call is successful.
+     * </p>
+     *
+     * @param valve   Valve to be removed
+     * @param destroy {@code true} if the Valve should be destroyed after it has been stopped, {@code false} if it
+     *                    should only be stopped
+     */
+    void removeValve(Valve valve, boolean destroy);
 
 
     /**
