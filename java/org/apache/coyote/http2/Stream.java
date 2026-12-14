@@ -1806,6 +1806,18 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
 
         @Override
         final void notifyEof() {
+            readStateLock.lock();
+            try {
+                if (readInterest && !closed) {
+                    // END_STREAM may arrive without data (e.g. on a trailers frame) so no onDataAvailable() follows
+                    readInterest = false;
+                    coyoteRequest.action(ActionCode.DISPATCH_READ, null);
+                    coyoteRequest.action(ActionCode.DISPATCH_EXECUTE, null);
+                    return;
+                }
+            } finally {
+                readStateLock.unlock();
+            }
             if (inBuffer != null) {
                 synchronized (inBuffer) {
                     inBuffer.notifyAll();

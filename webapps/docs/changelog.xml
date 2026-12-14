@@ -500,6 +500,12 @@
       </update>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
       <fix>
+        Fix a bug in HTTP/2 where a non-blocking read of the request body was
+        never completed if the end of the request was signalled by the trailer
+        headers. The <code>ReadListener</code> was not notified, so the read failed
+        with a timeout although the request was complete. (abernal)
+      </fix>
+      <fix>
         When using HTTP/2, a blocking read of the request body now fails if the
         stream has been reset because of a malformed request, rather than ending
         as if the body was complete. (abernal)

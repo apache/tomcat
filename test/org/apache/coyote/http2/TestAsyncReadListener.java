@@ -18,13 +18,18 @@
 package org.apache.coyote.http2;
 
 import java.io.IOException;
+import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import jakarta.servlet.AsyncContext;
 import jakarta.servlet.AsyncEvent;
 import jakarta.servlet.AsyncListener;
 import jakarta.servlet.ReadListener;
 import jakarta.servlet.ServletException;
+import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -37,14 +42,17 @@ import org.apache.catalina.Context;
 import org.apache.catalina.LifecycleException;
 import org.apache.catalina.Wrapper;
 import org.apache.catalina.startup.Tomcat;
+import org.apache.coyote.http11.AbstractHttp11Protocol;
 
 public class TestAsyncReadListener extends Http2TestBase {
 
     private AsyncServlet asyncServlet;
+    private ReadListenerServlet readListenerServlet;
 
     @Before
     public void before() {
         asyncServlet = new AsyncServlet();
+        readListenerServlet = new ReadListenerServlet();
     }
 
 
@@ -90,6 +98,57 @@ public class TestAsyncReadListener extends Http2TestBase {
         Assert.assertNotNull(asyncServlet.t);
     }
 
+    @Test
+    public void testEndOfStreamOnTrailers() throws Exception {
+        doTestEndOfStream(true);
+    }
+
+
+    @Test
+    public void testEndOfStreamOnData() throws Exception {
+        doTestEndOfStream(false);
+    }
+
+
+    private void doTestEndOfStream(boolean trailers) throws Exception {
+        http2Connect();
+
+        http2Protocol.setStreamReadTimeout(Integer.MAX_VALUE);
+        http2Protocol.setReadTimeout(Integer.MAX_VALUE);
+        ((AbstractHttp11Protocol<?>) http2Protocol.getHttp11Protocol()).setAllowedTrailerHeaders(TRAILER_HEADER_NAME);
+        s.setSoTimeout(5000);
+
+        byte[] headersFrameHeader = new byte[9];
+        ByteBuffer headersPayload = ByteBuffer.allocate(128);
+        byte[] dataFrameHeader = new byte[9];
+        ByteBuffer dataPayload = ByteBuffer.allocate(256);
+        byte[] trailerFrameHeader = new byte[9];
+        ByteBuffer trailerPayload = ByteBuffer.allocate(256);
+
+        buildPostRequest(headersFrameHeader, headersPayload, false, null, -1, "/readlistener", dataFrameHeader,
+                dataPayload, null, trailers, 3);
+        buildTrailerHeaders(trailerFrameHeader, trailerPayload, 3);
+
+        writeFrame(headersFrameHeader, headersPayload);
+        writeFrame(dataFrameHeader, dataPayload);
+        if (trailers) {
+            // Send the end of the request only once the listener is waiting for more data
+            Assert.assertTrue(readListenerServlet.notReady.await(5, TimeUnit.SECONDS));
+            writeFrame(trailerFrameHeader, trailerPayload);
+        }
+
+        try {
+            while (!output.getTrace().contains("3-EndOfStream")) {
+                parser.readFrame();
+            }
+        } catch (SocketTimeoutException e) {
+            Assert.fail("No response received after the end of the request: " + output.getTrace());
+        }
+        Assert.assertEquals(1, readListenerServlet.allDataRead.get());
+        Assert.assertTrue(output.getTrace(), output.getTrace().contains("3-Header-[:status]-[200]"));
+    }
+
+
     @Override
     protected void configureAndStartWebApplication() throws LifecycleException {
         Tomcat tomcat = getTomcatInstance();
@@ -100,6 +159,9 @@ public class TestAsyncReadListener extends Http2TestBase {
         Wrapper w = Tomcat.addServlet(ctxt, "async", asyncServlet);
         w.setAsyncSupported(true);
         ctxt.addServletMapping("/async", "async");
+        Wrapper w2 = Tomcat.addServlet(ctxt, "readlistener", readListenerServlet);
+        w2.setAsyncSupported(true);
+        ctxt.addServletMapping("/readlistener", "readlistener");
         tomcat.start();
     }
 
@@ -158,6 +220,43 @@ public class TestAsyncReadListener extends Http2TestBase {
                 }
             });
             System.out.println("setAsyncListener");
+        }
+    }
+
+
+    public static class ReadListenerServlet extends HttpServlet {
+        private static final long serialVersionUID = 1L;
+        private final transient CountDownLatch notReady = new CountDownLatch(1);
+        private final transient AtomicInteger allDataRead = new AtomicInteger();
+
+        @Override
+        protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+            final AsyncContext asyncContext = req.startAsync();
+            final ServletInputStream in = req.getInputStream();
+            in.setReadListener(new ReadListener() {
+                @Override
+                public void onDataAvailable() throws IOException {
+                    final byte[] buf = new byte[1024];
+                    while (in.isReady() && !in.isFinished()) {
+                        in.read(buf);
+                    }
+                    if (!in.isFinished()) {
+                        notReady.countDown();
+                    }
+                }
+
+                @Override
+                public void onAllDataRead() throws IOException {
+                    allDataRead.incrementAndGet();
+                    resp.getWriter().write("OK");
+                    asyncContext.complete();
+                }
+
+                @Override
+                public void onError(Throwable throwable) {
+                    asyncContext.complete();
+                }
+            });
         }
     }
 }
