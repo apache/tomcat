@@ -130,7 +130,8 @@ public class DigestAuthenticator extends Authenticator {
             challenge.append("opaque=").append(HttpParser.quote(opaque)).append(",");
         }
 
-        challenge.append("qop=\"").append(qop).append("\"");
+        // RFC 7616, section 3.4: algorithm, qop and nc must not be sent as quoted strings
+        challenge.append("qop=").append(qop);
         challenge.append(",cnonce=\"").append(cNonce).append("\",");
         challenge.append("nc=").append(String.format("%08x", Integer.valueOf(nonceCount)));
 
@@ -186,10 +187,20 @@ public class DigestAuthenticator extends Authenticator {
 
     private String encode(String algorithm, String value) throws NoSuchAlgorithmException {
         byte[] bytesOfMessage = value.getBytes(StandardCharsets.ISO_8859_1);
-        MessageDigest md = MessageDigest.getInstance(algorithm);
+        MessageDigest md = MessageDigest.getInstance(getJavaName(algorithm));
         byte[] thedigest = md.digest(bytesOfMessage);
 
         return HexUtils.toHexString(thedigest);
+    }
+
+    /*
+     * Maps an RFC 7616 algorithm token to the name used by the JRE where the two differ.
+     */
+    private static String getJavaName(String algorithm) {
+        if ("SHA-512-256".equalsIgnoreCase(algorithm)) {
+            return "SHA-512/256";
+        }
+        return algorithm;
     }
 
     @Override
