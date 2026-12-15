@@ -16,10 +16,13 @@
  */
 package org.apache.catalina.connector;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.PrintWriter;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 
 import javax.servlet.AsyncContext;
@@ -37,6 +40,7 @@ import org.apache.catalina.Wrapper;
 import org.apache.catalina.startup.SimpleHttpClient;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.startup.TomcatBaseTest;
+import org.apache.catalina.valves.ValveBase;
 import org.apache.tomcat.util.buf.ByteChunk;
 import org.apache.tomcat.util.buf.MessageBytes;
 
@@ -53,6 +57,53 @@ public class TestCoyoteAdapter extends TomcatBaseTest {
         TEXT_8K = sb.toString();
         BYTES_8K = TEXT_8K.getBytes(StandardCharsets.UTF_8);
     }
+
+    /*
+     * An IOException from a Valve after the response has been committed must not result in the response being ended
+     * normally. The client must be able to see that the response is incomplete.
+     */
+    @Test
+    public void testValveIOExceptionAfterCommit() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        // No file system docBase required
+        getProgrammaticRootContext();
+
+        tomcat.getEngine().getPipeline().addValve(new ValveBase() {
+            @Override
+            public void invoke(Request request, Response response) throws IOException, ServletException {
+                response.setContentType("text/plain");
+                response.getWriter().print("hello");
+                response.flushBuffer();
+                throw new IOException("Simulated failure");
+            }
+        });
+
+        tomcat.start();
+
+        String response;
+        try (Socket socket = new Socket("localhost", getPort())) {
+            socket.setSoTimeout(10000);
+            OutputStream os = socket.getOutputStream();
+            os.write(("GET / HTTP/1.1" + CRLF + "Host: localhost" + CRLF + CRLF)
+                    .getBytes(StandardCharsets.ISO_8859_1));
+            os.flush();
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            InputStream is = socket.getInputStream();
+            byte[] buf = new byte[1024];
+            int read;
+            // The server must close the connection
+            while ((read = is.read(buf)) > 0) {
+                baos.write(buf, 0, read);
+            }
+            response = new String(baos.toByteArray(), StandardCharsets.ISO_8859_1);
+        }
+
+        Assert.assertTrue(response, response.startsWith("HTTP/1.1 200"));
+        Assert.assertTrue(response, response.contains("Transfer-Encoding: chunked"));
+        Assert.assertTrue(response, response.endsWith("5" + CRLF + "hello" + CRLF));
+    }
+
 
     @Test
     public void testPathParmsRootNone() throws Exception {

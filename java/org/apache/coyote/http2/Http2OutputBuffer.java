@@ -18,10 +18,13 @@ package org.apache.coyote.http2;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.List;
 
 import org.apache.coyote.Response;
 import org.apache.coyote.http11.HttpOutputBuffer;
 import org.apache.coyote.http11.OutputFilter;
+import org.apache.coyote.http11.filters.GzipOutputFilter;
 import org.apache.coyote.http2.Stream.StreamOutputBuffer;
 
 /**
@@ -32,6 +35,7 @@ public class Http2OutputBuffer implements HttpOutputBuffer {
 
     private final Response coyoteResponse;
     private HttpOutputBuffer next;
+    private List<OutputFilter> filters;
 
 
     /**
@@ -44,6 +48,28 @@ public class Http2OutputBuffer implements HttpOutputBuffer {
     public void addFilter(OutputFilter filter) {
         filter.setBuffer(next);
         next = filter;
+        if (filters == null) {
+            filters = new ArrayList<>(2);
+        }
+        filters.add(filter);
+    }
+
+
+    /**
+     * Recycle the filters that have been added to the processing chain so that they release any resources they hold.
+     * The filters are not reused for another response. This is a NO-OP for filters that ended the response normally.
+     */
+    void recycleFilters() {
+        if (filters != null) {
+            for (OutputFilter filter : filters) {
+                if (filter instanceof GzipOutputFilter) {
+                    // Also ensures that a compressor created by a concurrent write is released
+                    ((GzipOutputFilter) filter).abandon();
+                } else {
+                    filter.recycle();
+                }
+            }
+        }
     }
 
 
