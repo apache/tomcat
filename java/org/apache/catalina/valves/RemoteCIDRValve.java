@@ -179,8 +179,11 @@ public final class RemoteCIDRValve extends RequestFilterValve {
         try {
             addr = NetMaskSet.toInetAddress(nonPortPart);
         } catch (UnknownHostException e) {
-            // Not a literal, e.g. a name taken from X-Forwarded-For by the RemoteIp valve or filter
-            log.error(sm.getString("remoteCidrValve.noRemoteIp"), e);
+            // Not a literal, e.g. a name taken from X-Forwarded-For by the RemoteIp valve or filter. Since the client
+            // may control the value, do not log it as an error.
+            if (log.isDebugEnabled()) {
+                log.debug(sm.getString("remoteCidrValve.noRemoteIp"), e);
+            }
             return false;
         }
 
