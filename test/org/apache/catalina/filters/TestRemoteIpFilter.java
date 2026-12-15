@@ -975,4 +975,29 @@ public class TestRemoteIpFilter extends TomcatBaseTest {
         boolean match = pattern.matcher(input).matches();
         Assert.assertEquals(input, Boolean.valueOf(expectedMatch), Boolean.valueOf(match));
     }
+
+    /*
+     * A remote address taken from the header that is not an IP address literal must not be resolved when looking up
+     * the remote host. The JDK treats 127.1 as 127.0.0.1 and would look up the host name for that address.
+     */
+    @Test
+    public void testInvokeEnableLookupsDoesNotResolveNonLiteral() throws Exception {
+        // PREPARE
+        FilterDef filterDef = new FilterDef();
+        filterDef.addInitParameter("internalProxies", "192\\.168\\.0\\.10");
+        filterDef.addInitParameter("remoteIpHeader", "x-forwarded-for");
+        filterDef.addInitParameter("enableLookups", "true");
+
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setRemoteAddr("192.168.0.10");
+        request.setRemoteHost("remote-host-original-value");
+        request.setHeader("x-forwarded-for", "127.1");
+
+        // TEST
+        HttpServletRequest actualRequest = testRemoteIpFilter(filterDef, request).getRequest();
+
+        // VERIFY
+        Assert.assertEquals("remoteAddr", "127.1", actualRequest.getRemoteAddr());
+        Assert.assertEquals("remoteHost", "127.1", actualRequest.getRemoteHost());
+    }
 }
