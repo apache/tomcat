@@ -1021,6 +1021,14 @@
     <changelog>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
       <fix>
+        Restore the query timeout, maximum rows, fetch size, maximum field size
+        and fetch direction a statement was prepared with when the
+        <code>StatementCache</code> interceptor recycles it, rather than
+        resetting them to the JDBC defaults. The warning about listing
+        <code>StatementCache</code> before <code>QueryTimeoutInterceptor</code>
+        is no longer needed and has been removed. (abernal)
+      </fix>
+      <fix>
         Fix a <code>ClassCastException</code> from
         <code>ResultSet.getMetaData()</code> when the driver's result set is
         also its own metadata, as with sqlite-jdbc. Pull request

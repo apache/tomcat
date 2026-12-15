@@ -270,9 +270,9 @@ abstract class StatementCacheInterceptorOrderBase extends JdbcPoolBaseTest {
                     ConnectionPool.class, ConnectionPool.class)) {
                 logs.clear();
                 ds.setJdbcInterceptors(
-                        CACHE_CONFIG + ";" + QueryTimeoutInterceptor.class.getName());
+                        CACHE_CONFIG + ";" + StatementFinalizer.class.getName());
                 Assertions.assertTrue(
-                        logs.hasMessage(MessageFactory.get("connectionPool.statementCacheBeforeQueryTimeout")),
+                        logs.hasMessage(MessageFactory.get("connectionPool.statementCacheBeforeStatementFinalizer")),
                         "a live interceptor order change must get the same warning the pool start gets");
             }
         } finally {
