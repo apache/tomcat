@@ -503,6 +503,25 @@ public class TestByteChunk {
     }
 
 
+    /*
+     * An input channel may have no data available yet. Reading a single byte cannot report that so it must fail
+     * rather than read beyond the end of the chunk.
+     */
+    @Test
+    public void testSubtractWhenInputChannelHasNoData() throws IOException {
+        ByteChunk bc = new ByteChunk();
+        bc.setByteInputChannel(new Source(bc, "", "", "", "a"));
+
+        Assert.assertEquals(0, bc.subtract(new byte[1], 0, 1));
+        Assert.assertEquals(0, bc.subtract(ByteBuffer.allocate(1)));
+        Assert.assertThrows(IOException.class, () -> bc.subtract());
+        Assert.assertEquals(0, bc.getLength());
+
+        Assert.assertEquals('a', bc.subtract());
+        Assert.assertEquals(-1, bc.subtract());
+    }
+
+
     @Test
     public void testToStringInternal() throws CharacterCodingException {
         ByteChunk bc = chunk("abc");
