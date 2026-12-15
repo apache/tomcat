@@ -384,8 +384,15 @@ public class CoyoteAdapter implements Adapter {
                 response.finishResponse();
             }
 
-        } catch (IOException ignore) {
+        } catch (IOException ioe) {
             // Issues that should be logged will have already been logged
+            if (res.isCommitted()) {
+                /*
+                 * Part of the response has been sent to the client. Close immediately so that the client can see that
+                 * the response is incomplete rather than ending the response normally.
+                 */
+                res.action(ActionCode.CLOSE_NOW, ioe);
+            }
         } finally {
             AtomicBoolean error = new AtomicBoolean(false);
             res.action(ActionCode.IS_ERROR, error);
