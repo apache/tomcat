@@ -677,6 +677,12 @@
         <code>ArrayIndexOutOfBoundsException</code> and appending more than the
         limit to a <code>ByteChunk</code> never returned. (dsoumis)
       </fix>
+      <fix>
+        When reading a single byte or character from a <code>ByteChunk</code>
+        or <code>CharChunk</code> whose input channel returns without adding
+        any data, throw an <code>IOException</code> rather than reading beyond
+        the end of the chunk. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">

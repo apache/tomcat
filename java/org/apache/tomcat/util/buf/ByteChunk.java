@@ -59,9 +59,11 @@ public final class ByteChunk extends AbstractChunk {
     public interface ByteInputChannel {
 
         /**
-         * Read new bytes.
+         * Read new bytes and add them to the chunk. A return value of 0 means that no bytes are available yet. That
+         * is fine for reads into an array or a buffer but {@link ByteChunk#subtract()}, which reads a single byte,
+         * cannot report it and fails, so to support that method this must add at least one byte or return -1.
          *
-         * @return The number of bytes read
+         * @return The number of bytes read or -1 at the end of the data
          *
          * @throws IOException If an I/O error occurs during reading
          */
@@ -440,11 +442,14 @@ public final class ByteChunk extends AbstractChunk {
      *
      * @return the byte value (0-255) or -1 if end of data
      *
-     * @throws IOException if reading from input channel fails
+     * @throws IOException if reading from input channel fails or the input channel did not add any data
      */
     public int subtract() throws IOException {
         if (checkEof()) {
             return -1;
+        }
+        if (end == start) {
+            throw new IOException(sm.getString("chunk.noData"));
         }
         return buff[start++] & 0xFF;
     }

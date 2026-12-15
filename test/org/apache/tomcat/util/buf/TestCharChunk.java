@@ -129,6 +129,33 @@ public class TestCharChunk {
 
 
     /*
+     * An input channel may have no data available yet. Reading a single char cannot report that so it must fail
+     * rather than read beyond the end of the chunk.
+     */
+    @Test
+    public void testSubtractWhenInputChannelHasNoData() throws IOException {
+        CharChunk cc = new CharChunk();
+        String[] values = new String[] { "", "", "a" };
+        int[] next = new int[1];
+        cc.setCharInputChannel(() -> {
+            if (next[0] == values.length) {
+                return -1;
+            }
+            char[] chars = values[next[0]++].toCharArray();
+            cc.setChars(chars, 0, chars.length);
+            return chars.length;
+        });
+
+        Assert.assertEquals(0, cc.subtract(new char[1], 0, 1));
+        Assert.assertThrows(IOException.class, () -> cc.subtract());
+        Assert.assertEquals(0, cc.getLength());
+
+        Assert.assertEquals('a', cc.subtract());
+        Assert.assertEquals(-1, cc.subtract());
+    }
+
+
+    /*
      * Creates a chunk with a limit of 4 chars that has been filled and then read to the end, so that the start and the
      * end of the chunk are both at the limit.
      */
