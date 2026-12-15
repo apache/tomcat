@@ -2421,11 +2421,140 @@ public class TestWebdavServlet extends TomcatBaseTest {
     }
 
 
+    /*
+     * RFC 4918 9.6.1: Depth: infinity is the only valid value for DELETE on a collection.
+     */
+    @Test
+    public void testDeleteCollectionDepth() throws Exception {
+        File tempWebapp = new File(getTemporaryDirectory(), "webdav-delete-depth");
+        File sub = new File(tempWebapp, "col/sub");
+        Assert.assertTrue(sub.mkdirs());
+        writeFile(new File(tempWebapp, "col/a.txt"));
+        writeFile(new File(sub, "b.txt"));
+        Assert.assertTrue(new File(tempWebapp, "col2").mkdirs());
+        writeFile(new File(tempWebapp, "col2/c.txt"));
+        Assert.assertTrue(new File(tempWebapp, "col3").mkdirs());
+        writeFile(new File(tempWebapp, "col3/d.txt"));
+        writeFile(new File(tempWebapp, "file.txt"));
+
+        Client client = startWritableWebdav(tempWebapp);
+
+        // Any value other than infinity is rejected and nothing is deleted
+        for (String depth : new String[] { "0", "1", "infinite", "" }) {
+            Assert.assertEquals(depth, HttpServletResponse.SC_BAD_REQUEST, delete(client, "/col", depth));
+            Assert.assertTrue(depth, new File(tempWebapp, "col/a.txt").isFile());
+            Assert.assertTrue(depth, new File(sub, "b.txt").isFile());
+        }
+
+        // Explicit infinity
+        Assert.assertEquals(HttpServletResponse.SC_NO_CONTENT, delete(client, "/col", "infinity"));
+        Assert.assertFalse(new File(tempWebapp, "col").exists());
+
+        // No Depth header, which is the same as infinity
+        Assert.assertEquals(HttpServletResponse.SC_NO_CONTENT, delete(client, "/col2", null));
+        Assert.assertFalse(new File(tempWebapp, "col2").exists());
+
+        // The value is case-insensitive
+        Assert.assertEquals(HttpServletResponse.SC_NO_CONTENT, delete(client, "/col3", "Infinity"));
+        Assert.assertFalse(new File(tempWebapp, "col3").exists());
+
+        // The restriction only applies to collections
+        Assert.assertEquals(HttpServletResponse.SC_NO_CONTENT, delete(client, "/file.txt", "0"));
+        Assert.assertFalse(new File(tempWebapp, "file.txt").exists());
+
+        // A resource that does not exist is still reported as such
+        Assert.assertEquals(HttpServletResponse.SC_NOT_FOUND, delete(client, "/missing", "0"));
+    }
+
+
+    /*
+     * RFC 4918 uses the grammar notation of RFC 2616 where literal text is case-insensitive unless stated otherwise,
+     * so the Depth value "infinity" must be accepted using any case by every method that uses the header.
+     */
+    @Test
+    public void testDepthInfinityCaseInsensitive() throws Exception {
+        File tempWebapp = new File(getTemporaryDirectory(), "webdav-depth-case");
+        File sub = new File(tempWebapp, "col/sub");
+        Assert.assertTrue(sub.mkdirs());
+        writeFile(new File(sub, "b.txt"));
+
+        Client client = startWritableWebdav(tempWebapp);
+
+        // PROPFIND
+        Assert.assertEquals(WebdavStatus.SC_MULTI_STATUS, depthRequest(client, "PROPFIND", "/col", "Infinity", null, ""));
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("/col/sub/b.txt"));
+
+        // COPY
+        Assert.assertEquals(HttpServletResponse.SC_CREATED,
+                depthRequest(client, "COPY", "/col", "INFINITY", "/copy", ""));
+        Assert.assertTrue(new File(tempWebapp, "copy/sub/b.txt").isFile());
+
+        // MOVE
+        Assert.assertEquals(HttpServletResponse.SC_CREATED,
+                depthRequest(client, "MOVE", "/copy", "InFiNiTy", "/moved", ""));
+        Assert.assertTrue(new File(tempWebapp, "moved/sub/b.txt").isFile());
+        Assert.assertFalse(new File(tempWebapp, "copy").exists());
+
+        // LOCK
+        Assert.assertEquals(HttpServletResponse.SC_OK,
+                depthRequest(client, "LOCK", "/col", "infinitY", null, LOCK_BODY));
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("Infinity"));
+
+        // Other values are still rejected
+        Assert.assertEquals(HttpServletResponse.SC_BAD_REQUEST,
+                depthRequest(client, "PROPFIND", "/moved", "infinite", null, ""));
+    }
+
+
+    private int depthRequest(Client client, String method, String path, String depth, String destination,
+            String body) throws Exception {
+        client.reset();
+        // @formatter:off
+        client.setRequest(new String[] {
+                method + " " + path + " HTTP/1.1" + CRLF +
+                    "Host: localhost:" + getPort() + CRLF +
+                    "Depth: " + depth + CRLF +
+                    (destination == null ? "" : "Destination: " + destination + CRLF) +
+                    "Content-Length: " + body.length() + CRLF +
+                    "Connection: Close" + CRLF +
+                    CRLF +
+                    body
+                });
+        // @formatter:on
+        client.connect();
+        client.processRequest(true);
+        int status = client.getStatusCode();
+        client.disconnect();
+        return status;
+    }
+
+
+    private int delete(Client client, String path, String depth) throws Exception {
+        client.reset();
+        // @formatter:off
+        client.setRequest(new String[] {
+                "DELETE " + path + " HTTP/1.1" + CRLF +
+                    "Host: localhost:" + getPort() + CRLF +
+                    (depth == null ? "" : "Depth: " + depth + CRLF) +
+                    "Connection: Close" + CRLF +
+                    CRLF
+                });
+        // @formatter:on
+        client.connect();
+        client.processRequest(true);
+        int status = client.getStatusCode();
+        client.disconnect();
+        return status;
+    }
+
+
     private Client startWritableWebdav(File docBase) throws Exception {
         Tomcat tomcat = getTomcatInstance();
         Context ctxt = tomcat.addContext("", docBase.getAbsolutePath());
         Wrapper webdavServlet = Tomcat.addServlet(ctxt, "webdav", new WebdavServlet());
         webdavServlet.addInitParameter("readonly", "false");
+        // Required for PROPFIND
+        webdavServlet.addInitParameter("listings", "true");
         ctxt.addServletMapping("/*", "webdav");
         tomcat.start();
 
