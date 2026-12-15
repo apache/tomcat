@@ -56,7 +56,7 @@ public class TestHttp2Security extends Http2TestBase {
      * entire time a header block is open, i.e. from the HEADERS frame that starts it until the frame (HEADERS or
      * CONTINUATION) that carries the END_HEADERS flag. That reference is only cleared early in two cases:
      * {@link Http2Parser#afterHeadersCompleteCleanUp(boolean)} is called from {@link Http2Parser#readRstFrame} (RST
-     * frame *received from the client*) and from {@link Http2Parser#onHeadersComplete} (END_HEADERS seen). Nothing
+     * frame *received from the client*) and from {@code Http2Parser.completeHeaderBlock()} (END_HEADERS seen). Nothing
      * clears it when Tomcat resets the stream itself.
      * <p>
      * Separately, when a servlet completes its response without reading the full request body,
