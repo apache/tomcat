@@ -543,10 +543,20 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
             }
 
             sessionContext = new OpenSSLSessionContext(this);
-            // If client authentication is being used, OpenSSL requires that
-            // this is set so always set it in case an app is configured to
-            // require it
-            sessionContext.setSessionIdContext(SSLContext.DEFAULT_SESSION_ID_CONTEXT);
+            /*
+             * If client authentication is being used, OpenSSL requires that this is set so always set it in case an app
+             * is configured to require it. Each TLS virtual host uses a different session ID context so that a session
+             * established with one TLS virtual host can not be resumed with another.
+             *
+             * The exception is a TLS virtual host that is configured with pre-shared keys. Tomcat Native creates the
+             * session for a TLSv1.3 pre-shared key with the default session ID context and OpenSSL rejects that
+             * session unless the session ID context is the same as the one configured here.
+             */
+            if (sslHostConfig.getPreSharedKeys().isEmpty()) {
+                sessionContext.setSessionIdContext(OpenSSLUtil.getSessionIdContext(sslHostConfig));
+            } else {
+                sessionContext.setSessionIdContext(SSLContext.DEFAULT_SESSION_ID_CONTEXT);
+            }
             sslHostConfig.setOpenSslContext(Long.valueOf(state.ctx));
             initialized = true;
         } catch (Exception e) {
