@@ -279,6 +279,89 @@ public class TestFragmentationInterceptor {
         }
     }
 
+    private static class CustomChannelData extends ChannelData {
+
+        private static final long serialVersionUID = 1L;
+
+        // The number of calls to clone() that copied a payload
+        private static final AtomicInteger payloadClones = new AtomicInteger();
+
+        private final String metadata;
+        private int setMessageCount = 0;
+
+        CustomChannelData(String metadata) {
+            super(false);
+            this.metadata = metadata;
+        }
+
+        @Override
+        public ChannelData clone() {
+            if (getMessage().getLength() > 0) {
+                payloadClones.incrementAndGet();
+            }
+            return super.clone();
+        }
+
+        @Override
+        public void setMessage(XByteBuffer message) {
+            setMessageCount++;
+            super.setMessage(message);
+        }
+    }
+
+    /*
+     * The fragments must be copies of the message that is fragmented: the same type, so an interceptor that uses its
+     * own message type still receives it, and with their own unique id, so a change to the id of one fragment does not
+     * change the id of the original message or of the other fragments. The message that is fragmented must not be
+     * modified.
+     */
+    @Test
+    public void testFragmentsAreIndependentCopiesOfMessage() throws Exception {
+        Member destination = new MemberImpl("localhost", 4000, -1);
+        byte[] uniqueId = UUIDGenerator.randomUUID(false);
+        byte[] payload = new byte[4 * 1024];
+        Arrays.fill(payload, (byte) 'x');
+        CustomChannelData.payloadClones.set(0);
+        CustomChannelData original = new CustomChannelData("metadata");
+        original.setUniqueId(uniqueId);
+        original.setAddress(destination);
+        original.setTimestamp(System.currentTimeMillis());
+        XByteBuffer message = new XByteBuffer(payload, false);
+        original.setMessage(message);
+        original.setMessageCount = 0;
+
+        FragmentationInterceptor sender = new FragmentationInterceptor();
+        sender.setMaxSize(1024);
+        RetainingSender capture = new RetainingSender();
+        sender.setChannel(new GroupChannel());
+        sender.setNext(capture);
+        sender.sendMessage(new Member[] { destination }, original, null);
+
+        // The payload is copied at most once, not once per fragment
+        Assert.assertTrue("The payload was copied " + CustomChannelData.payloadClones.get() + " times",
+                CustomChannelData.payloadClones.get() <= 1);
+
+        // The original message is not modified, not even temporarily, as it may be in use by another thread
+        Assert.assertEquals(0, original.setMessageCount);
+        Assert.assertSame(message, original.getMessage());
+        Assert.assertSame(uniqueId, original.getUniqueId());
+        Assert.assertEquals(payload.length, original.getMessage().getLength());
+
+        Assert.assertEquals(4, capture.captured.size());
+        List<byte[]> ids = new ArrayList<>();
+        for (ChannelMessage fragment : capture.captured) {
+            Assert.assertSame(CustomChannelData.class, fragment.getClass());
+            Assert.assertEquals("metadata", ((CustomChannelData) fragment).metadata);
+            Assert.assertArrayEquals(uniqueId, fragment.getUniqueId());
+            Assert.assertNotSame(uniqueId, fragment.getUniqueId());
+            for (byte[] id : ids) {
+                Assert.assertNotSame(id, fragment.getUniqueId());
+            }
+            ids.add(fragment.getUniqueId());
+            Assert.assertTrue(fragment.getMessage().getBytesDirect().length <= 1024 + 9);
+        }
+    }
+
     @Test
     public void testHugeFragmentCountIsDiscarded() throws Exception {
         Member destination = new MemberImpl("localhost", 4000, -1);
