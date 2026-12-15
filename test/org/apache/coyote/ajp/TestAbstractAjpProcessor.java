@@ -893,8 +893,9 @@ public class TestAbstractAjpProcessor extends AjpBaseTest {
         for (String name : InvalidHeaderNameServlet.INVALID_NAMES) {
             Assert.assertFalse(name, responseHeaders.containsKey(name));
         }
-        // X-Valid and Content-Length
-        Assert.assertEquals(responseHeaders.toString(), 2, responseHeaders.size());
+        Assert.assertTrue(responseHeaders.toString(), responseHeaders.containsKey("X-Valid-2"));
+        // X-Valid, X-Valid-2 and Content-Length
+        Assert.assertEquals(responseHeaders.toString(), 3, responseHeaders.size());
 
         validateResponseEnd(ajpClient.readMessage(), true);
 
@@ -913,10 +914,13 @@ public class TestAbstractAjpProcessor extends AjpBaseTest {
 
         @Override
         protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
-            for (String name : INVALID_NAMES) {
-                resp.setHeader(name, "v");
-            }
+            // Invalid names before, between and after the valid names, including consecutive invalid names
+            resp.setHeader(INVALID_NAMES[0], "v");
+            resp.setHeader(INVALID_NAMES[1], "v");
             resp.setHeader("X-Valid", "v");
+            resp.setHeader(INVALID_NAMES[2], "v");
+            resp.setHeader("X-Valid-2", "v");
+            resp.setHeader(INVALID_NAMES[3], "v");
         }
     }
 
