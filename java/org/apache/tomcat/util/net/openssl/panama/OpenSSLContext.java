@@ -110,8 +110,6 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
 
     private static final byte[] HTTP_11_PROTOCOL = new byte[] { 'h', 't', 't', 'p', '/', '1', '.', '1' };
 
-    private static final byte[] DEFAULT_SESSION_ID_CONTEXT = new byte[] { 'd', 'e', 'f', 'a', 'u', 'l', 't' };
-
     static final CertificateFactory X509_CERT_FACTORY;
     static {
         try {
@@ -124,6 +122,11 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
     private final SSLHostConfig sslHostConfig;
     private final SSLHostConfigCertificate certificate;
     private final boolean clientMode;
+    /*
+     * Each TLS virtual host uses a different session ID context so that a session established with one TLS virtual
+     * host can not be resumed with another.
+     */
+    private final byte[] sessionIdContext;
     private final boolean alpn;
     private final int minTlsVersion;
     private final int maxTlsVersion;
@@ -177,6 +180,7 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
         this.sslHostConfig = certificate.getSSLHostConfig();
         this.certificate = certificate;
         this.clientMode = clientMode;
+        this.sessionIdContext = OpenSSLUtil.getSessionIdContext(sslHostConfig);
         contextArena = Arena.ofAuto();
 
         MemorySegment sslCtx = MemorySegment.NULL;
@@ -678,7 +682,8 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                             throw new SSLException(sm.getString("openssl.pskTls13Unsupported"));
                         }
                         SSL_CTX_set_psk_use_session_callback(state.sslCtx, SSL_psk_use_session_cb_func
-                                .allocate(new PskUseSessionCallback(selector, contextArena), contextArena));
+                                .allocate(new PskUseSessionCallback(selector, sessionIdContext, contextArena),
+                                        contextArena));
                     } else if (Constants.SSL_PROTO_TLSv1_2.equals(protocol) && !clientMode) {
                         if (openssl_h_Compatibility.LIBRESSL) {
                             throw new SSLException(sm.getString("openssl.pskTls12Unsupported"));
@@ -690,7 +695,7 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                             throw new SSLException(sm.getString("openssl.pskTls13Unsupported"));
                         }
                         SSL_CTX_set_psk_find_session_callback(state.sslCtx, SSL_psk_find_session_cb_func
-                                .allocate(new PskFindSessionCallback(selector), contextArena));
+                                .allocate(new PskFindSessionCallback(selector, sessionIdContext), contextArena));
                     }
                 }
             }
@@ -761,7 +766,7 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
             // If client authentication is being used, OpenSSL requires that
             // this is set so always set it in case an app is configured to
             // require it
-            sessionContext.setSessionIdContext(DEFAULT_SESSION_ID_CONTEXT);
+            sessionContext.setSessionIdContext(sessionIdContext);
             sslHostConfig.setOpenSslContext(Long.valueOf(state.sslCtx.address()));
             initialized = true;
         } catch (Exception e) {
@@ -907,9 +912,12 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
     private static class PskFindSessionCallback implements SSL_psk_find_session_cb_func.Function {
 
         private final OpenSSLPreSharedKeySelector selector;
+        // OpenSSL rejects the session unless it has the session ID context that is configured for the SSL context
+        private final byte[] sessionIdContext;
 
-        PskFindSessionCallback(OpenSSLPreSharedKeySelector selector) {
+        PskFindSessionCallback(OpenSSLPreSharedKeySelector selector, byte[] sessionIdContext) {
             this.selector = selector;
+            this.sessionIdContext = sessionIdContext;
         }
 
         @Override
@@ -950,12 +958,11 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                     MemorySegment keySegment = localArena.allocateFrom(ValueLayout.JAVA_BYTE, key);
                     try {
                         MemorySegment sidCtxSegment =
-                                localArena.allocateFrom(ValueLayout.JAVA_BYTE, DEFAULT_SESSION_ID_CONTEXT);
+                                localArena.allocateFrom(ValueLayout.JAVA_BYTE, sessionIdContext);
                         if (SSL_SESSION_set1_master_key(session, keySegment, key.length) == 0 ||
                                 SSL_SESSION_set_cipher(session, cipher) == 0 ||
                                 SSL_SESSION_set_protocol_version(session, TLS1_3_VERSION()) == 0 ||
-                                SSL_SESSION_set1_id_context(session, sidCtxSegment,
-                                        DEFAULT_SESSION_ID_CONTEXT.length) == 0) {
+                                SSL_SESSION_set1_id_context(session, sidCtxSegment, sessionIdContext.length) == 0) {
                             return 0;
                         }
                     } finally {
@@ -976,11 +983,14 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
     private static class PskUseSessionCallback implements SSL_psk_use_session_cb_func.Function {
 
         private final OpenSSLPreSharedKeySelector selector;
+        // OpenSSL rejects the session unless it has the session ID context that is configured for the SSL context
+        private final byte[] sessionIdContext;
         private final Arena contextArena;
         private final Map<String,ClientIdentity> identities = new ConcurrentHashMap<>();
 
-        PskUseSessionCallback(OpenSSLPreSharedKeySelector selector, Arena contextArena) {
+        PskUseSessionCallback(OpenSSLPreSharedKeySelector selector, byte[] sessionIdContext, Arena contextArena) {
             this.selector = selector;
+            this.sessionIdContext = sessionIdContext;
             this.contextArena = contextArena;
         }
 
@@ -1019,12 +1029,11 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                     MemorySegment keySegment = localArena.allocateFrom(ValueLayout.JAVA_BYTE, key);
                     try {
                         MemorySegment sidCtxSegment =
-                                localArena.allocateFrom(ValueLayout.JAVA_BYTE, DEFAULT_SESSION_ID_CONTEXT);
+                                localArena.allocateFrom(ValueLayout.JAVA_BYTE, sessionIdContext);
                         if (SSL_SESSION_set1_master_key(session, keySegment, key.length) == 0 ||
                                 SSL_SESSION_set_cipher(session, cipher) == 0 ||
                                 SSL_SESSION_set_protocol_version(session, TLS1_3_VERSION()) == 0 ||
-                                SSL_SESSION_set1_id_context(session, sidCtxSegment,
-                                        DEFAULT_SESSION_ID_CONTEXT.length) == 0) {
+                                SSL_SESSION_set1_id_context(session, sidCtxSegment, sessionIdContext.length) == 0) {
                             return 0;
                         }
                     } finally {
