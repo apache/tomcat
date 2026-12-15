@@ -18,6 +18,7 @@ package org.apache.coyote.http2;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
 import java.util.Collections;
 import java.util.concurrent.BrokenBarrierException;
@@ -732,5 +733,52 @@ public class TestStream extends Http2TestBase {
                 response.getWriter().write("FAIL");
             }
         }
+    }
+
+
+    @Test
+    public void testEmptyDataFrameDuringBlockingRead() throws Exception {
+        doTestEmptyDataFrameDuringBlockingRead(20000);
+    }
+
+
+    @Test
+    public void testEmptyDataFrameDuringBlockingReadNoTimeout() throws Exception {
+        doTestEmptyDataFrameDuringBlockingRead(-1);
+    }
+
+
+    private void doTestEmptyDataFrameDuringBlockingRead(int streamReadTimeout) throws Exception {
+        http2Connect();
+        http2Protocol.setStreamReadTimeout(streamReadTimeout);
+        s.setSoTimeout(5000);
+
+        byte[] headersFrameHeader = new byte[9];
+        ByteBuffer headersPayload = ByteBuffer.allocate(128);
+        byte[] dataFrameHeader = new byte[9];
+        ByteBuffer dataPayload = ByteBuffer.allocate(128);
+
+        buildPostRequest(headersFrameHeader, headersPayload, false, dataFrameHeader, dataPayload, null, 3);
+        writeFrame(headersFrameHeader, headersPayload);
+
+        // Allow the servlet to block in read()
+        Thread.sleep(500);
+        // An empty DATA frame without END_STREAM is valid and must not be treated as a read timeout
+        sendData(3, new byte[0]);
+        Thread.sleep(500);
+        writeFrame(dataFrameHeader, dataPayload);
+
+        try {
+            while (!output.getTrace().contains("3-EndOfStream") && !output.getTrace().contains("3-RST")) {
+                parser.readFrame();
+            }
+        } catch (SocketTimeoutException e) {
+            Assert.fail("No response received: " + output.getTrace());
+        }
+
+        String trace = output.getTrace();
+        Assert.assertFalse(trace, trace.contains("3-RST"));
+        Assert.assertTrue(trace, trace.contains("3-Header-[:status]-[200]"));
+        Assert.assertTrue(trace, trace.contains("3-Body-128"));
     }
 }

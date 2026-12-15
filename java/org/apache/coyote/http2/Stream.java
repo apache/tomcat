@@ -1626,6 +1626,8 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
                     return endOfInput();
                 }
                 boolean canRead = false;
+                final long readTimeout = handler.getProtocol().getStreamReadTimeout();
+                final long startNanos = System.nanoTime();
                 while (inBuffer.position() == 0 && (canRead = isActive() && !isInputFinished())) {
                     // Need to block until some data is written
                     try {
@@ -1633,24 +1635,26 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
                             log.trace(sm.getString("stream.inputBuffer.empty"));
                         }
 
-                        long readTimeout = handler.getProtocol().getStreamReadTimeout();
-                        if (readTimeout < 0) {
-                            inBuffer.wait();
+                        if (readTimeout > 0) {
+                            // Wake-ups without data (e.g. an empty DATA frame) must not be treated as a timeout
+                            long remainingMillis =
+                                    readTimeout - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+                            if (remainingMillis <= 0) {
+                                String msg = sm.getString("stream.inputBuffer.readTimeout");
+                                StreamException se = new StreamException(msg, Http2Error.ENHANCE_YOUR_CALM,
+                                        getIdAsInt());
+                                // Trigger a reset once control returns to Tomcat
+                                coyoteResponse.setError();
+                                streamOutputBuffer.reset = se;
+                                throw new CloseNowException(msg, se);
+                            }
+                            inBuffer.wait(remainingMillis);
                         } else {
-                            inBuffer.wait(readTimeout);
+                            inBuffer.wait();
                         }
 
                         if (resetReceived) {
                             throw new IOException(sm.getString("stream.inputBuffer.reset"));
-                        }
-
-                        if (inBuffer.position() == 0 && isActive() && !isInputFinished()) {
-                            String msg = sm.getString("stream.inputBuffer.readTimeout");
-                            StreamException se = new StreamException(msg, Http2Error.ENHANCE_YOUR_CALM, getIdAsInt());
-                            // Trigger a reset once control returns to Tomcat
-                            coyoteResponse.setError();
-                            streamOutputBuffer.reset = se;
-                            throw new CloseNowException(msg, se);
                         }
                     } catch (InterruptedException e) {
                         // Possible shutdown / rst or similar. Use an
