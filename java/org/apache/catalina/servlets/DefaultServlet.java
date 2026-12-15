@@ -1782,16 +1782,17 @@ public class DefaultServlet extends HttpServlet {
     }
 
 
-    // RFC 9110, section 15.3.7.2: skip unsatisfiable range-specs but keep invalid ones so validate() rejects them
+    /*
+     * RFC 9110, sections 14.1.1 and 14.2: skip the unsatisfiable range-specs. Invalid range-specs, including those with
+     * a last-pos that is less than the first-pos, have already been rejected when the header was parsed.
+     */
     private static Ranges getSatisfiableRanges(Ranges ranges, long length) {
         List<Ranges.Entry> satisfiable = new ArrayList<>(ranges.getEntries().size());
         for (Ranges.Entry range : ranges.getEntries()) {
             long start = range.getStart();
-            long end = range.getEnd();
-            boolean invalid = start != -1 && end != -1 && end < start;
             // RFC 9110, section 14.1.2: first-pos must be below the length, suffix-length must be non-zero
-            boolean isSatisfiable = start == -1 ? end > 0 : start < length;
-            if (invalid || isSatisfiable) {
+            boolean isSatisfiable = start == -1 ? range.getEnd() > 0 : start < length;
+            if (isSatisfiable) {
                 satisfiable.add(range);
             }
         }
