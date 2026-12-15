@@ -279,10 +279,12 @@ public class StringCache {
         synchronized (bcStats) {
             bcCache = null;
             bcCount = 0;
+            bcStats.clear();
         }
         synchronized (ccStats) {
             ccCache = null;
             ccCount = 0;
+            ccStats.clear();
         }
     }
 
