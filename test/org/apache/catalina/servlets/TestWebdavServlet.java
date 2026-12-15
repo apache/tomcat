@@ -1748,6 +1748,10 @@ public class TestWebdavServlet extends TomcatBaseTest {
         Assert.assertEquals(WebdavStatus.SC_LOCKED,
                 doRequest(client, "DELETE /c/m.txt", "If: " + collectionList, null));
         Assert.assertTrue(new File(folder, "m.txt").isFile());
+        // The lock token of the member does not replace the lock token of the collection
+        Assert.assertEquals(WebdavStatus.SC_LOCKED,
+                doRequest(client, "DELETE /c/m.txt", "If: " + memberList, null));
+        Assert.assertTrue(new File(folder, "m.txt").isFile());
         Assert.assertEquals(HttpServletResponse.SC_NO_CONTENT,
                 doRequest(client, "DELETE /c/m.txt", "If: " + memberList + " " + collectionList, null));
         Assert.assertFalse(new File(folder, "m.txt").exists());
@@ -1786,6 +1790,145 @@ public class TestWebdavServlet extends TomcatBaseTest {
                 doRequest(client, "LOCK /c/new.txt", "Depth: 0" + CRLF + "Content-Type: application/xml" + CRLF +
                         "If: <http://localhost:" + getPort() + "/c> (" + collectionToken + ")", LOCK_SHARED_BODY));
         Assert.assertTrue(new File(folder, "new.txt").isFile());
+    }
+
+
+    /*
+     * A depth infinity lock of the root collection protects all the resources below it.
+     */
+    @Test
+    public void testRootCollectionLock() throws Exception {
+        File tempWebapp = new File(getTemporaryDirectory(), "webdav-root-lock");
+        Assert.assertTrue(new File(tempWebapp, "sub").mkdirs());
+        writeFile(new File(tempWebapp, "existing.txt"));
+        writeFile(new File(tempWebapp, "sub/deep.txt"));
+        Client client = startWritableWebdav(tempWebapp);
+
+        String rootToken = doLock(client, "/", "infinity", LOCK_BODY, HttpServletResponse.SC_OK);
+        Assert.assertNotNull(rootToken);
+        String rootList = "If: <http://localhost:" + getPort() + "/> (" + rootToken + ")";
+
+        Assert.assertEquals(WebdavStatus.SC_LOCKED, doRequest(client, "PUT /new.txt", null, CONTENT));
+        Assert.assertFalse(new File(tempWebapp, "new.txt").exists());
+        Assert.assertEquals(WebdavStatus.SC_LOCKED, doRequest(client, "PUT /existing.txt", null, CONTENT));
+        Assert.assertEquals(WebdavStatus.SC_LOCKED, doRequest(client, "PUT /sub/deep.txt", null, CONTENT));
+        Assert.assertEquals(WebdavStatus.SC_LOCKED, doRequest(client, "MKCOL /newcol", null, null));
+        Assert.assertFalse(new File(tempWebapp, "newcol").exists());
+        Assert.assertEquals(WebdavStatus.SC_LOCKED, doRequest(client, "DELETE /existing.txt", null, null));
+        Assert.assertTrue(new File(tempWebapp, "existing.txt").isFile());
+
+        // A new lock is not possible below an exclusive lock
+        doLock(client, "/existing.txt", "0", LOCK_BODY, WebdavStatus.SC_LOCKED);
+        doLock(client, "/sub/deep.txt", "0", LOCK_SHARED_BODY, WebdavStatus.SC_LOCKED);
+
+        Assert.assertEquals(HttpServletResponse.SC_CREATED, doRequest(client, "PUT /new.txt", rootList, CONTENT));
+        Assert.assertEquals(HttpServletResponse.SC_NO_CONTENT,
+                doRequest(client, "PUT /sub/deep.txt", rootList, CONTENT));
+
+        // The lock can be removed using the path of any resource it covers
+        Assert.assertEquals(HttpServletResponse.SC_NO_CONTENT,
+                doRequest(client, "UNLOCK /sub/deep.txt", "Lock-Token: " + rootToken, null));
+        Assert.assertEquals(HttpServletResponse.SC_NO_CONTENT, doRequest(client, "PUT /existing.txt", null, CONTENT));
+    }
+
+
+    /*
+     * RFC 4918, section 7.4: a depth 0 lock of the root collection protects its internal members.
+     */
+    @Test
+    public void testRootCollectionLockDepthZero() throws Exception {
+        File tempWebapp = new File(getTemporaryDirectory(), "webdav-root-lock-depth0");
+        Assert.assertTrue(new File(tempWebapp, "sub").mkdirs());
+        writeFile(new File(tempWebapp, "existing.txt"));
+        writeFile(new File(tempWebapp, "sub/deep.txt"));
+        Client client = startWritableWebdav(tempWebapp);
+
+        String memberToken = doLock(client, "/sub/deep.txt", "0", LOCK_BODY, HttpServletResponse.SC_OK);
+        Assert.assertNotNull(memberToken);
+
+        // A depth infinity lock of the root collection conflicts with the existing lock
+        doLock(client, "/", "infinity", LOCK_BODY, WebdavStatus.SC_MULTI_STATUS);
+
+        String rootToken = doLock(client, "/", "0", LOCK_BODY, HttpServletResponse.SC_OK);
+        Assert.assertNotNull(rootToken);
+        String rootList = "If: <http://localhost:" + getPort() + "/> (" + rootToken + ")";
+
+        Assert.assertEquals(WebdavStatus.SC_LOCKED, doRequest(client, "PUT /new.txt", null, CONTENT));
+        Assert.assertFalse(new File(tempWebapp, "new.txt").exists());
+        Assert.assertEquals(WebdavStatus.SC_LOCKED, doRequest(client, "DELETE /existing.txt", null, null));
+        Assert.assertTrue(new File(tempWebapp, "existing.txt").isFile());
+
+        // The content of an existing member is not protected, nor are the members of other collections
+        Assert.assertEquals(HttpServletResponse.SC_NO_CONTENT, doRequest(client, "PUT /existing.txt", null, CONTENT));
+        Assert.assertEquals(HttpServletResponse.SC_CREATED, doRequest(client, "PUT /sub/new.txt", null, CONTENT));
+
+        Assert.assertEquals(HttpServletResponse.SC_CREATED, doRequest(client, "PUT /new.txt", rootList, CONTENT));
+        Assert.assertEquals(HttpServletResponse.SC_NO_CONTENT,
+                doRequest(client, "DELETE /existing.txt", rootList, null));
+    }
+
+
+    /*
+     * RFC 4918, section 7.4: a depth 0 lock of a collection does not cover the resources below its internal members
+     * nor the content of the internal members so does not prevent locking them.
+     */
+    @Test
+    public void testDepthZeroCollectionLockDoesNotPreventLock() throws Exception {
+        File tempWebapp = new File(getTemporaryDirectory(), "webdav-depth0-lock-below");
+        Assert.assertTrue(new File(tempWebapp, "c/sub").mkdirs());
+        writeFile(new File(tempWebapp, "c/member.txt"));
+        writeFile(new File(tempWebapp, "c/sub/deep.txt"));
+        writeFile(new File(tempWebapp, "c/sub/other.txt"));
+        Client client = startWritableWebdav(tempWebapp);
+
+        String rootToken = doLock(client, "/", "0", LOCK_BODY, HttpServletResponse.SC_OK);
+        Assert.assertNotNull(rootToken);
+        String collectionToken = doLock(client, "/c", "0", LOCK_BODY, HttpServletResponse.SC_OK);
+        Assert.assertNotNull(collectionToken);
+        String sharedToken = doLock(client, "/c/sub", "0", LOCK_SHARED_BODY, HttpServletResponse.SC_OK);
+        Assert.assertNotNull(sharedToken);
+
+        // Existing resources that are not covered by the depth 0 locks
+        Assert.assertNotNull(doLock(client, "/c/member.txt", "0", LOCK_BODY, HttpServletResponse.SC_OK));
+        Assert.assertNotNull(doLock(client, "/c/sub/deep.txt", "0", LOCK_BODY, HttpServletResponse.SC_OK));
+        Assert.assertNotNull(doLock(client, "/c/sub/other.txt", "0", LOCK_SHARED_BODY, HttpServletResponse.SC_OK));
+
+        // The same resource is still protected
+        doLock(client, "/c", "0", LOCK_SHARED_BODY, WebdavStatus.SC_LOCKED);
+        doLock(client, "/c/sub", "0", LOCK_BODY, WebdavStatus.SC_LOCKED);
+        doLock(client, "/c/member.txt", "0", LOCK_BODY, WebdavStatus.SC_LOCKED);
+
+        // A new internal member requires the lock token of the collection
+        doLock(client, "/c/new.txt", "0", LOCK_BODY, WebdavStatus.SC_LOCKED);
+        Assert.assertFalse(new File(tempWebapp, "c/new.txt").exists());
+        Assert.assertEquals(HttpServletResponse.SC_CREATED,
+                doRequest(client, "LOCK /c/new.txt", "Depth: 0" + CRLF + "Content-Type: application/xml" + CRLF +
+                        "If: <http://localhost:" + getPort() + "/c> (" + collectionToken + ")", LOCK_BODY));
+        Assert.assertTrue(new File(tempWebapp, "c/new.txt").isFile());
+    }
+
+
+    /*
+     * A lock of a parent collection that is not a depth 0 lock prevents a conflicting lock below it.
+     */
+    @Test
+    public void testDepthInfinityCollectionLockPreventsLock() throws Exception {
+        File tempWebapp = new File(getTemporaryDirectory(), "webdav-depth-infinity-lock-below");
+        Assert.assertTrue(new File(tempWebapp, "e/sub").mkdirs());
+        Assert.assertTrue(new File(tempWebapp, "s/sub").mkdirs());
+        writeFile(new File(tempWebapp, "e/sub/deep.txt"));
+        writeFile(new File(tempWebapp, "s/sub/deep.txt"));
+        Client client = startWritableWebdav(tempWebapp);
+
+        Assert.assertNotNull(doLock(client, "/e", "infinity", LOCK_BODY, HttpServletResponse.SC_OK));
+        doLock(client, "/e/sub/deep.txt", "0", LOCK_BODY, WebdavStatus.SC_LOCKED);
+        doLock(client, "/e/sub/deep.txt", "0", LOCK_SHARED_BODY, WebdavStatus.SC_LOCKED);
+
+        // Two shared locks for the same collection, one of them depth 0
+        Assert.assertNotNull(doLock(client, "/s", "0", LOCK_SHARED_BODY, HttpServletResponse.SC_OK));
+        Assert.assertNotNull(doLock(client, "/s", "infinity", LOCK_SHARED_BODY, HttpServletResponse.SC_OK));
+        doLock(client, "/s/sub/deep.txt", "0", LOCK_BODY, WebdavStatus.SC_LOCKED);
+        Assert.assertNotNull(doLock(client, "/s/sub/deep.txt", "0", LOCK_SHARED_BODY, HttpServletResponse.SC_OK));
     }
 
 
