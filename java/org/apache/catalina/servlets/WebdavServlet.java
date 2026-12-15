@@ -738,12 +738,8 @@ public class WebdavServlet extends DefaultServlet implements PeriodicEventListen
                                 }
                             }
                         }
-                        int slash = parentPath.lastIndexOf('/');
-                        if (slash < 0) {
-                            break;
-                        }
-                        parentPath = parentPath.substring(0, slash);
-                    } while (true);
+                        parentPath = getParentPath(parentPath);
+                    } while (parentPath != null);
                 }
 
                 // Evaluation
@@ -1694,23 +1690,21 @@ public class WebdavServlet extends DefaultServlet implements PeriodicEventListen
 
             // Check if the resource or a parent is already locked
             String parentPath = path;
+            boolean first = true;
             do {
                 LockInfo parentLock = resourceLocks.get(parentPath);
                 if (parentLock != null) {
                     if (parentLock.hasExpired()) {
                         resourceLocks.remove(parentPath);
-                    } else if (parentLock.isExclusive() || lock.isExclusive()) {
-                        // A parent collection of this collection is locked
+                    } else if (isLockConflict(parentLock, lock, first)) {
+                        // The resource or a parent collection of the resource is locked
                         resp.setStatus(WebdavStatus.SC_LOCKED);
                         return;
                     }
                 }
-                int slash = parentPath.lastIndexOf('/');
-                if (slash < 0) {
-                    break;
-                }
-                parentPath = parentPath.substring(0, slash);
-            } while (true);
+                first = false;
+                parentPath = getParentPath(parentPath);
+            } while (parentPath != null);
 
             // Generating lock id
             lock.token = UUID.randomUUID().toString();
@@ -1729,8 +1723,11 @@ public class WebdavServlet extends DefaultServlet implements PeriodicEventListen
                         resourceLocks.remove(currentLock.path);
                         continue;
                     }
+                    // The path of the root collection already ends with '/'
+                    String childPrefix = lock.path.endsWith("/") ? lock.path : lock.path + "/";
                     if ((currentLock.isExclusive() || lock.isExclusive()) &&
-                            currentLock.path.startsWith(lock.path + "/")) {
+                            currentLock.path.length() > childPrefix.length() &&
+                            currentLock.path.startsWith(childPrefix)) {
                         // A child resource of this collection is locked
                         lockPaths.add(currentLock.lockroot);
                     }
@@ -1867,12 +1864,8 @@ public class WebdavServlet extends DefaultServlet implements PeriodicEventListen
                         }
                     }
                 }
-                int slash = parentPath.lastIndexOf('/');
-                if (slash < 0) {
-                    break;
-                }
-                parentPath = parentPath.substring(0, slash);
-            } while (true);
+                parentPath = getParentPath(parentPath);
+            } while (parentPath != null);
 
             if (toRenew != null) {
                 if (!toRenew.hasExpired()) {
@@ -1982,12 +1975,8 @@ public class WebdavServlet extends DefaultServlet implements PeriodicEventListen
                     }
                 }
             }
-            int slash = parentPath.lastIndexOf('/');
-            if (slash < 0) {
-                break;
-            }
-            parentPath = parentPath.substring(0, slash);
-        } while (true);
+            parentPath = getParentPath(parentPath);
+        } while (parentPath != null);
 
         if (unlocked) {
             resp.setStatus(WebdavStatus.SC_NO_CONTENT);
@@ -2186,16 +2175,60 @@ public class WebdavServlet extends DefaultServlet implements PeriodicEventListen
                     }
                 }
             }
-            int slash = parentPath.lastIndexOf('/');
-            if (slash < 0) {
-                break;
-            }
             directParent = memberChange && first;
             first = false;
-            parentPath = parentPath.substring(0, slash);
-        } while (true);
+            parentPath = getParentPath(parentPath);
+        } while (parentPath != null);
 
         return unmatchedSharedLock;
+    }
+
+
+    /*
+     * Check if an existing lock prevents the creation of a new lock. Two locks conflict if at least one of them is
+     * exclusive and the existing lock applies to the resource to lock. A lock of a parent collection only applies to
+     * the resource if it is not a depth 0 lock (RFC 4918, section 7.4). The creation of a new internal member of a
+     * collection with a depth 0 lock is checked separately since that is possible with the lock token.
+     *
+     * existingLock is the lock found for the resource or for one of its parent collections, newLock is the lock to
+     * create and resourceLock is true if existingLock is held for the path of the resource to lock.
+     */
+    private boolean isLockConflict(LockInfo existingLock, LockInfo newLock, boolean resourceLock) {
+        if (existingLock.isExclusive()) {
+            return resourceLock || existingLock.depth > 0;
+        }
+        if (!newLock.isExclusive()) {
+            return false;
+        }
+        if (resourceLock) {
+            return true;
+        }
+        // The shared locks might not have the same depth
+        for (String token : existingLock.sharedTokens) {
+            LockInfo sharedLock = sharedLocks.get(token);
+            if (sharedLock != null && !sharedLock.hasExpired() && sharedLock.depth > 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+
+    /*
+     * Obtain the path of the parent collection for use when looking for locks that apply to a resource. Locks are held
+     * using the path of the resource without a trailing '/' apart from the root collection which uses "/".
+     *
+     * Returns null if the path is the root collection and therefore has no parent.
+     */
+    private static String getParentPath(String path) {
+        int slash = path.lastIndexOf('/');
+        if (slash < 0 || path.length() == 1) {
+            return null;
+        }
+        if (slash == 0) {
+            return "/";
+        }
+        return path.substring(0, slash);
     }
 
 
@@ -2928,12 +2961,8 @@ public class WebdavServlet extends DefaultServlet implements PeriodicEventListen
                     }
                 }
             }
-            int slash = parentPath.lastIndexOf('/');
-            if (slash < 0) {
-                break;
-            }
-            parentPath = parentPath.substring(0, slash);
-        } while (true);
+            parentPath = getParentPath(parentPath);
+        } while (parentPath != null);
 
         generatedXML.writeElement("D", "lockdiscovery", XMLWriter.CLOSING);
     }
