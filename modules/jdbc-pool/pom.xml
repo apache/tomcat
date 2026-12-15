@@ -65,7 +65,7 @@
     <dependency>
       <groupId>org.apache.tomcat</groupId>
       <artifactId>tomcat-juli</artifactId>
-      <version>10.1.62</version>
+      <version>10.1.63</version>
     </dependency>
     <dependency>
       <groupId>com.h2database</groupId>
