@@ -1390,6 +1390,33 @@ public class TestRemoteIpValve {
         Assert.assertNull("x-forwarded-by", remoteAddrAndHostTrackerValve.getForwardedBy());
     }
 
+    /*
+     * A remote address taken from the header that is not an IP address literal must not be resolved when looking up
+     * the remote host. The JDK treats 127.1 as 127.0.0.1 and would look up the host name for that address.
+     */
+    @Test
+    public void testInvokeEnableLookupsDoesNotResolveNonLiteral() throws Exception {
+        // PREPARE
+        RemoteIpValve remoteIpValve = new RemoteIpValve();
+        remoteIpValve.setInternalProxies("192.168.0.0/16");
+        remoteIpValve.setRemoteIpHeader("x-forwarded-for");
+        RemoteAddrAndHostTrackerValve remoteAddrAndHostTrackerValve = new RemoteAddrAndHostTrackerValve();
+        remoteIpValve.setNext(remoteAddrAndHostTrackerValve);
+
+        Request request = new MockRequest(new org.apache.coyote.Request());
+        request.getConnector().setEnableLookups(true);
+        request.setRemoteAddr("192.168.0.10");
+        request.setRemoteHost("remote-host-original-value");
+        request.getCoyoteRequest().getMimeHeaders().addValue("x-forwarded-for").setString("127.1");
+
+        // TEST
+        remoteIpValve.invoke(request, null);
+
+        // VERIFY
+        Assert.assertEquals("remoteAddr", "127.1", remoteAddrAndHostTrackerValve.getRemoteAddr());
+        Assert.assertEquals("remoteHost", "127.1", remoteAddrAndHostTrackerValve.getRemoteHost());
+    }
+
     @Test
     public void testInternalProxiesCidr() throws Exception {
         RemoteIpValve remoteIpValve = new RemoteIpValve();

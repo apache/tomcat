@@ -804,7 +804,9 @@ public class RemoteIpValve extends ValveBase {
         try {
             return netMaskSet.contains(remoteIp);
         } catch (UnknownHostException uhe) {
-            log.debug(sm.getString("remoteIpFilter.invalidRemoteAddress", remoteIp), uhe);
+            if (log.isDebugEnabled()) {
+                log.debug(sm.getString("remoteIpValve.invalidRemoteAddress", remoteIp), uhe);
+            }
         }
         return false;
     }
