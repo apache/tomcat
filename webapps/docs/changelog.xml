@@ -768,6 +768,14 @@
         last write times are now <code>System.nanoTime()</code> values.
         (dsoumis)
       </fix>
+      <fix>
+        When using OpenSSL, either via Tomcat Native or via FFM, use a different
+        TLS session ID context for each TLS virtual host so that a TLS session
+        established with one TLS virtual host can not be resumed with another.
+        With Tomcat Native, a TLS virtual host that is configured with
+        pre-shared keys continues to use the default TLS session ID context.
+        (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">

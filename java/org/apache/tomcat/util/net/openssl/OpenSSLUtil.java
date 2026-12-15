@@ -17,6 +17,7 @@
 package org.apache.tomcat.util.net.openssl;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.security.KeyException;
 import java.security.KeyStoreException;
 import java.security.NoSuchAlgorithmException;
@@ -29,10 +30,12 @@ import javax.net.ssl.X509KeyManager;
 import org.apache.juli.logging.Log;
 import org.apache.juli.logging.LogFactory;
 import org.apache.tomcat.util.net.SSLContext;
+import org.apache.tomcat.util.net.SSLHostConfig;
 import org.apache.tomcat.util.net.SSLHostConfigCertificate;
 import org.apache.tomcat.util.net.SSLUtilBase;
 import org.apache.tomcat.util.net.jsse.JSSEKeyManager;
 import org.apache.tomcat.util.res.StringManager;
+import org.apache.tomcat.util.security.ConcurrentMessageDigest;
 
 /**
  * OpenSSL implementation of SSL utility operations.
@@ -81,6 +84,24 @@ public class OpenSSLUtil extends SSLUtilBase {
     @Override
     public SSLContext createSSLContextInternal(List<String> negotiableProtocols) throws Exception {
         return new OpenSSLContext(certificate, negotiableProtocols);
+    }
+
+
+    /**
+     * Obtain the session ID context to use for the given TLS virtual host. OpenSSL only resumes a session if the
+     * session ID context the session was established with is the same as the session ID context of the connection
+     * that is attempting to resume it. Each TLS virtual host may be configured with different requirements for client
+     * certificate verification so each uses a different session ID context. A session that was established with one
+     * TLS virtual host can then never be resumed with another, even if the TLS virtual hosts are configured to use the
+     * same session ticket keys.
+     *
+     * @param sslHostConfig The TLS virtual host
+     *
+     * @return The session ID context, which is the same every time it is obtained for a TLS virtual host with the
+     *             same name and is no longer than the 32 bytes OpenSSL permits
+     */
+    public static byte[] getSessionIdContext(SSLHostConfig sslHostConfig) {
+        return ConcurrentMessageDigest.digestSHA256(sslHostConfig.getHostName().getBytes(StandardCharsets.UTF_8));
     }
 
 
