@@ -708,6 +708,14 @@
         <code>ConnectionPool.shouldReleaseIdle()</code> are now
         <code>System.nanoTime()</code> values. (dsoumis)
       </fix>
+      <fix>
+        Restore the query timeout, maximum rows, fetch size, maximum field size
+        and fetch direction a statement was prepared with when the
+        <code>StatementCache</code> interceptor recycles it, rather than
+        resetting them to the JDBC defaults. The warning about listing
+        <code>StatementCache</code> before <code>QueryTimeoutInterceptor</code>
+        is no longer needed and has been removed. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
