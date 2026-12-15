@@ -962,7 +962,19 @@ public class AjpProcessor extends AbstractProcessor {
 
         tmpMB.recycle();
 
+        /*
+         * RFC 9110, section 5.1 requires a field name to be a token. Remove any header with an invalid name before the
+         * number of headers is written so that removing them does not require the AJP message to be restarted.
+         */
         int numHeaders = headers.size();
+        for (int i = 0; i < numHeaders; i++) {
+            if (!HttpParser.isToken(headers.getName(i).toString())) {
+                log.warn(sm.getString("ajpprocessor.response.invalidHeader", headers.getName(i), headers.getValue(i)));
+                headers.removeHeader(i--);
+                numHeaders--;
+            }
+        }
+
         boolean needAjpMessageHeader = true;
         while (needAjpMessageHeader) {
             // Write AJP message header
@@ -982,19 +994,9 @@ public class AjpProcessor extends AbstractProcessor {
             needAjpMessageHeader = false;
 
             for (int i = 0; i < numHeaders; i++) {
-                // RFC 9110, section 5.1 requires a field name to be a token
-                String name = headers.getName(i).toString();
-                if (!HttpParser.isToken(name)) {
-                    log.warn(sm.getString("ajpprocessor.response.invalidHeader", name, headers.getValue(i)));
-                    headers.removeHeader(i);
-                    numHeaders--;
-                    // Restart writing of AJP message
-                    needAjpMessageHeader = true;
-                    break;
-                }
                 try {
                     MessageBytes hN = headers.getName(i);
-                    int hC = Constants.getResponseAjpIndex(name);
+                    int hC = Constants.getResponseAjpIndex(hN.toString());
                     // Calculate the number of bytes the header name and value
                     // will occupy in the AJP message
                     int headerSize;
