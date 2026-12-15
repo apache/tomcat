@@ -453,25 +453,6 @@ public final class ByteChunk extends AbstractChunk {
         return buff[start++] & 0xFF;
     }
 
-    /**
-     * Reads and removes the next byte from this chunk.
-     *
-     * @return the byte value or -1 if end of data
-     *
-     * @throws IOException if reading from input channel fails
-     *
-     * @deprecated Use {@link #subtract()} instead. This method cannot distinguish
-     *             between EOF (-1) and the legitimate byte value 0xFF because
-     *             it returns {@code byte}.
-     */
-    @Deprecated
-    public byte subtractB() throws IOException {
-        if (checkEof()) {
-            return -1;
-        }
-        return buff[start++];
-    }
-
 
     /**
      * Reads bytes into the specified array.
