@@ -648,6 +648,11 @@
         was counted once, so the cache did not hold the most used strings.
         (dsoumis)
       </fix>
+      <fix>
+        Ensure that resetting the <code>StringCache</code> also clears the
+        counts gathered to train the cache, so that training starts again from
+        nothing. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">

@@ -70,7 +70,7 @@ public class TestStringCache {
         charEnabled = sc.getCharEnabled();
         trainThreshold = sc.getTrainThreshold();
         cacheSize = sc.getCacheSize();
-        clear();
+        sc.reset();
     }
 
 
@@ -80,21 +80,26 @@ public class TestStringCache {
         sc.setCharEnabled(charEnabled);
         sc.setTrainThreshold(trainThreshold);
         sc.setCacheSize(cacheSize);
-        clear();
+        sc.reset();
     }
 
 
-    /*
-     * reset() does not clear the training counts so clear them as well.
-     */
-    private void clear() {
+    @Test
+    public void testResetDuringTraining() {
+        sc.setByteEnabled(true);
+        sc.setCharEnabled(true);
+        trainBytes("old", 3);
+        trainChars("old", 3);
+        Assert.assertEquals(1, StringCache.bcStats.size());
+        Assert.assertEquals(1, StringCache.ccStats.size());
+
         sc.reset();
-        synchronized (StringCache.bcStats) {
-            StringCache.bcStats.clear();
-        }
-        synchronized (StringCache.ccStats) {
-            StringCache.ccStats.clear();
-        }
+
+        // Training starts again from nothing
+        Assert.assertTrue(StringCache.bcStats.isEmpty());
+        Assert.assertTrue(StringCache.ccStats.isEmpty());
+        Assert.assertEquals(0, StringCache.bcCount);
+        Assert.assertEquals(0, StringCache.ccCount);
     }
 
 
