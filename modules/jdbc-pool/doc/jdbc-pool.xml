@@ -823,15 +823,14 @@
        statements are not returned to the cache and are closed immediately.
     </p>
     <p><strong>Note:</strong> a cache hit is answered by this interceptor without
-       invoking the rest of the interceptor chain, and recycled statements are reset to
-       driver defaults. Interceptors listed <em>after</em> the cache in
-       <code>jdbcInterceptors</code> do not see reused statements &#8211; for example,
-       <code>QueryTimeoutInterceptor</code> must be listed <em>before</em> the cache to keep
-       its timeout on cached statements. An interceptor that tracks statements in order to
-       close them when the connection is returned, such as <code>StatementFinalizer</code>,
-       must also be listed <em>before</em> the cache: a parked statement is deliberately
-       left open, so a tracker beneath the cache would close entries out from under a live
-       cache, and the cache therefore refuses to park statements at all in that order.
+       invoking the rest of the interceptor chain, and recycled statements are restored to
+       the properties the driver prepared them with. Interceptors listed <em>after</em> the
+       cache in <code>jdbcInterceptors</code> do not see reused statements. An interceptor
+       that tracks statements in order to close them when the connection is returned, such
+       as <code>StatementFinalizer</code>, must be listed <em>before</em> the cache: a parked
+       statement is deliberately left open, so a tracker beneath the cache would close
+       entries out from under a live cache, and the cache therefore refuses to park
+       statements at all in that order.
     </p>
     <attributes>
       <attribute name="prepared" required="false">
@@ -864,13 +863,6 @@
   <subsection name="org.apache.tomcat.jdbc.pool.interceptor.QueryTimeoutInterceptor">
     <p>Automatically calls <code>java.sql.Statement.setQueryTimeout(seconds)</code> when a new statement is created.
        The pool itself doesn't timeout the query, it is still up to the JDBC driver to enforce query timeouts.
-    </p>
-    <p><strong>Note:</strong> when combined with
-       <code>org.apache.tomcat.jdbc.pool.interceptor.StatementCache</code>, this interceptor must be listed
-       <em>before</em> the statement cache in the <code>jdbcInterceptors</code> attribute. The cache serves a hit
-       without invoking the rest of the interceptor chain and recycles statements with their query timeout reset
-       to zero, so an interceptor listed after the cache does not see cached statements on reuse and those
-       statements execute with no timeout.
     </p>
     <p><strong>Note:</strong> the timeout is applied by an interceptor, so it only covers statements that pass
        through the interceptor chain. Statements created from a connection reached through
