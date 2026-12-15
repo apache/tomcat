@@ -909,7 +909,7 @@ public class WebdavServlet extends DefaultServlet implements PeriodicEventListen
                 depth = 0;
             } else if (depthStr.equals("1")) {
                 depth = 1;
-            } else if (depthStr.equals("infinity")) {
+            } else if (isDepthInfinity(depthStr)) {
                 depth = maxDepth;
             } else {
                 resp.sendError(WebdavStatus.SC_BAD_REQUEST);
@@ -1381,6 +1381,19 @@ public class WebdavServlet extends DefaultServlet implements PeriodicEventListen
             resp.setStatus(HttpServletResponse.SC_PRECONDITION_FAILED);
             return;
         }
+
+        /*
+         * RFC 4918 9.6.1: DELETE on a collection acts as Depth: infinity and a client must not use any other value.
+         * Reject other values, as httpd mod_dav does, rather than deleting more than the client asked for.
+         */
+        if (resource.isDirectory()) {
+            String depthHeader = req.getHeader("Depth");
+            if (depthHeader != null && !isDepthInfinity(depthHeader)) {
+                resp.sendError(WebdavStatus.SC_BAD_REQUEST);
+                return;
+            }
+        }
+
         deleteResource(path, req, resp, true);
     }
 
@@ -1498,7 +1511,7 @@ public class WebdavServlet extends DefaultServlet implements PeriodicEventListen
         } else {
             if (depthStr.equals("0")) {
                 lock.depth = 0;
-            } else if (depthStr.equals("infinity")) {
+            } else if (isDepthInfinity(depthStr)) {
                 lock.depth = maxDepth;
             } else {
                 resp.sendError(WebdavStatus.SC_BAD_REQUEST);
@@ -2187,6 +2200,16 @@ public class WebdavServlet extends DefaultServlet implements PeriodicEventListen
     }
 
 
+    /*
+     * RFC 4918 10.2 defines the values of the Depth header as "0", "1" and "infinity". RFC 4918 uses the grammar
+     * notation of RFC 2616 2.1, where literal text is case-insensitive unless stated otherwise, so "infinity" may be
+     * provided using any case.
+     */
+    private static boolean isDepthInfinity(String depth) {
+        return "infinity".equalsIgnoreCase(depth);
+    }
+
+
     /**
      * Copy a resource.
      *
@@ -2313,7 +2336,7 @@ public class WebdavServlet extends DefaultServlet implements PeriodicEventListen
         boolean infiniteCopy = true;
         String depthHeader = req.getHeader("Depth");
         if (depthHeader != null) {
-            if (depthHeader.equals("infinity")) {
+            if (isDepthInfinity(depthHeader)) {
                 // NO-OP - this is the default
             } else if (depthHeader.equals("0")) {
                 infiniteCopy = false;
