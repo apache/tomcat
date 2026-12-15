@@ -23,6 +23,8 @@ import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.io.UnsupportedEncodingException;
 import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
@@ -238,6 +240,412 @@ public class TestByteChunk {
     }
 
 
+    @Test
+    public void testCreate() {
+        ByteChunk bc = new ByteChunk(16);
+        Assert.assertEquals(16, bc.getBuffer().length);
+        Assert.assertEquals(-1, bc.getLimit());
+        Assert.assertEquals(0, bc.getLength());
+        Assert.assertSame(ByteChunk.DEFAULT_CHARSET, bc.getCharset());
+    }
+
+
+    @Test
+    public void testAllocate() {
+        ByteChunk bc = new ByteChunk();
+        bc.allocate(8, 16);
+        byte[] buffer = bc.getBuffer();
+        Assert.assertEquals(8, buffer.length);
+        Assert.assertEquals(16, bc.getLimit());
+
+        // A buffer that is large enough is kept
+        bc.allocate(4, -1);
+        Assert.assertSame(buffer, bc.getBuffer());
+
+        // A buffer that is too small is replaced
+        bc.allocate(32, -1);
+        Assert.assertEquals(32, bc.getBuffer().length);
+    }
+
+
+    @Test
+    public void testClone() throws Exception {
+        Assert.assertNull(new ByteChunk().clone().getBuffer());
+
+        ByteChunk bc = new ByteChunk();
+        bc.allocate(4, 4);
+        bc.setByteOutputChannel(new Sink());
+        bc.append(bytes("abc"), 0, 3);
+
+        ByteChunk clone = bc.clone();
+        bc.getBuffer()[0] = 'x';
+        Assert.assertEquals("abc", clone.toString());
+
+        // The clone does not share the channels
+        Assert.assertThrows(ByteChunk.BufferOverflowException.class, () -> clone.flushBuffer());
+    }
+
+
+    @Test
+    public void testAppendByte() throws IOException {
+        Sink sink = new Sink();
+        ByteChunk bc = new ByteChunk();
+        bc.allocate(2, 2);
+        bc.setByteOutputChannel(sink);
+
+        bc.append((byte) 'a');
+        bc.append((byte) 'b');
+        Assert.assertEquals("", sink.toString());
+        // The buffer is full so it is written out
+        bc.append((byte) 'c');
+        Assert.assertEquals("ab", sink.toString());
+        Assert.assertEquals("c", bc.toString());
+    }
+
+
+    @Test
+    public void testAppendByteWithoutOutputChannel() throws IOException {
+        ByteChunk bc = new ByteChunk();
+        bc.allocate(2, 2);
+        bc.append((byte) 'a');
+        bc.append((byte) 'b');
+        Assert.assertThrows(ByteChunk.BufferOverflowException.class, () -> bc.append((byte) 'c'));
+    }
+
+
+    @Test
+    public void testAppendByteChunk() throws IOException {
+        ByteChunk src = chunk("xxabc", 2);
+        ByteChunk bc = new ByteChunk();
+        bc.append(src);
+        Assert.assertEquals("abc", bc.toString());
+    }
+
+
+    @Test
+    public void testAppendArrayWrittenDirectly() throws IOException {
+        Sink sink = new Sink();
+        ByteChunk bc = new ByteChunk();
+        bc.allocate(4, 4);
+        bc.setByteOutputChannel(sink);
+
+        // An empty chunk passes data of exactly the limit straight to the channel
+        bc.append(bytes("abcd"), 0, 4);
+        Assert.assertEquals("abcd", sink.toString());
+        Assert.assertEquals(0, bc.getLength());
+
+        // Without a channel the data is kept
+        ByteChunk noChannel = new ByteChunk();
+        noChannel.allocate(4, 4);
+        noChannel.append(bytes("abcd"), 0, 4);
+        Assert.assertEquals("abcd", noChannel.toString());
+    }
+
+
+    @Test
+    public void testAppendArrayOverflow() throws IOException {
+        Sink sink = new Sink();
+        ByteChunk bc = new ByteChunk();
+        bc.allocate(4, 4);
+        bc.setByteOutputChannel(sink);
+
+        // Data of the limit does not go straight to the channel if the chunk is not empty
+        bc.append(bytes("a"), 0, 1);
+        bc.append(bytes("bcde"), 0, 4);
+        Assert.assertEquals("abcd", sink.toString());
+        Assert.assertEquals("e", bc.toString());
+
+        // More than the limit: whole slices are written directly
+        bc.append(bytes("fghijklm"), 0, 8);
+        Assert.assertEquals("abcdefghijkl", sink.toString());
+        Assert.assertEquals("m", bc.toString());
+    }
+
+
+    @Test
+    public void testAppendByteBufferWrittenDirectly() throws IOException {
+        Sink sink = new Sink();
+        ByteChunk bc = new ByteChunk();
+        bc.allocate(4, 4);
+        bc.setByteOutputChannel(sink);
+
+        ByteBuffer from = ByteBuffer.wrap(bytes("abcd"));
+        bc.append(from);
+        Assert.assertEquals("abcd", sink.toString());
+        Assert.assertEquals(0, bc.getLength());
+        Assert.assertFalse(from.hasRemaining());
+
+        ByteChunk noChannel = new ByteChunk();
+        noChannel.allocate(4, 4);
+        noChannel.append(ByteBuffer.wrap(bytes("abcd")));
+        Assert.assertEquals("abcd", noChannel.toString());
+    }
+
+
+    @Test
+    public void testAppendByteBufferOverflow() throws IOException {
+        Sink sink = new Sink();
+        ByteChunk bc = new ByteChunk();
+        bc.allocate(4, 4);
+        bc.setByteOutputChannel(sink);
+
+        bc.append(ByteBuffer.wrap(bytes("a")));
+        bc.append(ByteBuffer.wrap(bytes("bcde")));
+        Assert.assertEquals("abcd", sink.toString());
+        Assert.assertEquals("e", bc.toString());
+
+        ByteBuffer from = ByteBuffer.wrap(bytes("fghijklm"));
+        bc.append(from);
+        Assert.assertEquals("abcdefghijkl", sink.toString());
+        Assert.assertEquals("m", bc.toString());
+        Assert.assertFalse(from.hasRemaining());
+
+        // What is left after the slices fills the buffer exactly
+        bc.append(ByteBuffer.wrap(bytes("nopqrst")));
+        Assert.assertEquals("abcdefghijklmnopqrst", sink.toString());
+        Assert.assertEquals(0, bc.getLength());
+    }
+
+
+    @Test
+    public void testMakeSpace() throws IOException {
+        // A new buffer is at least 256 bytes
+        ByteChunk bc = new ByteChunk();
+        bc.append(bytes("abc"), 0, 3);
+        Assert.assertEquals(256, bc.getBuffer().length);
+
+        bc = new ByteChunk();
+        bc.makeSpace(300);
+        Assert.assertEquals(300, bc.getBuffer().length);
+
+        // Growing doubles the buffer if that is enough
+        bc = new ByteChunk(8);
+        bc.append(bytes("abcdefghij"), 0, 10);
+        Assert.assertEquals(16, bc.getBuffer().length);
+        Assert.assertEquals("abcdefghij", bc.toString());
+
+        // and otherwise adds the requested space as well
+        bc = new ByteChunk(8);
+        bc.append(new byte[20], 0, 20);
+        Assert.assertEquals(36, bc.getBuffer().length);
+
+        // but never grows beyond the limit
+        bc = new ByteChunk();
+        bc.allocate(8, 12);
+        bc.append(bytes("abcdefghij"), 0, 10);
+        Assert.assertEquals(12, bc.getBuffer().length);
+
+        // Growing moves the content to the start of the new buffer
+        bc = new ByteChunk(8);
+        bc.append(bytes("abcdefgh"), 0, 8);
+        Assert.assertEquals('a', bc.subtract());
+        bc.append(bytes("ij"), 0, 2);
+        Assert.assertEquals(0, bc.getStart());
+        Assert.assertEquals("bcdefghij", bc.toString());
+    }
+
+
+    @Test
+    public void testSubtract() throws IOException {
+        ByteChunk bc = new ByteChunk();
+        bc.setBytes(new byte[] { 'a', (byte) 0xFF }, 0, 2);
+        Assert.assertEquals('a', bc.subtract());
+        // A byte of 0xFF is not mistaken for the end of the data
+        Assert.assertEquals(0xFF, bc.subtract());
+        Assert.assertEquals(-1, bc.subtract());
+        Assert.assertEquals(-1, bc.subtract(new byte[1], 0, 1));
+        Assert.assertEquals(-1, bc.subtract(ByteBuffer.allocate(1)));
+    }
+
+
+    @Test
+    public void testSubtractArray() throws IOException {
+        ByteChunk bc = chunk("abcdef");
+        byte[] dest = new byte[6];
+        Assert.assertEquals(4, bc.subtract(dest, 1, 4));
+        Assert.assertEquals("abcd", new String(dest, 1, 4, StandardCharsets.ISO_8859_1));
+        Assert.assertEquals(2, bc.subtract(dest, 0, 6));
+        Assert.assertEquals("ef", new String(dest, 0, 2, StandardCharsets.ISO_8859_1));
+    }
+
+
+    @Test
+    public void testSubtractByteBuffer() throws IOException {
+        ByteChunk bc = chunk("abcdef");
+        ByteBuffer to = ByteBuffer.allocate(4);
+
+        Assert.assertEquals(4, bc.subtract(to));
+        // The buffer is ready to be read from its original position
+        Assert.assertEquals(0, to.position());
+        Assert.assertEquals(4, to.limit());
+        Assert.assertEquals("abcd", StandardCharsets.ISO_8859_1.decode(to).toString());
+
+        to.clear();
+        to.position(1);
+        Assert.assertEquals(2, bc.subtract(to));
+        Assert.assertEquals(1, to.position());
+        Assert.assertEquals(3, to.limit());
+        Assert.assertEquals("ef", StandardCharsets.ISO_8859_1.decode(to).toString());
+    }
+
+
+    @Test
+    public void testSubtractFromInputChannel() throws IOException {
+        ByteChunk bc = new ByteChunk();
+        bc.setByteInputChannel(new Source(bc, "ab", "c"));
+
+        Assert.assertEquals('a', bc.subtract());
+        Assert.assertEquals('b', bc.subtract());
+        byte[] dest = new byte[2];
+        Assert.assertEquals(1, bc.subtract(dest, 0, 2));
+        Assert.assertEquals('c', dest[0]);
+        Assert.assertEquals(-1, bc.subtract());
+    }
+
+
+    @Test
+    public void testToStringInternal() throws CharacterCodingException {
+        ByteChunk bc = chunk("abc");
+        Assert.assertEquals("abc", bc.toStringInternal(CodingErrorAction.REPORT, CodingErrorAction.REPORT));
+        Assert.assertSame(ByteChunk.DEFAULT_CHARSET, bc.getCharset());
+
+        ByteChunk empty = new ByteChunk();
+        empty.setBytes(new byte[0], 0, 0);
+        Assert.assertEquals("", empty.toString());
+        Assert.assertEquals("", empty.toString(CodingErrorAction.REPORT, CodingErrorAction.REPORT));
+
+        ByteChunk invalid = new ByteChunk();
+        invalid.setBytes(new byte[] { 'a', (byte) 0xFF }, 0, 2);
+        invalid.setCharset(StandardCharsets.UTF_8);
+        Assert.assertThrows(CharacterCodingException.class,
+                () -> invalid.toStringInternal(CodingErrorAction.REPORT, CodingErrorAction.REPORT));
+        Assert.assertEquals("a\ufffd", invalid.toStringInternal(CodingErrorAction.REPLACE, CodingErrorAction.REPLACE));
+        Assert.assertEquals("a\ufffd", invalid.toStringInternal(CodingErrorAction.REPLACE, CodingErrorAction.REPORT));
+    }
+
+
+    @Test
+    public void testGetLong() {
+        Assert.assertEquals(12345, chunk("12345").getLong());
+    }
+
+
+    @Test
+    public void testEqualsObject() {
+        ByteChunk bc = chunk("abc");
+        Assert.assertTrue(bc.equals((Object) chunk("abc")));
+        Assert.assertFalse(bc.equals((Object) chunk("abd")));
+        Assert.assertFalse(bc.equals((Object) Integer.valueOf(1)));
+    }
+
+
+    @Test
+    public void testEqualsString() {
+        ByteChunk bc = chunk("xxabc", 2);
+        Assert.assertTrue(bc.equals("abc"));
+        Assert.assertFalse(bc.equals("abd"));
+        Assert.assertFalse(bc.equals("ab"));
+        Assert.assertFalse(new ByteChunk().equals("abc"));
+        // Only works for characters in the range 0-127
+        Assert.assertFalse(chunk("\u00e9").equals("\u00e9"));
+    }
+
+
+    @Test
+    public void testEqualsIgnoreCaseString() {
+        ByteChunk bc = chunk("xxAbC", 2);
+        Assert.assertTrue(bc.equalsIgnoreCase("aBc"));
+        Assert.assertFalse(bc.equalsIgnoreCase("aBd"));
+        Assert.assertFalse(bc.equalsIgnoreCase("ab"));
+        Assert.assertFalse(bc.equalsIgnoreCase("ab\u0100"));
+        Assert.assertFalse(new ByteChunk().equalsIgnoreCase("abc"));
+        // Works for characters in the range 0-255
+        Assert.assertTrue(chunk("\u00e9").equalsIgnoreCase("\u00e9"));
+    }
+
+
+    @Test
+    public void testEqualsBytes() {
+        ByteChunk bc = chunk("xxabc", 2);
+        Assert.assertTrue(bc.equals(chunk("abc")));
+        Assert.assertTrue(bc.equals(bytes("yabc"), 1, 3));
+        Assert.assertFalse(bc.equals(bytes("abd"), 0, 3));
+        Assert.assertFalse(bc.equals(bytes("ab"), 0, 2));
+        Assert.assertFalse(bc.equals((byte[]) null, 0, 3));
+        Assert.assertFalse(new ByteChunk().equals(bytes("abc"), 0, 3));
+        Assert.assertFalse(new ByteChunk().equals(bytes("abc"), 0, 0));
+        Assert.assertTrue(new ByteChunk().equals(new ByteChunk()));
+    }
+
+
+    @Test
+    public void testEqualsIgnoreCaseBytes() {
+        ByteChunk bc = chunk("xxAbC", 2);
+        Assert.assertTrue(bc.equalsIgnoreCase(bytes("yaBc"), 1, 3));
+        Assert.assertFalse(bc.equalsIgnoreCase(bytes("aBd"), 0, 3));
+        Assert.assertFalse(bc.equalsIgnoreCase(bytes("ab"), 0, 2));
+        Assert.assertFalse(bc.equalsIgnoreCase(null, 0, 3));
+        Assert.assertFalse(new ByteChunk().equalsIgnoreCase(bytes("abc"), 0, 3));
+        Assert.assertFalse(new ByteChunk().equalsIgnoreCase(bytes("abc"), 0, 0));
+        Assert.assertTrue(new ByteChunk().equalsIgnoreCase(null, 0, 0));
+    }
+
+
+    @Test
+    public void testEqualsChars() {
+        ByteChunk bc = chunk("xxabc", 2);
+        CharChunk cc = new CharChunk();
+        cc.setChars("yabc".toCharArray(), 1, 3);
+        Assert.assertTrue(bc.equals(cc));
+        Assert.assertFalse(bc.equals("abd".toCharArray(), 0, 3));
+        Assert.assertFalse(bc.equals("ab".toCharArray(), 0, 2));
+        Assert.assertFalse(bc.equals((char[]) null, 0, 3));
+        Assert.assertFalse(new ByteChunk().equals("abc".toCharArray(), 0, 3));
+        Assert.assertTrue(new ByteChunk().equals((char[]) null, 0, 0));
+        // Only works for characters in the range 0-127
+        Assert.assertFalse(chunk("\u00e9").equals("\u00e9".toCharArray(), 0, 1));
+    }
+
+
+    @Test
+    public void testStartsWith() {
+        ByteChunk bc = chunk("xxabcd", 2);
+        Assert.assertTrue(bc.startsWith("ab", 0));
+        Assert.assertTrue(bc.startsWith("cd", 2));
+        Assert.assertFalse(bc.startsWith("ac", 0));
+        Assert.assertFalse(bc.startsWith("cde", 2));
+        Assert.assertFalse(new ByteChunk().startsWith("ab", 0));
+    }
+
+
+    @Test
+    public void testStartsWithIgnoreCase() {
+        ByteChunk bc = chunk("xxAbCd", 2);
+        Assert.assertTrue(bc.startsWithIgnoreCase("aB", 0));
+        Assert.assertTrue(bc.startsWithIgnoreCase("cD", 2));
+        Assert.assertFalse(bc.startsWithIgnoreCase("ac", 0));
+        Assert.assertFalse(bc.startsWithIgnoreCase("a\u0100", 0));
+        Assert.assertFalse(bc.startsWithIgnoreCase("cde", 2));
+        Assert.assertFalse(new ByteChunk().startsWithIgnoreCase("ab", 0));
+    }
+
+
+    private static ByteChunk chunk(String value) {
+        return chunk(value, 0);
+    }
+
+
+    /*
+     * The chunk starts at the given offset in its buffer.
+     */
+    private static ByteChunk chunk(String value, int offset) {
+        byte[] bytes = bytes(value);
+        ByteChunk bc = new ByteChunk();
+        bc.setBytes(bytes, offset, bytes.length - offset);
+        return bc;
+    }
+
+
     /*
      * Creates a chunk with a limit of 4 bytes that has been filled and then read to the end, so that the start and the
      * end of the chunk are both at the limit.
@@ -259,6 +667,37 @@ public class TestByteChunk {
 
     private static byte[] bytes(String value) {
         return value.getBytes(StandardCharsets.ISO_8859_1);
+    }
+
+
+    /*
+     * Fills the chunk with each of the given values in turn and then reports the end of the data.
+     */
+    private static class Source implements ByteChunk.ByteInputChannel {
+
+        private final ByteChunk bc;
+        private final String[] values;
+        private int next = 0;
+
+        Source(ByteChunk bc, String... values) {
+            this.bc = bc;
+            this.values = values;
+        }
+
+        @Override
+        public int realReadBytes() {
+            if (next == values.length) {
+                return -1;
+            }
+            byte[] bytes = bytes(values[next++]);
+            bc.setBytes(bytes, 0, bytes.length);
+            return bytes.length;
+        }
+
+        @Override
+        public ByteBuffer getByteBuffer() {
+            return null;
+        }
     }
 
 
