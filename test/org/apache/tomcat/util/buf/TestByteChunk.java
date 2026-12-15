@@ -18,9 +18,11 @@ package org.apache.tomcat.util.buf;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.io.UnsupportedEncodingException;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
@@ -188,5 +190,97 @@ public class TestByteChunk {
         bc.setBytes(bytes, 0, bytes.length);
         Assert.assertTrue(bc.equalsIgnoreCase("heLLo"));
         Assert.assertFalse(bc.equalsIgnoreCase("\u8a48\u8a65\u8a6c\u8a6c\u8a6f"));
+    }
+
+
+    /*
+     * Appending to a chunk whose buffer has been read up to its limit used to fail (single byte) or never return
+     * (arrays and ByteBuffers) because flushing the empty chunk did not make any space available.
+     */
+    @Test(timeout = 10000)
+    public void testAppendByteAfterReadingEverything() throws IOException {
+        Sink sink = new Sink();
+        ByteChunk bc = createReadChunk(sink);
+
+        bc.append((byte) 'e');
+
+        Assert.assertEquals("e", bc.toString());
+        bc.flushBuffer();
+        Assert.assertEquals("e", sink.toString());
+    }
+
+
+    @Test(timeout = 10000)
+    public void testAppendArrayAfterReadingEverything() throws IOException {
+        Sink sink = new Sink();
+        ByteChunk bc = createReadChunk(sink);
+
+        bc.append(bytes("efghij"), 0, 6);
+
+        Assert.assertEquals("efgh", sink.toString());
+        Assert.assertEquals("ij", bc.toString());
+        bc.flushBuffer();
+        Assert.assertEquals("efghij", sink.toString());
+    }
+
+
+    @Test(timeout = 10000)
+    public void testAppendByteBufferAfterReadingEverything() throws IOException {
+        Sink sink = new Sink();
+        ByteChunk bc = createReadChunk(sink);
+
+        bc.append(ByteBuffer.wrap(bytes("efghij")));
+
+        Assert.assertEquals("efgh", sink.toString());
+        Assert.assertEquals("ij", bc.toString());
+        bc.flushBuffer();
+        Assert.assertEquals("efghij", sink.toString());
+    }
+
+
+    /*
+     * Creates a chunk with a limit of 4 bytes that has been filled and then read to the end, so that the start and the
+     * end of the chunk are both at the limit.
+     */
+    private static ByteChunk createReadChunk(Sink sink) throws IOException {
+        ByteChunk bc = new ByteChunk();
+        bc.allocate(4, 4);
+        bc.setByteOutputChannel(sink);
+        bc.append(bytes("ab"), 0, 2);
+        bc.append(bytes("cd"), 0, 2);
+        byte[] dest = new byte[4];
+        Assert.assertEquals(4, bc.subtract(dest, 0, 4));
+        Assert.assertEquals("abcd", new String(dest, StandardCharsets.ISO_8859_1));
+        Assert.assertEquals(4, bc.getStart());
+        Assert.assertEquals(4, bc.getEnd());
+        return bc;
+    }
+
+
+    private static byte[] bytes(String value) {
+        return value.getBytes(StandardCharsets.ISO_8859_1);
+    }
+
+
+    private static class Sink implements ByteChunk.ByteOutputChannel {
+
+        private final ByteArrayOutputStream data = new ByteArrayOutputStream();
+
+        @Override
+        public void realWriteBytes(byte[] buf, int off, int len) {
+            data.write(buf, off, len);
+        }
+
+        @Override
+        public void realWriteBytes(ByteBuffer from) {
+            byte[] bytes = new byte[from.remaining()];
+            from.get(bytes);
+            data.write(bytes, 0, bytes.length);
+        }
+
+        @Override
+        public String toString() {
+            return new String(data.toByteArray(), StandardCharsets.ISO_8859_1);
+        }
     }
 }

@@ -16,6 +16,8 @@
  */
 package org.apache.tomcat.util.buf;
 
+import java.io.IOException;
+
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -95,4 +97,52 @@ public class TestCharChunk {
         Assert.assertNull(cc.toString());
     }
 
+
+    /*
+     * Appending to a chunk whose buffer has been read up to its limit used to fail because flushing the empty chunk
+     * did not make any space available.
+     */
+    @Test
+    public void testAppendCharAfterReadingEverything() throws IOException {
+        StringBuilder sink = new StringBuilder();
+        CharChunk cc = createReadChunk(sink);
+
+        cc.append('e');
+
+        Assert.assertEquals("e", cc.toString());
+        cc.flushBuffer();
+        Assert.assertEquals("e", sink.toString());
+    }
+
+
+    @Test
+    public void testAppendArrayAfterReadingEverything() throws IOException {
+        StringBuilder sink = new StringBuilder();
+        CharChunk cc = createReadChunk(sink);
+
+        cc.append("ef".toCharArray(), 0, 2);
+
+        Assert.assertEquals("ef", cc.toString());
+        cc.flushBuffer();
+        Assert.assertEquals("ef", sink.toString());
+    }
+
+
+    /*
+     * Creates a chunk with a limit of 4 chars that has been filled and then read to the end, so that the start and the
+     * end of the chunk are both at the limit.
+     */
+    private static CharChunk createReadChunk(StringBuilder sink) throws IOException {
+        CharChunk cc = new CharChunk();
+        cc.allocate(4, 4);
+        cc.setCharOutputChannel((buf, off, len) -> sink.append(buf, off, len));
+        cc.append("ab".toCharArray(), 0, 2);
+        cc.append("cd".toCharArray(), 0, 2);
+        char[] dest = new char[4];
+        Assert.assertEquals(4, cc.subtract(dest, 0, 4));
+        Assert.assertEquals("abcd", new String(dest));
+        Assert.assertEquals(4, cc.getStart());
+        Assert.assertEquals(4, cc.getEnd());
+        return cc;
+    }
 }

@@ -397,7 +397,9 @@ public final class CharChunk extends AbstractChunk implements CharSequence {
                     sm.getString("chunk.overflow", Integer.valueOf(getLimit()), Integer.valueOf(buff.length)));
         }
         out.realWriteChars(buff, start, end - start);
-        end = start;
+        // The chunk is now empty so make the whole buffer available again
+        start = 0;
+        end = 0;
     }
 
 

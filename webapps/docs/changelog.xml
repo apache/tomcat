@@ -653,6 +653,13 @@
         counts gathered to train the cache, so that training starts again from
         nothing. (dsoumis)
       </fix>
+      <fix>
+        Fix appending to a <code>ByteChunk</code> or <code>CharChunk</code>
+        with an output channel after all of its content had been read up to
+        its limit. Appending a single byte or character failed with an
+        <code>ArrayIndexOutOfBoundsException</code> and appending more than the
+        limit to a <code>ByteChunk</code> never returned. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">
