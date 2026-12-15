@@ -88,7 +88,7 @@ public final class MessageBytes implements Cloneable, Serializable {
 
     // String
     /**
-     * The cached string value.
+     * The cached string value. Never {@code null} when the type is {@link #T_STR}.
      */
     private String strValue;
 
@@ -394,11 +394,8 @@ public final class MessageBytes implements Cloneable, Serializable {
         if (type == T_STR) {
             return strValue.length();
         }
-        toString();
-        if (strValue == null) {
-            return 0;
-        }
-        return strValue.length();
+        // T_NULL
+        return 0;
     }
 
     // -------------------- equals --------------------
@@ -413,9 +410,6 @@ public final class MessageBytes implements Cloneable, Serializable {
     public boolean equals(String s) {
         switch (type) {
             case T_STR:
-                if (strValue == null) {
-                    return s == null;
-                }
                 return strValue.equals(s);
             case T_CHARS:
                 return charC.equals(s);
@@ -436,9 +430,6 @@ public final class MessageBytes implements Cloneable, Serializable {
     public boolean equalsIgnoreCase(String s) {
         switch (type) {
             case T_STR:
-                if (strValue == null) {
-                    return s == null;
-                }
                 return strValue.equalsIgnoreCase(s);
             case T_CHARS:
                 return charC.equalsIgnoreCase(s);
@@ -510,9 +501,6 @@ public final class MessageBytes implements Cloneable, Serializable {
     public boolean startsWithIgnoreCase(String s, int pos) {
         switch (type) {
             case T_STR:
-                if (strValue == null) {
-                    return false;
-                }
                 if (strValue.length() < pos + s.length()) {
                     return false;
                 }
