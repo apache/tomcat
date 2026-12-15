@@ -57,7 +57,24 @@ public class GzipOutputFilter implements OutputFilter {
     /**
      * Compression output stream.
      */
-    protected GZIPOutputStream compressionStream = null;
+    protected volatile GZIPOutputStream compressionStream = null;
+
+
+    /**
+     * Set once the response has been abandoned. See {@link #abandon()}.
+     * <p>
+     * How a filter is cleaned up depends on the protocol:
+     * <ul>
+     * <li>HTTP/1.1 creates one filter per processor and reuses it for each response that processor handles. It calls
+     * {@link #recycle()} between responses, which releases the compressor and leaves the filter ready for the next
+     * response.</li>
+     * <li>HTTP/2 creates a new filter for each stream that uses compression and never reuses it. When the stream is
+     * cleaned up it calls {@link #abandon()}, which releases the compressor and permanently disables the filter. That
+     * is necessary because the stream may be cleaned up while an application thread is still writing to the response
+     * and a compressor created by that write would otherwise never be released.</li>
+     * </ul>
+     */
+    private volatile boolean abandoned = false;
 
 
     /**
@@ -70,9 +87,7 @@ public class GzipOutputFilter implements OutputFilter {
 
     @Override
     public int doWrite(ByteBuffer chunk) throws IOException {
-        if (compressionStream == null) {
-            compressionStream = new GZIPOutputStream(fakeOutputStream, true);
-        }
+        GZIPOutputStream compressionStream = getCompressionStream();
         int len = chunk.remaining();
         if (chunk.hasArray()) {
             compressionStream.write(chunk.array(), chunk.arrayOffset() + chunk.position(), len);
@@ -83,6 +98,46 @@ public class GzipOutputFilter implements OutputFilter {
             compressionStream.write(bytes, 0, len);
         }
         return len;
+    }
+
+
+    /*
+     * The filter may be recycled or abandoned by another thread while it is in use. Each operation therefore reads
+     * the field once and then uses that reference throughout, so that it never sees the field change part way through.
+     * Using a compression stream that has been released triggers an IOException.
+     */
+    private GZIPOutputStream getCompressionStream() throws IOException {
+        if (abandoned) {
+            throw new IOException(sm.getString("gzipOutputFilter.released"));
+        }
+        GZIPOutputStream compressionStream = this.compressionStream;
+        if (compressionStream == null) {
+            compressionStream = new ReleasableGZIPOutputStream(fakeOutputStream);
+            this.compressionStream = compressionStream;
+            /*
+             * The filter may have been abandoned while the compression stream was being created. Either abandon()
+             * saw the new compression stream and released it or this thread sees that the filter has been abandoned
+             * and releases it here. Releasing it more than once is harmless.
+             */
+            if (abandoned) {
+                recycle();
+                ((ReleasableGZIPOutputStream) compressionStream).release();
+                throw new IOException(sm.getString("gzipOutputFilter.released"));
+            }
+        }
+        return compressionStream;
+    }
+
+
+    /**
+     * Abandon the response. The compressor is released without writing anything further to the response and the filter
+     * cannot be used again. Any further attempt to write to or end the response via this filter triggers an
+     * IOException. This is for use when the filter is not going to be reused, as {@link #recycle()} leaves the filter
+     * ready for the next response.
+     */
+    public void abandon() {
+        abandoned = true;
+        recycle();
     }
 
 
@@ -99,6 +154,8 @@ public class GzipOutputFilter implements OutputFilter {
      */
     @Override
     public void flush() throws IOException {
+        // Read the field once. See getCompressionStream().
+        GZIPOutputStream compressionStream = this.compressionStream;
         if (compressionStream != null) {
             try {
                 if (log.isTraceEnabled()) {
@@ -129,9 +186,7 @@ public class GzipOutputFilter implements OutputFilter {
 
     @Override
     public void end() throws IOException {
-        if (compressionStream == null) {
-            compressionStream = new GZIPOutputStream(fakeOutputStream, true);
-        }
+        GZIPOutputStream compressionStream = getCompressionStream();
         compressionStream.finish();
         compressionStream.close();
         buffer.end();
@@ -140,8 +195,85 @@ public class GzipOutputFilter implements OutputFilter {
 
     @Override
     public void recycle() {
-        // Set compression stream to null
-        compressionStream = null;
+        /*
+         * If the response was abandoned, end() will not have been called, or will not have completed, so the
+         * compressor will not have been released. Release it here without writing anything further to the response
+         * rather than waiting for it to be garbage collected.
+         */
+        GZIPOutputStream compressionStream = this.compressionStream;
+        this.compressionStream = null;
+        if (compressionStream instanceof ReleasableGZIPOutputStream) {
+            ((ReleasableGZIPOutputStream) compressionStream).release();
+        }
+    }
+
+
+    // -------------------------------- ReleasableGZIPOutputStream Inner Class
+
+
+    /*
+     * Allows the compressor to be released without writing the remaining compressed data and the GZIP trailer.
+     *
+     * An abandoned response may be released while another thread is still using it, for example an application thread
+     * that is still writing when the stream is closed. Using a released compressor fails with an unchecked exception.
+     * Report that as an IOException, which is what the caller expects when writing to a response that has been closed.
+     */
+    private static class ReleasableGZIPOutputStream extends GZIPOutputStream {
+
+        private volatile boolean released = false;
+
+        ReleasableGZIPOutputStream(OutputStream out) throws IOException {
+            super(out, true);
+        }
+
+        @Override
+        public synchronized void write(byte[] buf, int off, int len) throws IOException {
+            checkReleased();
+            try {
+                super.write(buf, off, len);
+            } catch (RuntimeException e) {
+                throw convertIfReleased(e);
+            }
+        }
+
+        @Override
+        public void flush() throws IOException {
+            checkReleased();
+            try {
+                super.flush();
+            } catch (RuntimeException e) {
+                throw convertIfReleased(e);
+            }
+        }
+
+        @Override
+        public void finish() throws IOException {
+            checkReleased();
+            try {
+                super.finish();
+            } catch (RuntimeException e) {
+                throw convertIfReleased(e);
+            }
+        }
+
+        void release() {
+            released = true;
+            // NO-OP if the compressor has already been released
+            def.end();
+        }
+
+        private void checkReleased() throws IOException {
+            if (released) {
+                throw new IOException(sm.getString("gzipOutputFilter.released"));
+            }
+        }
+
+        private RuntimeException convertIfReleased(RuntimeException e) throws IOException {
+            if (released) {
+                throw new IOException(sm.getString("gzipOutputFilter.released"), e);
+            }
+            return e;
+        }
     }
 
 

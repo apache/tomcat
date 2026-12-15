@@ -722,6 +722,11 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
     }
 
 
+    final void recycleOutputFilters() {
+        http2OutputBuffer.recycleFilters();
+    }
+
+
     final void writeTrailers() throws IOException {
         Supplier<Map<String,String>> trailerFieldsSupplier = coyoteResponse.getTrailerFields();
         if (trailerFieldsSupplier == null) {
