@@ -384,6 +384,9 @@ public class StringCache {
                         // Allocate new ByteEntry for the lookup
                         ByteEntry entry = new ByteEntry();
                         entry.value = value;
+                        // The actions are part of the key so they must be set before the lookup
+                        entry.malformedInputAction = malformedInputAction;
+                        entry.unmappableCharacterAction = unmappableCharacterAction;
                         int[] count = bcStats.get(entry);
                         if (count == null) {
                             int end = bc.getEnd();
@@ -393,8 +396,6 @@ public class StringCache {
                             System.arraycopy(bc.getBuffer(), start, entry.name, 0, end - start);
                             // Set encoding
                             entry.charset = bc.getCharset();
-                            entry.malformedInputAction = malformedInputAction;
-                            entry.unmappableCharacterAction = unmappableCharacterAction;
                             // Initialize occurrence count to one
                             count = new int[1];
                             count[0] = 1;

@@ -659,6 +659,12 @@
         <code>:path</code> pseudo header fields from HTTP/2 push promises, so
         clients rejected the pushed requests. (abernal)
       </fix>
+      <fix>
+        Fix the training of the byte cache of the <code>StringCache</code> so
+        that it counts how often each string is used. Previously every string
+        was counted once, so the cache did not hold the most used strings.
+        (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">
