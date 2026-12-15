@@ -1118,8 +1118,6 @@ public class Nio2Endpoint extends AbstractJsseEndpoint<Nio2Channel,AsynchronousS
         }
 
         private class Nio2OperationState<A> extends OperationState<A> {
-            private volatile boolean reissued;
-
             private Nio2OperationState(boolean read, ByteBuffer[] buffers, int offset, int length, BlockingMode block,
                     long timeout, TimeUnit unit, A attachment, CompletionCheck check,
                     CompletionHandler<Long,? super A> handler, Semaphore semaphore,
@@ -1157,8 +1155,6 @@ public class Nio2Endpoint extends AbstractJsseEndpoint<Nio2Channel,AsynchronousS
             @Override
             public void run() {
                 if (read) {
-                    boolean continued = reissued;
-                    reissued = true;
                     long nBytes = 0;
                     // If there is still data inside the main read buffer, it needs to be read first
                     if (!socketBufferHandler.isReadBufferEmpty()) {
@@ -1175,9 +1171,15 @@ public class Nio2Endpoint extends AbstractJsseEndpoint<Nio2Channel,AsynchronousS
                     if (nBytes == 0) {
                         long readTimeout = timeout;
                         TimeUnit readUnit = unit;
-                        // A continued non-blocking read without a timeout picks up the current socket read timeout
+                        /*
+                         * A non-blocking read without a timeout that is continued after some data has been received
+                         * picks up the current socket read timeout. A read that has completed without providing any
+                         * data, which TLS does for a record that carries no application data such as a key update, is
+                         * still waiting for the first byte so it continues without a timeout.
+                         */
                         long socketReadTimeout = getReadTimeout();
-                        if (continued && block == BlockingMode.NON_BLOCK && timeout == 0 && socketReadTimeout > 0) {
+                        if (this.nBytes > 0 && block == BlockingMode.NON_BLOCK && timeout == 0 &&
+                                socketReadTimeout > 0) {
                             readTimeout = socketReadTimeout;
                             readUnit = TimeUnit.MILLISECONDS;
                         }

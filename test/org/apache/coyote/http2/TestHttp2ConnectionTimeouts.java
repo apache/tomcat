@@ -160,6 +160,61 @@ public class TestHttp2ConnectionTimeouts extends Http2TestBase {
 
 
     /*
+     * A TLS record that carries no application data, such as a TLS 1.3 key update, must not start the timeout that
+     * applies to a partially received frame. No part of a frame has been received so the connection is idle and must
+     * be left to the keep-alive timeout.
+     */
+    @Test
+    public void testTlsKeyUpdateDoesNotStartFrameTimeout() throws Exception {
+        enableHttp2(200, true, 2000, 2000, 25000, 5000, 5000);
+        configureAndStartWebApplication();
+        openClientConnection(true);
+        s.setSoTimeout(20000);
+
+        SSLSocket sslSocket = (SSLSocket) s;
+        sslSocket.setEnabledProtocols(new String[] { "TLSv1.3" });
+        SSLParameters parameters = sslSocket.getSSLParameters();
+        parameters.setApplicationProtocols(new String[] { "h2" });
+        sslSocket.setSSLParameters(parameters);
+        sslSocket.startHandshake();
+        Assert.assertEquals("h2", sslSocket.getApplicationProtocol());
+        Assert.assertEquals("TLSv1.3", sslSocket.getSession().getProtocol());
+
+        sendClientPreface();
+        // Server settings, acknowledgement of the client settings and the initial ping
+        while (!output.getTrace().contains("0-Settings-End") || !output.getTrace().contains("0-Settings-Ack") ||
+                !output.getTrace().contains("0-Ping-")) {
+            parser.readFrame();
+        }
+        output.clearTrace();
+
+        /*
+         * Reading the server's ping sent an acknowledgement. Make sure the server has read that, and everything else
+         * sent so far, before the key update is sent. Otherwise the server may read the key update along with the
+         * earlier frames, in which case the read provides data and the test would not test anything.
+         */
+        byte[] pingPayload = new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 };
+        sendPing(0, false, pingPayload);
+        while (!output.getTrace().contains("0-Ping-Ack-[1,2,3,4,5,6,7,8]")) {
+            parser.readFrame();
+        }
+        output.clearTrace();
+
+        // With TLS 1.3, starting a handshake on an established connection sends a key update
+        sslSocket.startHandshake();
+
+        // Idle for longer than the read timeout
+        Thread.sleep(4000);
+
+        // The connection must still be open
+        sendPing();
+        while (!output.getTrace().contains("0-Ping-Ack-[0,0,0,0,0,0,0,0]")) {
+            parser.readFrame();
+        }
+    }
+
+
+    /*
      * The client sends a complete HEADERS frame followed by only part of a DATA frame and then closes the connection.
      * The server must notice the failed read and close the connection. The failure is reported asynchronously after
      * part of the DATA frame has already been read inline, which previously left the connection open indefinitely.
