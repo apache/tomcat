@@ -17,19 +17,30 @@
 package org.apache.tomcat.util.buf;
 
 import java.nio.charset.CharacterCodingException;
+import java.nio.charset.Charset;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 
+import org.apache.tomcat.unittest.TesterLogValidationFilter;
+
 public class TestStringCache {
+
+    private static final String[] VALUES = new String[] { "a", "b", "c", "d", "e" };
 
     private final StringCache sc = new StringCache();
     private boolean byteEnabled;
+    private boolean charEnabled;
     private int trainThreshold;
     private int cacheSize;
 
@@ -56,18 +67,34 @@ public class TestStringCache {
     @Before
     public void saveSettings() {
         byteEnabled = sc.getByteEnabled();
+        charEnabled = sc.getCharEnabled();
         trainThreshold = sc.getTrainThreshold();
         cacheSize = sc.getCacheSize();
-        sc.reset();
+        clear();
     }
 
 
     @After
     public void restoreSettings() {
         sc.setByteEnabled(byteEnabled);
+        sc.setCharEnabled(charEnabled);
         sc.setTrainThreshold(trainThreshold);
         sc.setCacheSize(cacheSize);
+        clear();
+    }
+
+
+    /*
+     * reset() does not clear the training counts so clear them as well.
+     */
+    private void clear() {
         sc.reset();
+        synchronized (StringCache.bcStats) {
+            StringCache.bcStats.clear();
+        }
+        synchronized (StringCache.ccStats) {
+            StringCache.ccStats.clear();
+        }
     }
 
 
@@ -163,11 +190,378 @@ public class TestStringCache {
     }
 
 
+    @Test
+    public void testSettings() {
+        sc.setByteEnabled(true);
+        Assert.assertTrue(sc.getByteEnabled());
+        sc.setByteEnabled(false);
+        Assert.assertFalse(sc.getByteEnabled());
+        sc.setCharEnabled(true);
+        Assert.assertTrue(sc.getCharEnabled());
+        sc.setCharEnabled(false);
+        Assert.assertFalse(sc.getCharEnabled());
+        sc.setTrainThreshold(42);
+        Assert.assertEquals(42, sc.getTrainThreshold());
+        sc.setCacheSize(7);
+        Assert.assertEquals(7, sc.getCacheSize());
+    }
+
+
+    @Test
+    public void testByteCacheDisabled() {
+        sc.setByteEnabled(false);
+        sc.setTrainThreshold(0);
+        for (int i = 0; i < 3; i++) {
+            Assert.assertEquals("value", StringCache.toString(createByteChunk("value")));
+        }
+        Assert.assertTrue(StringCache.bcStats.isEmpty());
+        Assert.assertNull(StringCache.bcCache);
+    }
+
+
+    @Test
+    public void testByteCacheSkipsLongStrings() {
+        sc.setByteEnabled(true);
+        sc.setTrainThreshold(0);
+        String value = new String(new char[StringCache.maxStringSize]).replace('\0', 'x');
+        for (int i = 0; i < 3; i++) {
+            Assert.assertEquals(value, StringCache.toString(createByteChunk(value)));
+        }
+        Assert.assertTrue(StringCache.bcStats.isEmpty());
+        Assert.assertNull(StringCache.bcCache);
+    }
+
+
+    @Test
+    public void testByteCacheLookup() throws CharacterCodingException {
+        buildByteCache();
+
+        for (String value : VALUES) {
+            Assert.assertEquals(value, StringCache.toString(createByteChunk(value)));
+        }
+        Assert.assertEquals(5, sc.getAccessCountLong());
+        Assert.assertEquals(5, sc.getHitCountLong());
+
+        // Misses still return the right value
+        Assert.assertEquals("0", StringCache.toString(createByteChunk("0")));
+        Assert.assertEquals("bb", StringCache.toString(createByteChunk("bb")));
+        Assert.assertEquals("b", StringCache.toString(createByteChunk("b", StandardCharsets.ISO_8859_1)));
+        Assert.assertEquals("b",
+                StringCache.toString(createByteChunk("b"), CodingErrorAction.REPORT, CodingErrorAction.REPLACE));
+        Assert.assertEquals("b",
+                StringCache.toString(createByteChunk("b"), CodingErrorAction.REPLACE, CodingErrorAction.REPORT));
+        Assert.assertEquals(10, sc.getAccessCountLong());
+        Assert.assertEquals(5, sc.getHitCountLong());
+    }
+
+
+    @Test
+    public void testByteCacheSearch() {
+        buildByteCache();
+        StringCache.ByteEntry[] cache = StringCache.bcCache;
+
+        Assert.assertEquals(-1, StringCache.findClosest(createByteChunk("b"), cache, 0));
+        Assert.assertEquals(0, StringCache.findClosest(createByteChunk("z"), cache, 1));
+        Assert.assertEquals(-1, StringCache.findClosest(createByteChunk(""), cache, 5));
+        Assert.assertEquals(0, StringCache.findClosest(createByteChunk("a"), cache, 5));
+        Assert.assertEquals(1, StringCache.findClosest(createByteChunk("bb"), cache, 5));
+        Assert.assertEquals(2, StringCache.findClosest(createByteChunk("c"), cache, 5));
+        Assert.assertEquals(3, StringCache.findClosest(createByteChunk("d"), cache, 5));
+        Assert.assertEquals(4, StringCache.findClosest(createByteChunk("e"), cache, 5));
+        Assert.assertEquals(4, StringCache.findClosest(createByteChunk("z"), cache, 5));
+
+        // The chunk does not have to start at the beginning of its buffer
+        byte[] bytes = "xxc".getBytes(StandardCharsets.UTF_8);
+        ByteChunk offset = new ByteChunk();
+        offset.setBytes(bytes, 2, 1);
+        Assert.assertEquals(2, StringCache.findClosest(offset, cache, 5));
+        Assert.assertEquals(0, StringCache.compare(offset, bytes("c")));
+
+        Assert.assertEquals(-1, StringCache.compare(createByteChunk("b"), bytes("bb")));
+        Assert.assertEquals(1, StringCache.compare(createByteChunk("bb"), bytes("b")));
+        Assert.assertEquals(-1, StringCache.compare(createByteChunk("ab"), bytes("b")));
+        Assert.assertEquals(-1, StringCache.compare(createByteChunk("ab"), bytes("bb")));
+        Assert.assertEquals(1, StringCache.compare(createByteChunk("c"), bytes("b")));
+    }
+
+
+    @Test
+    public void testByteCacheSizeLimitWithTie() {
+        sc.setByteEnabled(true);
+        sc.setTrainThreshold(4);
+        sc.setCacheSize(2);
+        trainBytes("a", 3);
+        trainBytes("b", 1);
+        trainBytes("c", 1);
+
+        StringCache.toString(createByteChunk("a"));
+
+        // "a" is kept and only one of the two strings used once
+        Assert.assertEquals(2, StringCache.bcCache.length);
+        Assert.assertEquals("a", StringCache.bcCache[0].toString());
+        Assert.assertTrue("b".equals(StringCache.bcCache[1].toString()) ||
+                "c".equals(StringCache.bcCache[1].toString()));
+    }
+
+
+    @Test
+    public void testByteEntry() throws CharacterCodingException {
+        sc.setByteEnabled(true);
+        // The same string converted with different actions is counted separately
+        StringCache.toString(createByteChunk("b"), CodingErrorAction.REPLACE, CodingErrorAction.REPLACE);
+        StringCache.toString(createByteChunk("b"), CodingErrorAction.REPORT, CodingErrorAction.REPLACE);
+        StringCache.toString(createByteChunk("b"), CodingErrorAction.REPLACE, CodingErrorAction.REPORT);
+        StringCache.toString(createByteChunk("a"), CodingErrorAction.REPLACE, CodingErrorAction.REPLACE);
+
+        List<StringCache.ByteEntry> entries = new ArrayList<>(StringCache.bcStats.keySet());
+        Assert.assertEquals(4, entries.size());
+        for (StringCache.ByteEntry entry : entries) {
+            Assert.assertTrue(entry.equals(entry));
+            Assert.assertFalse(entry.equals(null));
+            Assert.assertFalse(entry.equals(entry.toString()));
+            for (StringCache.ByteEntry other : entries) {
+                if (other != entry) {
+                    Assert.assertFalse(entry.equals(other));
+                }
+            }
+        }
+
+        StringCache.ByteEntry empty1 = new StringCache.ByteEntry();
+        StringCache.ByteEntry empty2 = new StringCache.ByteEntry();
+        Assert.assertTrue(empty1.equals(empty2));
+        Assert.assertEquals(empty1.hashCode(), empty2.hashCode());
+    }
+
+
+    @Test
+    public void testCharCacheDisabled() {
+        sc.setCharEnabled(false);
+        sc.setTrainThreshold(0);
+        for (int i = 0; i < 3; i++) {
+            Assert.assertEquals("value", StringCache.toString(createCharChunk("value")));
+        }
+        Assert.assertTrue(StringCache.ccStats.isEmpty());
+        Assert.assertNull(StringCache.ccCache);
+    }
+
+
+    @Test
+    public void testCharCacheSkipsLongStrings() {
+        sc.setCharEnabled(true);
+        sc.setTrainThreshold(0);
+        String value = new String(new char[StringCache.maxStringSize]).replace('\0', 'x');
+        for (int i = 0; i < 3; i++) {
+            Assert.assertEquals(value, StringCache.toString(createCharChunk(value)));
+        }
+        Assert.assertTrue(StringCache.ccStats.isEmpty());
+        Assert.assertNull(StringCache.ccCache);
+    }
+
+
+    @Test
+    public void testCharCacheKeepsMostUsedString() {
+        sc.setCharEnabled(true);
+        sc.setTrainThreshold(20);
+        sc.setCacheSize(1);
+        for (int i = 0; i < 10; i++) {
+            StringCache.toString(createCharChunk("rare" + i));
+        }
+        trainChars("frequent", 11);
+
+        StringCache.toString(createCharChunk("frequent"));
+
+        Assert.assertEquals(1, StringCache.ccCache.length);
+        Assert.assertEquals("frequent", StringCache.ccCache[0].toString());
+    }
+
+
+    @Test
+    public void testCharCacheLookup() {
+        buildCharCache();
+
+        for (String value : VALUES) {
+            Assert.assertEquals(value, StringCache.toString(createCharChunk(value)));
+        }
+        Assert.assertEquals(5, sc.getAccessCountLong());
+        Assert.assertEquals(5, sc.getHitCountLong());
+
+        // Misses still return the right value
+        Assert.assertEquals("0", StringCache.toString(createCharChunk("0")));
+        Assert.assertEquals("bb", StringCache.toString(createCharChunk("bb")));
+        Assert.assertEquals(7, sc.getAccessCountLong());
+        Assert.assertEquals(5, sc.getHitCountLong());
+    }
+
+
+    @Test
+    public void testCharCacheSearch() {
+        buildCharCache();
+        StringCache.CharEntry[] cache = StringCache.ccCache;
+
+        Assert.assertEquals(-1, StringCache.findClosest(createCharChunk("b"), cache, 0));
+        Assert.assertEquals(0, StringCache.findClosest(createCharChunk("z"), cache, 1));
+        Assert.assertEquals(-1, StringCache.findClosest(createCharChunk(""), cache, 5));
+        Assert.assertEquals(0, StringCache.findClosest(createCharChunk("a"), cache, 5));
+        Assert.assertEquals(1, StringCache.findClosest(createCharChunk("bb"), cache, 5));
+        Assert.assertEquals(2, StringCache.findClosest(createCharChunk("c"), cache, 5));
+        Assert.assertEquals(3, StringCache.findClosest(createCharChunk("d"), cache, 5));
+        Assert.assertEquals(4, StringCache.findClosest(createCharChunk("e"), cache, 5));
+        Assert.assertEquals(4, StringCache.findClosest(createCharChunk("z"), cache, 5));
+
+        // The chunk does not have to start at the beginning of its buffer
+        CharChunk offset = new CharChunk();
+        offset.setChars("xxc".toCharArray(), 2, 1);
+        Assert.assertEquals(2, StringCache.findClosest(offset, cache, 5));
+        Assert.assertEquals(0, StringCache.compare(offset, "c".toCharArray()));
+
+        Assert.assertEquals(-1, StringCache.compare(createCharChunk("b"), "bb".toCharArray()));
+        Assert.assertEquals(1, StringCache.compare(createCharChunk("bb"), "b".toCharArray()));
+        Assert.assertEquals(-1, StringCache.compare(createCharChunk("ab"), "b".toCharArray()));
+        Assert.assertEquals(-1, StringCache.compare(createCharChunk("ab"), "bb".toCharArray()));
+        Assert.assertEquals(1, StringCache.compare(createCharChunk("c"), "b".toCharArray()));
+    }
+
+
+    @Test
+    public void testCharCacheSizeLimitWithTie() {
+        sc.setCharEnabled(true);
+        sc.setTrainThreshold(4);
+        sc.setCacheSize(2);
+        trainChars("a", 3);
+        trainChars("b", 1);
+        trainChars("c", 1);
+
+        StringCache.toString(createCharChunk("a"));
+
+        // "a" is kept and only one of the two strings used once
+        Assert.assertEquals(2, StringCache.ccCache.length);
+        Assert.assertEquals("a", StringCache.ccCache[0].toString());
+        Assert.assertTrue("b".equals(StringCache.ccCache[1].toString()) ||
+                "c".equals(StringCache.ccCache[1].toString()));
+    }
+
+
+    @Test
+    public void testCharEntry() {
+        buildCharCache();
+        StringCache.CharEntry a = StringCache.ccCache[0];
+        StringCache.CharEntry b = StringCache.ccCache[1];
+
+        Assert.assertTrue(a.equals(a));
+        Assert.assertFalse(a.equals(b));
+        Assert.assertFalse(a.equals("a"));
+        Assert.assertEquals("a".hashCode(), a.hashCode());
+    }
+
+
+    @Test
+    public void testCacheGenerationIsLogged() {
+        String loggerName = StringCache.class.getName();
+        // Hold a reference so the level is not lost when the logger is garbage collected
+        Logger logger = Logger.getLogger(loggerName);
+        Level level = logger.getLevel();
+        logger.setLevel(Level.ALL);
+        try {
+            sc.setByteEnabled(true);
+            sc.setCharEnabled(true);
+            sc.setTrainThreshold(0);
+
+            TesterLogValidationFilter byteFilter =
+                    TesterLogValidationFilter.add(Level.FINE, "ByteCache generation time", null, loggerName);
+            trainBytes("a", 2);
+            Assert.assertNotNull(StringCache.bcCache);
+            Assert.assertEquals(1, byteFilter.getMessageCount());
+
+            TesterLogValidationFilter charFilter =
+                    TesterLogValidationFilter.add(Level.FINE, "CharCache generation time", null, loggerName);
+            trainChars("a", 2);
+            Assert.assertNotNull(StringCache.ccCache);
+            Assert.assertEquals(1, charFilter.getMessageCount());
+        } finally {
+            logger.setFilter(null);
+            logger.setLevel(level);
+        }
+    }
+
+
+    /*
+     * Builds a byte cache holding "a" to "e". The strings are used a different number of times so that building the
+     * cache inserts entries at the start, at the end and between existing entries.
+     */
+    private void buildByteCache() {
+        sc.setByteEnabled(true);
+        sc.setTrainThreshold(14);
+        trainBytes("b", 5);
+        trainBytes("d", 4);
+        trainBytes("a", 3);
+        trainBytes("e", 2);
+        trainBytes("c", 1);
+        Assert.assertNull(StringCache.bcCache);
+
+        StringCache.toString(createByteChunk("b"));
+
+        Assert.assertEquals(Arrays.toString(VALUES), Arrays.toString(StringCache.bcCache));
+        Assert.assertEquals(0, sc.getAccessCountLong());
+    }
+
+
+    /*
+     * Builds a char cache holding "a" to "e" in the same way as buildByteCache().
+     */
+    private void buildCharCache() {
+        sc.setCharEnabled(true);
+        sc.setTrainThreshold(14);
+        trainChars("b", 5);
+        trainChars("d", 4);
+        trainChars("a", 3);
+        trainChars("e", 2);
+        trainChars("c", 1);
+        Assert.assertNull(StringCache.ccCache);
+
+        StringCache.toString(createCharChunk("b"));
+
+        Assert.assertEquals(Arrays.toString(VALUES), Arrays.toString(StringCache.ccCache));
+        Assert.assertEquals(0, sc.getAccessCountLong());
+    }
+
+
+    private static void trainBytes(String value, int times) {
+        for (int i = 0; i < times; i++) {
+            Assert.assertEquals(value, StringCache.toString(createByteChunk(value)));
+        }
+    }
+
+
+    private static void trainChars(String value, int times) {
+        for (int i = 0; i < times; i++) {
+            Assert.assertEquals(value, StringCache.toString(createCharChunk(value)));
+        }
+    }
+
+
+    private static byte[] bytes(String value) {
+        return value.getBytes(StandardCharsets.UTF_8);
+    }
+
+
     private static ByteChunk createByteChunk(String value) {
-        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+        return createByteChunk(value, StandardCharsets.UTF_8);
+    }
+
+
+    private static ByteChunk createByteChunk(String value, Charset charset) {
+        byte[] bytes = value.getBytes(charset);
         ByteChunk bc = new ByteChunk();
         bc.setBytes(bytes, 0, bytes.length);
-        bc.setCharset(StandardCharsets.UTF_8);
+        bc.setCharset(charset);
         return bc;
+    }
+
+
+    private static CharChunk createCharChunk(String value) {
+        char[] chars = value.toCharArray();
+        CharChunk cc = new CharChunk();
+        cc.setChars(chars, 0, chars.length);
+        return cc;
     }
 }
