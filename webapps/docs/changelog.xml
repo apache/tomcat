@@ -640,6 +640,13 @@
         <code>trailers</code> case-insensitively, rather than resetting the
         stream when the value is not in lower case. (abernal)
       </fix>
+      <fix>
+        Fix a bug in HTTP/2 where a blocking read of the request body treated
+        any wake-up without data, such as the receipt of an empty
+        <code>DATA</code> frame, as a read timeout and reset the stream. The
+        stream read timeout is now measured from the start of the read.
+        (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">
