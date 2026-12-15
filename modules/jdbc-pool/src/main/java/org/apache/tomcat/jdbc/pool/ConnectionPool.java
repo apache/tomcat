@@ -56,7 +56,6 @@ import javax.sql.XAConnection;
 
 import org.apache.juli.logging.Log;
 import org.apache.juli.logging.LogFactory;
-import org.apache.tomcat.jdbc.pool.interceptor.QueryTimeoutInterceptor;
 import org.apache.tomcat.jdbc.pool.interceptor.StatementCache;
 import org.apache.tomcat.jdbc.pool.interceptor.StatementFinalizer;
 import org.apache.tomcat.jdbc.pool.jmx.JmxUtil;
@@ -1318,42 +1317,30 @@ public class ConnectionPool {
 
     /**
      * Warns once at pool start when the configured interceptor order defeats one of the pool's own interceptors. A
-     * {@link org.apache.tomcat.jdbc.pool.interceptor.StatementCache} hit is served without invoking the rest of the
-     * chain, and a statement recycled into the cache carries query timeout zero, so a
-     * {@link org.apache.tomcat.jdbc.pool.interceptor.QueryTimeoutInterceptor} listed after the cache never sees the
-     * reuse and every cached statement executes with no timeout. And because a parked statement is deliberately left
-     * open, a {@link StatementFinalizer} listed after the cache still tracks that statement - it is reached only by the
-     * cache's own handle, never by the finalizer's close-aware proxy, so the close that parked it is invisible to the
-     * tracker - and the tracker's close on connection return then closes the parked statement out from under a live
-     * cache entry, leaving the next borrower with a closed statement. The chain is built back-to-front in
-     * {@link #setupConnection(PooledConnection)}, making the first-listed interceptor the outermost one, so both the
-     * timeout interceptor and the finalizer must be listed before the cache. This detection only reports the
-     * misconfiguration; the cache's own defence against the tracker beneath it is separate and does not depend on
-     * this check. A subclass of one of these interceptors inherits its job whatever it is named, so each role is
-     * recognised with {@link Class#isAssignableFrom} rather than by exact class - the same convention the pool's
-     * own {@code hasConnectionStateInterceptor} check follows.
+     * parked {@link org.apache.tomcat.jdbc.pool.interceptor.StatementCache} statement is deliberately left open, so a
+     * {@link StatementFinalizer} listed after the cache still tracks it - it is reached only by the cache's own
+     * handle, never by the finalizer's close-aware proxy, so the close that parked it is invisible to the tracker -
+     * and the tracker's close on connection return then closes the parked statement out from under a live cache
+     * entry, leaving the next borrower with a closed statement. The chain is built back-to-front in
+     * {@link #setupConnection(PooledConnection)}, making the first-listed interceptor the outermost one, so the
+     * finalizer must be listed before the cache. This detection only reports the misconfiguration; the cache's own
+     * defence against the tracker beneath it is separate and does not depend on this check. A subclass of one of
+     * these interceptors inherits its job whatever it is named, so each role is recognised with
+     * {@link Class#isAssignableFrom} rather than by exact class - the same convention the pool's own
+     * {@code hasConnectionStateInterceptor} check follows.
      *
      * @param proxies the parsed interceptor definitions, in configuration order
      */
     private void checkInterceptorOrder(PoolProperties.InterceptorDefinition[] proxies) {
         int firstCache = -1;
-        int firstTimeout = -1;
         int lastFinalizer = -1;
         for (int i = 0; i < proxies.length; i++) {
             try {
                 Class<? extends JdbcInterceptor> interceptorClass = proxies[i].getInterceptorClass();
-                // The roles are not exclusive: one class may inherit the job
-                // of more than one of them, and then it counts in all of the
-                // roles it fills, exactly as a chain listing them separately
-                // would.
+                // The roles are not exclusive: one class may fill both.
                 if (StatementCache.class.isAssignableFrom(interceptorClass)) {
                     if (firstCache < 0) {
                         firstCache = i;
-                    }
-                }
-                if (QueryTimeoutInterceptor.class.isAssignableFrom(interceptorClass)) {
-                    if (firstTimeout < 0) {
-                        firstTimeout = i;
                     }
                 }
                 if (StatementFinalizer.class.isAssignableFrom(interceptorClass)) {
@@ -1365,19 +1352,6 @@ public class ConnectionPool {
                 // rather than disturbing a pool that started successfully.
                 return;
             }
-        }
-        // The two checks read the same positions differently, because the two
-        // interceptors are defeated differently. A timeout interceptor listed
-        // before the first cache protects every cache hit: it sees the
-        // statement object the innermost cache hands back - hits included -
-        // and re-applies the timeout there, so one further down the chain is
-        // redundant but harmless and no warning belongs to that chain. A
-        // chain with no timeout interceptor at all is nothing to warn about
-        // either: firstTimeout stays -1. The finalizer, by contrast, is
-        // defeated by any finalizer beneath the cache no matter what is
-        // listed above it, so its check looks at the last one.
-        if (firstCache >= 0 && firstTimeout > firstCache) {
-            log.warn(MessageFactory.get("connectionPool.statementCacheBeforeQueryTimeout"));
         }
         // A finalizer beneath some cache is exactly lastFinalizer > firstCache, so this catches the case where
         // the finalizer is listed on both sides of the cache (firstFinalizer would sit before it and stay silent).
