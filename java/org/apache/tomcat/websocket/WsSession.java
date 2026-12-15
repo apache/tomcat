@@ -677,10 +677,11 @@ public class WsSession implements Session {
     /**
      * Closes the session without waiting for the remote endpoint to complete the closing handshake. This is used when
      * the connection could not be established, for example because the end point's onOpen method threw an exception.
-     * Such a session is not registered with the container so, unlike other sessions that are waiting for the closing
-     * handshake to complete, the session close timeout processing will never see this session. The close process has to
-     * be completed here instead, otherwise the resources associated with the session are never released - notably the
-     * end point instance and the encoders held by the instance manager.
+     * Unlike other sessions that are waiting for the closing handshake to complete, such a session is not left for the
+     * container's session close timeout processing. A session that was not yet registered with the container, for
+     * example because the frame used to process the WebSocket protocol could not be created, would never be seen by
+     * that processing. The close process has to be completed here, otherwise the resources associated with the session
+     * are never released - notably the end point instance and the encoders held by the instance manager.
      * <p>
      * If the close process has already been started, for example because the end point closed the session from its
      * onOpen method, the close reason provided here is ignored and the close process that was started is completed.
