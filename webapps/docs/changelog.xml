@@ -666,6 +666,11 @@
         any data, throw an <code>IOException</code> rather than reading beyond
         the end of the chunk. (dsoumis)
       </fix>
+      <fix>
+        When a <code>MessageBytes</code> copies bytes or characters from
+        another <code>MessageBytes</code>, clear its cached hash code and
+        numeric value so they describe the copied content. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">

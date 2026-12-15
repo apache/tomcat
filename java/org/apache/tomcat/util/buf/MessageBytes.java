@@ -613,6 +613,9 @@ public final class MessageBytes implements Cloneable, Serializable {
      * @throws IOException Writing overflow data to the output channel failed
      */
     public void duplicate(MessageBytes src) throws IOException {
+        // The cached values describe the old content
+        hasHashCode = false;
+        hasLongValue = false;
         switch (src.getType()) {
             case T_BYTES:
                 type = T_BYTES;
