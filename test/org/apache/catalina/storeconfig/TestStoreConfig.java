@@ -17,6 +17,7 @@
 package org.apache.catalina.storeconfig;
 
 import java.io.File;
+import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringReader;
 import java.io.StringWriter;
@@ -763,6 +764,66 @@ public class TestStoreConfig extends TomcatBaseTest {
         // The existing configuration file must not have been replaced
         Assert.assertFalse(Files.isSymbolicLink(serverXml.toPath()));
         Assert.assertEquals(original, Files.readString(serverXml.toPath(), StandardCharsets.UTF_8));
+    }
+
+    /**
+     * Verify that a failed write of the new context configuration file is reported and that the existing context
+     * configuration file is not replaced when the context is stored with a backup. PrintWriter swallows the
+     * IOException from the underlying stream, so the error flag has to be checked before the new file is promoted
+     * over the live one.
+     *
+     * @throws Exception if the test experiences an unexpected error
+     */
+    @Test
+    public void testStoreContextWithBackupWriteFailure() throws Exception {
+        Assume.assumeTrue("/dev/full is required for this test", new File("/dev/full").canWrite());
+        Tomcat tomcat = getTomcatInstance();
+        StoreConfigLifecycleListener storeConfigListener = new StoreConfigLifecycleListener();
+        tomcat.getServer().addLifecycleListener(storeConfigListener);
+        tomcat.getEngine().setRealm(new LockOutRealm());
+
+        File appDir = new File(getTemporaryDirectory(), "webapps/test");
+        if (!appDir.mkdirs()) {
+            Assert.fail("Unable to create the webapp directory");
+        }
+        Context context = tomcat.addContext("/test", appDir.getAbsolutePath());
+
+        File conf = new File(getTemporaryDirectory(), "conf");
+        if (!conf.mkdirs()) {
+            Assert.fail("Unable to create conf directory");
+        }
+        addDeleteOnTearDown(conf);
+        File contextXml = new File(conf, "test.xml");
+        String original = String.join("\n", "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+                "<!-- Store failure test -->", "<Context reloadable=\"true\">", "</Context>", "");
+        Files.writeString(contextXml.toPath(), original, StandardCharsets.UTF_8);
+
+        tomcat.start();
+        context.setConfigFile(contextXml.toURI().toURL());
+
+        // Make the write of the new configuration file fail: every write to /dev/full fails with ENOSPC
+        Files.createSymbolicLink(new File(conf, "test.xml.new").toPath(), new File("/dev/full").toPath());
+
+        IStoreConfig storeConfig = storeConfigListener.getStoreConfig();
+        StoreDescription desc = storeConfig.getRegistry().findDescription(StandardContext.class);
+        Assert.assertNotNull(desc);
+        boolean oldSeparate = desc.isStoreSeparate();
+        boolean oldBackup = desc.isBackup();
+        boolean oldExternalAllowed = desc.isExternalAllowed();
+        try {
+            desc.setStoreSeparate(true);
+            desc.setBackup(true);
+            desc.setExternalAllowed(true);
+            Assert.assertThrows(IOException.class, () -> desc.getStoreFactory().store(null, -2, context));
+        } finally {
+            desc.setStoreSeparate(oldSeparate);
+            desc.setBackup(oldBackup);
+            desc.setExternalAllowed(oldExternalAllowed);
+        }
+
+        // The existing configuration file must not have been replaced
+        Assert.assertFalse(Files.isSymbolicLink(contextXml.toPath()));
+        Assert.assertEquals(original, Files.readString(contextXml.toPath(), StandardCharsets.UTF_8));
     }
 
     private static String storeToString(StoreDescription desc, Object element) throws Exception {

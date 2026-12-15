@@ -159,6 +159,12 @@ public class StandardContextSF extends StoreFactoryBase {
             try (FileOutputStream fos = new FileOutputStream(config);
                     PrintWriter writer = new PrintWriter(new OutputStreamWriter(fos, getRegistry().getEncoding()))) {
                 writer.write(formatted);
+                // PrintWriter swallows the IOExceptions from the underlying stream, so the error flag has to be
+                // checked explicitly. The file has already been truncated at this point but the caller must at
+                // least be told that the new configuration was not written.
+                if (writer.checkError()) {
+                    throw new IOException(sm.getString("standardContextSF.writeError", config.getAbsolutePath()));
+                }
             }
         } else {
             super.store(aWriter, indent, aContext);
@@ -196,6 +202,12 @@ public class StandardContextSF extends StoreFactoryBase {
                 super.store(new PrintWriter(buffer), -2, aContext);
                 writer.write(XMLFormatPreserver.preserve(mover.getConfigOld(), buffer.toString(),
                         getRegistry().getEncoding()));
+                // PrintWriter swallows the IOExceptions from the underlying stream, so the error flag has to be
+                // checked explicitly before the new configuration file is promoted over the existing one
+                if (writer.checkError()) {
+                    throw new IOException(
+                            sm.getString("standardContextSF.writeError", mover.getConfigNew().getAbsolutePath()));
+                }
             }
             mover.move();
         }
