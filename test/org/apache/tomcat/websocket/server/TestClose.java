@@ -321,6 +321,29 @@ public class TestClose extends WebSocketBaseTest {
     }
 
 
+    @Test
+    public void testEmptyCloseFrameReportedAsNoStatusCode() throws Exception {
+        events.onMessageWait.countDown();
+
+        startServer(TestEndpointConfig.class);
+
+        TesterWsClient client = new TesterWsClient("localhost", getPort());
+        client.httpUpgrade(BaseEndpointConfig.PATH);
+        // Masked Close frame with an empty payload
+        client.write(new byte[] { (byte) 0x88, (byte) 0x80, 0x01, 0x02, 0x03, 0x04 });
+
+        byte[] frame = new byte[125];
+        int read = readFrame(client, frame, 2);
+
+        // RFC 6455, section 7.1.5: no status code means the close code is 1005
+        awaitOnClose(CloseCodes.NO_STATUS_CODE);
+        // RFC 6455, section 7.4.1: 1005 must not be sent so the Close frame is echoed with an empty payload
+        Assert.assertEquals(2, read);
+        Assert.assertEquals((byte) 0x88, frame[0]);
+        Assert.assertEquals(0, frame[1]);
+    }
+
+
     private static int readFrame(TesterWsClient client, byte[] frame, int expected) throws IOException {
         byte[] chunk = new byte[frame.length];
         int total = 0;

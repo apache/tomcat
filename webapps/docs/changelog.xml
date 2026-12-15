@@ -1057,6 +1057,14 @@
         by a character from U+E000 to U+FFFF as malformed rather than encoding
         the two characters as if they were a surrogate pair. (dsoumis)
       </fix>
+      <fix>
+        Report a WebSocket close frame received without a status code to the
+        application as 1005 (<code>NO_STATUS_CODE</code>) rather than 1000
+        (<code>NORMAL_CLOSURE</code>), as required by RFC 6455 section 7.1.5.
+        The close frame sent in response no longer includes a status code, so a
+        browser that calls <code>close()</code> with no arguments now reports
+        1005. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">
