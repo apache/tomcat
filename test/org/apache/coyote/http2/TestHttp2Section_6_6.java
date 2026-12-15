@@ -75,6 +75,10 @@ public class TestHttp2Section_6_6 extends Http2TestBase {
         String trace = output.getTrace();
 
         Assert.assertTrue(trace, trace.contains("3-PushPromise-2"));
+        Assert.assertTrue(trace, trace.contains("2-Header-[:method]-[GET]"));
+        Assert.assertTrue(trace, trace.contains("2-Header-[:scheme]-[http]"));
+        Assert.assertTrue(trace, trace.contains("2-Header-[:path]-[/simple]"));
+        Assert.assertTrue(trace, trace.contains("2-Header-[:authority]-[localhost:" + getPort() + "]"));
         Assert.assertTrue(trace, trace.contains("2-Header-[:status]-[200]"));
         Assert.assertTrue(trace, trace.contains("2-Body-8192"));
         Assert.assertTrue(trace, trace.contains("3-Header-[:status]-[200]"));

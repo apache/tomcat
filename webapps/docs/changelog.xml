@@ -638,6 +638,12 @@
         pre-shared keys continues to use the default TLS session ID context.
         (markt)
       </fix>
+      <fix>
+        Fix a regression in the previous release that removed the
+        <code>:method</code>, <code>:scheme</code>, <code>:authority</code> and
+        <code>:path</code> pseudo header fields from HTTP/2 push promises, so
+        clients rejected the pushed requests. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">
