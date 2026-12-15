@@ -591,20 +591,44 @@ public class WsWebSocketContainer implements WebSocketContainer, BackgroundProce
                     Integer.toString(httpResponse.status), authenticationType.getAuthenticateHeaderName()));
         }
 
-        String authScheme = authenticateHeaders.getFirst().split("\\s+", 2)[0];
-
-        Authenticator auth = AuthenticatorFactory.getAuthenticator(authScheme);
-
-        if (auth == null) {
-            throw new DeploymentException(sm.getString("wsWebSocketContainer.unsupportedAuthScheme",
-                    Integer.valueOf(httpResponse.status), authScheme));
-        }
-
-        userProperties.put(authenticationType.getAuthorizationHeaderName(),
-                auth.getAuthorization(authenticationMethod, authenticationUri, authenticateHeaders.getFirst(),
+        // RFC 7616, section 3.7: use the first challenge that is supported
+        String authorization = null;
+        AuthenticationException failure = null;
+        String unsupportedScheme = null;
+        for (String authenticateHeader : authenticateHeaders) {
+            if (authenticateHeader == null || authenticateHeader.isEmpty()) {
+                continue;
+            }
+            String authScheme = authenticateHeader.split("\\s+", 2)[0];
+            Authenticator auth = AuthenticatorFactory.getAuthenticator(authScheme);
+            if (auth == null) {
+                if (unsupportedScheme == null) {
+                    unsupportedScheme = authScheme;
+                }
+                continue;
+            }
+            try {
+                authorization = auth.getAuthorization(authenticationMethod, authenticationUri, authenticateHeader,
                         (String) userProperties.get(authenticationType.getUserNameProperty()),
                         (String) userProperties.get(authenticationType.getUserPasswordProperty()),
-                        (String) userProperties.get(authenticationType.getUserRealmProperty())));
+                        (String) userProperties.get(authenticationType.getUserRealmProperty()));
+                break;
+            } catch (AuthenticationException e) {
+                if (failure == null) {
+                    failure = e;
+                }
+            }
+        }
+
+        if (authorization == null) {
+            if (failure != null) {
+                throw failure;
+            }
+            throw new DeploymentException(sm.getString("wsWebSocketContainer.unsupportedAuthScheme",
+                    Integer.valueOf(httpResponse.status), unsupportedScheme));
+        }
+
+        userProperties.put(authenticationType.getAuthorizationHeaderName(), authorization);
 
         return connectToServerRecursive(clientEndpointHolder, clientEndpointConfiguration, serverEndpointUri,
                 redirectSet);
