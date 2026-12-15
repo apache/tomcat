@@ -95,4 +95,36 @@ public class TestMessageBytes {
         mb.setLong(l);
         Assert.assertEquals(mb.toStringType(), Long.toString(l));
     }
+
+
+    @Test
+    public void testDuplicateBytesClearsCachedValues() throws Exception {
+        MessageBytes src = MessageBytes.newInstance();
+        src.setBytes(new byte[] { '2' }, 0, 1);
+        doTestDuplicateClearsCachedValues(src);
+    }
+
+
+    @Test
+    public void testDuplicateCharsClearsCachedValues() throws Exception {
+        MessageBytes src = MessageBytes.newInstance();
+        src.setChars(new char[] { '2' }, 0, 1);
+        doTestDuplicateClearsCachedValues(src);
+    }
+
+
+    private void doTestDuplicateClearsCachedValues(MessageBytes src) throws Exception {
+        MessageBytes mb = MessageBytes.newInstance();
+        mb.setString("1");
+        // Fill the caches
+        Assert.assertEquals(1, mb.getLong());
+        int oldHashCode = mb.hashCode();
+
+        mb.duplicate(src);
+
+        Assert.assertEquals("2", mb.toString());
+        Assert.assertEquals(2, mb.getLong());
+        Assert.assertEquals(src.hashCode(), mb.hashCode());
+        Assert.assertNotEquals(oldHashCode, mb.hashCode());
+    }
 }
