@@ -1708,10 +1708,15 @@ public class DefaultServlet extends HttpServlet {
         ArrayList<Range> result = new ArrayList<>();
         TreeSet<Range> orderedRanges = new TreeSet<>();
         for (Ranges.Entry entry : ranges.getEntries()) {
-            // RFC 9110, section 14.1.2: skip unsatisfiable range-specs, keep invalid ones so they are rejected
-            boolean invalid = entry.getStart() != -1 && entry.getEnd() != -1 && entry.getEnd() < entry.getStart();
+            /*
+             * RFC 9110, sections 14.1.1 and 14.2: skip the unsatisfiable range-specs. Invalid range-specs, including
+             * those with a last-pos that is less than the first-pos, have already been rejected when the header was
+             * parsed.
+             *
+             * RFC 9110, section 14.1.2: first-pos must be below the length, suffix-length must be non-zero
+             */
             boolean satisfiable = entry.getStart() == -1 ? entry.getEnd() > 0 : entry.getStart() < fileLength;
-            if (!invalid && !satisfiable) {
+            if (!satisfiable) {
                 continue;
             }
             Range currentRange = new Range();
