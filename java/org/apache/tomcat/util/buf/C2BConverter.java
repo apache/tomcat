@@ -81,16 +81,6 @@ public final class C2BConverter {
     }
 
     /**
-     * Returns whether there are leftover characters pending encoding.
-     *
-     * @return true if there are leftovers
-     */
-    @Deprecated
-    public boolean isUndeflow() {
-        return isUnderflow();
-    }
-
-    /**
      * Convert the given characters to bytes.
      *
      * @param cc char input
