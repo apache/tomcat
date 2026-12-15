@@ -19,7 +19,6 @@ package org.apache.tomcat.websocket;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.Writer;
-import java.lang.reflect.InvocationTargetException;
 import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
@@ -27,6 +26,7 @@ import java.nio.charset.CharsetEncoder;
 import java.nio.charset.CoderResult;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.Future;
@@ -90,6 +90,16 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
     // State
     private volatile boolean closed = false;
     private boolean fragmented = false;
+    /*
+     * Set when a part of a data message has been passed to the transformations and the final part of that message has
+     * not yet been sent. A transformation may buffer a part without writing anything (PerMessageDeflate does) so
+     * fragmented, which tracks the wire, is not updated in that case. This is what determines whether a failed send
+     * can be recovered from.
+     */
+    private volatile boolean messageInProgress = false;
+    private final AtomicBoolean endpointClosed = new AtomicBoolean();
+    // Set when a write to the connection has failed, after which nothing more can be written to it
+    private volatile Throwable writeFailure = null;
     private boolean nextFragmented = false;
     private boolean text = false;
     private boolean nextText = false;
@@ -164,7 +174,12 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
             throw new IllegalArgumentException(sm.getString("wsRemoteEndpoint.nullData"));
         }
         stateMachine.binaryStart();
-        sendMessageBlock(Constants.OPCODE_BINARY, data, true);
+        try {
+            sendMessageBlock(Constants.OPCODE_BINARY, data, true);
+        } catch (IOException | RuntimeException e) {
+            handleSendFailure(true, e.getMessage());
+            throw e;
+        }
         stateMachine.complete(true);
     }
 
@@ -193,9 +208,20 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
         if (handler == null) {
             throw new IllegalArgumentException(sm.getString("wsRemoteEndpoint.nullHandler"));
         }
-        StateUpdateSendHandler sush = new StateUpdateSendHandler(handler, stateMachine);
+        StateUpdateSendHandler sush = new StateUpdateSendHandler(handler, this);
         stateMachine.binaryStart();
-        startMessage(Constants.OPCODE_BINARY, data, true, sush);
+        try {
+            startMessage(Constants.OPCODE_BINARY, data, true, sush);
+        } catch (RuntimeException re) {
+            if (sush.notified) {
+                // The send was processed and the handler has already been notified, so re is the handler's own
+                // exception. Don't notify the handler a second time and don't touch the state machine.
+                throw re;
+            }
+            // The message could not be sent, e.g. a transformation failed. Report the failure through the handler as
+            // required by the asynchronous contract and clean up the endpoint state.
+            reportSendFailure(handler, re);
+        }
     }
 
 
@@ -210,7 +236,12 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
             throw new IllegalArgumentException(sm.getString("wsRemoteEndpoint.nullData"));
         }
         stateMachine.binaryPartialStart();
-        sendMessageBlock(Constants.OPCODE_BINARY, partialByte, last);
+        try {
+            sendMessageBlock(Constants.OPCODE_BINARY, partialByte, last);
+        } catch (IOException | RuntimeException e) {
+            handleSendFailure(last, e.getMessage());
+            throw e;
+        }
         stateMachine.complete(last);
     }
 
@@ -285,8 +316,7 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
             }
             // The text could not be encoded. Report the failure through the handler as required
             // by the asynchronous contract and clean up the endpoint state.
-            handleSendFailure(true, re.getMessage());
-            handler.onResult(new SendResult(re));
+            reportSendFailure(handler, re);
             return;
         }
         // TextMessageSendHandler will update stateMachine when it completes
@@ -355,18 +385,44 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
 
 
     /**
-     * Handle a failed send. If part of a message has already been written to the wire, that
-     * message can never be completed, so the session is closed, as the other send failures do.
-     * Otherwise the state machine is restored so that the endpoint can be used again.
+     * Handle a failed send. If any part of the message has been passed to the transformations (which may buffer it, as
+     * PerMessageDeflate does, without writing anything) or written to the wire, the message can never be completed and
+     * the transformations and the wire are in a state that would corrupt the next message, so the session is closed, as
+     * the other send failures do. Otherwise nothing of the message has been started, so the state machine is restored
+     * so that the endpoint can be used again.
      *
      * @param last    whether the failed send was the last fragment of its message
      * @param message the failure message to use when closing the session
      */
     private void handleSendFailure(boolean last, String message) {
-        if (fragmented) {
+        if (messageInProgress || fragmented) {
             closeSession(message);
         } else {
-            stateMachine.complete(last);
+            stateMachine.failed(last);
+        }
+    }
+
+
+    /**
+     * Report a send that failed before the write, such as a message that could not be encoded, to the handler and
+     * handle the failure. If the endpoint can be used again, it is restored first so that the handler may send again.
+     * If the session has to be closed, the handler is notified first because closing the session fails any pending
+     * Future with a more generic exception than the one the send failed with.
+     *
+     * @param handler the handler to notify
+     * @param cause   the reason the send failed
+     */
+    private void reportSendFailure(SendHandler handler, Throwable cause) {
+        SendResult result = new SendResult(cause);
+        if (messageInProgress || fragmented) {
+            try {
+                handler.onResult(result);
+            } finally {
+                closeSession(cause.getMessage());
+            }
+        } else {
+            stateMachine.failed(true);
+            handler.onResult(result);
         }
     }
 
@@ -410,6 +466,10 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
         wsSession.updateLastActiveWrite();
 
         BlockingSendHandler bsh = new BlockingSendHandler();
+        boolean dataPart = isDataPart(opCode);
+        if (dataPart) {
+            messageInProgress = true;
+        }
 
         List<MessagePart> messageParts = new ArrayList<>();
         messageParts.add(new MessagePart(last, 0, opCode, payload, bsh, bsh, true, timeoutExpiry));
@@ -420,6 +480,9 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
         // that no message parts will be returned. If this is the case simply
         // return.
         if (messageParts.isEmpty()) {
+            if (dataPart && last) {
+                messageInProgress = false;
+            }
             return;
         }
 
@@ -464,7 +527,16 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
             payload.clear();
         }
 
+        if (dataPart && last) {
+            messageInProgress = false;
+        }
+
         endMessage(null, null);
+    }
+
+
+    private static boolean isDataPart(byte opCode) {
+        return !Util.isControl(opCode) && opCode != Constants.INTERNAL_OPCODE_FLUSH;
     }
 
 
@@ -499,6 +571,10 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
     void startMessage(byte opCode, ByteBuffer payload, boolean last, SendHandler handler, long timeoutExpiry) {
 
         wsSession.updateLastActiveWrite();
+
+        if (isDataPart(opCode)) {
+            messageInProgress = true;
+        }
 
         List<MessagePart> messageParts = new ArrayList<>();
         messageParts.add(new MessagePart(last, 0, opCode, payload, intermediateMessageHandler,
@@ -558,6 +634,28 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
     }
 
 
+    /*
+     * Removes the queued parts of the data message currently being written. There is only ever one data message in the
+     * queue. Any control messages are left in the queue.
+     *
+     * @return the final part removed, which holds the end handler for the message, or null if no part was queued
+     */
+    private MessagePart discardQueuedDataParts() {
+        MessagePart finalPart = null;
+        synchronized (messagePartLock) {
+            Iterator<MessagePart> iter = messagePartQueue.iterator();
+            while (iter.hasNext()) {
+                MessagePart mp = iter.next();
+                if (isDataPart(mp.getOpCode())) {
+                    finalPart = mp;
+                    iter.remove();
+                }
+            }
+        }
+        return finalPart;
+    }
+
+
     void endMessage(SendHandler handler, SendResult result) {
         boolean doWrite = false;
         MessagePart mpNext;
@@ -567,13 +665,14 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
             text = nextText;
 
             mpNext = messagePartQueue.poll();
-            if (mpNext == null) {
-                messagePartInProgress.release();
-            } else if (!closed) {
+            if (mpNext == null || closed) {
                 // Session may have been closed unexpectedly in the middle of
                 // sending a fragmented message closing the endpoint. If this
                 // happens, clearly there is no point trying to send the rest of
-                // the message.
+                // the message. Release the semaphore so that an attempt to send
+                // a close message fails at once rather than waiting for it.
+                messagePartInProgress.release();
+            } else {
                 doWrite = true;
             }
         }
@@ -603,7 +702,8 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
             nextFragmented = fragmented;
             nextText = text;
             outputBuffer.flip();
-            SendHandler flushHandler = new OutputBufferFlushSendHandler(outputBuffer, mp.getEndHandler());
+            SendHandler flushHandler =
+                    new OutputBufferFlushSendHandler(outputBuffer, new WriteResultHandler(this, mp.getEndHandler()));
             doWrite(flushHandler, mp.isBlocking(), mp.getWriteTimeoutExpiry(), outputBuffer);
             return;
         }
@@ -654,15 +754,16 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
         writeHeader(headerBuffer, mp.isFin(), mp.getRsv(), mp.getOpCode(), isMasked(), mp.getPayload(), mask, first);
         headerBuffer.flip();
 
+        SendHandler writeHandler = new WriteResultHandler(this, mp.getEndHandler());
         if (getBatchingAllowed() || isMasked()) {
             // Need to write via output buffer
             OutputBufferSendHandler obsh =
-                    new OutputBufferSendHandler(mp.getEndHandler(), mp.isBlocking(), mp.getWriteTimeoutExpiry(),
+                    new OutputBufferSendHandler(writeHandler, mp.isBlocking(), mp.getWriteTimeoutExpiry(),
                             headerBuffer, mp.getPayload(), mask, outputBuffer, !getBatchingAllowed(), this);
             obsh.write();
         } else {
             // Can write directly
-            doWrite(mp.getEndHandler(), mp.isBlocking(), mp.getWriteTimeoutExpiry(), headerBuffer, mp.getPayload());
+            doWrite(writeHandler, mp.isBlocking(), mp.getWriteTimeoutExpiry(), headerBuffer, mp.getPayload());
         }
 
         updateStats(payloadSize);
@@ -700,6 +801,56 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
             return Long.MAX_VALUE;
         }
         return System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout);
+    }
+
+
+    /*
+     * A write to the connection failed. Part of a frame may have been written and, if the write timed out, the write
+     * may still be outstanding and using the buffer it was given. Any further frame, including a close frame, would be
+     * read by the remote endpoint as the rest of the incomplete frame, and reusing the output buffer would change data
+     * the outstanding write still owns. Nothing more can be written to this connection: stop any further write,
+     * including the flush of any batched messages. The session is closed without a close frame.
+     */
+    private void writeFailed(Throwable cause) {
+        if (writeFailure == null) {
+            writeFailure = cause;
+        }
+        batchingAllowed.set(false);
+        closed = true;
+    }
+
+
+    /**
+     * Has a write to the connection failed? If it has, nothing more can be written to the connection, not even a close
+     * frame, and the session has to be closed without one.
+     *
+     * @return the reason the first write to fail failed or {@code null} if no write has failed
+     */
+    Throwable getWriteFailure() {
+        return writeFailure;
+    }
+
+
+    /**
+     * Wraps the handler for a write to the connection so that the end point is notified if the write fails.
+     */
+    private static class WriteResultHandler implements SendHandler {
+
+        private final WsRemoteEndpointImplBase endpoint;
+        private final SendHandler handler;
+
+        WriteResultHandler(WsRemoteEndpointImplBase endpoint, SendHandler handler) {
+            this.endpoint = endpoint;
+            this.handler = handler;
+        }
+
+        @Override
+        public void onResult(SendResult result) {
+            if (!result.isOK()) {
+                endpoint.writeFailed(result.getException());
+            }
+            handler.onResult(result);
+        }
     }
 
 
@@ -741,6 +892,18 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
 
         @Override
         public void onResult(SendResult result) {
+            if (!result.isOK()) {
+                /*
+                 * The message can't be completed. Don't write the rest of it, since the failure would then only be
+                 * reported once those writes had completed (and not at all if the final one succeeded). Discard the
+                 * remaining parts and report the failure through the end handler of the final part.
+                 */
+                MessagePart finalPart = endpoint.discardQueuedDataParts();
+                if (finalPart != null) {
+                    finalPart.getEndHandler().onResult(result);
+                    return;
+                }
+            }
             endpoint.endMessage(null, result);
         }
     }
@@ -836,29 +999,80 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
             return;
         }
 
+        /*
+         * Only the encoding is protected by the try block. The completion handler must not be called from within it
+         * since the send methods notify the handler themselves and, if the handler throws, it would be notified a
+         * second time with the exception it threw.
+         */
+        String textMessage = null;
+        ByteBuffer binaryMessage = null;
         try {
             if (encoder instanceof Encoder.Text) {
-                String msg = ((Encoder.Text) encoder).encode(obj);
-                sendStringByCompletion(msg, completion);
+                textMessage = ((Encoder.Text) encoder).encode(obj);
+                if (textMessage == null) {
+                    throw new IllegalArgumentException(sm.getString("wsRemoteEndpoint.nullData"));
+                }
             } else if (encoder instanceof Encoder.TextStream) {
                 try (Writer w = getSendWriter()) {
                     ((Encoder.TextStream) encoder).encode(obj, w);
                 }
-                completion.onResult(new SendResult());
             } else if (encoder instanceof Encoder.Binary) {
-                ByteBuffer msg = ((Encoder.Binary) encoder).encode(obj);
-                sendBytesByCompletion(msg, completion);
+                binaryMessage = ((Encoder.Binary) encoder).encode(obj);
+                if (binaryMessage == null) {
+                    throw new IllegalArgumentException(sm.getString("wsRemoteEndpoint.nullData"));
+                }
             } else if (encoder instanceof Encoder.BinaryStream) {
                 try (OutputStream os = getSendStream()) {
                     ((Encoder.BinaryStream) encoder).encode(obj, os);
                 }
-                completion.onResult(new SendResult());
             } else {
                 throw new EncodeException(obj, sm.getString("wsRemoteEndpoint.noEncoder", obj.getClass()));
             }
         } catch (Exception e) {
-            SendResult sr = new SendResult(e);
-            completion.onResult(sr);
+            completion.onResult(new SendResult(e));
+            return;
+        }
+
+        /*
+         * A failure to start the send (e.g. another message is in progress) is reported through the handler too, but
+         * only if the handler hasn't been notified. If it has, the exception is the handler's own.
+         */
+        NotificationTrackingSendHandler tracked = new NotificationTrackingSendHandler(completion);
+        try {
+            if (textMessage != null) {
+                sendStringByCompletion(textMessage, tracked);
+            } else if (binaryMessage != null) {
+                sendBytesByCompletion(binaryMessage, tracked);
+            } else {
+                // The stream encoders have written the message
+                tracked.onResult(new SendResult());
+            }
+        } catch (RuntimeException re) {
+            if (tracked.notified) {
+                throw re;
+            }
+            completion.onResult(new SendResult(re));
+        }
+    }
+
+
+    /*
+     * Records that the wrapped handler has been, or is about to be, notified so that an exception thrown by the handler
+     * can be distinguished from a failure to send.
+     */
+    private static final class NotificationTrackingSendHandler implements SendHandler {
+
+        private final SendHandler handler;
+        private volatile boolean notified = false;
+
+        NotificationTrackingSendHandler(SendHandler handler) {
+            this.handler = handler;
+        }
+
+        @Override
+        public void onResult(SendResult result) {
+            notified = true;
+            handler.onResult(result);
         }
     }
 
@@ -923,19 +1137,35 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
      * called.
      */
     void destroyEncoders() {
+        /*
+         * The entries are removed before the encoders are destroyed, so that neither a repeated call nor a concurrent
+         * one (the end point may be closed by the thread that detects a failed write and by the thread that reports
+         * it) destroys the encoders a second time.
+         */
+        List<EncoderEntry> entries;
+        synchronized (encoderEntries) {
+            entries = new ArrayList<>(encoderEntries);
+            encoderEntries.clear();
+        }
         InstanceManager instanceManager = wsSession.getInstanceManager();
-        for (EncoderEntry entry : encoderEntries) {
-            entry.getEncoder().destroy();
+        for (EncoderEntry entry : entries) {
+            // An encoder that fails to clean up must not prevent the remaining encoders from being destroyed, nor the
+            // connection from being closed.
+            try {
+                entry.getEncoder().destroy();
+            } catch (Throwable t) {
+                ExceptionUtils.handleThrowable(t);
+                log.warn(sm.getString("wsRemoteEndpoint.encoderDestroyFailed", entry.getClazz()), t);
+            }
             if (instanceManager != null) {
                 try {
                     instanceManager.destroyInstance(entry.getEncoder());
-                } catch (IllegalAccessException | InvocationTargetException e) {
-                    log.warn(sm.getString("wsRemoteEndpoint.encoderDestroyFailed", entry.getClazz()), e);
+                } catch (Throwable t) {
+                    ExceptionUtils.handleThrowable(t);
+                    log.warn(sm.getString("wsRemoteEndpoint.encoderDestroyFailed", entry.getClazz()), t);
                 }
             }
         }
-        // The entries are removed, so that a repeated call does not destroy the encoders a second time.
-        encoderEntries.clear();
     }
 
 
@@ -943,15 +1173,29 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
      * Closes all encoders associated with this endpoint.
      */
     public final void close() {
-        destroyEncoders();
-        // The transformation handles both input and output. It only needs to be
-        // closed once so it is closed here on the output side.
-        if (transformation != null) {
-            // The transformation is set once the connection is fully established. It is not set if the connection
-            // could not be established, in which case there is nothing to close here.
-            transformation.close();
+        /*
+         * There are several routes to this method. On the server, for example, a failed write closes the end point
+         * directly and the session is closed, on another thread, when that failure is reported. The end point is only
+         * closed once.
+         */
+        if (!endpointClosed.compareAndSet(false, true)) {
+            return;
         }
-        doClose();
+        try {
+            destroyEncoders();
+        } finally {
+            try {
+                // The transformation handles both input and output. It only needs to be
+                // closed once so it is closed here on the output side.
+                if (transformation != null) {
+                    // The transformation is set once the connection is fully established. It is not set if the
+                    // connection could not be established, in which case there is nothing to close here.
+                    transformation.close();
+                }
+            } finally {
+                doClose();
+            }
+        }
     }
 
 
@@ -1047,7 +1291,6 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
         private final ByteBuffer buffer;
         private final WsRemoteEndpointImplBase endpoint;
         private volatile boolean isDone = false;
-        private volatile boolean partialOnWire = false;
         // Set when the user's handler is about to be notified, so that a failure of the
         // notification itself can be distinguished from a failure of the send
         private volatile boolean notified = false;
@@ -1070,37 +1313,42 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
                 throw new IllegalArgumentException(cr.toString());
             }
             isDone = !cr.isOverflow();
-            if (isDone) {
-                // The last chunk. Capture the wire state before startMessage updates it: if
-                // earlier chunks have been written, part of this message is already on the
-                // wire and a failure of this chunk will leave that partial message there.
-                partialOnWire = endpoint.fragmented;
-            }
             buffer.flip();
             endpoint.startMessage(Constants.OPCODE_TEXT, buffer, isDone && isLast, this, writeTimeoutExpiry);
+        }
+
+        /*
+         * The write failed. Part of a frame may have reached the wire and the message can't be completed, so the
+         * endpoint can't be used for another message. Close the session rather than leave it able to frame the next
+         * message after an incomplete frame. The handler is notified first because closing the session fails any
+         * pending Future with a more generic exception than the one the write failed with.
+         */
+        private void notifyFailureAndClose(SendResult result) {
+            notified = true;
+            try {
+                handler.onResult(result);
+            } finally {
+                endpoint.closeSession(result.getException().getMessage());
+            }
         }
 
         @Override
         public void onResult(SendResult result) {
             if (isDone) {
-                if (result.isOK() || !partialOnWire) {
-                    // The send completed, or it failed before any of the message reached the
-                    // wire, so the endpoint can be used again
+                if (result.isOK()) {
+                    if (isLast) {
+                        // Clear the flag before the state machine is reopened. Once it is reopened another thread may
+                        // start the next message, which sets the flag, and that must not be cleared here.
+                        endpoint.messageInProgress = false;
+                    }
                     endpoint.stateMachine.complete(isLast);
+                    notified = true;
+                    handler.onResult(result);
                 } else {
-                    // The last chunk failed after earlier chunks had been written, so part of
-                    // this message is on the wire and can never be completed. Close the session
-                    // rather than leave the endpoint able to frame the next message as part of
-                    // the abandoned one.
-                    endpoint.closeSession(result.getException().getMessage());
+                    notifyFailureAndClose(result);
                 }
-                notified = true;
-                handler.onResult(result);
             } else if (!result.isOK()) {
-                // The message could not be sent in full. Handle the failure, then report it.
-                endpoint.handleSendFailure(true, result.getException().getMessage());
-                notified = true;
-                handler.onResult(result);
+                notifyFailureAndClose(result);
             } else if (closed) {
                 SendResult sr = new SendResult(new IOException(sm.getString("wsRemoteEndpoint.closedDuringMessage")));
                 endpoint.handleSendFailure(true, sr.getException().getMessage());
@@ -1119,9 +1367,8 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
                     // The next chunk could not be encoded. The write completion runs on a
                     // container thread, so the failure has to be handled here: report it
                     // through the handler and clean up the endpoint state.
-                    endpoint.handleSendFailure(true, re.getMessage());
                     notified = true;
-                    handler.onResult(new SendResult(re));
+                    endpoint.reportSendFailure(handler, re);
                 }
             }
         }
@@ -1367,7 +1614,12 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
                     timeoutExpiry = endpoint.getTimeoutExpiry(endpoint.getBlockingSendTimeout());
                 }
                 buffer.flip();
-                endpoint.sendMessageBlockInternal(Constants.OPCODE_BINARY, buffer, last, timeoutExpiry);
+                try {
+                    endpoint.sendMessageBlockInternal(Constants.OPCODE_BINARY, buffer, last, timeoutExpiry);
+                } catch (IOException | RuntimeException e) {
+                    endpoint.handleSendFailure(last, e.getMessage());
+                    throw e;
+                }
             }
             endpoint.stateMachine.complete(last);
             buffer.clear();
@@ -1544,6 +1796,22 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
             }
         }
 
+        /**
+         * Restore the state after a send failed before anything of the message was passed to the transformations or
+         * written to the wire, so the endpoint can be used again.
+         *
+         * @param last whether the failed send was the last fragment of its message
+         */
+        public synchronized void failed(boolean last) {
+            if (last) {
+                complete(true);
+            } else if (state == State.TEXT_PARTIAL_WRITING || state == State.BINARY_PARTIAL_WRITING) {
+                // The first fragment of a partial message failed so no message was started
+                state = State.OPEN;
+            }
+            // else: the writer or the stream is still open and the caller may close it
+        }
+
         private void checkState(State... required) {
             for (State state : required) {
                 if (this.state == state) {
@@ -1555,22 +1823,40 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
     }
 
 
-    private static class StateUpdateSendHandler implements SendHandler {
+    private static final class StateUpdateSendHandler implements SendHandler {
 
         private final SendHandler handler;
-        private final StateMachine stateMachine;
+        private final WsRemoteEndpointImplBase endpoint;
+        // Set when the user's handler is about to be notified, so that a failure of the notification itself can be
+        // distinguished from a failure of the send
+        private volatile boolean notified = false;
 
-        StateUpdateSendHandler(SendHandler handler, StateMachine stateMachine) {
+        StateUpdateSendHandler(SendHandler handler, WsRemoteEndpointImplBase endpoint) {
             this.handler = handler;
-            this.stateMachine = stateMachine;
+            this.endpoint = endpoint;
         }
 
         @Override
         public void onResult(SendResult result) {
-            // Complete the state machine whether the send succeeded or failed so that a failed
-            // send does not leave the endpoint stuck in a writing state
-            stateMachine.complete(true);
-            handler.onResult(result);
+            notified = true;
+            if (result.isOK()) {
+                // Clear the flag before the state machine is reopened. Once it is reopened another thread may start the
+                // next message, which sets the flag, and that must not be cleared here.
+                endpoint.messageInProgress = false;
+                endpoint.stateMachine.complete(true);
+                handler.onResult(result);
+            } else {
+                // The write failed. Part of a frame may have reached the wire and the transformations may be in an
+                // undefined state, so the endpoint can't be used for another message. Close the session rather than
+                // leave it able to frame the next message after an incomplete frame. The handler is notified first
+                // because closing the session fails any pending Future with a more generic exception than the one
+                // the write failed with.
+                try {
+                    handler.onResult(result);
+                } finally {
+                    endpoint.closeSession(result.getException().getMessage());
+                }
+            }
         }
     }
 
