@@ -17,10 +17,15 @@
 package org.apache.catalina.tribes.membership;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.lang.reflect.Field;
 import java.net.BindException;
+import java.net.InetAddress;
 import java.util.Properties;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.Assert;
 import org.junit.Test;
@@ -134,15 +139,118 @@ public class TestMcastService {
         // reset once the recovery thread has finished
         McastServiceImpl.RecoveryThread.recover(impl);
 
-        Field runningField = McastServiceImpl.RecoveryThread.class.getDeclaredField("running");
-        runningField.setAccessible(true);
-        AtomicBoolean running = (AtomicBoolean) runningField.get(null);
+        AtomicBoolean running = getRecoveryRunning();
         long deadline = System.currentTimeMillis() + 30000;
         while (running.get() && System.currentTimeMillis() < deadline) {
             Thread.sleep(50);
         }
         Assert.assertFalse("The running flag must be reset after the recovery attempt", running.get());
     }
+
+    /*
+     * Failing to start the recovery thread, most likely because the JVM cannot create another thread, is reported as
+     * an Error rather than an exception. The flag that limits recovery to one attempt at a time must still be
+     * released or no further recovery is attempted for any cluster in the JVM.
+     */
+    @Test
+    public void testRecoveryScheduleErrorDoesNotDisableRecovery() throws Exception {
+        TesterMcastServiceImpl impl = new TesterMcastServiceImpl();
+        impl.failThreadName = true;
+
+        try {
+            McastServiceImpl.RecoveryThread.recover(impl);
+            Assert.fail("The failure to schedule the recovery must be reported");
+        } catch (OutOfMemoryError expected) {
+            // Expected
+        }
+
+        Assert.assertFalse("The running flag must be reset after a failed schedule", getRecoveryRunning().get());
+    }
+
+
+    /*
+     * The receiver thread sleeps after an error before deciding whether recovery is required. If the receiver is
+     * stopped during that sleep, recovery must not be requested.
+     */
+    @Test(timeout = 60000)
+    public void testReceiverStoppedDuringErrorSleepDoesNotRecover() throws Exception {
+        TesterMcastServiceImpl impl = new TesterMcastServiceImpl();
+        impl.setRecoveryCounter(1);
+        impl.doRunReceiver = true;
+
+        Thread receiver = impl.new ReceiverThread();
+        receiver.setDaemon(true);
+        receiver.start();
+
+        // Hold the receiver in the pause that follows the first failure until it has been stopped
+        Assert.assertTrue(impl.backoffStarted.await(30, TimeUnit.SECONDS));
+        impl.doRunReceiver = false;
+        impl.backoffRelease.countDown();
+        receiver.join(30000);
+
+        Assert.assertFalse(receiver.isAlive());
+        Assert.assertEquals("Recovery must not be requested for a stopped receiver", 0, impl.recoveryRequests.get());
+    }
+
+
+    private static AtomicBoolean getRecoveryRunning() throws Exception {
+        Field runningField = McastServiceImpl.RecoveryThread.class.getDeclaredField("running");
+        runningField.setAccessible(true);
+        return (AtomicBoolean) runningField.get(null);
+    }
+
+
+    /*
+     * Does not open a socket. Fails every receive, holds the receiver in the pause that follows until released, counts
+     * recovery requests rather than acting on them and can fail the scheduling of a recovery in the way a failure to
+     * create a thread would.
+     */
+    private static class TesterMcastServiceImpl extends McastServiceImpl {
+
+        private final CountDownLatch backoffStarted = new CountDownLatch(1);
+        private final CountDownLatch backoffRelease = new CountDownLatch(1);
+        private final AtomicInteger recoveryRequests = new AtomicInteger();
+        private volatile boolean failThreadName = false;
+
+        TesterMcastServiceImpl() throws Exception {
+            super(new MemberImpl("127.0.0.1", 4000, 100), 100, 3000, 45564, null, InetAddress.getByName("228.0.0.4"),
+                    -1, -1, null, null, false);
+        }
+
+        @Override
+        protected void setupSocket() {
+            // NO-OP
+        }
+
+        @Override
+        public void receive() throws IOException {
+            throw new IOException("Simulated receive failure");
+        }
+
+        @Override
+        void receiveErrorBackoff() throws InterruptedException {
+            backoffStarted.countDown();
+            backoffRelease.await();
+        }
+
+        @Override
+        public boolean isRecoveryEnabled() {
+            if (failThreadName) {
+                return true;
+            }
+            recoveryRequests.incrementAndGet();
+            return false;
+        }
+
+        @Override
+        String getChannelNameSuffix() {
+            if (failThreadName) {
+                throw new OutOfMemoryError("Simulated failure to create a thread");
+            }
+            return super.getChannelNameSuffix();
+        }
+    }
+
 
     /*
      * The soTimeout and ttl reported through MBean must reflect the configuration, whether it is supplied through the
