@@ -362,13 +362,9 @@ public class StringCache {
                                 ByteEntry entry = list.get(i);
                                 tempChunk.setBytes(entry.name, 0, entry.name.length);
                                 int insertPos = findClosest(tempChunk, tempbcCache, n);
-                                if (insertPos == n) {
-                                    tempbcCache[n + 1] = entry;
-                                } else {
-                                    System.arraycopy(tempbcCache, insertPos + 1, tempbcCache, insertPos + 2,
-                                            n - insertPos - 1);
-                                    tempbcCache[insertPos + 1] = entry;
-                                }
+                                System.arraycopy(tempbcCache, insertPos + 1, tempbcCache, insertPos + 2,
+                                        n - insertPos - 1);
+                                tempbcCache[insertPos + 1] = entry;
                                 n++;
                             }
                             tempMap.remove(key);
@@ -478,13 +474,9 @@ public class StringCache {
                                 CharEntry entry = list.get(i);
                                 tempChunk.setChars(entry.name, 0, entry.name.length);
                                 int insertPos = findClosest(tempChunk, tempccCache, n);
-                                if (insertPos == n) {
-                                    tempccCache[n + 1] = entry;
-                                } else {
-                                    System.arraycopy(tempccCache, insertPos + 1, tempccCache, insertPos + 2,
-                                            n - insertPos - 1);
-                                    tempccCache[insertPos + 1] = entry;
-                                }
+                                System.arraycopy(tempccCache, insertPos + 1, tempccCache, insertPos + 2,
+                                        n - insertPos - 1);
+                                tempccCache[insertPos + 1] = entry;
                                 n++;
                             }
                             tempMap.remove(key);
