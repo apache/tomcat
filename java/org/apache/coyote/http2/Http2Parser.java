@@ -289,22 +289,7 @@ class Http2Parser {
         swallowPayload(streamId, FrameType.HEADERS.getId(), padLength, true, buffer);
 
         if (Flags.isEndOfHeaders(flags)) {
-            try {
-                // Validate the headers once complete
-                hpackDecoder.getStreamEmitterLock().lock();
-                try {
-                    hpackDecoder.getHeaderEmitter().validateHeaders();
-                } finally {
-                    hpackDecoder.getStreamEmitterLock().unlock();
-                }
-                onHeadersComplete(streamId);
-            } catch (StreamException se) {
-                // The block has been abandoned and any undecoded bytes left in the buffer
-                // would be decoded as part of the next header block on this connection.
-                // Force clearing of the buffer, as readRstFrame() does.
-                afterHeadersCompleteCleanUp(true);
-                throw se;
-            }
+            completeHeaderBlock(streamId);
         } else {
             headersCurrentStream = streamId;
         }
@@ -472,22 +457,7 @@ class Http2Parser {
         if (endOfHeaders) {
             headersCurrentStream = -1;
 
-            try {
-                // Validate the headers once complete
-                hpackDecoder.getStreamEmitterLock().lock();
-                try {
-                    hpackDecoder.getHeaderEmitter().validateHeaders();
-                } finally {
-                    hpackDecoder.getStreamEmitterLock().unlock();
-                }
-                onHeadersComplete(streamId);
-            } catch (StreamException se) {
-                // As readHeadersFrame(): force clearing of the buffer so that any undecoded
-                // bytes left by the abandoned block cannot leak into the next header block on
-                // this connection.
-                afterHeadersCompleteCleanUp(true);
-                throw se;
-            }
+            completeHeaderBlock(streamId);
         }
     }
 
@@ -688,22 +658,48 @@ class Http2Parser {
     }
 
 
-    protected void onHeadersComplete(int streamId) throws Http2Exception {
-        // Any left over data is a compression error
+    /**
+     * Complete a header block once the frame with the END_HEADERS flag has been read.
+     * <p>
+     * Any bytes left in the header buffer at this point are an HPACK field that is truncated at the end of the
+     * block. That is a decoding error and RFC 9113, section 4.3 requires it to be treated as a connection error of
+     * type COMPRESSION_ERROR. It has to be checked before the headers are validated. Otherwise a stream error
+     * recorded during decoding (e.g. a header limit) would be reported instead and the connection, whose HPACK state
+     * can no longer be trusted, would remain in use.
+     *
+     * @param streamId The stream the header block belongs to
+     *
+     * @throws Http2Exception If the header block could not be decoded or the headers are not valid
+     */
+    private void completeHeaderBlock(int streamId) throws Http2Exception {
         if (headerReadBuffer.position() > 0) {
             throw new ConnectionException(sm.getString("http2Parser.processFrameHeaders.decodingDataLeft"),
                     Http2Error.COMPRESSION_ERROR);
         }
 
-        synchronized (output) {
-            output.headersEnd(streamId, headersEndStream);
-
-            if (headersEndStream) {
-                headersEndStream = false;
+        try {
+            // Validate the headers once complete
+            hpackDecoder.getStreamEmitterLock().lock();
+            try {
+                hpackDecoder.getHeaderEmitter().validateHeaders();
+            } finally {
+                hpackDecoder.getStreamEmitterLock().unlock();
             }
+
+            synchronized (output) {
+                output.headersEnd(streamId, headersEndStream);
+
+                if (headersEndStream) {
+                    headersEndStream = false;
+                }
+            }
+        } catch (StreamException se) {
+            // The block is abandoned. The header buffer is known to be empty but release the reference to the stream
+            // and reset the buffer if it was expanded, as happens when a block completes normally.
+            afterHeadersCompleteCleanUp(false);
+            throw se;
         }
 
-        // We know from test above that buffer is empty so no need to force it to be cleared
         afterHeadersCompleteCleanUp(false);
     }
 
