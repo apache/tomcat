@@ -826,6 +826,14 @@
         <code>WsRemoteEndpointImplServer</code>, is now a
         <code>System.nanoTime()</code> value. (dsoumis)
       </fix>
+      <fix>
+        Do not send the reserved WebSocket close codes 1005
+        (<code>NO_STATUS_CODE</code>) and 1015
+        (<code>TLS_HANDSHAKE_FAILURE</code>) in a close frame, as required by
+        RFC 6455 section 7.4.1. A close frame for 1005 has no payload, so any
+        reason phrase is not sent, and 1015 is sent as 1002 (protocol error).
+        (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Tribes">
