@@ -17,18 +17,25 @@
 package org.apache.tomcat.util.buf;
 
 import java.io.IOException;
+import java.io.UnsupportedEncodingException;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.Charset;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CharsetEncoder;
+import java.nio.charset.CoderResult;
 import java.nio.charset.MalformedInputException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Locale;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 import org.junit.Assert;
 import org.junit.Test;
 
 import org.apache.catalina.connector.InputBuffer;
+import org.apache.tomcat.unittest.TesterLogValidationFilter;
 
 public class TestB2CConverter {
 
@@ -364,6 +371,185 @@ public class TestB2CConverter {
         Assert.assertEquals(0, bb.remaining());
         assertCharBufferEquals("a" + (char) 0xE9 + "b", cb);
         Assert.assertArrayEquals(new char[] { 0, 0, 0, 0, 'a', (char) 0xE9, 'b', 0 }, chars);
+    }
+
+
+    @Test
+    public void testGetCharsetByName() throws Exception {
+        Assert.assertEquals(StandardCharsets.UTF_8, B2CConverter.getCharset("UTF-8"));
+        Assert.assertEquals(StandardCharsets.ISO_8859_1, new B2CConverter(StandardCharsets.ISO_8859_1).getCharset());
+    }
+
+
+    @Test(expected = UnsupportedEncodingException.class)
+    public void testGetCharsetByNameUnknown() throws Exception {
+        B2CConverter.getCharset("x-does-not-exist");
+    }
+
+
+    @Test
+    public void testChunkOtherInputArray() throws Exception {
+        B2CConverter conv = new B2CConverter(StandardCharsets.UTF_8);
+        CharChunk cc = new CharChunk(8);
+        conv.convert(bytes('a'), cc, false);
+        conv.convert(bytes('b'), cc, false);
+        Assert.assertEquals("ab", cc.toString());
+    }
+
+
+    @Test
+    public void testChunkOverflow() throws Exception {
+        B2CConverter conv = new B2CConverter(StandardCharsets.UTF_8);
+        CharChunk cc = new CharChunk(1);
+        ByteChunk bc = bytes('a', 'b');
+        conv.convert(bc, cc, false);
+        Assert.assertEquals("a", cc.toString());
+        Assert.assertEquals(1, bc.getLength());
+    }
+
+
+    @Test(expected = MalformedInputException.class)
+    public void testChunkMalformed() throws Exception {
+        new B2CConverter(StandardCharsets.UTF_8).convert(bytes('a', 0xFF), new CharChunk(8), false);
+    }
+
+
+    @Test(expected = MalformedInputException.class)
+    public void testChunkLeftoverMalformed() throws Exception {
+        B2CConverter conv = new B2CConverter(StandardCharsets.UTF_8);
+        CharChunk cc = new CharChunk(8);
+        conv.convert(bytes(0xC3), cc, false);
+        conv.convert(bytes('a'), cc, false);
+    }
+
+
+    @Test(expected = MalformedInputException.class)
+    public void testBufferMalformed() throws Exception {
+        ByteBuffer bb = ByteBuffer.wrap(new byte[] { 'a', (byte) 0xFF });
+        new B2CConverter(StandardCharsets.UTF_8).convert(bb, newCharBuffer(8), new TesterInputBuffer(bb), false);
+    }
+
+
+    @Test(expected = MalformedInputException.class)
+    public void testBufferLeftoverMalformed() throws Exception {
+        B2CConverter conv = new B2CConverter(StandardCharsets.UTF_8);
+        CharBuffer cb = newCharBuffer(8);
+        ByteBuffer bb = ByteBuffer.wrap(new byte[] { (byte) 0xC3 });
+        TesterInputBuffer ib = new TesterInputBuffer(bb);
+        conv.convert(bb, cb, ib, false);
+        bb = ByteBuffer.wrap(new byte[] { 'a' });
+        conv.convert(bb, cb, ib, false);
+    }
+
+
+    @Test
+    public void testBufferLeftoverNoBytesRead() throws Exception {
+        B2CConverter conv = new B2CConverter(StandardCharsets.UTF_8);
+        CharBuffer cb = newCharBuffer(8);
+        ByteBuffer bb = ByteBuffer.allocate(8);
+        bb.put((byte) 0xC3).flip();
+        TesterInputBuffer ib = new TesterInputBuffer(bb);
+        conv.convert(bb, cb, ib, false);
+        // No bytes are available yet, so the held back byte is kept even at the end of the input
+        ib.setNextRealBytes(new byte[0]);
+        conv.convert(bb, cb, ib, true);
+        ib.setNextRealBytes(new byte[] { (byte) 0xA9 });
+        conv.convert(bb, cb, ib, true);
+        assertCharBufferEquals(String.valueOf((char) 0xE9), cb);
+    }
+
+
+    @Test
+    public void testRecycle() throws Exception {
+        B2CConverter conv = new B2CConverter(StandardCharsets.UTF_8);
+        CharChunk cc = new CharChunk(8);
+        conv.convert(bytes(0xC3), cc, false);
+        conv.recycle();
+        // The held back byte was dropped so this is a complete character
+        conv.convert(bytes('a'), cc, false);
+        Assert.assertEquals("a", cc.toString());
+    }
+
+
+    @Test
+    public void testRecycleDecoderResetFails() throws Exception {
+        B2CConverter conv = new B2CConverter(new ResetFailsCharset());
+        CharChunk cc = new CharChunk(8);
+        conv.convert(bytes('a', 0xC3), cc, false);
+
+        // Hold a reference so the filter is not lost when the logger is garbage collected
+        String loggerName = B2CConverter.class.getName();
+        Logger logger = Logger.getLogger(loggerName);
+        try {
+            TesterLogValidationFilter filter = TesterLogValidationFilter.add(Level.WARNING,
+                    "Failed to reset instance of decoder for character set [x-test-reset-fails]",
+                    "IllegalStateException", loggerName);
+            conv.recycle();
+            Assert.assertEquals(1, filter.getMessageCount());
+        } finally {
+            logger.setFilter(null);
+        }
+        // The held back byte is dropped even though the decoder could not be reset
+        conv.convert(bytes('b'), cc, false);
+        Assert.assertEquals("ab", cc.toString());
+    }
+
+
+    private static ByteChunk bytes(int... values) {
+        byte[] b = new byte[values.length];
+        for (int i = 0; i < values.length; i++) {
+            b[i] = (byte) values[i];
+        }
+        ByteChunk bc = new ByteChunk();
+        bc.setBytes(b, 0, b.length);
+        return bc;
+    }
+
+
+    /*
+     * Decodes each byte below 0x80 as that char, holds back other bytes until more input arrives, and fails when it
+     * is reset.
+     */
+    private static class ResetFailsCharset extends Charset {
+
+        ResetFailsCharset() {
+            super("x-test-reset-fails", null);
+        }
+
+        @Override
+        public boolean contains(Charset cs) {
+            return false;
+        }
+
+        @Override
+        public CharsetDecoder newDecoder() {
+            return new CharsetDecoder(this, 1, 1) {
+
+                @Override
+                protected CoderResult decodeLoop(ByteBuffer in, CharBuffer out) {
+                    while (in.hasRemaining()) {
+                        if (in.get(in.position()) < 0) {
+                            return CoderResult.UNDERFLOW;
+                        }
+                        if (!out.hasRemaining()) {
+                            return CoderResult.OVERFLOW;
+                        }
+                        out.put((char) in.get());
+                    }
+                    return CoderResult.UNDERFLOW;
+                }
+
+                @Override
+                protected void implReset() {
+                    throw new IllegalStateException();
+                }
+            };
+        }
+
+        @Override
+        public CharsetEncoder newEncoder() {
+            throw new UnsupportedOperationException();
+        }
     }
 
 
