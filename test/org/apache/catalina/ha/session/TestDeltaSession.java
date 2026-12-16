@@ -127,5 +127,31 @@ public class TestDeltaSession {
         // Positive interval that has not yet elapsed
         session.setLastTimeReplicated(System.currentTimeMillis());
         Assert.assertFalse(session.isAccessReplicate());
+
+        // Positive interval that has partly elapsed
+        session.setLastTimeReplicated(System.currentTimeMillis() - 30 * 1000L);
+        Assert.assertFalse(session.isAccessReplicate());
+    }
+
+
+    @Test
+    public void testUpdateLastTimeReplicated() {
+        DeltaSession session = new DeltaSession(new StandardManager());
+        session.setMaxInactiveInterval(60);
+        session.setLastTimeReplicated(System.currentTimeMillis() - 3600 * 1000L);
+        Assert.assertTrue(session.isAccessReplicate());
+
+        long beforeNanos = System.nanoTime();
+        long before = System.currentTimeMillis();
+        long result = session.updateLastTimeReplicated();
+        long after = System.currentTimeMillis();
+        long afterNanos = System.nanoTime();
+
+        Assert.assertEquals(result, session.getLastTimeReplicated());
+        Assert.assertTrue(result >= before && result <= after);
+        // The monotonic time must be read directly rather than derived from the wall clock
+        long nanos = session.getLastTimeReplicatedNanos();
+        Assert.assertTrue(nanos - beforeNanos >= 0 && afterNanos - nanos >= 0);
+        Assert.assertFalse(session.isAccessReplicate());
     }
 }

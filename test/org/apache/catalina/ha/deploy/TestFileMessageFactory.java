@@ -105,4 +105,32 @@ public class TestFileMessageFactory {
             }
         }
     }
+
+    @Test
+    public void testIsValid() throws Exception {
+        File source = File.createTempFile("test-source", ".war");
+        try {
+            FileMessageFactory factory = FileMessageFactory.getInstance(source, false);
+            try {
+                // No limit
+                Assert.assertTrue(factory.isValid());
+
+                // Limit not reached
+                factory.setMaxValidTime(60);
+                Thread.sleep(100);
+                Assert.assertTrue(factory.isValid());
+
+                // Limit reached. The idle time is in whole seconds and has to exceed the limit.
+                factory.setMaxValidTime(1);
+                Thread.sleep(2100);
+                Assert.assertFalse(factory.isValid());
+            } finally {
+                factory.cleanup();
+            }
+        } finally {
+            if (source.exists() && !source.delete()) {
+                System.out.println("Could not delete " + source);
+            }
+        }
+    }
 }

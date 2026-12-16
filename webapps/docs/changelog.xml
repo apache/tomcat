@@ -782,7 +782,7 @@
         <code>FileMessageFactory</code> last modified time, are now
         <code>System.nanoTime()</code> values, and the total request and send
         times that <code>ReplicationValve</code> accumulates are now in
-        nanoseconds. (dsoumis)
+        microseconds. (dsoumis)
       </fix>
     </changelog>
   </subsection>
