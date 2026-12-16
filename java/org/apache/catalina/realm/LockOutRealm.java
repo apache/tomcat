@@ -976,25 +976,23 @@ public class LockOutRealm extends CombinedRealm {
         /**
          * Get the time of the last failure.
          *
-         * @return the last failure time, measured with {@link System#nanoTime()}, or {@link Long#MIN_VALUE} if no
-         *             failure has been registered yet
+         * @return the last failure time, measured with {@link System#nanoTime()}
          */
         public long getLastFailureTime() {
             return lastFailureTimeNanos;
         }
 
         /**
-         * Get the time that has elapsed since the last failure.
+         * Get the time that has elapsed since the last failure. Until a failure is registered, this is the time since
+         * the record was created.
          *
-         * @return the time since the last failure in nanoseconds, or {@link Long#MAX_VALUE} if no failure has been
-         *             registered yet
+         * @return the time since the last failure in nanoseconds
          */
         public long getTimeSinceLastFailure() {
-            // Use the getter so that a sub-class that provides its own last failure time is respected
+            // Use the getter so that a sub-class that provides its own last failure time is respected. Read the last
+            // failure time before the current time so that a failure registered concurrently cannot result in a
+            // negative elapsed time.
             long lastFailureTime = getLastFailureTime();
-            if (lastFailureTime == Long.MIN_VALUE) {
-                return Long.MAX_VALUE;
-            }
             return System.nanoTime() - lastFailureTime;
         }
 
@@ -1005,12 +1003,7 @@ public class LockOutRealm extends CombinedRealm {
             // Set the time before incrementing the failure count so that a concurrent
             // check never sees a failure count at or above the threshold without a
             // failure time.
-            long now = System.nanoTime();
-            if (now == Long.MIN_VALUE) {
-                // Reserved for no failure registered
-                now++;
-            }
-            lastFailureTimeNanos = now;
+            lastFailureTimeNanos = System.nanoTime();
             failures.incrementAndGet();
         }
     }
