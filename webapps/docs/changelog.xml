@@ -699,6 +699,13 @@
         and writes to the correct part of the array of a buffer that is a slice
         of a larger buffer. (dsoumis)
       </fix>
+      <fix>
+        Fix <code>C2BConverter</code> so that a character it holds back
+        between conversions, such as the first half of a surrogate pair, is no
+        longer lost when the next conversion has no input, does not have room
+        for the complete character, or starts with a surrogate pair after a
+        held back character that is malformed. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">
