@@ -378,7 +378,17 @@ public abstract class AbstractSender implements DataSender {
     }
 
     /**
-     * Sets the connection timestamp.
+     * Records the current time as the time the connection was established. The time used for the keepalive expiry
+     * check is read directly from {@link System#nanoTime()} so that it is not affected by a change to the system clock.
+     */
+    protected void recordConnectTime() {
+        this.connectTimeNanos = System.nanoTime();
+        this.connectTime = System.currentTimeMillis();
+    }
+
+    /**
+     * Sets the connection timestamp. The time used for the keepalive expiry check is derived from the age of the
+     * provided timestamp. Use {@link #recordConnectTime()} when the connection has just been established.
      * @param connectTime the connect time timestamp, in epoch milliseconds
      */
     public void setConnectTime(long connectTime) {
