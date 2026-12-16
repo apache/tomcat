@@ -107,6 +107,41 @@ public final class C2BConverter {
             bb.limit(bc.getBuffer().length);
             bb.position(bc.getEnd());
         }
+        CoderResult result;
+        // Parse leftover if any are present
+        if (leftovers.position() > 0) {
+            // Encode the leftovers, adding input chars one at a time while
+            // they end with an incomplete character. subtract() reads from the
+            // input channel, if any, when the char chunk is empty. The
+            // leftovers are ready for writing whenever subtract() is called so
+            // they are kept if it throws.
+            leftovers.flip();
+            result = encoder.encode(leftovers, bb, false);
+            leftovers.compact();
+            while (result.isUnderflow() && leftovers.position() > 0) {
+                // Publish any bytes written so far in case subtract() throws
+                bc.setEnd(bb.position());
+                int c = cc.subtract();
+                if (c < 0) {
+                    break;
+                }
+                leftovers.put((char) c);
+                leftovers.flip();
+                result = encoder.encode(leftovers, bb, false);
+                leftovers.compact();
+            }
+            if (result.isError() || result.isMalformed()) {
+                result.throwException();
+            }
+            if (leftovers.position() > 0) {
+                // More input or more room in the output is needed. Keep the
+                // leftovers for the next call.
+                bc.setEnd(bb.position());
+                return;
+            }
+        }
+        // Reading from the input channel may have changed the char chunk so
+        // only now set up the char buffer
         if ((cb == null) || (cb.array() != cc.getBuffer())) {
             // Create a new char buffer if anything changed
             cb = CharBuffer.wrap(cc.getBuffer(), cc.getStart(), cc.getLength());
@@ -114,30 +149,6 @@ public final class C2BConverter {
             // Initialize the char buffer
             cb.limit(cc.getEnd());
             cb.position(cc.getStart());
-        }
-        CoderResult result;
-        // Parse leftover if any are present
-        if (leftovers.position() > 0) {
-            int pos = bb.position();
-            // Loop until one char is encoded or there is an encoder error
-            do {
-                int c = cc.subtract();
-                if (c < 0) {
-                    leftovers.flip();
-                    result = encoder.encode(leftovers, bb, false);
-                    break;
-                }
-                leftovers.put((char) c);
-                leftovers.flip();
-                result = encoder.encode(leftovers, bb, false);
-                leftovers.position(leftovers.limit());
-                leftovers.limit(leftovers.array().length);
-            } while (result.isUnderflow() && (bb.position() == pos));
-            if (result.isError() || result.isMalformed()) {
-                result.throwException();
-            }
-            cb.position(cc.getStart());
-            leftovers.position(0);
         }
         // Do the encoding and get the results into the byte chunk and the char
         // chunk
@@ -189,25 +200,27 @@ public final class C2BConverter {
         CoderResult result;
         // Parse leftover if any are present
         if (leftovers.position() > 0) {
-            int pos = bb.position();
-            // Loop until one char is encoded or there is an encoder error
-            do {
-                if (!cc.hasRemaining()) {
-                    leftovers.flip();
-                    result = encoder.encode(leftovers, bb, false);
-                    break;
-                }
+            // Encode the leftovers, adding input chars one at a time while
+            // they end with an incomplete character
+            leftovers.flip();
+            result = encoder.encode(leftovers, bb, false);
+            leftovers.compact();
+            while (result.isUnderflow() && leftovers.position() > 0 && cc.hasRemaining()) {
                 leftovers.put(cc.get());
                 leftovers.flip();
                 result = encoder.encode(leftovers, bb, false);
-                leftovers.position(leftovers.limit());
-                leftovers.limit(leftovers.array().length);
-            } while (result.isUnderflow() && (bb.position() == pos));
+                leftovers.compact();
+            }
             if (result.isError() || result.isMalformed()) {
                 result.throwException();
             }
             cb.position(cc.arrayOffset() + cc.position());
-            leftovers.position(0);
+            if (leftovers.position() > 0) {
+                // More input or more room in the output is needed. Keep the
+                // leftovers for the next call.
+                bc.limit(bb.position() - bc.arrayOffset());
+                return;
+            }
         }
         // Do the encoding and get the results into the byte chunk and the char
         // chunk
