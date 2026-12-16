@@ -885,6 +885,11 @@
         <code>qop</code> parameter as a token rather than a quoted string, as
         required by RFC 7616 section 3.4. (abernal)
       </fix>
+      <fix>
+        When sending a text message, report a high surrogate that is followed
+        by a character from U+E000 to U+FFFF as malformed rather than encoding
+        the two characters as if they were a surrogate pair. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Tribes">
