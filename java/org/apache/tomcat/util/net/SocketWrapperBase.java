@@ -1723,12 +1723,13 @@ public abstract class SocketWrapperBase<E> {
             synchronized (state) {
                 if (state.state == CompletionState.PENDING) {
                     try {
-                        long timeoutExpiry = System.nanoTime() + unit.toNanos(timeout);
+                        long timeoutNanos = unit.toNanos(timeout);
+                        long startNanos = System.nanoTime();
                         // Spurious wake-ups are possible. Keep waiting until state changes or timeout expires. The
                         // remaining time is passed to wait() at nanosecond precision so that a remaining time of
                         // less than a millisecond is not truncated to zero and timed out early.
                         while (state.state == CompletionState.PENDING) {
-                            long remainingNanos = timeoutExpiry - System.nanoTime();
+                            long remainingNanos = getRemainingNanos(timeoutNanos, startNanos, System.nanoTime());
                             if (remainingNanos <= 0) {
                                 break;
                             }
@@ -1758,6 +1759,24 @@ public abstract class SocketWrapperBase<E> {
             }
         }
         return state.state;
+    }
+
+
+    /**
+     * Calculates how much of a timeout remains. A timeout that is zero or negative has no time remaining, however
+     * extreme the value, so the calculation cannot wrap around to a long wait.
+     *
+     * @param timeoutNanos the timeout in nanoseconds
+     * @param startNanos   the time the timeout started, measured with {@link System#nanoTime()}
+     * @param nowNanos     the current time, measured with {@link System#nanoTime()}
+     *
+     * @return the time remaining in nanoseconds, which is zero or negative once the timeout has expired
+     */
+    static long getRemainingNanos(long timeoutNanos, long startNanos, long nowNanos) {
+        if (timeoutNanos <= 0) {
+            return 0;
+        }
+        return timeoutNanos - (nowNanos - startNanos);
     }
 
 
