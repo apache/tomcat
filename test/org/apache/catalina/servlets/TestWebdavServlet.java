@@ -576,7 +576,8 @@ public class TestWebdavServlet extends TomcatBaseTest {
         Assert.assertEquals(HttpServletResponse.SC_OK, client.getStatusCode());
         String clientBody = client.getResponseBody();
         Assert.assertTrue(clientBody.contains("urn:uuid:"));
-        Assert.assertTrue(clientBody.contains("Second-25"));
+        // The timeout reported straight after the lock is granted is the timeout that was granted
+        Assert.assertTrue(clientBody, clientBody.contains(">Second-259<"));
         String lockToken = null;
         for (String header : client.getResponseHeaders()) {
             if (header.startsWith("Lock-Token: ")) {
@@ -771,6 +772,7 @@ public class TestWebdavServlet extends TomcatBaseTest {
         client.processRequest(true);
         Assert.assertEquals(HttpServletResponse.SC_OK, client.getStatusCode());
         Assert.assertTrue(client.getResponseBody().contains("urn:uuid:"));
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains(">Second-20<"));
         lockToken = null;
         for (String header : client.getResponseHeaders()) {
             if (header.startsWith("Lock-Token: ")) {
