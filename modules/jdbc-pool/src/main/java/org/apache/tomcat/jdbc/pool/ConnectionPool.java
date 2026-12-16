@@ -1773,7 +1773,7 @@ public class ConnectionPool {
             // expired idle connection - a phantom release of a slot that
             // stands for a live one. Stamp the moment it entered the queue so
             // it ages like the connection it stands in for.
-            placeholder.setTimestamp(System.currentTimeMillis());
+            placeholder.setTimestampNow();
             if (!idle.offer(placeholder)) {
                 size.decrementAndGet(); // hand the claimed slot back
                 log.warn(MessageFactory.get("connectionPool.failedToAddNewConnection"));
@@ -2054,7 +2054,7 @@ public class ConnectionPool {
      *             closed
      */
     private boolean publishBorrowedConnection(PooledConnection con) {
-        con.setTimestamp(System.currentTimeMillis());
+        con.setTimestampNow();
         if (poolProperties.isLogAbandoned()) {
             con.setStackTraceElements(getThreadDumpElements());
         }
@@ -2590,7 +2590,7 @@ public class ConnectionPool {
                                         PoolUtilities.maskCredentials(x));
                             }
                             con.setStackTrace(null);
-                            con.setTimestamp(System.currentTimeMillis());
+                            con.setTimestampNow();
                             if (isClosed()) {
                                 // The pool closed while this return was in
                                 // flight: the checks above each read the flag
@@ -2799,6 +2799,7 @@ public class ConnectionPool {
                 return;
             }
             long now = System.nanoTime();
+            long nowMillis = System.currentTimeMillis();
             Iterator<PooledConnection> unlocked = idle.iterator();
             // Walk every idle connection: a purge-stale connection is released regardless of
             // the minIdle floor, even when the pool is already at or below it. The floor is
@@ -2813,8 +2814,13 @@ public class ConnectionPool {
                     if (busy.contains(con)) {
                         continue;
                     }
-                    long time = con.getTimestampNanos();
-                    if (shouldReleaseIdle(now, con, time, ignoreMinSize)) {
+                    /*
+                     * The age is measured on the monotonic clock. It is passed to the overridable check as a pair
+                     * of times in milliseconds, the units the check has always used, with the time the connection
+                     * became idle calculated from its age.
+                     */
+                    long time = nowMillis - TimeUnit.NANOSECONDS.toMillis(now - con.getTimestampNanos());
+                    if (shouldReleaseIdle(nowMillis, con, time, ignoreMinSize)) {
                         // Claim the connection before acting on it; without
                         // a real lock the checks above may already be stale,
                         // and a connection a borrower took out of the idle
@@ -2850,9 +2856,11 @@ public class ConnectionPool {
     /**
      * Determines whether an idle connection should be released from the pool.
      *
-     * @param now  the current time, as defined by {@link System#nanoTime()}
+     * @param now  the current time in milliseconds
      * @param con  the pooled connection to evaluate
-     * @param time the timestamp when the connection last became idle, as defined by {@link System#nanoTime()}
+     * @param time the time in milliseconds when the connection last became idle, calculated so that
+     *                 {@code now - time} is how long the connection has been idle whatever changes have been made to
+     *                 the system clock
      *
      * @return {@code true} if the connection should be released
      */
@@ -2866,9 +2874,11 @@ public class ConnectionPool {
      * Purge-stale connections are always released: the floor protects connections that are merely idle, not ones a
      * purge has already marked for retirement.
      *
-     * @param now          the current time, as defined by {@link System#nanoTime()}
+     * @param now          the current time in milliseconds
      * @param con          the pooled connection to evaluate
-     * @param time         the timestamp when the connection last became idle, as defined by {@link System#nanoTime()}
+     * @param time         the time in milliseconds when the connection last became idle, calculated so that
+     *                         {@code now - time} is how long the connection has been idle whatever changes have been
+     *                         made to the system clock
      * @param ignoreMinSize whether the minIdle floor may be ignored for an aged connection
      *
      * @return {@code true} if the connection should be released
@@ -2877,7 +2887,7 @@ public class ConnectionPool {
         if (con.getConnectionVersion() < getPoolVersion()) {
             return true;
         }
-        return (con.getReleaseTime() > 0) && ((now - time) > TimeUnit.MILLISECONDS.toNanos(con.getReleaseTime())) &&
+        return (con.getReleaseTime() > 0) && ((now - time) > con.getReleaseTime()) &&
                 (ignoreMinSize || getSize() > poolProperties.getMinIdle());
     }
 

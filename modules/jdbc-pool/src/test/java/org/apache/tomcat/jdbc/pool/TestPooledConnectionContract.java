@@ -46,4 +46,8 @@ class TestPooledConnectionContract {
     class PooledConnectionConfigurationReads extends PooledConnectionConfigurationReadsBase {
     }
 
+    @Nested
+    class ConnectionTimestamp extends ConnectionTimestampBase {
+    }
+
 }
