@@ -485,6 +485,12 @@
         when building JAR URLs, converting WAR URLs to JAR URLs or finding the
         WAR file that a WAR URL refers to. (dsoumis)
       </fix>
+      <fix>
+        When a redirect location is converted to an absolute URL, encode an
+        unpaired high surrogate as <code>%3f</code> in its own position, as is
+        already done for an unpaired low surrogate, rather than dropping it or
+        moving it after the characters that follow it. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
