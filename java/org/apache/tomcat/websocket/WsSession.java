@@ -950,21 +950,24 @@ public class WsSession implements Session {
         // 125 is maximum size for the payload of a control message
         ByteBuffer msg = ByteBuffer.allocate(125);
         CloseCode closeCode = closeReason.getCloseCode();
-        // CLOSED_ABNORMALLY should not be put on the wire
-        if (closeCode == CloseCodes.CLOSED_ABNORMALLY) {
-            // PROTOCOL_ERROR is probably better than GOING_AWAY here
-            msg.putShort((short) CloseCodes.PROTOCOL_ERROR.getCode());
-        } else {
-            msg.putShort((short) closeCode.getCode());
-        }
+        // NO_STATUS_CODE must not be put on the wire, send an empty close frame body instead
+        if (closeCode != CloseCodes.NO_STATUS_CODE) {
+            // CLOSED_ABNORMALLY and TLS_HANDSHAKE_FAILURE should not be put on the wire
+            if (closeCode == CloseCodes.CLOSED_ABNORMALLY || closeCode == CloseCodes.TLS_HANDSHAKE_FAILURE) {
+                // PROTOCOL_ERROR is probably better than GOING_AWAY here
+                msg.putShort((short) CloseCodes.PROTOCOL_ERROR.getCode());
+            } else {
+                msg.putShort((short) closeCode.getCode());
+            }
 
-        String reason = closeReason.getReasonPhrase();
-        if (reason != null && !reason.isEmpty()) {
-            appendCloseReasonWithTruncation(msg, reason);
+            String reason = closeReason.getReasonPhrase();
+            if (reason != null && !reason.isEmpty()) {
+                appendCloseReasonWithTruncation(msg, reason);
+            }
         }
         msg.flip();
         try {
-            if (closeCode == CloseCodes.NORMAL_CLOSURE) {
+            if (closeCode == CloseCodes.NORMAL_CLOSURE || closeCode == CloseCodes.NO_STATUS_CODE) {
                 wsRemoteEndpoint.sendMessageBlock(Constants.OPCODE_CLOSE, msg, true);
             } else {
                 wsRemoteEndpoint.sendMessageBlock(Constants.OPCODE_CLOSE, msg, true,

@@ -69,6 +69,9 @@ public class TestClose extends WebSocketBaseTest {
 
         // This is set to true for tests where the @OnMessage should send a message
         public volatile boolean onMessageSends = false;
+
+        // When set, the @OnMessage closes the session with this reason
+        public volatile CloseReason onMessageClose = null;
     }
 
 
@@ -271,6 +274,69 @@ public class TestClose extends WebSocketBaseTest {
     }
 
 
+    @Test
+    public void testNoStatusCodeNotSentOnWire() throws Exception {
+        events.onMessageClose = new CloseReason(CloseCodes.NO_STATUS_CODE, "Test");
+        events.onMessageWait.countDown();
+
+        startServer(TestEndpointConfig.class);
+
+        TesterWsClient client = new TesterWsClient("localhost", getPort());
+        client.httpUpgrade(BaseEndpointConfig.PATH);
+        client.sendTextMessage("Test");
+
+        byte[] frame = new byte[125];
+        int read = readFrame(client, frame, 2);
+
+        // RFC 6455, section 7.4.1: 1005 must not be set in a Close frame
+        // Unmasked Close frame with an empty payload
+        Assert.assertEquals(2, read);
+        Assert.assertEquals((byte) 0x88, frame[0]);
+        Assert.assertEquals(0, frame[1]);
+        awaitOnClose(CloseCodes.NO_STATUS_CODE);
+    }
+
+
+    @Test
+    public void testTlsHandshakeFailureNotSentOnWire() throws Exception {
+        events.onMessageClose = new CloseReason(CloseCodes.TLS_HANDSHAKE_FAILURE, "");
+        events.onMessageWait.countDown();
+
+        startServer(TestEndpointConfig.class);
+
+        TesterWsClient client = new TesterWsClient("localhost", getPort());
+        client.httpUpgrade(BaseEndpointConfig.PATH);
+        client.sendTextMessage("Test");
+
+        byte[] frame = new byte[125];
+        int read = readFrame(client, frame, 4);
+
+        // RFC 6455, section 7.4.1: 1015 must not be set in a Close frame
+        // Unmasked Close frame with the status code 1002 (protocol error)
+        Assert.assertEquals(4, read);
+        Assert.assertEquals((byte) 0x88, frame[0]);
+        Assert.assertEquals(2, frame[1]);
+        Assert.assertEquals(CloseCodes.PROTOCOL_ERROR.getCode(), ((frame[2] & 0xFF) << 8) | (frame[3] & 0xFF));
+        awaitOnClose(CloseCodes.TLS_HANDSHAKE_FAILURE);
+    }
+
+
+    private static int readFrame(TesterWsClient client, byte[] frame, int expected) throws IOException {
+        byte[] chunk = new byte[frame.length];
+        int total = 0;
+        // A frame may arrive in more than one TCP read
+        while (total < expected) {
+            int read = client.read(chunk);
+            if (read < 0) {
+                break;
+            }
+            System.arraycopy(chunk, 0, frame, total, Math.min(read, frame.length - total));
+            total += read;
+        }
+        return total;
+    }
+
+
     public static class TestEndpoint {
 
         @OnOpen
@@ -283,6 +349,15 @@ public class TestClose extends WebSocketBaseTest {
             log.info("Message received: " + message);
             events.onMessageCalled.countDown();
             awaitLatch(events.onMessageWait, "onMessageWait not triggered");
+
+            if (events.onMessageClose != null) {
+                try {
+                    session.close(events.onMessageClose);
+                } catch (IOException e) {
+                    log.info("close failed", e);
+                }
+                return;
+            }
 
             if (events.onMessageSends) {
                 try {
