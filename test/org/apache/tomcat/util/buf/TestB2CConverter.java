@@ -342,6 +342,31 @@ public class TestB2CConverter {
     }
 
 
+    @Test
+    public void testSlicedBuffers() throws Exception {
+        B2CConverter conv = new B2CConverter(StandardCharsets.UTF_8);
+        // "a", then U+00E9 (C3 A9) split over two calls, then "b"
+        byte[] bytes = new byte[] { 'x', 'x', 'a', (byte) 0xC3, (byte) 0xA9, 'b' };
+        char[] chars = new char[8];
+        // The output starts at index 4 of the array and holds no chars yet
+        CharBuffer cb = CharBuffer.wrap(chars, 4, 4).slice();
+        cb.limit(0);
+
+        ByteBuffer bb = ByteBuffer.wrap(bytes, 2, 2).slice();
+        TesterInputBuffer ib = new TesterInputBuffer(bb);
+        conv.convert(bb, cb, ib, false);
+        Assert.assertEquals(0, bb.remaining());
+        assertCharBufferEquals("a", cb);
+
+        // The same arrays again, so the converter reuses its own buffers. It completes the held back character first.
+        bb = ByteBuffer.wrap(bytes, 4, 2).slice();
+        conv.convert(bb, cb, ib, false);
+        Assert.assertEquals(0, bb.remaining());
+        assertCharBufferEquals("a" + (char) 0xE9 + "b", cb);
+        Assert.assertArrayEquals(new char[] { 0, 0, 0, 0, 'a', (char) 0xE9, 'b', 0 }, chars);
+    }
+
+
     private static class TesterInputBuffer extends InputBuffer {
 
         private byte[] nextRealBytes = null;

@@ -207,16 +207,16 @@ public class B2CConverter {
             bb = ByteBuffer.wrap(bc.array(), bc.arrayOffset() + bc.position(), bc.remaining());
         } else {
             // Initialize the byte buffer
-            bb.limit(bc.limit());
-            bb.position(bc.position());
+            bb.limit(bc.arrayOffset() + bc.limit());
+            bb.position(bc.arrayOffset() + bc.position());
         }
         if ((cb == null) || (cb.array() != cc.array())) {
             // Create a new char buffer if anything changed
-            cb = CharBuffer.wrap(cc.array(), cc.limit(), cc.capacity() - cc.limit());
+            cb = CharBuffer.wrap(cc.array(), cc.arrayOffset() + cc.limit(), cc.capacity() - cc.limit());
         } else {
             // Initialize the char buffer
-            cb.limit(cc.capacity());
-            cb.position(cc.limit());
+            cb.limit(cc.arrayOffset() + cc.capacity());
+            cb.position(cc.arrayOffset() + cc.limit());
         }
         CoderResult result;
         // Parse leftover if any are present
@@ -234,8 +234,8 @@ public class B2CConverter {
                 } else if (leftovers.remaining() == 0) {
                     // leftovers have been converted
                     leftovers.clear();
-                    bb.limit(bc.limit());
-                    bb.position(bc.position());
+                    bb.limit(bc.arrayOffset() + bc.limit());
+                    bb.position(bc.arrayOffset() + bc.position());
                     break;
                 } else {
                     // leftovers is incomplete
@@ -269,12 +269,12 @@ public class B2CConverter {
         } else if (result.isOverflow()) {
             // Propagate current positions to the byte chunk and char chunk, if
             // this continues the char buffer will get resized
-            bc.position(bb.position());
-            cc.limit(cb.position());
+            bc.position(bb.position() - bc.arrayOffset());
+            cc.limit(cb.position() - cc.arrayOffset());
         } else if (result.isUnderflow()) {
             // Propagate current positions to the byte chunk and char chunk
-            bc.position(bb.position());
-            cc.limit(cb.position());
+            bc.position(bb.position() - bc.arrayOffset());
+            cc.limit(cb.position() - cc.arrayOffset());
             // Put leftovers in the leftovers byte buffer
             if (bc.remaining() > 0) {
                 leftovers.limit(leftovers.array().length);
