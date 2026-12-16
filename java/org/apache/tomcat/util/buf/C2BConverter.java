@@ -120,9 +120,6 @@ public final class C2BConverter {
                 result = encoder.encode(leftovers, bb, false);
                 leftovers.compact();
             }
-            if (result.isError() || result.isMalformed()) {
-                result.throwException();
-            }
             if (leftovers.position() > 0) {
                 // More input or more room in the output is needed. Keep the
                 // leftovers for the next call.
@@ -142,23 +139,17 @@ public final class C2BConverter {
         }
         // Do the encoding and get the results into the byte chunk and the char
         // chunk
+        // The encoder replaces malformed and unmappable input so the result is
+        // always underflow or overflow
         result = encoder.encode(cb, bb, false);
-        if (result.isError() || result.isMalformed()) {
-            result.throwException();
-        } else if (result.isOverflow()) {
-            // Propagate current positions to the byte chunk and char chunk
-            bc.setEnd(bb.position());
-            cc.setStart(cb.position());
-        } else if (result.isUnderflow()) {
-            // Propagate current positions to the byte chunk and char chunk
-            bc.setEnd(bb.position());
-            cc.setStart(cb.position());
+        // Propagate current positions to the byte chunk and char chunk
+        bc.setEnd(bb.position());
+        cc.setStart(cb.position());
+        if (result.isUnderflow() && cc.getLength() > 0) {
             // Put leftovers in the leftovers char buffer
-            if (cc.getLength() > 0) {
-                leftovers.limit(leftovers.array().length);
-                leftovers.position(cc.getLength());
-                cc.subtract(leftovers.array(), 0, cc.getLength());
-            }
+            leftovers.limit(leftovers.array().length);
+            leftovers.position(cc.getLength());
+            cc.subtract(leftovers.array(), 0, cc.getLength());
         }
     }
 
@@ -201,9 +192,6 @@ public final class C2BConverter {
                 result = encoder.encode(leftovers, bb, false);
                 leftovers.compact();
             }
-            if (result.isError() || result.isMalformed()) {
-                result.throwException();
-            }
             cb.position(cc.arrayOffset() + cc.position());
             if (leftovers.position() > 0) {
                 // More input or more room in the output is needed. Keep the
@@ -214,23 +202,17 @@ public final class C2BConverter {
         }
         // Do the encoding and get the results into the byte chunk and the char
         // chunk
+        // The encoder replaces malformed and unmappable input so the result is
+        // always underflow or overflow
         result = encoder.encode(cb, bb, false);
-        if (result.isError() || result.isMalformed()) {
-            result.throwException();
-        } else if (result.isOverflow()) {
-            // Propagate current positions to the byte chunk and char chunk
-            bc.limit(bb.position() - bc.arrayOffset());
-            cc.position(cb.position() - cc.arrayOffset());
-        } else if (result.isUnderflow()) {
-            // Propagate current positions to the byte chunk and char chunk
-            bc.limit(bb.position() - bc.arrayOffset());
-            cc.position(cb.position() - cc.arrayOffset());
+        // Propagate current positions to the byte chunk and char chunk
+        bc.limit(bb.position() - bc.arrayOffset());
+        cc.position(cb.position() - cc.arrayOffset());
+        if (result.isUnderflow() && cc.remaining() > 0) {
             // Put leftovers in the leftovers char buffer
-            if (cc.remaining() > 0) {
-                leftovers.limit(leftovers.array().length);
-                leftovers.position(cc.remaining());
-                cc.get(leftovers.array(), 0, cc.remaining());
-            }
+            leftovers.limit(leftovers.array().length);
+            leftovers.position(cc.remaining());
+            cc.get(leftovers.array(), 0, cc.remaining());
         }
     }
 
