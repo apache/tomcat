@@ -1088,6 +1088,11 @@
         attributes that the application removes while the node is stopping.
         (abernal)
       </fix>
+      <fix>
+        <code>DeltaManager</code> stops waiting for the session state when the
+        member it was requested from leaves the cluster. Pull request
+        <pr>1318</pr> provided by Rajendra Alahari.
+      </fix>
     </changelog>
   </subsection>
   <subsection name="WebSocket">
