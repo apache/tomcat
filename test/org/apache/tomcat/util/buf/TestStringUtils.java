@@ -16,13 +16,15 @@
  */
 package org.apache.tomcat.util.buf;
 
+import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 
 import org.junit.Assert;
 import org.junit.Test;
 
 /*
- * None of these tests should throw a NPE.
+ * None of the tests with null input should throw a NPE.
  */
 public class TestStringUtils {
 
@@ -73,5 +75,46 @@ public class TestStringUtils {
         StringBuilder sb = new StringBuilder();
         StringUtils.join((Iterable<String>) null, ',', null, sb);
         Assert.assertEquals("", sb.toString());
+    }
+
+
+    @Test
+    public void testJoinTwoStrings() {
+        Assert.assertEquals("a,b", StringUtils.join("a", "b"));
+    }
+
+
+    @Test
+    public void testJoinArray() {
+        Assert.assertEquals("a,b,c", StringUtils.join(new String[] { "a", "b", "c" }));
+        StringBuilder sb = new StringBuilder("x");
+        StringUtils.join(new String[] { "a", "b" }, ';', sb);
+        Assert.assertEquals("xa;b", sb.toString());
+    }
+
+
+    @Test
+    public void testJoinCollection() {
+        Assert.assertEquals("", StringUtils.join(Collections.emptyList()));
+        Assert.assertEquals("a", StringUtils.join(Collections.singletonList("a")));
+        Assert.assertEquals("a,b", StringUtils.join(Arrays.asList("a", "b")));
+        Assert.assertEquals("a|b", StringUtils.join(Arrays.asList("a", "b"), '|'));
+    }
+
+
+    @Test
+    public void testJoinWithFunction() {
+        StringBuilder sb = new StringBuilder();
+        StringUtils.join(new Integer[] { Integer.valueOf(1), Integer.valueOf(2) }, ',', (i) -> "n" + i, sb);
+        Assert.assertEquals("n1,n2", sb.toString());
+    }
+
+
+    @Test
+    public void testSplitCommaSeparated() {
+        Assert.assertArrayEquals(new String[0], StringUtils.splitCommaSeparated(null));
+        Assert.assertArrayEquals(new String[0], StringUtils.splitCommaSeparated(""));
+        Assert.assertArrayEquals(new String[] { "a", "b c", "d" }, StringUtils.splitCommaSeparated(" a , b c,d "));
+        Assert.assertArrayEquals(new String[] { "a" }, StringUtils.splitCommaSeparated("a"));
     }
 }
