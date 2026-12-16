@@ -16,12 +16,18 @@
  */
 package org.apache.catalina.session;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
+
+import jakarta.servlet.http.HttpSessionEvent;
+import jakarta.servlet.http.HttpSessionListener;
 
 import org.junit.Assert;
 import org.junit.Test;
 
 import org.apache.catalina.session.ManagerBase.SessionTiming;
+import org.apache.tomcat.unittest.TesterContext;
 
 public class TestManagerBase {
 
@@ -62,5 +68,71 @@ public class TestManagerBase {
 
         // Before the fix this returned a negative rate
         Assert.assertEquals(0, manager.getSessionCreateRate());
+    }
+
+
+    /*
+     * The time taken by session listeners is part of the time since the session was created.
+     */
+    @Test
+    public void testSessionCreateRateIncludesListenerTime() {
+        HttpSessionListener listener = new HttpSessionListener() {
+            @Override
+            public void sessionCreated(HttpSessionEvent se) {
+                try {
+                    Thread.sleep(500);
+                } catch (InterruptedException e) {
+                    // Ignore
+                }
+            }
+        };
+        StandardManager manager = new StandardManager();
+        manager.setContext(new TesterContext() {
+            @Override
+            public Object[] getApplicationLifecycleListeners() {
+                return new Object[] { listener };
+            }
+        });
+        manager.sessionCreationTiming.clear();
+        // Each new entry displaces the oldest
+        manager.sessionCreationTiming.add(null);
+
+        manager.createSession("test");
+
+        // One session in at least 500ms
+        int rate = manager.getSessionCreateRate();
+        Assert.assertTrue("Rate [" + rate + "]", rate > 0 && rate <= 120);
+    }
+
+
+    /*
+     * System.nanoTime() values may wrap so the oldest entry has to be found by comparing elapsed times.
+     */
+    @Test
+    public void testSessionRateAcrossNanoTimeWrap() {
+        long minute = TimeUnit.MINUTES.toNanos(1);
+        // Just after the wrap
+        long now = Long.MIN_VALUE + minute;
+
+        List<SessionTiming> timings = new ArrayList<>();
+        timings.add(null);
+        // Two minutes ago, before the wrap
+        timings.add(new SessionTiming(now - 2 * minute, 0));
+        // Thirty seconds ago, after the wrap
+        timings.add(new SessionTiming(now - minute / 2, 0));
+
+        // Two sessions in two minutes
+        Assert.assertEquals(1, ManagerBase.calculateRate(timings, now));
+
+        // All entries before the wrap
+        timings.clear();
+        timings.add(new SessionTiming(now - 2 * minute, 0));
+        timings.add(new SessionTiming(now - 4 * minute, 0));
+
+        // Two sessions in four minutes rounds down to zero, four sessions in four minutes is one per minute
+        Assert.assertEquals(0, ManagerBase.calculateRate(timings, now));
+        timings.add(new SessionTiming(now - 3 * minute, 0));
+        timings.add(new SessionTiming(now - 3 * minute, 0));
+        Assert.assertEquals(1, ManagerBase.calculateRate(timings, now));
     }
 }

@@ -749,6 +749,9 @@ public abstract class ManagerBase extends LifecycleMBeanBase implements Manager 
         session.setNew(true);
         session.setValid(true);
         session.setCreationTime(System.currentTimeMillis());
+        // Capture the monotonic time along with the creation time so the time taken by any session listeners, which
+        // are called when the ID is set, is included in the time since the session was created
+        long creationTimeNanos = System.nanoTime();
         session.setMaxInactiveInterval(getContext().getSessionTimeout() * 60);
         String id = sessionId;
         if (id == null) {
@@ -756,7 +759,7 @@ public abstract class ManagerBase extends LifecycleMBeanBase implements Manager 
         }
         session.setId(id);
 
-        SessionTiming timing = new SessionTiming(System.nanoTime(), 0);
+        SessionTiming timing = new SessionTiming(creationTimeNanos, 0);
         synchronized (sessionCreationTiming) {
             sessionCreationTiming.add(timing);
             sessionCreationTiming.poll();
@@ -1076,7 +1079,7 @@ public abstract class ManagerBase extends LifecycleMBeanBase implements Manager 
             copy = new ArrayList<>(sessionCreationTiming);
         }
 
-        return calculateRate(copy);
+        return calculateRate(copy, System.nanoTime());
     }
 
 
@@ -1096,14 +1099,21 @@ public abstract class ManagerBase extends LifecycleMBeanBase implements Manager 
             copy = new ArrayList<>(sessionExpirationTiming);
         }
 
-        return calculateRate(copy);
+        return calculateRate(copy, System.nanoTime());
     }
 
 
-    private static int calculateRate(List<SessionTiming> sessionTiming) {
+    /**
+     * Calculate the rate, in sessions per minute, for the given timing information.
+     *
+     * @param sessionTiming the timing information, which may include {@code null} entries
+     * @param now           the current time, measured with {@link System#nanoTime()}
+     *
+     * @return the rate in sessions per minute
+     */
+    static int calculateRate(List<SessionTiming> sessionTiming, long now) {
         // Init
-        long now = System.nanoTime();
-        long oldest = now;
+        long span = 0;
         int counter = 0;
         int result = 0;
 
@@ -1111,13 +1121,14 @@ public abstract class ManagerBase extends LifecycleMBeanBase implements Manager 
         for (SessionTiming timing : sessionTiming) {
             if (timing != null) {
                 counter++;
-                if (timing.timestamp() < oldest) {
-                    oldest = timing.timestamp();
+                // Compare elapsed times rather than time stamps as System.nanoTime() values may wrap
+                long age = now - timing.timestamp();
+                if (age > span) {
+                    span = age;
                 }
             }
         }
         if (counter > 0) {
-            long span = now - oldest;
             if (span > 0) {
                 long rate = (1_000_000_000L * 60 * counter) / span;
                 // Cap so that a very short span (under about 28 ns per counted session) cannot overflow the int cast
