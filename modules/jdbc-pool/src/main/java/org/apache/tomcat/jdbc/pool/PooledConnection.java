@@ -1860,10 +1860,67 @@ public class PooledConnection implements PooledConnectionMBean {
      * @param timestamp the timestamp as defined by {@link System#currentTimeMillis()}
      */
     public void setTimestamp(long timestamp) {
-        // Preserve the age of the supplied timestamp in the monotonic time used by the elapsed time checks
-        this.timestampNanos = System.nanoTime() - TimeUnit.MILLISECONDS.toNanos(System.currentTimeMillis() - timestamp);
+        /*
+         * The monotonic time used by the elapsed time checks is written once so that those checks never see an
+         * intermediate value. If this is the current time from setTimestampNow(), use the reading taken with it.
+         * Otherwise, including when a sub-class has adjusted that time, preserve the age of the supplied timestamp.
+         */
+        CurrentTime now = CURRENT_TIME.get();
+        if (now != null && now.connection == this && now.millis == timestamp) {
+            this.timestampNanos = now.nanos;
+        } else {
+            this.timestampNanos =
+                    System.nanoTime() - TimeUnit.MILLISECONDS.toNanos(System.currentTimeMillis() - timestamp);
+        }
         this.timestamp = timestamp;
         setSuspect(false);
+    }
+
+    /**
+     * Sets the timestamp on this connection to the current time. This calls {@link #setTimestamp(long)} with the
+     * current time, so a sub-class that overrides that method still sees every update and may adjust the time. Unlike
+     * calling that method alone, when the time is not adjusted the time used by the elapsed time checks is the one
+     * read here rather than one calculated from a second reading of the system clock, so a change to the system clock
+     * between the two readings cannot alter it.
+     */
+    public void setTimestampNow() {
+        /*
+         * The reading is held for this thread and this connection only, so an update made at the same time by
+         * another thread, or to another connection from within an override, can neither use nor remove it.
+         */
+        CurrentTime enclosing = CURRENT_TIME.get();
+        CurrentTime now = new CurrentTime(this, System.currentTimeMillis(), System.nanoTime());
+        CURRENT_TIME.set(now);
+        try {
+            setTimestamp(now.millis);
+        } finally {
+            if (enclosing == null) {
+                CURRENT_TIME.remove();
+            } else {
+                CURRENT_TIME.set(enclosing);
+            }
+        }
+    }
+
+    /**
+     * The current time while {@link #setTimestampNow()} is passing it to {@link #setTimestamp(long)} on this thread.
+     * It is always removed before {@link #setTimestampNow()} returns.
+     */
+    private static final ThreadLocal<CurrentTime> CURRENT_TIME = new ThreadLocal<>();
+
+    /**
+     * A reading of the system clock and the reading of {@link System#nanoTime()} taken with it, for one connection.
+     */
+    private static final class CurrentTime {
+        final PooledConnection connection;
+        final long millis;
+        final long nanos;
+
+        CurrentTime(PooledConnection connection, long millis, long nanos) {
+            this.connection = connection;
+            this.millis = millis;
+            this.nanos = nanos;
+        }
     }
 
     @Override

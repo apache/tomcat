@@ -743,9 +743,7 @@
       </fix>
       <fix>
         Improve robustness of the jdbc-pool connection tracking to system
-        clock jumps. The times passed to
-        <code>ConnectionPool.shouldReleaseIdle()</code> are now
-        <code>System.nanoTime()</code> values. (dsoumis)
+        clock jumps. (dsoumis)
       </fix>
       <fix>
         Restore the query timeout, maximum rows, fetch size, maximum field size

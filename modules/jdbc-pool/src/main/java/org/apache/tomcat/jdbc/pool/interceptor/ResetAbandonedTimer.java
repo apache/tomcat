@@ -195,7 +195,7 @@ public class ResetAbandonedTimer extends AbstractQueryReport implements ResetAba
         if (con == null || !held) {
             return false;
         }
-        con.setTimestamp(System.currentTimeMillis());
+        con.setTimestampNow();
         return true;
     }
 
