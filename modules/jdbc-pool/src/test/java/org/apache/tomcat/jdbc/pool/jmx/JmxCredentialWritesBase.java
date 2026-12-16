@@ -202,16 +202,19 @@ abstract class JmxCredentialWritesBase extends JdbcPoolBaseTest {
         ds.getPool().getJmxPool().testIdle();
         Assertions.assertEquals("first-secret", RotatingDriver.lastPresented(),
                 "a connection the pool renews on its own account signs on again with the credential it cached");
-        Assertions.assertEquals(0, poolSessions(),
-                "the refused session leaves the pool rather than staying in service on the old credential");
+        // The refused session leaves the pool rather than staying in service
+        // on the old credential.
+        awaitSessions(0);
+        // Only the renewal above depends on the max age. Left in place, it
+        // would expire any connection below that is in use for more than 1ms.
+        ds.getPoolProperties().setMaxAge(0);
 
         // The next borrow is served by a connection established with the
         // password written here.
         borrowAndReturn(ds);
         Assertions.assertEquals("rotated-secret", RotatingDriver.lastPresented(),
                 "the connection the pool establishes after the rotation carries the password written through it");
-        Assertions.assertEquals(1, poolSessions());
-        ds.getPoolProperties().setMaxAge(0);
+        awaitSessions(1);
 
         // A borrowed connection takes the rotation up in place, without the
         // purge the setters offer as the immediate remedy.
