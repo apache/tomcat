@@ -17,6 +17,7 @@
 package org.apache.tomcat.util.buf;
 
 import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -26,6 +27,7 @@ import java.util.Locale;
 import java.util.Set;
 
 import org.junit.Assert;
+import org.junit.Assume;
 import org.junit.Test;
 
 public class TestCharsetCache {
@@ -74,5 +76,51 @@ public class TestCharsetCache {
         }
 
         Assert.assertTrue(cacheMisses.size() == 0);
+    }
+
+
+    @Test
+    public void testGetInitialCharset() {
+        CharsetCache cache = new CharsetCache();
+        Assert.assertEquals(StandardCharsets.UTF_8, cache.getCharset("UTF-8"));
+        // An alias
+        Assert.assertEquals(StandardCharsets.UTF_8, cache.getCharset("UTF8"));
+        Assert.assertEquals(StandardCharsets.ISO_8859_1, cache.getCharset("iso-8859-1"));
+    }
+
+
+    @Test
+    public void testGetLazyCharset() {
+        CharsetCache cache = new CharsetCache();
+        Charset windows1252 = Charset.forName("windows-1252");
+        Assert.assertEquals(windows1252, cache.getCharset("Windows-1252"));
+        // Now in the cache, with its aliases
+        Assert.assertEquals(windows1252, cache.getCharset("windows-1252"));
+        Assert.assertEquals(windows1252, cache.getCharset("cp1252"));
+    }
+
+
+    @Test
+    public void testGetUnknownCharset() {
+        Assert.assertNull(new CharsetCache().getCharset("x-does-not-exist"));
+    }
+
+
+    @Test
+    public void testGetLazyCharsetNotInJvm() {
+        String unsupported = null;
+        for (String name : CharsetCache.LAZY_CHARSETS) {
+            if (!Charset.isSupported(name)) {
+                unsupported = name;
+                break;
+            }
+        }
+        // The list includes names from other JVMs. This JVM provides all of them.
+        Assume.assumeNotNull(unsupported);
+
+        CharsetCache cache = new CharsetCache();
+        Assert.assertNull(cache.getCharset(unsupported));
+        // Removed from the cache
+        Assert.assertNull(cache.getCharset(unsupported));
     }
 }
