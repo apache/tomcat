@@ -213,7 +213,7 @@ public class NioSender extends AbstractSender {
         setConnected(true);
         connecting = false;
         setRequestCount(0);
-        setConnectTime(System.currentTimeMillis());
+        recordConnectTime();
     }
 
 

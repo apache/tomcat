@@ -19,7 +19,6 @@ package org.apache.catalina.tribes.transport;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Assume;
-import org.junit.Before;
 import org.junit.Test;
 
 import org.apache.catalina.tribes.membership.MemberImpl;
@@ -30,8 +29,11 @@ public class TestAbstractSender {
 
     private TribesSslContext sslContext;
 
-    @Before
-    public void setUp() {
+    /*
+     * Only the tests that transfer the properties of a sender need a TLS context. Those tests are skipped if one can
+     * not be created.
+     */
+    private void createSslContext() {
         try {
             sslContext = new TribesSslContext("tribes-test",
                     "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", "SHA256", "TLSv1.3");
@@ -49,6 +51,7 @@ public class TestAbstractSender {
 
     @Test
     public void testTransferProperties() throws Exception {
+        createSslContext();
         AbstractSender source = new NioSender();
         setValues(source);
         AbstractSender target = new NioSender();
@@ -63,9 +66,72 @@ public class TestAbstractSender {
      */
     @Test
     public void testTransferPropertiesForPooledSender() throws Exception {
+        createSslContext();
         PooledParallelSender pool = new PooledParallelSender();
         setValues(pool);
         assertTransferred(pool, (AbstractSender) pool.getNewDataSender());
+    }
+
+    @Test
+    public void testKeepAliveTimeNeverConnected() {
+        TesterSender sender = new TesterSender();
+        sender.setKeepAliveTime(60000);
+        Assert.assertTrue(sender.keepalive());
+        Assert.assertEquals(1, sender.disconnectCount);
+    }
+
+    @Test
+    public void testKeepAliveTimeRecordConnectTime() throws Exception {
+        TesterSender sender = new TesterSender();
+        sender.setKeepAliveTime(500);
+
+        long before = System.currentTimeMillis();
+        sender.recordConnectTime();
+        long after = System.currentTimeMillis();
+        Assert.assertTrue(sender.getConnectTime() >= before && sender.getConnectTime() <= after);
+
+        // The connection is new
+        Assert.assertFalse(sender.keepalive());
+        Assert.assertEquals(0, sender.disconnectCount);
+
+        Thread.sleep(600);
+        Assert.assertTrue(sender.keepalive());
+        Assert.assertEquals(1, sender.disconnectCount);
+    }
+
+    @Test
+    public void testKeepAliveTimeSetConnectTime() {
+        TesterSender sender = new TesterSender();
+        sender.setKeepAliveTime(60000);
+
+        long now = System.currentTimeMillis();
+        sender.setConnectTime(now);
+        Assert.assertEquals(now, sender.getConnectTime());
+        Assert.assertFalse(sender.keepalive());
+
+        // The age of the provided time is retained
+        sender.setConnectTime(now - 30000);
+        Assert.assertEquals(now - 30000, sender.getConnectTime());
+        Assert.assertFalse(sender.keepalive());
+
+        sender.setConnectTime(now - 120000);
+        Assert.assertTrue(sender.keepalive());
+        Assert.assertEquals(1, sender.disconnectCount);
+    }
+
+    private static class TesterSender extends AbstractSender {
+
+        private int disconnectCount = 0;
+
+        @Override
+        public void connect() {
+            // NO-OP
+        }
+
+        @Override
+        public void disconnect() {
+            disconnectCount++;
+        }
     }
 
     private void setValues(AbstractSender sender) throws Exception {
