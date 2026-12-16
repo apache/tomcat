@@ -101,11 +101,16 @@ public class TestSocketWrapperBaseTimeout {
         long after = System.currentTimeMillis();
         long afterNanos = System.nanoTime();
 
-        // Allow a millisecond either side for the conversion between the two clocks
-        Assert.assertTrue("Last read [" + lastRead + "] not in [" + before + "] to [" + after + "]",
-                lastRead >= before - 1 && lastRead <= after + 1);
-        Assert.assertTrue("Last write [" + lastWrite + "] not in [" + before + "] to [" + after + "]",
-                lastWrite >= before - 1 && lastWrite <= after + 1);
+        /*
+         * The getters read both clocks. A pause between those reads makes the result earlier by the length of the
+         * pause, which cannot be longer than the time this check took. Allow a further millisecond either side for the
+         * conversion between the two clocks.
+         */
+        long window = TimeUnit.NANOSECONDS.toMillis(afterNanos - beforeNanos) + 1;
+        Assert.assertTrue("Last read [" + lastRead + "] not in [" + before + "] to [" + after + "] allowing [" +
+                window + "] ms", lastRead >= before - window - 1 && lastRead <= after + 1);
+        Assert.assertTrue("Last write [" + lastWrite + "] not in [" + before + "] to [" + after + "] allowing [" +
+                window + "] ms", lastWrite >= before - window - 1 && lastWrite <= after + 1);
 
         Assert.assertTrue(lastReadNanos - beforeNanos >= 0 && afterNanos - lastReadNanos >= 0);
         Assert.assertTrue(lastWriteNanos - beforeNanos >= 0 && afterNanos - lastWriteNanos >= 0);
