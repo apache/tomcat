@@ -172,19 +172,19 @@ public final class C2BConverter {
     public void convert(CharBuffer cc, ByteBuffer bc) throws IOException {
         if ((bb == null) || (bb.array() != bc.array())) {
             // Create a new byte buffer if anything changed
-            bb = ByteBuffer.wrap(bc.array(), bc.limit(), bc.capacity() - bc.limit());
+            bb = ByteBuffer.wrap(bc.array(), bc.arrayOffset() + bc.limit(), bc.capacity() - bc.limit());
         } else {
             // Initialize the byte buffer
-            bb.limit(bc.capacity());
-            bb.position(bc.limit());
+            bb.limit(bc.arrayOffset() + bc.capacity());
+            bb.position(bc.arrayOffset() + bc.limit());
         }
         if ((cb == null) || (cb.array() != cc.array())) {
             // Create a new char buffer if anything changed
             cb = CharBuffer.wrap(cc.array(), cc.arrayOffset() + cc.position(), cc.remaining());
         } else {
             // Initialize the char buffer
-            cb.limit(cc.limit());
-            cb.position(cc.position());
+            cb.limit(cc.arrayOffset() + cc.limit());
+            cb.position(cc.arrayOffset() + cc.position());
         }
         CoderResult result;
         // Parse leftover if any are present
@@ -206,7 +206,7 @@ public final class C2BConverter {
             if (result.isError() || result.isMalformed()) {
                 result.throwException();
             }
-            cb.position(cc.position());
+            cb.position(cc.arrayOffset() + cc.position());
             leftovers.position(0);
         }
         // Do the encoding and get the results into the byte chunk and the char
@@ -216,12 +216,12 @@ public final class C2BConverter {
             result.throwException();
         } else if (result.isOverflow()) {
             // Propagate current positions to the byte chunk and char chunk
-            bc.limit(bb.position());
-            cc.position(cb.position());
+            bc.limit(bb.position() - bc.arrayOffset());
+            cc.position(cb.position() - cc.arrayOffset());
         } else if (result.isUnderflow()) {
             // Propagate current positions to the byte chunk and char chunk
-            bc.limit(bb.position());
-            cc.position(cb.position());
+            bc.limit(bb.position() - bc.arrayOffset());
+            cc.position(cb.position() - cc.arrayOffset());
             // Put leftovers in the leftovers char buffer
             if (cc.remaining() > 0) {
                 leftovers.limit(leftovers.array().length);

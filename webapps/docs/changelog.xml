@@ -676,6 +676,12 @@
         correct part of the array of a buffer that is a slice of a larger
         buffer. (dsoumis)
       </fix>
+      <fix>
+        Fix <code>C2BConverter</code> so that, when converting a
+        <code>CharBuffer</code> into a <code>ByteBuffer</code>, it reads from
+        and writes to the correct part of the array of a buffer that is a slice
+        of a larger buffer. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">
