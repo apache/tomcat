@@ -55,4 +55,26 @@ public class TestUtf8Encoder {
             Assert.assertEquals(1, out.position());
         }
     }
+
+
+    /*
+     * Buffers that share an array with other buffers, such as slices, start at an offset in the array. The offset used
+     * to be ignored so the wrong characters were encoded and the bytes were written over the start of the array.
+     */
+    @Test
+    public void testSlicedBuffers() {
+        CharBuffer in = CharBuffer.wrap("xx\u00E9b".toCharArray());
+        in.position(2);
+        in = in.slice();
+        ByteBuffer array = ByteBuffer.allocate(8);
+        array.position(3);
+        ByteBuffer out = array.slice();
+
+        CoderResult result = new Utf8Encoder().encode(in, out, true);
+
+        Assert.assertTrue(result.isUnderflow());
+        Assert.assertEquals(2, in.position());
+        Assert.assertEquals(3, out.position());
+        Assert.assertArrayEquals(new byte[] { 0, 0, 0, (byte) 0xC3, (byte) 0xA9, 'b', 0, 0 }, array.array());
+    }
 }

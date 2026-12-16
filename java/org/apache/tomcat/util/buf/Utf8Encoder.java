@@ -50,16 +50,19 @@ public class Utf8Encoder extends CharsetEncoder {
         char[] cArr;
         bArr = out.array();
         cArr = in.array();
-        int outPos = out.position();
+        // The arrays may be shared with other buffers so the positions are relative to the array offsets
+        int inOffset = in.arrayOffset();
+        int outOffset = out.arrayOffset();
+        int outPos = outOffset + out.position();
         int rem = in.remaining();
         int x;
         for (x = pos; x < pos + rem; x++) {
-            int jchar = (cArr[x] & 0xFFFF);
+            int jchar = (cArr[inOffset + x] & 0xFFFF);
 
             if (jchar <= 0x7F) {
                 if (outRemaining < 1) {
                     in.position(x);
-                    out.position(outPos);
+                    out.position(outPos - outOffset);
                     return CoderResult.OVERFLOW;
                 }
                 bArr[outPos++] = (byte) (jchar & 0xFF);
@@ -68,7 +71,7 @@ public class Utf8Encoder extends CharsetEncoder {
 
                 if (outRemaining < 2) {
                     in.position(x);
-                    out.position(outPos);
+                    out.position(outPos - outOffset);
                     return CoderResult.OVERFLOW;
                 }
                 bArr[outPos++] = (byte) (0xC0 + ((jchar >> 6) & 0x1F));
@@ -80,29 +83,29 @@ public class Utf8Encoder extends CharsetEncoder {
                 // in has to have one byte more.
                 if (limit <= x + 1) {
                     in.position(x);
-                    out.position(outPos);
+                    out.position(outPos - outOffset);
                     return CoderResult.UNDERFLOW;
                 }
 
                 if (outRemaining < 4) {
                     in.position(x);
-                    out.position(outPos);
+                    out.position(outPos - outOffset);
                     return CoderResult.OVERFLOW;
                 }
 
                 // The surrogate pair starts with a low-surrogate.
                 if (jchar >= 0xDC00) {
                     in.position(x);
-                    out.position(outPos);
+                    out.position(outPos - outOffset);
                     return CoderResult.malformedForLength(1);
                 }
 
-                int jchar2 = cArr[x + 1] & 0xFFFF;
+                int jchar2 = cArr[inOffset + x + 1] & 0xFFFF;
 
                 // The surrogate pair does not end with a low-surrogate.
                 if (jchar2 < 0xDC00 || jchar2 > 0xDFFF) {
                     in.position(x);
-                    out.position(outPos);
+                    out.position(outPos - outOffset);
                     return CoderResult.malformedForLength(1);
                 }
 
@@ -124,7 +127,7 @@ public class Utf8Encoder extends CharsetEncoder {
 
                 if (outRemaining < 3) {
                     in.position(x);
-                    out.position(outPos);
+                    out.position(outPos - outOffset);
                     return CoderResult.OVERFLOW;
                 }
                 bArr[outPos++] = (byte) (0xE0 + ((jchar >> 12) & 0x0F));
@@ -134,7 +137,7 @@ public class Utf8Encoder extends CharsetEncoder {
             }
             if (outRemaining == 0) {
                 in.position(x + 1);
-                out.position(outPos);
+                out.position(outPos - outOffset);
                 // If both input and output are exhausted, return UNDERFLOW
                 if (x + 1 == limit) {
                     return CoderResult.UNDERFLOW;
@@ -146,7 +149,7 @@ public class Utf8Encoder extends CharsetEncoder {
         }
         if (rem != 0) {
             in.position(x);
-            out.position(outPos);
+            out.position(outPos - outOffset);
         }
         return CoderResult.UNDERFLOW;
     }
