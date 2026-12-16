@@ -240,6 +240,13 @@ public abstract class AbstractJsseEndpoint<S, U> extends AbstractEndpoint<S,U> {
             // The public keys are only looked up if required and then only once
             Map<SSLHostConfigCertificate,Optional<PublicKey>> publicKeys = new HashMap<>();
             for (SignatureScheme signatureScheme : clientSignatureSchemes) {
+                /*
+                 * The client may offer schemes that only apply to the signatures in certificates and must not be used
+                 * to sign the TLS 1.3 handshake, so those are skipped.
+                 */
+                if (!signatureScheme.isPermittedForTls13Handshake()) {
+                    continue;
+                }
                 for (SSLHostConfigCertificate certificate : certificates) {
                     /*
                      * The certificate type only identifies the family of key (RSA, EC etc.). A scheme is also tied to
