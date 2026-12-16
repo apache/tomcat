@@ -19,11 +19,19 @@ package org.apache.tomcat.util.buf;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
+import java.nio.charset.Charset;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CharsetEncoder;
+import java.nio.charset.CoderResult;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 import org.junit.Assert;
 import org.junit.Test;
+
+import org.apache.tomcat.unittest.TesterLogValidationFilter;
 
 public class TestC2BConverter {
 
@@ -229,6 +237,156 @@ public class TestC2BConverter {
         conv.convert(chars(HIGH, LOW), out);
         Assert.assertEquals(jdk('a', LONE_HIGH, HIGH, LOW), hex(out));
         Assert.assertFalse(conv.isUnderflow());
+    }
+
+
+
+    @Test
+    public void testGetCharset() {
+        Assert.assertEquals(StandardCharsets.ISO_8859_1, new C2BConverter(StandardCharsets.ISO_8859_1).getCharset());
+    }
+
+
+    @Test
+    public void testHeldBackCharacterBuffer() throws Exception {
+        C2BConverter conv = new C2BConverter(StandardCharsets.UTF_8);
+        ByteBuffer out = emptyOutput(8);
+        CharBuffer in = CharBuffer.wrap(new char[] { 'a', HIGH });
+        conv.convert(in, out);
+        Assert.assertEquals("61", hex(out));
+        Assert.assertEquals(0, in.remaining());
+        Assert.assertTrue(conv.isUnderflow());
+        // The pair is completed in a different output array
+        ByteBuffer other = emptyOutput(8);
+        conv.convert(CharBuffer.wrap(new char[] { LOW, 'b' }), other);
+        Assert.assertEquals(PAIR_UTF8 + "62", hex(other));
+        Assert.assertFalse(conv.isUnderflow());
+    }
+
+
+    @Test
+    public void testHeldBackCharacterChunk() throws Exception {
+        C2BConverter conv = new C2BConverter(StandardCharsets.UTF_8);
+        ByteChunk out = new ByteChunk(8);
+        CharChunk in = chars('a', HIGH);
+        conv.convert(in, out);
+        Assert.assertEquals("61", hex(out));
+        Assert.assertEquals(0, in.getLength());
+        Assert.assertTrue(conv.isUnderflow());
+        // The pair is completed in a different output array
+        ByteChunk other = new ByteChunk(8);
+        conv.convert(chars(LOW, 'b'), other);
+        Assert.assertEquals(PAIR_UTF8 + "62", hex(other));
+        Assert.assertFalse(conv.isUnderflow());
+    }
+
+
+    @Test
+    public void testOverflowBuffer() throws Exception {
+        C2BConverter conv = new C2BConverter(StandardCharsets.UTF_8);
+        ByteBuffer out = emptyOutput(2);
+        CharBuffer in = CharBuffer.wrap("abc".toCharArray());
+        conv.convert(in, out);
+        Assert.assertEquals("6162", hex(out));
+        Assert.assertEquals(1, in.remaining());
+        Assert.assertFalse(conv.isUnderflow());
+    }
+
+
+    @Test
+    public void testOverflowChunk() throws Exception {
+        C2BConverter conv = new C2BConverter(StandardCharsets.UTF_8);
+        ByteChunk out = new ByteChunk(2);
+        CharChunk in = chars('a', 'b', 'c');
+        conv.convert(in, out);
+        Assert.assertEquals("6162", hex(out));
+        Assert.assertEquals(1, in.getLength());
+        Assert.assertFalse(conv.isUnderflow());
+    }
+
+
+    @Test
+    public void testRecycleDropsHeldBackCharacter() throws Exception {
+        C2BConverter conv = new C2BConverter(StandardCharsets.UTF_8);
+        ByteBuffer out = emptyOutput(8);
+        conv.convert(CharBuffer.wrap(new char[] { HIGH }), out);
+        Assert.assertTrue(conv.isUnderflow());
+        conv.recycle();
+        Assert.assertFalse(conv.isUnderflow());
+        // Without the high surrogate, the low surrogate is malformed and is replaced
+        conv.convert(CharBuffer.wrap(new char[] { LOW }), out);
+        Assert.assertEquals("3f", hex(out));
+    }
+
+
+    @Test
+    public void testRecycleEncoderResetFails() throws Exception {
+        C2BConverter conv = new C2BConverter(new ResetFailsCharset());
+        ByteBuffer out = emptyOutput(8);
+        conv.convert(CharBuffer.wrap(new char[] { HIGH }), out);
+        Assert.assertTrue(conv.isUnderflow());
+
+        // Hold a reference so the filter is not lost when the logger is garbage collected
+        String loggerName = C2BConverter.class.getName();
+        Logger logger = Logger.getLogger(loggerName);
+        try {
+            TesterLogValidationFilter filter = TesterLogValidationFilter.add(Level.WARNING,
+                    "Failed to reset instance of encoder for character set [x-test-reset-fails]",
+                    "IllegalStateException", loggerName);
+            conv.recycle();
+            Assert.assertEquals(1, filter.getMessageCount());
+        } finally {
+            logger.setFilter(null);
+        }
+        // The held back character is dropped even though the encoder could not be reset
+        Assert.assertFalse(conv.isUnderflow());
+    }
+
+
+    /*
+     * Encodes each char as its low byte, holds back a high surrogate until more input arrives, and fails when it is
+     * reset.
+     */
+    private static class ResetFailsCharset extends Charset {
+
+        ResetFailsCharset() {
+            super("x-test-reset-fails", null);
+        }
+
+        @Override
+        public boolean contains(Charset cs) {
+            return false;
+        }
+
+        @Override
+        public CharsetDecoder newDecoder() {
+            return StandardCharsets.ISO_8859_1.newDecoder();
+        }
+
+        @Override
+        public CharsetEncoder newEncoder() {
+            return new CharsetEncoder(this, 1, 1) {
+
+                @Override
+                protected CoderResult encodeLoop(CharBuffer in, ByteBuffer out) {
+                    while (in.hasRemaining()) {
+                        if (Character.isHighSurrogate(in.get(in.position())) && in.remaining() == 1) {
+                            return CoderResult.UNDERFLOW;
+                        }
+                        if (!out.hasRemaining()) {
+                            return CoderResult.OVERFLOW;
+                        }
+                        out.put((byte) in.get());
+                    }
+                    return CoderResult.UNDERFLOW;
+                }
+
+                @Override
+                protected void implReset() {
+                    throw new IllegalStateException();
+                }
+            };
+        }
     }
 
 
