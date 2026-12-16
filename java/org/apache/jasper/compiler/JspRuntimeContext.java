@@ -101,7 +101,7 @@ public final class JspRuntimeContext {
         // directory, start the background compilation thread
         String appBase = context.getRealPath("/");
         if (!options.getDevelopment() && appBase != null && options.getCheckInterval() > 0) {
-            lastCompileCheckNanos = System.nanoTime();
+            lastCompileCheckNanos = Long.valueOf(System.nanoTime());
         }
 
         if (options.getMaxLoadedJsps() > 0) {
@@ -126,8 +126,8 @@ public final class JspRuntimeContext {
     private final ClassLoader parentClassLoader;
     private final String classpath;
     /* Timestamp of the last background compile check, measured with System.nanoTime().
-       Long.MIN_VALUE means that background checking is disabled. */
-    private volatile long lastCompileCheckNanos = Long.MIN_VALUE;
+       null means that background checking is disabled. */
+    private volatile Long lastCompileCheckNanos = null;
     private volatile long lastJspQueueUpdateNanos = System.nanoTime();
     /* JSP idle timeout in milliseconds */
     private long jspIdleTimeout;
@@ -305,13 +305,14 @@ public final class JspRuntimeContext {
      */
     public void checkCompile() {
 
-        if (lastCompileCheckNanos == Long.MIN_VALUE) {
+        Long lastCompileCheckNanos = this.lastCompileCheckNanos;
+        if (lastCompileCheckNanos == null) {
             // Checking was disabled
             return;
         }
         long now = System.nanoTime();
-        if (now - lastCompileCheckNanos > TimeUnit.SECONDS.toNanos(options.getCheckInterval())) {
-            lastCompileCheckNanos = now;
+        if (now - lastCompileCheckNanos.longValue() > TimeUnit.SECONDS.toNanos(options.getCheckInterval())) {
+            this.lastCompileCheckNanos = Long.valueOf(now);
         } else {
             return;
         }

@@ -468,7 +468,12 @@ public abstract class Compiler {
                     TimeUnit.SECONDS.toNanos(ctxt.getOptions().getModificationTestInterval())) {
                 return false;
             }
-            jsw.setLastModificationTest(System.nanoTime());
+            long now = System.nanoTime();
+            if (now == Long.MIN_VALUE) {
+                // Valid time but it is also used to indicate no test has been performed. 1ns makes no difference here.
+                now++;
+            }
+            jsw.setLastModificationTest(now);
         }
 
         // Test the target file first. Unless there is an error checking the

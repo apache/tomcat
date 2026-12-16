@@ -920,8 +920,8 @@ public class NioEndpoint extends AbstractNetworkChannelEndpoint<NioChannel,Socke
         private final SynchronizedQueue<PollerEvent> events = new SynchronizedQueue<>();
 
         private volatile boolean close = false;
-        // Optimize expiration handling. Measured with System.nanoTime(). Long.MIN_VALUE means not set yet.
-        private long nextExpirationNanos = Long.MIN_VALUE;
+        // Optimize expiration handling. Measured with System.nanoTime(). null means not set yet.
+        private Long nextExpirationNanos = null;
 
         private final AtomicLong wakeupCounter = new AtomicLong(0);
 
@@ -1359,8 +1359,8 @@ public class NioEndpoint extends AbstractNetworkChannelEndpoint<NioChannel,Socke
             // - the selector simply timed out (suggests there isn't much load)
             // - the nextExpiration time has passed
             // - the server socket is being closed
-            if (nextExpirationNanos != Long.MIN_VALUE && (keyCount > 0 || hasEvents) &&
-                    (nextExpirationNanos - now > 0) && !close) {
+            if (nextExpirationNanos != null && (keyCount > 0 || hasEvents) &&
+                    (nextExpirationNanos.longValue() - now > 0) && !close) {
                 return;
             }
             int keycount = 0;
@@ -1428,13 +1428,14 @@ public class NioEndpoint extends AbstractNetworkChannelEndpoint<NioChannel,Socke
                 log.warn(sm.getString("endpoint.nio.timeoutCme"), cme);
             }
             // For logging purposes only
-            long prevExp = nextExpirationNanos;
-            nextExpirationNanos = System.nanoTime() +
-                    TimeUnit.MILLISECONDS.toNanos(socketProperties.getTimeoutInterval());
+            Long prevExp = nextExpirationNanos;
+            nextExpirationNanos = Long.valueOf(
+                    System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(socketProperties.getTimeoutInterval()));
             if (log.isTraceEnabled()) {
                 log.trace("timeout completed: keys processed=" + keycount + "; now=" + now + "; nextExpiration=" +
                         prevExp + "; keyCount=" + keyCount + "; hasEvents=" + hasEvents + "; eval=" +
-                        ((prevExp != Long.MIN_VALUE && prevExp - now > 0) && (keyCount > 0 || hasEvents) && (!close)));
+                        ((prevExp != null && prevExp.longValue() - now > 0) && (keyCount > 0 || hasEvents) &&
+                                (!close)));
             }
 
         }
@@ -1711,11 +1712,11 @@ public class NioEndpoint extends AbstractNetworkChannelEndpoint<NioChannel,Socke
             }
             if (block) {
                 long timeout = getReadTimeout();
-                // Long.MIN_VALUE until a wait starts, as any nanoTime value, even 0 or a negative one, may start it
-                long startNanos = Long.MIN_VALUE;
+                // null until a wait starts, as any long value is a valid System.nanoTime() value
+                Long startNanos = null;
                 do {
-                    if (startNanos != Long.MIN_VALUE) {
-                        long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+                    if (startNanos != null) {
+                        long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos.longValue());
                         if (elapsedMillis == 0) {
                             elapsedMillis = 1;
                         }
@@ -1736,7 +1737,7 @@ public class NioEndpoint extends AbstractNetworkChannelEndpoint<NioChannel,Socke
                             }
                             try {
                                 if (timeout > 0) {
-                                    startNanos = System.nanoTime();
+                                    startNanos = Long.valueOf(System.nanoTime());
                                     readLock.wait(timeout);
                                 } else {
                                     readLock.wait();
@@ -1838,11 +1839,11 @@ public class NioEndpoint extends AbstractNetworkChannelEndpoint<NioChannel,Socke
                     throw new IOException(previousIOException);
                 }
                 long timeout = getWriteTimeout();
-                // Long.MIN_VALUE until a wait starts, as any nanoTime value, even 0 or a negative one, may start it
-                long startNanos = Long.MIN_VALUE;
+                // null until a wait starts, as any long value is a valid System.nanoTime() value
+                Long startNanos = null;
                 do {
-                    if (startNanos != Long.MIN_VALUE) {
-                        long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+                    if (startNanos != null) {
+                        long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos.longValue());
                         if (elapsedMillis == 0) {
                             elapsedMillis = 1;
                         }
@@ -1866,7 +1867,7 @@ public class NioEndpoint extends AbstractNetworkChannelEndpoint<NioChannel,Socke
                             }
                             try {
                                 if (timeout > 0) {
-                                    startNanos = System.nanoTime();
+                                    startNanos = Long.valueOf(System.nanoTime());
                                     writeLock.wait(timeout);
                                 } else {
                                     writeLock.wait();
@@ -1877,10 +1878,10 @@ public class NioEndpoint extends AbstractNetworkChannelEndpoint<NioChannel,Socke
                                  * Exit the wait, check status and proceed accordingly.
                                  */
                             }
-                        } else if (startNanos != Long.MIN_VALUE) {
+                        } else if (startNanos != null) {
                             // If something was written, reset timeout
                             timeout = getWriteTimeout();
-                            startNanos = Long.MIN_VALUE;
+                            startNanos = null;
                         }
                     }
                 } while (buffer.hasRemaining() || getSocket().getOutboundRemaining() > 0);

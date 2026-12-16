@@ -65,4 +65,43 @@ public class TestMembership {
         Object cloneLock = f.get(clone);
         Assert.assertFalse(originalLock == cloneLock);
     }
+
+
+    @Test
+    public void testExpireNeverHeardFrom() throws Exception {
+        MemberImpl local = new MemberImpl("localhost", 1, 1000);
+        // The local member never expires
+        local.setLocal(true);
+        Member neverHeardFrom = new MemberImpl("localhost", 2, 1000);
+        Member alive = new MemberImpl("localhost", 3, 1000);
+
+        Membership membership = new Membership(local, true);
+        // Added but has not announced itself
+        membership.addMember(neverHeardFrom);
+        Assert.assertTrue(membership.memberAlive(alive));
+
+        // Long enough that only a member that has never been heard from can expire
+        Assert.assertArrayEquals(new Member[] { neverHeardFrom }, membership.expire(60000));
+
+        Assert.assertFalse(membership.contains(neverHeardFrom));
+        Assert.assertTrue(membership.contains(alive));
+        Assert.assertTrue(membership.contains(local));
+    }
+
+
+    @Test
+    public void testExpireHeardFrom() throws Exception {
+        Member local = new MemberImpl("localhost", 1, 1000);
+        Member member = new MemberImpl("localhost", 2, 1000);
+
+        Membership membership = new Membership(local);
+        membership.addMember(member);
+        // Already known so this is not a new member
+        Assert.assertFalse(membership.memberAlive(member));
+        Assert.assertEquals(0, membership.expire(60000).length);
+
+        Thread.sleep(100);
+        Assert.assertArrayEquals(new Member[] { member }, membership.expire(10));
+        Assert.assertFalse(membership.hasMembers());
+    }
 }

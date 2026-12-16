@@ -112,7 +112,7 @@ public abstract class ThrowingDriverOnClaimedPathsBase extends JdbcPoolBaseTest 
         // The expiry is measured on the monotonic connect time, so age it alike
         Field lastConnectedNanos = PooledConnection.class.getDeclaredField("lastConnectedNanos");
         lastConnectedNanos.setAccessible(true);
-        lastConnectedNanos.setLong(pc, System.nanoTime() - TimeUnit.MILLISECONDS.toNanos(120000L));
+        lastConnectedNanos.set(pc, Long.valueOf(System.nanoTime() - TimeUnit.MILLISECONDS.toNanos(120000L)));
     }
 
     /* The state a claimed window that failed correctly leaves behind. */

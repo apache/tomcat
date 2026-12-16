@@ -120,6 +120,26 @@ public class TestHttp2ConnectionTimeouts extends Http2TestBase {
 
 
     /*
+     * A keep-alive timeout of -1 means that an idle connection does not time out.
+     */
+    @Test
+    public void testNoKeepAliveTimeout() throws Exception {
+        startAndUpgrade(2000, -1);
+
+        sendClientPreface();
+        validateHttp2InitialResponse();
+
+        // Idle for longer than the read timeout and for several runs of the timeout task
+        Thread.sleep(4000);
+
+        // The connection must still be open
+        sendPing();
+        parser.readFrame();
+        Assert.assertEquals("0-Ping-Ack-[0,0,0,0,0,0,0,0]\n", output.getTrace());
+    }
+
+
+    /*
      * A direct HTTP/2 connection (no HTTP upgrade). The client sends the start of the connection preface (which is
      * required to identify the connection as HTTP/2) but not the SETTINGS frame that must follow it.
      */

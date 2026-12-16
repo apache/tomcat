@@ -464,8 +464,18 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
         if (timeout < 0) {
             return Long.MAX_VALUE;
         } else {
-            return System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout);
+            return calculateTimeoutExpiry(timeout);
         }
+    }
+
+
+    /*
+     * Long.MAX_VALUE is used to indicate that there is no timeout but it is also a valid System.nanoTime() value. If
+     * the calculated expiry time happens to be that value, expire 1ns early rather than never.
+     */
+    private static long calculateTimeoutExpiry(long timeout) {
+        long timeoutExpiry = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout);
+        return timeoutExpiry == Long.MAX_VALUE ? Long.MAX_VALUE - 1 : timeoutExpiry;
     }
 
 
@@ -818,7 +828,7 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
         if (timeout <= 0) {
             return Long.MAX_VALUE;
         }
-        return System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout);
+        return calculateTimeoutExpiry(timeout);
     }
 
 
@@ -1528,7 +1538,8 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
         private final Object closeLock = new Object();
         private volatile boolean closed = false;
         private volatile boolean used = false;
-        private long timeoutExpiry = Long.MIN_VALUE;
+        // null until the first write
+        private Long timeoutExpiry = null;
 
         WsOutputStream(WsRemoteEndpointImplBase endpoint) {
             this.endpoint = endpoint;
@@ -1604,12 +1615,13 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
 
         private void doWrite(boolean last) throws IOException {
             if (used) {
-                if (timeoutExpiry == Long.MIN_VALUE) {
-                    timeoutExpiry = endpoint.getTimeoutExpiry(endpoint.getBlockingSendTimeout());
+                if (timeoutExpiry == null) {
+                    timeoutExpiry = Long.valueOf(endpoint.getTimeoutExpiry(endpoint.getBlockingSendTimeout()));
                 }
                 buffer.flip();
                 try {
-                    endpoint.sendMessageBlockInternal(Constants.OPCODE_BINARY, buffer, last, timeoutExpiry);
+                    endpoint.sendMessageBlockInternal(Constants.OPCODE_BINARY, buffer, last,
+                            timeoutExpiry.longValue());
                 } catch (IOException | RuntimeException e) {
                     endpoint.handleSendFailure(last, e.getMessage());
                     throw e;
@@ -1628,7 +1640,8 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
         private final Object closeLock = new Object();
         private volatile boolean closed = false;
         private volatile boolean used = false;
-        private long timeoutExpiry = Long.MIN_VALUE;
+        // null until the first write
+        private Long timeoutExpiry = null;
 
         WsWriter(WsRemoteEndpointImplBase endpoint) {
             this.endpoint = endpoint;
@@ -1691,11 +1704,11 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
 
         private void doWrite(boolean last) throws IOException {
             if (used) {
-                if (timeoutExpiry == Long.MIN_VALUE) {
-                    timeoutExpiry = endpoint.getTimeoutExpiry(endpoint.getBlockingSendTimeout());
+                if (timeoutExpiry == null) {
+                    timeoutExpiry = Long.valueOf(endpoint.getTimeoutExpiry(endpoint.getBlockingSendTimeout()));
                 }
                 buffer.flip();
-                endpoint.sendMessageBlock(buffer, last, timeoutExpiry);
+                endpoint.sendMessageBlock(buffer, last, timeoutExpiry.longValue());
                 buffer.clear();
             } else {
                 endpoint.stateMachine.complete(last);
