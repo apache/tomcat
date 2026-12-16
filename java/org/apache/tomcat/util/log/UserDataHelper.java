@@ -49,10 +49,10 @@ public class UserDataHelper {
     private final long suppressionTime;
 
     /**
-     * Time of the last log message at INFO level, measured with {@link System#nanoTime()}. {@link Long#MIN_VALUE}
-     * means that no message has been logged at INFO level yet.
+     * Time of the last log message at INFO level, measured with {@link System#nanoTime()}. <code>null</code> means that
+     * no message has been logged at INFO level yet.
      */
-    private volatile long lastInfoTimeNanos = Long.MIN_VALUE;
+    private volatile Long lastInfoTimeNanos = null;
 
 
     /**
@@ -122,18 +122,20 @@ public class UserDataHelper {
      */
     private boolean logAtInfo() {
 
-        if (suppressionTime < 0 && lastInfoTimeNanos != Long.MIN_VALUE) {
+        Long lastInfoTimeNanos = this.lastInfoTimeNanos;
+
+        if (suppressionTime < 0 && lastInfoTimeNanos != null) {
             return false;
         }
 
         long now = System.nanoTime();
 
-        if (lastInfoTimeNanos != Long.MIN_VALUE &&
-                now - lastInfoTimeNanos < TimeUnit.MILLISECONDS.toNanos(suppressionTime)) {
+        if (lastInfoTimeNanos != null &&
+                now - lastInfoTimeNanos.longValue() < TimeUnit.MILLISECONDS.toNanos(suppressionTime)) {
             return false;
         }
 
-        lastInfoTimeNanos = now;
+        this.lastInfoTimeNanos = Long.valueOf(now);
         return true;
     }
 

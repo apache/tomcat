@@ -178,7 +178,8 @@ class AsyncStateMachine {
 
 
     private volatile AsyncState state = AsyncState.DISPATCHED;
-    private volatile long lastAsyncStartNanos = Long.MIN_VALUE;
+    // Measured with System.nanoTime(). null means async processing has not started since the last recycle.
+    private volatile Long lastAsyncStartNanos = null;
     /*
      * Tracks the current generation of async processing for this state machine. The generation is incremented every
      * time async processing is started. The primary purpose of this is to enable Tomcat to detect and prevent attempts
@@ -231,9 +232,10 @@ class AsyncStateMachine {
     /**
      * Obtain the time that this connection last transitioned to async processing.
      *
-     * @return The time (as returned by {@link System#nanoTime()}) that this connection last transitioned to async
+     * @return The time (as returned by {@link System#nanoTime()}) that this connection last transitioned to async or
+     *             {@code null} if it has not done so since it was last recycled
      */
-    long getLastAsyncStart() {
+    Long getLastAsyncStart() {
         return lastAsyncStartNanos;
     }
 
@@ -249,7 +251,7 @@ class AsyncStateMachine {
             // asyncCtxt.incrementInProgressAsyncCount() as that allows simpler
             // error handling.
             this.asyncCtxt = asyncCtxt;
-            lastAsyncStartNanos = System.nanoTime();
+            lastAsyncStartNanos = Long.valueOf(System.nanoTime());
         } else {
             throw new IllegalStateException(sm.getString("asyncStateMachine.invalidAsyncState", "asyncStart()", state));
         }
@@ -572,7 +574,7 @@ class AsyncStateMachine {
         // Use lastAsyncStartNanos to determine if this instance has been used since
         // it was last recycled. If it hasn't there is no need to recycle again
         // which saves the relatively expensive call to notifyAll()
-        if (lastAsyncStartNanos == Long.MIN_VALUE) {
+        if (lastAsyncStartNanos == null) {
             return;
         }
         // Ensure in case of error that any non-container threads that have been
@@ -580,7 +582,7 @@ class AsyncStateMachine {
         notifyAll();
         asyncCtxt = null;
         state = AsyncState.DISPATCHED;
-        lastAsyncStartNanos = Long.MIN_VALUE;
+        lastAsyncStartNanos = null;
         hasProcessedError = false;
     }
 

@@ -48,9 +48,9 @@ public abstract class AbstractSender implements DataSender {
     private long connectTime;
     /**
      * Timestamp when the connection was established, measured with {@link System#nanoTime()}. Used for the elapsed
-     * time check that decides keepalive expiry. {@link Long#MIN_VALUE} means that the sender has never connected.
+     * time check that decides keepalive expiry. <code>null</code> means that the sender has never connected.
      */
-    private long connectTimeNanos = Long.MIN_VALUE;
+    private Long connectTimeNanos = null;
     /** Maximum time in milliseconds before disconnecting for keepalive. -1 means disabled. */
     private long keepAliveTime = -1;
     /** Connection timeout in milliseconds. */
@@ -134,8 +134,8 @@ public abstract class AbstractSender implements DataSender {
             disconnect = true; // always disconnect UDP
         } else if (keepAliveCount >= 0 && requestCount > keepAliveCount) {
             disconnect = true;
-        } else if (keepAliveTime >= 0 && (connectTimeNanos == Long.MIN_VALUE ||
-                (System.nanoTime() - connectTimeNanos) > TimeUnit.MILLISECONDS.toNanos(keepAliveTime))) {
+        } else if (keepAliveTime >= 0 && (connectTimeNanos == null ||
+                (System.nanoTime() - connectTimeNanos.longValue()) > TimeUnit.MILLISECONDS.toNanos(keepAliveTime))) {
             disconnect = true;
         }
         if (disconnect) {
@@ -382,7 +382,7 @@ public abstract class AbstractSender implements DataSender {
      * check is read directly from {@link System#nanoTime()} so that it is not affected by a change to the system clock.
      */
     protected void recordConnectTime() {
-        this.connectTimeNanos = System.nanoTime();
+        this.connectTimeNanos = Long.valueOf(System.nanoTime());
         this.connectTime = System.currentTimeMillis();
     }
 
@@ -393,8 +393,8 @@ public abstract class AbstractSender implements DataSender {
      */
     public void setConnectTime(long connectTime) {
         // Preserve the age of the supplied timestamp in the monotonic time used by the keepalive expiry check
-        this.connectTimeNanos =
-                System.nanoTime() - TimeUnit.MILLISECONDS.toNanos(System.currentTimeMillis() - connectTime);
+        this.connectTimeNanos = Long.valueOf(
+                System.nanoTime() - TimeUnit.MILLISECONDS.toNanos(System.currentTimeMillis() - connectTime));
         this.connectTime = connectTime;
     }
 

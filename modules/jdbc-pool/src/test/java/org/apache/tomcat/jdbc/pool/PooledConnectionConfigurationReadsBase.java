@@ -66,8 +66,25 @@ abstract class PooledConnectionConfigurationReadsBase extends JdbcPoolBaseTest {
         // The expiry is measured on the monotonic connect time, so age it the same way as the supplied timestamp
         Field nanos = PooledConnection.class.getDeclaredField("lastConnectedNanos");
         nanos.setAccessible(true);
-        nanos.setLong(connection,
-                System.nanoTime() - TimeUnit.MILLISECONDS.toNanos(System.currentTimeMillis() - value));
+        nanos.set(connection, Long.valueOf(
+                System.nanoTime() - TimeUnit.MILLISECONDS.toNanos(System.currentTimeMillis() - value)));
+    }
+
+    @Test
+    void aConnectionWithoutASessionHasExceededAnyMaxAge() throws Exception {
+        DataSource ds = newDataSource();
+        ds.getPoolProperties().setMaxAge(3600000L);
+        ds.createPool();
+        Connection held = ds.getConnection();
+        PooledConnection pooled = internalOf(held);
+        Assertions.assertFalse(pooled.isMaxAgeExpired(),
+                "a session that was just established is younger than the max age");
+
+        ds.close(true);
+
+        Assertions.assertEquals(-1L, pooled.getLastConnected(), "precondition: the session has been closed");
+        Assertions.assertTrue(pooled.isMaxAgeExpired(),
+                "a connection that has no session is never young enough to keep");
     }
 
     @Test
