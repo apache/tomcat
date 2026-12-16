@@ -99,8 +99,8 @@ public class Utf8Encoder extends CharsetEncoder {
 
                 int jchar2 = cArr[x + 1] & 0xFFFF;
 
-                // The surrogate pair ends with a high-surrogate.
-                if (jchar2 < 0xDC00) {
+                // The surrogate pair does not end with a low-surrogate.
+                if (jchar2 < 0xDC00 || jchar2 > 0xDFFF) {
                     in.position(x);
                     out.position(outPos);
                     return CoderResult.malformedForLength(1);
@@ -198,8 +198,8 @@ public class Utf8Encoder extends CharsetEncoder {
 
                     int jchar2 = (in.get() & 0xFFFF);
 
-                    // The surrogate pair ends with a high-surrogate.
-                    if (jchar2 < 0xDC00) {
+                    // The surrogate pair does not end with a low-surrogate.
+                    if (jchar2 < 0xDC00 || jchar2 > 0xDFFF) {
                         return CoderResult.malformedForLength(1);
                     }
 
