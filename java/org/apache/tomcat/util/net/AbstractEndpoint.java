@@ -855,13 +855,17 @@ public abstract class AbstractEndpoint<S, U> {
 
 
     /*
+     * Only used for TLS 1.3. The client may offer schemes that only apply to the signatures in certificates and must
+     * not be used to sign the handshake, so those are skipped.
+     *
      * The certificate type only identifies the family of key (RSA, EC etc.). A scheme is also tied to details of the
      * key, such as the curve, so check that the key is able to use the scheme.
      */
     private boolean isUsable(SSLHostConfigCertificate certificate, SignatureScheme signatureScheme,
             Map<SSLHostConfigCertificate,Optional<PublicKey>> publicKeys) {
-        return certificate.getType().isCompatibleWith(signatureScheme) && signatureScheme.isUsableWith(
-                publicKeys.computeIfAbsent(certificate, c -> getPublicKey(c)).orElse(null));
+        return signatureScheme.isPermittedForTls13Handshake() &&
+                certificate.getType().isCompatibleWith(signatureScheme) && signatureScheme.isUsableWith(
+                        publicKeys.computeIfAbsent(certificate, c -> getPublicKey(c)).orElse(null));
     }
 
 
