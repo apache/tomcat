@@ -791,6 +791,57 @@ public class TestWsRemoteEndpointImplBase {
         return new String(out.toByteArray(), StandardCharsets.UTF_8);
     }
 
+    @Test
+    public void testAsyncSendBytesWithDeflateConsumesBuffer() throws Exception {
+        TestEndpoint endpoint = newDeflateEndpoint();
+        RecordingHandler handler = new RecordingHandler();
+        ByteBuffer data = newPayload();
+        endpoint.sendBytesByCompletion(data, handler);
+        Assert.assertTrue(handler.results.get(0).isOK());
+        Assert.assertEquals(4, data.limit());
+        Assert.assertEquals(4, data.position());
+    }
+
+    @Test
+    public void testAsyncSendConsumedBufferWithDeflate() throws Exception {
+        TestEndpoint endpoint = newDeflateEndpoint();
+        RecordingHandler handler = new RecordingHandler();
+        endpoint.sendBytesByCompletion(newPayload(), handler);
+        ByteBuffer data = newPayload();
+        data.position(data.limit());
+        endpoint.sendBytesByCompletion(data, handler);
+        Assert.assertTrue(handler.results.get(1).isOK());
+        // Nothing remains to be sent so an empty message is expected
+        Assert.assertEquals(2, endpoint.written.size());
+        Assert.assertEquals(0, endpoint.written.get(1).length);
+    }
+
+    @Test
+    public void testAsyncResendBytesWithDeflate() throws Exception {
+        TestEndpoint endpoint = newDeflateEndpoint();
+        RecordingHandler handler = new RecordingHandler();
+        ByteBuffer data = newPayload();
+        endpoint.sendBytesByCompletion(data, handler);
+        endpoint.sendBytesByCompletion(data, handler);
+        Assert.assertTrue(handler.results.get(1).isOK());
+        // The first send consumed the buffer so the second send is empty
+        Assert.assertEquals(2, endpoint.written.size());
+        Assert.assertEquals(0, endpoint.written.get(1).length);
+    }
+
+    private static ByteBuffer newPayload() {
+        ByteBuffer data = ByteBuffer.allocate(16);
+        data.put(new byte[] { 1, 2, 3, 4 });
+        data.flip();
+        return data;
+    }
+
+    private static TestEndpoint newDeflateEndpoint() {
+        TestEndpoint endpoint = newEndpoint();
+        endpoint.setTransformation(newDeflate());
+        return endpoint;
+    }
+
     private static TestEndpoint newEndpoint() {
         return newEndpoint(newSession());
     }

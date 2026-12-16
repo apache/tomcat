@@ -579,7 +579,7 @@ public class PerMessageDeflate implements Transformation {
                 continue;
             }
 
-            if (uncompressedPart.getPayload().limit() != 0) {
+            if (uncompressedPart.getPayload().hasRemaining()) {
                 emptyMessage = false;
             }
             if (emptyMessage && uncompressedPart.isFin()) {
@@ -595,6 +595,8 @@ public class PerMessageDeflate implements Transformation {
                     deflater.setInput(uncompressedPayload.array(),
                             uncompressedPayload.arrayOffset() + uncompressedPayload.position(),
                             uncompressedPayload.remaining());
+                    // The deflater has taken the whole payload
+                    uncompressedPayload.position(uncompressedPayload.limit());
                 } else {
                     byte[] bytes = new byte[uncompressedPayload.remaining()];
                     uncompressedPayload.get(bytes);
