@@ -767,10 +767,11 @@ public abstract class AbstractProcessor extends AbstractProcessorLight implement
         } else {
             long asyncTimeout = getAsyncTimeout();
             if (asyncTimeout > 0) {
-                long asyncStart = asyncStateMachine.getLastAsyncStart();
-                // asyncStart is Long.MIN_VALUE when no async processing has started, e.g. after a recycle that
-                // raced with this check, and it must not be subtracted from now as that would overflow
-                if (asyncStart != Long.MIN_VALUE && (now - asyncStart) > TimeUnit.MILLISECONDS.toNanos(asyncTimeout)) {
+                Long asyncStart = asyncStateMachine.getLastAsyncStart();
+                // asyncStart is null when no async processing has started, e.g. after a recycle that raced with this
+                // check
+                if (asyncStart != null &&
+                        (now - asyncStart.longValue()) > TimeUnit.MILLISECONDS.toNanos(asyncTimeout)) {
                     doTimeoutAsync();
                 }
             } else if (!asyncStateMachine.isAvailable()) {

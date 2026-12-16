@@ -584,7 +584,8 @@ public class JspServletWrapper {
 
     /**
      * Sets the timestamp of the last modification test, measured with {@link System#nanoTime()}.
-     * {@link Long#MIN_VALUE} makes the next modification test run whatever the check interval.
+     * {@link Long#MIN_VALUE} makes the next modification test run whatever the check interval. As that is also a valid
+     * time, callers passing the current time must adjust it if it is equal to {@link Long#MIN_VALUE}.
      *
      * @param lastModificationTest The timestamp to set
      */

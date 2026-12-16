@@ -196,8 +196,8 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
     private final Set<Stream> backLogStreams = new HashSet<>();
     private long backLogSize = 0;
     // The time, measured with System.nanoTime(), at which the connection will timeout unless data arrives before
-    // then. Long.MIN_VALUE means no timeout.
-    private volatile long connectionTimeoutNanos = Long.MIN_VALUE;
+    // then. null means no timeout.
+    private volatile Long connectionTimeoutNanos = null;
 
     // Stream concurrency control
     private AtomicInteger streamConcurrency = null;
@@ -582,7 +582,7 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
                     }
                     try {
                         // Disable the connection timeout while frames are processed
-                        setConnectionTimeout(Long.MIN_VALUE);
+                        setConnectionTimeout(null);
                         while (true) {
                             try {
                                 if (!parser.readFrame()) {
@@ -705,28 +705,29 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
             // timeout for the connection.
             long keepAliveTimeout = protocol.getKeepAliveTimeout();
             if (keepAliveTimeout == -1) {
-                setConnectionTimeout(Long.MIN_VALUE);
+                setConnectionTimeout(null);
             } else {
-                setConnectionTimeout(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(keepAliveTimeout));
+                setConnectionTimeout(
+                        Long.valueOf(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(keepAliveTimeout)));
             }
         } else {
             // Streams currently active. Individual streams have
             // timeouts so keep the connection open.
-            setConnectionTimeout(Long.MIN_VALUE);
+            setConnectionTimeout(null);
         }
     }
 
 
-    private void setConnectionTimeout(long connectionTimeoutNanos) {
+    private void setConnectionTimeout(Long connectionTimeoutNanos) {
         this.connectionTimeoutNanos = connectionTimeoutNanos;
     }
 
 
     @Override
     public void timeoutAsync(long now) {
-        long connectionTimeoutNanos = this.connectionTimeoutNanos;
+        Long connectionTimeoutNanos = this.connectionTimeoutNanos;
         if (now == Long.MIN_VALUE ||
-                (connectionTimeoutNanos != Long.MIN_VALUE && connectionTimeoutNanos - now < 0)) {
+                (connectionTimeoutNanos != null && connectionTimeoutNanos.longValue() - now < 0)) {
             // Have to dispatch as this will be executed from a non-container
             // thread.
             socketWrapper.processSocket(SocketEvent.TIMEOUT, true);

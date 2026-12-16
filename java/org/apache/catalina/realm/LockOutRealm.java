@@ -945,10 +945,10 @@ public class LockOutRealm extends CombinedRealm {
          */
         private final AtomicInteger failures = new AtomicInteger(0);
         /**
-         * The time of the last failure, measured with {@link System#nanoTime()}. {@link Long#MIN_VALUE} means that no
-         * failure has been registered yet.
+         * The time of the last failure, measured with {@link System#nanoTime()}. Until a failure is registered, this is
+         * the time that the record was created.
          */
-        private volatile long lastFailureTimeNanos = Long.MIN_VALUE;
+        private volatile long lastFailureTimeNanos = System.nanoTime();
 
         /**
          * Default constructor.
