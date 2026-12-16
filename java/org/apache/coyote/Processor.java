@@ -73,7 +73,8 @@ public interface Processor {
      *
      * @param now The time (as returned by {@link System#nanoTime()}) to use as the current time to determine
      *                whether the timeout has expired. If {@link java.lang.Long#MIN_VALUE}, the timeout will always
-     *                be treated as if it has expired.
+     *                be treated as if it has expired. As that is also a valid time, callers passing the current
+     *                time must adjust it if it is equal to {@link java.lang.Long#MIN_VALUE}.
      */
     void timeoutAsync(long now);
 

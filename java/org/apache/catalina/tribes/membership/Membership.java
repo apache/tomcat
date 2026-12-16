@@ -324,10 +324,10 @@ public class Membership implements Cloneable {
         protected final Member mbr;
         /**
          * The last time we heard from this member. Measured with
-         * {@link System#nanoTime()}. {@link Long#MIN_VALUE} means that the
-         * member has not been accessed yet.
+         * {@link System#nanoTime()}. <code>null</code> means that the member
+         * has not been accessed yet.
          */
-        protected long lastHeardFromNanos = Long.MIN_VALUE;
+        protected Long lastHeardFromNanos = null;
 
         /**
          * Constructor.
@@ -341,7 +341,7 @@ public class Membership implements Cloneable {
          * Indicate that this member has been accessed.
          */
         public void accessed() {
-            lastHeardFromNanos = System.nanoTime();
+            lastHeardFromNanos = Long.valueOf(System.nanoTime());
         }
 
         /**
@@ -364,11 +364,11 @@ public class Membership implements Cloneable {
             if (mbr.isLocal()) {
                 return false;
             }
-            if (lastHeardFromNanos == Long.MIN_VALUE) {
+            if (lastHeardFromNanos == null) {
                 // The member was added without ever being accessed and expires immediately
                 return true;
             }
-            return (System.nanoTime() - lastHeardFromNanos) > TimeUnit.MILLISECONDS.toNanos(maxtime);
+            return (System.nanoTime() - lastHeardFromNanos.longValue()) > TimeUnit.MILLISECONDS.toNanos(maxtime);
         }
     }
 }

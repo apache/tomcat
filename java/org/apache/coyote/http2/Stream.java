@@ -1507,7 +1507,8 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
         private volatile boolean readInterest;
         // If readInterest is true, data must be available to read no later than this time, measured with
         // System.nanoTime().
-        private volatile long readTimeoutExpiry;
+        // Measured with System.nanoTime(). null means no timeout.
+        private volatile Long readTimeoutExpiry;
         private volatile boolean closed;
         private volatile boolean resetReceived;
         private volatile boolean resetErrorDispatched;
@@ -1648,9 +1649,10 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
                     // Set the deadline before the read interest, so that a concurrent timeout check that sees the
                     // interest also sees the deadline that belongs to it rather than one left by an earlier read
                     if (readTimeout > 0) {
-                        readTimeoutExpiry = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(readTimeout);
+                        readTimeoutExpiry =
+                                Long.valueOf(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(readTimeout));
                     } else {
-                        readTimeoutExpiry = Long.MAX_VALUE;
+                        readTimeoutExpiry = null;
                     }
                     readInterest = true;
                 }
@@ -1860,7 +1862,12 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
 
         @Override
         protected boolean timeoutRead(long now) {
-            return readInterest && readTimeoutExpiry != Long.MAX_VALUE && readTimeoutExpiry - now < 0;
+            if (!readInterest) {
+                return false;
+            }
+            // Read once as it may be changed by a concurrent read
+            Long readTimeoutExpiry = this.readTimeoutExpiry;
+            return readTimeoutExpiry != null && readTimeoutExpiry.longValue() - now < 0;
         }
     }
 
