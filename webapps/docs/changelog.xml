@@ -767,10 +767,7 @@
       </fix>
       <fix>
         Improve robustness of the Jasper compile and idle timers to system
-        clock jumps. The <code>JspServletWrapper</code> last modification test
-        and last usage times and the <code>JspRuntimeContext</code> last JSP
-        queue update time are now <code>System.nanoTime()</code> values.
-        (dsoumis)
+        clock jumps. (dsoumis)
       </fix>
     </changelog>
   </subsection>
