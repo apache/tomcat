@@ -945,6 +945,13 @@
         reason phrase is not sent, and 1015 is sent as 1002 (protocol error).
         (abernal)
       </fix>
+      <fix>
+        Do not fail a WebSocket message written with the <code>Writer</code>
+        returned by <code>getSendWriter()</code> when a surrogate pair is split
+        across the writer's internal buffer. The write failed with an
+        <code>IllegalArgumentException</code> and a truncated message was then
+        sent when the writer was closed. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">
