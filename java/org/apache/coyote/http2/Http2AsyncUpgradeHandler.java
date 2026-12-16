@@ -39,6 +39,7 @@ import org.apache.tomcat.util.http.MimeHeaders;
 import org.apache.tomcat.util.net.SendfileState;
 import org.apache.tomcat.util.net.SocketWrapperBase;
 import org.apache.tomcat.util.net.SocketWrapperBase.BlockingMode;
+import org.apache.tomcat.util.net.SocketWrapperBase.CompletionCheck;
 import org.apache.tomcat.util.net.SocketWrapperBase.CompletionState;
 
 /**
@@ -90,6 +91,19 @@ public class Http2AsyncUpgradeHandler extends Http2UpgradeHandler {
                 applicationIOE.set((IOException) t);
             }
             error.set(t);
+        }
+    };
+
+    private final CompletionHandler<Long,Void> initialGoAwayCompletion = new CompletionHandler<>() {
+        @Override
+        public void completed(Long result, Void attachment) {
+            startDrain();
+        }
+
+        @Override
+        public void failed(Throwable t, Void attachment) {
+            error.set(t);
+            startDrain();
         }
     };
 
@@ -191,6 +205,24 @@ public class Http2AsyncUpgradeHandler extends Http2UpgradeHandler {
 
     @Override
     protected void writeGoAwayFrame(int maxStreamId, long errorCode, byte[] debugMsg) throws IOException {
+        writeGoAwayFrame(maxStreamId, errorCode, debugMsg, SocketWrapperBase.COMPLETE_WRITE, errorCompletion);
+    }
+
+
+    @Override
+    void writeInitialGoAwayFrame() throws IOException {
+        /*
+         * The write may still be in progress when the call returns. Start the drain period when the write finishes
+         * rather than when it starts. The completion handler must be called however the write completes, including
+         * when it completes inline.
+         */
+        writeGoAwayFrame((1 << 31) - 1, Http2Error.NO_ERROR.getCode(), null,
+                SocketWrapperBase.COMPLETE_WRITE_WITH_COMPLETION, initialGoAwayCompletion);
+    }
+
+
+    void writeGoAwayFrame(int maxStreamId, long errorCode, byte[] debugMsg, CompletionCheck check,
+            CompletionHandler<Long,Void> completion) throws IOException {
         byte[] fixedPayload = new byte[8];
         ByteUtil.set31Bits(fixedPayload, 0, maxStreamId);
         ByteUtil.setFourBytes(fixedPayload, 4, errorCode);
@@ -202,11 +234,11 @@ public class Http2AsyncUpgradeHandler extends Http2UpgradeHandler {
         ByteUtil.setThreeBytes(payloadLength, 0, len);
         if (debugMsg != null) {
             socketWrapper.write(BlockingMode.SEMI_BLOCK, protocol.getWriteTimeout(), TimeUnit.MILLISECONDS, null,
-                    SocketWrapperBase.COMPLETE_WRITE, errorCompletion, ByteBuffer.wrap(payloadLength),
+                    check, completion, ByteBuffer.wrap(payloadLength),
                     ByteBuffer.wrap(GOAWAY), ByteBuffer.wrap(fixedPayload), ByteBuffer.wrap(debugMsg));
         } else {
             socketWrapper.write(BlockingMode.SEMI_BLOCK, protocol.getWriteTimeout(), TimeUnit.MILLISECONDS, null,
-                    SocketWrapperBase.COMPLETE_WRITE, errorCompletion, ByteBuffer.wrap(payloadLength),
+                    check, completion, ByteBuffer.wrap(payloadLength),
                     ByteBuffer.wrap(GOAWAY), ByteBuffer.wrap(fixedPayload));
         }
         handleAsyncException();

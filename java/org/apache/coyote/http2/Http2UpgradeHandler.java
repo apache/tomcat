@@ -162,7 +162,8 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
 
     // Simple state machine (sequence of states)
     private final AtomicReference<ConnectionState> connectionState = new AtomicReference<>(ConnectionState.NEW);
-    private volatile long pausedNanoTime = Long.MAX_VALUE;
+    // Measured with System.nanoTime(). null means the time at which the connection was paused has not been recorded.
+    private volatile Long pausedNanoTime = null;
     // Set once the client's connection preface has been received. When the preface is read asynchronously, a call to
     // upgradeDispatch() may be made before this is the case.
     private volatile boolean prefaceReceived = false;
@@ -760,16 +761,42 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
         }
 
         if (connectionState.compareAndSet(ConnectionState.CONNECTED, ConnectionState.PAUSING)) {
-            pausedNanoTime = System.nanoTime();
-
             try {
-                writeGoAwayFrame((1 << 31) - 1, Http2Error.NO_ERROR.getCode(), null);
+                writeInitialGoAwayFrame();
             } catch (IOException ignore) {
                 // This is fatal for the connection. Ignore it here. There will be
                 // further attempts at I/O in upgradeDispatch() and it can better
                 // handle the IO errors.
             }
         }
+    }
+
+
+    /**
+     * Write the initial GOAWAY frame for a connection that is being paused and start the drain period once that write
+     * has finished, whether or not it was successful.
+     * <p>
+     * The final GOAWAY frame is not sent until the drain period is complete. If the drain period started before the
+     * initial frame was written, a concurrent check could send the final frame first and the last stream identifier
+     * would then increase, which is not permitted. The drain period could also be over before the client had been sent
+     * the initial frame.
+     *
+     * @throws IOException if an I/O error occurs
+     */
+    void writeInitialGoAwayFrame() throws IOException {
+        try {
+            writeGoAwayFrame((1 << 31) - 1, Http2Error.NO_ERROR.getCode(), null);
+        } finally {
+            startDrain();
+        }
+    }
+
+
+    /**
+     * Start the drain period for a connection that is being paused.
+     */
+    void startDrain() {
+        pausedNanoTime = Long.valueOf(System.nanoTime());
     }
 
 
@@ -781,14 +808,35 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
 
     void checkPauseState() throws IOException {
         if (connectionState.get() == ConnectionState.PAUSING) {
-            // The round trip time plus an extreme drain timeout would overflow their sum, so the
-            // comparison is written in the difference form, which gives the same result whenever the sum
-            // does not overflow
-            if (pingManager.getRoundTripTimeNano() < System.nanoTime() - pausedNanoTime - drainTimeout) {
+            if (isDrainComplete(pausedNanoTime, System.nanoTime(), pingManager.getRoundTripTimeNano(),
+                    drainTimeout)) {
                 connectionState.compareAndSet(ConnectionState.PAUSING, ConnectionState.PAUSED);
                 writeGoAwayFrame(maxProcessedStreamId, Http2Error.NO_ERROR.getCode(), null);
             }
         }
+    }
+
+
+    /**
+     * Determine if a paused connection has been given long enough to drain.
+     *
+     * @param pausedNanoTime     the time the connection was paused, measured with {@link System#nanoTime()}, or
+     *                               {@code null} if that time has not been recorded yet
+     * @param now                the current time, measured with {@link System#nanoTime()}
+     * @param roundTripTimeNanos the round trip time for the connection in nanoseconds
+     * @param drainTimeout       the drain timeout in nanoseconds
+     *
+     * @return {@code true} if the round trip time plus the drain timeout have passed since the connection was paused
+     */
+    static boolean isDrainComplete(Long pausedNanoTime, long now, long roundTripTimeNanos, long drainTimeout) {
+        if (pausedNanoTime == null) {
+            // The time is not recorded until the initial GOAWAY frame has been written so a concurrent check may get
+            // here first. The drain period has not started.
+            return false;
+        }
+        // The round trip time plus an extreme drain timeout would overflow their sum, so the comparison is written in
+        // the difference form, which gives the same result whenever the sum does not overflow
+        return roundTripTimeNanos < now - pausedNanoTime.longValue() - drainTimeout;
     }
 
 
