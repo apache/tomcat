@@ -91,6 +91,10 @@ public class DeltaManager extends ClusterManagerBase {
     private boolean receiverQueue = false;
     private boolean stateTimestampDrop = true;
     private volatile long stateTransferCreateSendTime;
+    /**
+     * The wall clock time at which the current request for all sessions was created. Used for log messages only.
+     */
+    private volatile long stateTransferRequestTime;
 
     // -------------------------------------------------------- stats attributes
 
@@ -839,6 +843,7 @@ public class DeltaManager extends ClusterManagerBase {
             msg.setTimestamp(beforeSendTime);
             // set reference time
             stateTransferCreateSendTime = beforeSendTime;
+            stateTransferRequestTime = beforeSendTime;
             // request session state
             if (enableStatistics) {
                 counterSend_EVT_GET_ALL_SESSIONS.incrementAndGet();
@@ -943,34 +948,26 @@ public class DeltaManager extends ClusterManagerBase {
             }
         }
         long duration = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - beforeSendTime);
+        // Report the wall clock time captured when the request was created so that the date matches the timestamp of
+        // the request even if the system clock has changed since
+        Date startDate = new Date(stateTransferRequestTime);
         if (isTimeout) {
             if (enableStatistics) {
                 counterNoStateTransferred.incrementAndGet();
             }
-            log.error(sm.getString("deltaManager.noSessionState", getName(), getStartDate(duration),
+            log.error(sm.getString("deltaManager.noSessionState", getName(), startDate,
                     Long.valueOf(duration)));
         } else if (isNoContextManagerReceived()) {
             if (log.isWarnEnabled()) {
-                log.warn(sm.getString("deltaManager.noContextManager", getName(), getStartDate(duration),
+                log.warn(sm.getString("deltaManager.noContextManager", getName(), startDate,
                         Long.valueOf(duration)));
             }
         } else {
             if (log.isInfoEnabled()) {
-                log.info(sm.getString("deltaManager.sessionReceived", getName(), getStartDate(duration),
+                log.info(sm.getString("deltaManager.sessionReceived", getName(), startDate,
                         Long.valueOf(duration)));
             }
         }
-    }
-
-    /**
-     * Returns the wall clock date of a start time that lies the given duration in the past, for log messages.
-     *
-     * @param duration the time elapsed since the start, in milliseconds
-     *
-     * @return the start date
-     */
-    private static Date getStartDate(long duration) {
-        return new Date(System.currentTimeMillis() - duration);
     }
 
     /**
@@ -1113,8 +1110,7 @@ public class DeltaManager extends ClusterManagerBase {
 
         // update last replicated time
         if (msg != null) {
-            session.setLastTimeReplicated(System.currentTimeMillis());
-            msg.setTimestamp(session.getLastTimeReplicated());
+            msg.setTimestamp(session.updateLastTimeReplicated());
         }
         return msg;
     }

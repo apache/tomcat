@@ -1099,6 +1099,17 @@ public class DeltaSession extends StandardSession implements Externalizable, Clu
         this.lastTimeReplicated = lastTimeReplicated;
     }
 
+    @Override
+    public long updateLastTimeReplicated() {
+        // Read both clocks directly. Deriving the monotonic time from the epoch timestamp would require a second read
+        // of the wall clock and a clock jump between the two reads would distort the recorded time.
+        long nowNanos = System.nanoTime();
+        long now = System.currentTimeMillis();
+        this.lastTimeReplicatedNanos = nowNanos;
+        this.lastTimeReplicated = now;
+        return now;
+    }
+
     /**
      * Returns the time the session was last replicated, measured with {@link System#nanoTime()}.
      *
