@@ -1421,7 +1421,7 @@ public class NioEndpoint extends AbstractJsseEndpoint<NioChannel,SocketChannel> 
                             boolean writeTimeout = false;
                             // Check for read timeout
                             if (socketWrapper.interestOpsHas(SelectionKey.OP_READ)) {
-                                long delta = now - socketWrapper.getLastRead();
+                                long delta = now - socketWrapper.getLastReadNanos();
                                 long timeout = socketWrapper.getReadTimeout();
                                 if (timeout > 0 && delta > TimeUnit.MILLISECONDS.toNanos(timeout)) {
                                     readTimeout = true;
@@ -1429,7 +1429,7 @@ public class NioEndpoint extends AbstractJsseEndpoint<NioChannel,SocketChannel> 
                             }
                             // Check for write timeout
                             if (!readTimeout && socketWrapper.interestOpsHas(SelectionKey.OP_WRITE)) {
-                                long delta = now - socketWrapper.getLastWrite();
+                                long delta = now - socketWrapper.getLastWriteNanos();
                                 long timeout = socketWrapper.getWriteTimeout();
                                 if (timeout > 0 && delta > TimeUnit.MILLISECONDS.toNanos(timeout)) {
                                     writeTimeout = true;
@@ -1588,9 +1588,19 @@ public class NioEndpoint extends AbstractJsseEndpoint<NioChannel,SocketChannel> 
         /**
          * Returns the last write timestamp.
          *
-         * @return the last write time, measured with {@link System#nanoTime()}
+         * @return the last write time in milliseconds, derived from the current value of
+         *             {@link System#currentTimeMillis()} and the time elapsed since the last write
          */
         public long getLastWrite() {
+            return System.currentTimeMillis() - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - lastWriteNanos);
+        }
+
+        /**
+         * Returns the last write timestamp for use in calculating elapsed time.
+         *
+         * @return the last write time, measured with {@link System#nanoTime()}
+         */
+        public long getLastWriteNanos() {
             return lastWriteNanos;
         }
 
@@ -1604,9 +1614,19 @@ public class NioEndpoint extends AbstractJsseEndpoint<NioChannel,SocketChannel> 
         /**
          * Returns the last read timestamp.
          *
-         * @return the last read time, measured with {@link System#nanoTime()}
+         * @return the last read time in milliseconds, derived from the current value of
+         *             {@link System#currentTimeMillis()} and the time elapsed since the last read
          */
         public long getLastRead() {
+            return System.currentTimeMillis() - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - lastReadNanos);
+        }
+
+        /**
+         * Returns the last read timestamp for use in calculating elapsed time.
+         *
+         * @return the last read time, measured with {@link System#nanoTime()}
+         */
+        public long getLastReadNanos() {
             return lastReadNanos;
         }
 
