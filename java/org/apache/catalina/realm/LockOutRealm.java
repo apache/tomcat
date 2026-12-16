@@ -167,8 +167,7 @@ public class LockOutRealm extends CombinedRealm {
             protected boolean removeEldestEntry(Map.Entry<String,LockRecord> eldest) {
                 if (size() > cacheSize) {
                     // Check to see if this element has been removed too quickly
-                    long timeInCache = TimeUnit.NANOSECONDS
-                            .toSeconds(System.nanoTime() - eldest.getValue().getLastFailureTime());
+                    long timeInCache = TimeUnit.NANOSECONDS.toSeconds(eldest.getValue().getTimeSinceLastFailure());
 
                     if (timeInCache < cacheRemovalWarningTime) {
                         log.warn(
@@ -304,7 +303,7 @@ public class LockOutRealm extends CombinedRealm {
         // Check to see if user is locked
         // Otherwise, user has not, yet, exceeded lock thresholds
         return lockRecord.getFailures() >= failureCount &&
-                (System.nanoTime() - lockRecord.getLastFailureTime()) < TimeUnit.SECONDS.toNanos(lockOutTime);
+                lockRecord.getTimeSinceLastFailure() < TimeUnit.SECONDS.toNanos(lockOutTime);
 
     }
 
@@ -332,8 +331,7 @@ public class LockOutRealm extends CombinedRealm {
             } else {
                 lockRecord = failedUsers.get(username);
                 if (lockRecord.getFailures() >= failureCount &&
-                        (System.nanoTime() - lockRecord.getLastFailureTime()) >=
-                                TimeUnit.SECONDS.toNanos(lockOutTime)) {
+                        lockRecord.getTimeSinceLastFailure() >= TimeUnit.SECONDS.toNanos(lockOutTime)) {
                     // User was previously locked out but lockout has now
                     // expired so reset failure count
                     lockRecord.setFailures(0);
@@ -978,10 +976,26 @@ public class LockOutRealm extends CombinedRealm {
         /**
          * Get the time of the last failure.
          *
-         * @return the last failure time, measured with {@link System#nanoTime()}
+         * @return the last failure time, measured with {@link System#nanoTime()}, or {@link Long#MIN_VALUE} if no
+         *             failure has been registered yet
          */
         public long getLastFailureTime() {
             return lastFailureTimeNanos;
+        }
+
+        /**
+         * Get the time that has elapsed since the last failure.
+         *
+         * @return the time since the last failure in nanoseconds, or {@link Long#MAX_VALUE} if no failure has been
+         *             registered yet
+         */
+        public long getTimeSinceLastFailure() {
+            // Use the getter so that a sub-class that provides its own last failure time is respected
+            long lastFailureTime = getLastFailureTime();
+            if (lastFailureTime == Long.MIN_VALUE) {
+                return Long.MAX_VALUE;
+            }
+            return System.nanoTime() - lastFailureTime;
         }
 
         /**
@@ -991,7 +1005,12 @@ public class LockOutRealm extends CombinedRealm {
             // Set the time before incrementing the failure count so that a concurrent
             // check never sees a failure count at or above the threshold without a
             // failure time.
-            lastFailureTimeNanos = System.nanoTime();
+            long now = System.nanoTime();
+            if (now == Long.MIN_VALUE) {
+                // Reserved for no failure registered
+                now++;
+            }
+            lastFailureTimeNanos = now;
             failures.incrementAndGet();
         }
     }

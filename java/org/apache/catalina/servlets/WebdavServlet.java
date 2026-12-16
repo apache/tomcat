@@ -3087,7 +3087,13 @@ public class WebdavServlet extends DefaultServlet implements PeriodicEventListen
             generatedXML.writeElement("D", "owner", XMLWriter.CLOSING);
 
             generatedXML.writeElement("D", "timeout", XMLWriter.OPENING);
-            long timeout = TimeUnit.NANOSECONDS.toSeconds(expiresAtNanos - System.nanoTime());
+            // Round a partial second up so that a lock which is still active is never reported as having no time
+            // left and a new lock reports the timeout that was granted
+            long remainingNanos = expiresAtNanos - System.nanoTime();
+            long timeout = 0;
+            if (remainingNanos > 0) {
+                timeout = TimeUnit.NANOSECONDS.toSeconds(remainingNanos + TimeUnit.SECONDS.toNanos(1) - 1);
+            }
             generatedXML.writeText("Second-" + timeout);
             generatedXML.writeElement("D", "timeout", XMLWriter.CLOSING);
 
