@@ -20,6 +20,7 @@ import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 import javax.servlet.RequestDispatcher;
 import javax.servlet.Servlet;
@@ -88,9 +89,10 @@ public class JspServletWrapper {
     /* Timestamp of last time servlet resource was modified */
     private volatile long servletClassLastModifiedTime;
     /* Timestamp of the last modification test, measured with System.nanoTime().
-       Long.MIN_VALUE means that no test has been performed yet. */
-    private long lastModificationTest = Long.MIN_VALUE;
-    private long lastUsageTime = System.nanoTime();
+       null means that no test has been performed yet or that the next test has been forced. */
+    private volatile Long lastModificationTestNanos = null;
+    /* Timestamp of the last usage, measured with System.nanoTime(). */
+    private long lastUsageTimeNanos = System.nanoTime();
     // Background unload cycle last observed by this wrapper's queue entry.
     private long lastJspQueueUpdate;
     private FastRemovalDequeue<JspServletWrapper>.Entry unloadHandle;
@@ -487,7 +489,7 @@ public class JspServletWrapper {
             if (unloadAllowed) {
                 synchronized (this) {
                     if (unloadByCount) {
-                        long jspQueueUpdate = ctxt.getRuntimeContext().getLastJspQueueUpdate();
+                        long jspQueueUpdate = ctxt.getRuntimeContext().getLastJspQueueUpdateNanos();
                         if (unloadHandle == null) {
                             unloadHandle = ctxt.getRuntimeContext().push(this);
                         } else if (lastJspQueueUpdate != jspQueueUpdate) {
@@ -500,7 +502,7 @@ public class JspServletWrapper {
                     // Always record the usage time, so an actively used JSP is
                     // never seen as idle by checkUnload(), independent of how
                     // often the queue order above was updated.
-                    lastUsageTime = System.nanoTime();
+                    lastUsageTimeNanos = System.nanoTime();
                 }
             }
 
@@ -573,33 +575,76 @@ public class JspServletWrapper {
     }
 
     /**
-     * Returns the timestamp of the last modification test, measured with {@link System#nanoTime()}.
-     * {@link Long#MIN_VALUE} means that no modification test has been performed yet.
+     * Returns the time of the last modification test.
      *
-     * @return the timestamp of the last modification test
+     * @return the time of the last modification test in milliseconds since the epoch, derived from the current value
+     *             of {@link System#currentTimeMillis()} and the time elapsed since the test, or zero if no
+     *             modification test has been performed or the next test has been forced
      */
     public long getLastModificationTest() {
-        return lastModificationTest;
+        return toEpochMillis(lastModificationTestNanos);
     }
 
     /**
-     * Sets the timestamp of the last modification test, measured with {@link System#nanoTime()}.
-     * {@link Long#MIN_VALUE} makes the next modification test run whatever the check interval. As that is also a valid
-     * time, callers passing the current time must adjust it if it is equal to {@link Long#MIN_VALUE}.
+     * Sets the time of the last modification test.
      *
-     * @param lastModificationTest The timestamp to set
+     * @param lastModificationTest The time to set in milliseconds since the epoch. A value of zero or less makes the
+     *                                 next modification test run whatever the modification test interval.
      */
     public void setLastModificationTest(long lastModificationTest) {
-        this.lastModificationTest = lastModificationTest;
+        if (lastModificationTest <= 0) {
+            lastModificationTestNanos = null;
+        } else {
+            lastModificationTestNanos = Long.valueOf(System.nanoTime() -
+                    TimeUnit.MILLISECONDS.toNanos(System.currentTimeMillis() - lastModificationTest));
+        }
     }
 
     /**
-     * Returns the timestamp of the last usage, measured with {@link System#nanoTime()}.
+     * Returns the time of the last modification test for use in calculating elapsed time.
      *
-     * @return the timestamp of the last usage
+     * @return the time of the last modification test, measured with {@link System#nanoTime()}, or {@code null} if no
+     *             modification test has been performed or the next test has been forced
+     */
+    public Long getLastModificationTestNanos() {
+        return lastModificationTestNanos;
+    }
+
+    /**
+     * Sets the time of the last modification test.
+     *
+     * @param lastModificationTestNanos The time to set, measured with {@link System#nanoTime()}, or {@code null} to
+     *                                      make the next modification test run whatever the modification test
+     *                                      interval
+     */
+    public void setLastModificationTestNanos(Long lastModificationTestNanos) {
+        this.lastModificationTestNanos = lastModificationTestNanos;
+    }
+
+    /**
+     * Returns the time of the last usage.
+     *
+     * @return the time of the last usage in milliseconds since the epoch, derived from the current value of
+     *             {@link System#currentTimeMillis()} and the time elapsed since the last usage
      */
     public long getLastUsageTime() {
-        return lastUsageTime;
+        return toEpochMillis(Long.valueOf(lastUsageTimeNanos));
+    }
+
+    /**
+     * Returns the time of the last usage for use in calculating elapsed time.
+     *
+     * @return the time of the last usage, measured with {@link System#nanoTime()}
+     */
+    public long getLastUsageTimeNanos() {
+        return lastUsageTimeNanos;
+    }
+
+    private static long toEpochMillis(Long nanoTime) {
+        if (nanoTime == null) {
+            return 0;
+        }
+        return System.currentTimeMillis() - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - nanoTime.longValue());
     }
 
     /**

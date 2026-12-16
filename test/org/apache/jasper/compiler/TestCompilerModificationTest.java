@@ -52,9 +52,9 @@ public class TestCompilerModificationTest {
     public void testNoPreviousTest() {
         JspServletWrapper jsw = EasyMock.createMock(JspServletWrapper.class);
         // Either the first test or a test that has been forced
-        EasyMock.expect(Long.valueOf(jsw.getLastModificationTest())).andReturn(Long.valueOf(Long.MIN_VALUE)).once();
+        EasyMock.expect(jsw.getLastModificationTestNanos()).andReturn(null).once();
         Capture<Long> testTime = Capture.newInstance();
-        jsw.setLastModificationTest(EasyMock.captureLong(testTime));
+        jsw.setLastModificationTestNanos(EasyMock.capture(testTime));
         EasyMock.expectLastCall().once();
         EasyMock.replay(jsw);
 
@@ -71,7 +71,7 @@ public class TestCompilerModificationTest {
     @Test
     public void testWithinInterval() {
         JspServletWrapper jsw = EasyMock.createMock(JspServletWrapper.class);
-        EasyMock.expect(Long.valueOf(jsw.getLastModificationTest())).andReturn(Long.valueOf(System.nanoTime())).once();
+        EasyMock.expect(jsw.getLastModificationTestNanos()).andReturn(Long.valueOf(System.nanoTime())).once();
         EasyMock.replay(jsw);
 
         // No modification test so not reported as out of date and the time of the last test is not changed

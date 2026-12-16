@@ -422,11 +422,22 @@ public final class JspRuntimeContext {
     }
 
     /**
-     * Returns the last time the update background task has run, measured with {@link System#nanoTime()}.
+     * Returns the last time the update background task has run.
      *
-     * @return last time the update background task has run
+     * @return last time the update background task has run in milliseconds since the epoch, derived from the current
+     *             value of {@link System#currentTimeMillis()} and the time elapsed since the task ran
      */
     public long getLastJspQueueUpdate() {
+        return System.currentTimeMillis() - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - lastJspQueueUpdateNanos);
+    }
+
+    /**
+     * Returns the last time the update background task has run for use in calculating elapsed time or identifying a
+     * run of the task.
+     *
+     * @return last time the update background task has run, measured with {@link System#nanoTime()}
+     */
+    public long getLastJspQueueUpdateNanos() {
         return lastJspQueueUpdateNanos;
     }
 
@@ -589,11 +600,11 @@ public final class JspRuntimeContext {
             for (Object wrapper : wrappers) {
                 JspServletWrapper jsw = (JspServletWrapper) wrapper;
                 synchronized (jsw) {
-                    if (now - jsw.getLastUsageTime() > jspIdleTimeoutNanos) {
+                    if (now - jsw.getLastUsageTimeNanos() > jspIdleTimeoutNanos) {
                         if (log.isTraceEnabled()) {
                             log.trace(Localizer.getMessage("jsp.message.jsp_removed_idle", jsw.getJspUri(),
                                     context.getContextPath(),
-                                    "" + TimeUnit.NANOSECONDS.toMillis(now - jsw.getLastUsageTime())));
+                                    "" + TimeUnit.NANOSECONDS.toMillis(now - jsw.getLastUsageTimeNanos())));
                         }
                         if (jspQueue != null) {
                             jspQueue.remove(jsw.getUnloadHandle());
