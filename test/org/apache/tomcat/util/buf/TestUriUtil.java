@@ -83,6 +83,13 @@ public class TestUriUtil {
     }
 
 
+    @Test
+    public void testIndexOfWarSeparator() {
+        Assert.assertEquals(17, UriUtil.indexOfWarSeparator("war:file:/aaa.war*/WEB-INF/lib/bbb.jar"));
+        Assert.assertEquals(-1, UriUtil.indexOfWarSeparator("war:file:/aaa.war"));
+    }
+
+
     @SuppressWarnings("deprecation")
     private void doTestWarToJar(String warUrl, String expected) throws Exception {
         TomcatURLStreamHandlerFactory.getInstance();
