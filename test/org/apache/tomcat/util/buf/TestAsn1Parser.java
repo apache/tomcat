@@ -161,6 +161,132 @@ public class TestAsn1Parser {
     }
 
 
+    @Test
+    public void testFullLength() {
+        Asn1Parser parser = new Asn1Parser(new byte[] { 0x03, 1, 2, 3 });
+        parser.parseFullLength();
+        Assert.assertFalse(parser.eof());
+    }
+
+
+    @Test
+    public void testFullLengthShorterThanData() {
+        byte[] source = new byte[] { 0x02, 1, 2, 3 };
+        try {
+            new Asn1Parser(source).parseFullLength();
+            Assert.fail("Expected an IllegalArgumentException for " + Arrays.toString(source));
+        } catch (IllegalArgumentException e) {
+            Assert.assertEquals(sm.getString("asn1Parser.lengthInvalid", Integer.valueOf(2), Integer.valueOf(3)),
+                    e.getMessage());
+        }
+    }
+
+
+    @Test
+    public void testPeekTag() {
+        Asn1Parser parser = new Asn1Parser(new byte[] { (byte) 0xA1, 0x00 });
+        Assert.assertEquals(0xA1, parser.peekTag());
+        // Peeking does not consume the tag
+        Assert.assertEquals(0xA1, parser.peekTag());
+        Assert.assertEquals(0, parser.parseAttributeAsBytes(1).length);
+        Assert.assertTrue(parser.eof());
+    }
+
+
+    @Test
+    public void testPeekTagNoData() {
+        Asn1Parser parser = new Asn1Parser(new byte[0]);
+        Assert.assertTrue(parser.eof());
+        try {
+            parser.peekTag();
+            Assert.fail();
+        } catch (IllegalArgumentException e) {
+            Assert.assertEquals(sm.getString("asn1Parser.truncatedData", Integer.valueOf(1), Integer.valueOf(0)),
+                    e.getMessage());
+        }
+    }
+
+
+    @Test
+    public void testTagMismatch() {
+        try {
+            new Asn1Parser(new byte[] { Asn1Parser.TAG_NULL, 0x00 }).parseInt();
+            Assert.fail();
+        } catch (IllegalArgumentException e) {
+            Assert.assertEquals(sm.getString("asn1Parser.tagMismatch", Integer.valueOf(Asn1Parser.TAG_INTEGER),
+                    Integer.valueOf(Asn1Parser.TAG_NULL)), e.getMessage());
+        }
+    }
+
+
+    @Test
+    public void testParseValues() {
+        byte[] source = new byte[] {
+                Asn1Parser.TAG_INTEGER, 0x02, (byte) 0xFF, 0x00,
+                Asn1Parser.TAG_OCTET_STRING, 0x02, 0x01, 0x02,
+                Asn1Parser.TAG_NULL, 0x00,
+                Asn1Parser.TAG_OID, 0x03, 0x2A, (byte) 0x86, 0x48,
+                Asn1Parser.TAG_UTF8STRING, 0x02, 'h', 'i',
+                (byte) (Asn1Parser.TAG_ATTRIBUTE_BASE + 3), 0x01, 0x07,
+                0x05, 0x06 };
+        Asn1Parser parser = new Asn1Parser(source);
+        Assert.assertEquals(BigInteger.valueOf(-256), parser.parseInt());
+        Assert.assertArrayEquals(new byte[] { 0x01, 0x02 }, parser.parseOctetString());
+        parser.parseNull();
+        Assert.assertArrayEquals(new byte[] { 0x2A, (byte) 0x86, 0x48 }, parser.parseOIDAsBytes());
+        Assert.assertEquals("hi", parser.parseUTF8String());
+        Assert.assertArrayEquals(new byte[] { 0x07 }, parser.parseAttributeAsBytes(3));
+        byte[] dest = new byte[2];
+        parser.parseBytes(dest);
+        Assert.assertArrayEquals(new byte[] { 0x05, 0x06 }, dest);
+        Assert.assertTrue(parser.eof());
+    }
+
+
+    @Test
+    public void testParseBytesTruncated() {
+        Asn1Parser parser = new Asn1Parser(new byte[] { 0x01, 0x02 });
+        try {
+            parser.parseBytes(new byte[3]);
+            Assert.fail();
+        } catch (IllegalArgumentException e) {
+            Assert.assertEquals(sm.getString("asn1Parser.truncatedData", Integer.valueOf(3), Integer.valueOf(2)),
+                    e.getMessage());
+        }
+    }
+
+
+    @Test
+    public void testNestedSequences() {
+        // SEQUENCE { INTEGER 1, SEQUENCE { NULL } } followed by an empty SEQUENCE
+        byte[] source = new byte[] { 0x30, 0x07, 0x02, 0x01, 0x01, 0x30, 0x02, 0x05, 0x00, 0x30, 0x00 };
+        Asn1Parser parser = new Asn1Parser(source);
+        Assert.assertFalse(parser.isAtEndOfSequence());
+        Assert.assertEquals(0, parser.getNestedSequenceLevel());
+
+        parser.parseTagSequence();
+        Assert.assertEquals(7, parser.parseLength());
+        Assert.assertFalse(parser.isAtEndOfSequence());
+        Assert.assertEquals(BigInteger.ONE, parser.parseInt());
+        Assert.assertFalse(parser.isAtEndOfSequence());
+
+        parser.parseTagSequence();
+        Assert.assertEquals(2, parser.getNestedSequenceLevel());
+        Assert.assertEquals(2, parser.parseLength());
+        parser.parseNull();
+        // Both sequences end here
+        Assert.assertTrue(parser.isAtEndOfSequence());
+        Assert.assertEquals(2, parser.getNestedSequenceLevel());
+
+        // Starting a new sequence discards the sequences that have ended
+        parser.parseTagSequence();
+        Assert.assertEquals(1, parser.getNestedSequenceLevel());
+        Assert.assertEquals(0, parser.parseLength());
+        Assert.assertTrue(parser.isAtEndOfSequence());
+        Assert.assertTrue(parser.eof());
+    }
+
+
     private static void assertLength(byte[] source, int expected) {
         Assert.assertEquals("Unexpected length for " + Arrays.toString(source), expected,
                 new Asn1Parser(source).parseLength());
