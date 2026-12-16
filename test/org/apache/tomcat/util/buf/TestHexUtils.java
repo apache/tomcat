@@ -72,4 +72,27 @@ public class TestHexUtils {
     public void testToHex01() {
         Assert.assertEquals("fedc", HexUtils.toHexString((char) 0xfedc));
     }
+
+    @Test(expected=IllegalArgumentException.class)
+    public void testFromHexInvalidSecondDigit() {
+        HexUtils.fromHexString("ag");
+    }
+
+    @Test
+    public void testFromHexCase() {
+        Assert.assertArrayEquals(new byte[] { (byte) 0xAB, (byte) 0xCD }, HexUtils.fromHexString("aBCd"));
+    }
+
+    @Test
+    public void testNull() {
+        Assert.assertNull(HexUtils.fromHexString(null));
+        Assert.assertNull(HexUtils.toHexString((byte[]) null));
+    }
+
+    @Test
+    public void testGetHex() {
+        Assert.assertEquals('0', HexUtils.getHex(0));
+        Assert.assertEquals('a', HexUtils.getHex(10));
+        Assert.assertEquals('f', HexUtils.getHex(15));
+    }
 }
