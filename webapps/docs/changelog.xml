@@ -631,9 +631,7 @@
       </fix>
       <fix>
         Improve robustness of the NIO endpoint and thread pool timers to
-        system clock jumps. The <code>NioSocketWrapper</code> last read and
-        last write times are now <code>System.nanoTime()</code> values.
-        (dsoumis)
+        system clock jumps. (dsoumis)
       </fix>
       <fix>
         Compare the value of the HTTP/2 <code>te</code> request header to
