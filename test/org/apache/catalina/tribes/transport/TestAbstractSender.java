@@ -46,6 +46,68 @@ public class TestAbstractSender {
         assertTransferred(pool, (AbstractSender) pool.getNewDataSender());
     }
 
+    @Test
+    public void testKeepAliveTimeNeverConnected() {
+        TesterSender sender = new TesterSender();
+        sender.setKeepAliveTime(60000);
+        Assert.assertTrue(sender.keepalive());
+        Assert.assertEquals(1, sender.disconnectCount);
+    }
+
+    @Test
+    public void testKeepAliveTimeRecordConnectTime() throws Exception {
+        TesterSender sender = new TesterSender();
+        sender.setKeepAliveTime(500);
+
+        long before = System.currentTimeMillis();
+        sender.recordConnectTime();
+        long after = System.currentTimeMillis();
+        Assert.assertTrue(sender.getConnectTime() >= before && sender.getConnectTime() <= after);
+
+        // The connection is new
+        Assert.assertFalse(sender.keepalive());
+        Assert.assertEquals(0, sender.disconnectCount);
+
+        Thread.sleep(600);
+        Assert.assertTrue(sender.keepalive());
+        Assert.assertEquals(1, sender.disconnectCount);
+    }
+
+    @Test
+    public void testKeepAliveTimeSetConnectTime() {
+        TesterSender sender = new TesterSender();
+        sender.setKeepAliveTime(60000);
+
+        long now = System.currentTimeMillis();
+        sender.setConnectTime(now);
+        Assert.assertEquals(now, sender.getConnectTime());
+        Assert.assertFalse(sender.keepalive());
+
+        // The age of the provided time is retained
+        sender.setConnectTime(now - 30000);
+        Assert.assertEquals(now - 30000, sender.getConnectTime());
+        Assert.assertFalse(sender.keepalive());
+
+        sender.setConnectTime(now - 120000);
+        Assert.assertTrue(sender.keepalive());
+        Assert.assertEquals(1, sender.disconnectCount);
+    }
+
+    private static class TesterSender extends AbstractSender {
+
+        private int disconnectCount = 0;
+
+        @Override
+        public void connect() {
+            // NO-OP
+        }
+
+        @Override
+        public void disconnect() {
+            disconnectCount++;
+        }
+    }
+
     private void setValues(AbstractSender sender) throws Exception {
         sender.setDestination(new MemberImpl("localhost", 4444, 4000));
         sender.setRxBufSize(11111);
