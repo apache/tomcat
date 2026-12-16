@@ -170,6 +170,13 @@ public class WsRemoteEndpointImplServer extends WsRemoteEndpointImplBase {
                 handler.onResult(sr);
                 return;
             }
+            if (timeout == -1) {
+                /*
+                 * No timeout. The socket wrapper uses its current write timeout in this case and that may have been
+                 * set by an earlier write that had a timeout, so reset it.
+                 */
+                socketWrapper.setWriteTimeout(-1);
+            }
             if (!block) {
                 writeCompletionLock.lock();
                 try {
@@ -385,14 +392,19 @@ public class WsRemoteEndpointImplServer extends WsRemoteEndpointImplBase {
      * Handles a write timeout event.
      *
      * @param useDispatch Whether to use a dispatch for callback
-     * @param now         The time (as returned by {@link System#nanoTime()}) to which the timeout should be compared
+     * @param now         Unused. The timeout is compared to the current time, read once the timeout is known, since a
+     *                        new write may have started after the caller read the time
      */
     protected void onTimeout(boolean useDispatch, long now) {
         writeCompletionLock.lock();
         try {
             long timeoutExpiry = getTimeoutExpiry();
-            // Re-check timeout in case of concurrent completion and new write
-            if (timeoutExpiry != Long.MAX_VALUE && timeoutExpiry - now < 0) {
+            /*
+             * Re-check timeout in case of concurrent completion and new write. Read the current time after the expiry
+             * time. An expiry time set after the caller read the time could be so far ahead of that earlier reading
+             * that the difference overflowed.
+             */
+            if (timeoutExpiry != Long.MAX_VALUE && timeoutExpiry - System.nanoTime() < 0) {
                 if (blockingWriteInProgress) {
                     blockingWriteInProgress = false;
                     blockingWriteTimedOut = true;
