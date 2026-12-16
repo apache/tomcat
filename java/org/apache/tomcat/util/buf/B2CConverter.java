@@ -201,8 +201,8 @@ public class B2CConverter {
             // this continues the char buffer will get resized
             bc.setStart(bb.position());
             cc.setEnd(cb.position());
-        } else if (result.isUnderflow()) {
-            // Propagate current positions to the byte chunk and char chunk
+        } else {
+            // Underflow. Propagate current positions to the byte chunk and char chunk
             bc.setStart(bb.position());
             cc.setEnd(cb.position());
             // Put leftovers in the leftovers byte buffer
@@ -300,8 +300,8 @@ public class B2CConverter {
                 leftovers.position(bc.remaining());
                 bc.get(leftovers.array(), 0, bc.remaining());
             }
-        } else if (result.isUnderflow()) {
-            // Propagate current positions to the byte chunk and char chunk
+        } else {
+            // Underflow. Propagate current positions to the byte chunk and char chunk
             bc.position(bb.position() - bc.arrayOffset());
             cc.limit(cb.position() - cc.arrayOffset());
             // Put leftovers in the leftovers byte buffer
