@@ -405,6 +405,13 @@
         pipeline without being destroyed so that it can be added to a pipeline
         again. (markt)
       </add>
+      <fix>
+        When the <code>org.apache.tomcat.util.buf.UriUtil.WAR_SEPARATOR</code>
+        system property is set to a hexadecimal digit, do not mistake the end
+        of an encoded character followed by <code>/</code> for the separator
+        when building JAR URLs, converting WAR URLs to JAR URLs or finding the
+        WAR file that a WAR URL refers to. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">

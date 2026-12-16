@@ -22,6 +22,7 @@ import java.net.MalformedURLException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -47,7 +48,8 @@ public final class UriUtil {
             REPLACE_CUSTOM = null;
         } else {
             WAR_SEPARATOR = custom + "/";
-            PATTERN_CUSTOM = Pattern.compile(Pattern.quote(WAR_SEPARATOR));
+            // The URLs are already %nn encoded. Do not match a separator that is a hex digit of a %nn escape.
+            PATTERN_CUSTOM = Pattern.compile("(?<!%|%[0-9A-Fa-f])" + Pattern.quote(WAR_SEPARATOR));
             StringBuilder sb = new StringBuilder(custom.length() * 3 + 1);
             // Deliberately use the platform's default encoding
             byte[] ba = custom.getBytes();
@@ -241,6 +243,26 @@ public final class UriUtil {
             throw new IOException(e);
         }
         return uri.toURL();
+    }
+
+
+    /**
+     * Finds the WAR separator in a URL of the form <code>war:file:...</code>. A custom separator that is part of a
+     * <code>%nn</code> encoded character is not matched.
+     *
+     * @param warUrl The WAR URL, already <code>%nn</code> encoded
+     *
+     * @return The index of the first WAR separator or -1 if there is none
+     */
+    public static int indexOfWarSeparator(String warUrl) {
+        if (PATTERN_CUSTOM == null) {
+            return warUrl.indexOf(WAR_SEPARATOR);
+        }
+        Matcher m = PATTERN_CUSTOM.matcher(warUrl);
+        if (m.find()) {
+            return m.start();
+        }
+        return -1;
     }
 
 
