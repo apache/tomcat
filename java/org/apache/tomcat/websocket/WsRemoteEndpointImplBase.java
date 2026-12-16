@@ -1714,8 +1714,22 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
                     timeoutExpiry = Long.valueOf(endpoint.getTimeoutExpiry(endpoint.getBlockingSendTimeout()));
                 }
                 buffer.flip();
-                endpoint.sendMessageBlock(buffer, last, timeoutExpiry.longValue());
+                // A high surrogate at the end of a partial chunk is sent with the low surrogate that follows it
+                char held = 0;
+                if (!last && buffer.hasRemaining()) {
+                    char lastChar = buffer.get(buffer.limit() - 1);
+                    if (Character.isHighSurrogate(lastChar)) {
+                        held = lastChar;
+                        buffer.limit(buffer.limit() - 1);
+                    }
+                }
+                if (buffer.hasRemaining() || last) {
+                    endpoint.sendMessageBlock(buffer, last, timeoutExpiry.longValue());
+                }
                 buffer.clear();
+                if (held != 0) {
+                    buffer.put(held);
+                }
             } else {
                 endpoint.stateMachine.complete(last);
             }
