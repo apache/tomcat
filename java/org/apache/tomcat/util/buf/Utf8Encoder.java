@@ -168,9 +168,6 @@ public class Utf8Encoder extends CharsetEncoder {
 
                 if (jchar <= 0x7F) {
 
-                    if (outRemaining < 1) {
-                        return CoderResult.OVERFLOW;
-                    }
                     out.put((byte) jchar);
                     outRemaining--;
 
