@@ -764,9 +764,7 @@
       </fix>
       <fix>
         Improve robustness of the NIO endpoint and thread pool timers to
-        system clock jumps. The <code>NioSocketWrapper</code> last read and
-        last write times are now <code>System.nanoTime()</code> values.
-        (dsoumis)
+        system clock jumps. (dsoumis)
       </fix>
       <fix>
         When using OpenSSL, either via Tomcat Native or via FFM, use a different
