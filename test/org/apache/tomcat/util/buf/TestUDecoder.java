@@ -467,4 +467,147 @@ public class TestUDecoder {
 
         return bc.toString();
     }
+
+
+    @Test
+    public void testConvertQuery() throws IOException {
+        Assert.assertEquals("a b/c\\% ", doTestConvert("a+b%2Fc%5C%25+", true));
+    }
+
+
+    @Test
+    public void testConvertQueryPlusOnly() throws IOException {
+        Assert.assertEquals("a b", doTestConvert("a+b", true));
+    }
+
+
+    @Test
+    public void testConvertQueryPercentBeforePlus() throws IOException {
+        Assert.assertEquals("aA b", doTestConvert("a%41+b", true));
+    }
+
+
+    @Test
+    public void testConvertQueryNothingToDecode() throws IOException {
+        Assert.assertEquals("abc", doTestConvert("abc", true));
+    }
+
+
+    @Test
+    public void testConvertPathKeepsPlus() throws IOException {
+        Assert.assertEquals("A+a", doTestConvert("%41+a", false));
+    }
+
+
+    @Test
+    public void testConvertPathDecodesReverseSolidus() throws IOException {
+        Assert.assertEquals("a\\b", doTestConvert("a%5cb", false));
+    }
+
+
+    @Test(expected = CharConversionException.class)
+    public void testConvertPathRejectsSolidus() throws IOException {
+        doTestConvert("a%2fb", false);
+    }
+
+
+    @Test
+    public void testConvertHexDigits() throws IOException {
+        ByteChunk bc = new ByteChunk(16);
+        byte[] b = "%a9%A9%Fa%09".getBytes(StandardCharsets.ISO_8859_1);
+        bc.setBytes(b, 0, b.length);
+        new UDecoder().convert(bc, false);
+        Assert.assertEquals(4, bc.getLength());
+        Assert.assertEquals((byte) 0xA9, bc.getBytes()[0]);
+        Assert.assertEquals((byte) 0xA9, bc.getBytes()[1]);
+        Assert.assertEquals((byte) 0xFA, bc.getBytes()[2]);
+        Assert.assertEquals((byte) 0x09, bc.getBytes()[3]);
+    }
+
+
+    @Test
+    public void testConvertTruncated() {
+        for (String input : new String[] { "%", "a%", "a%4" }) {
+            Assert.assertThrows(input, CharConversionException.class, () -> doTestConvert(input, false));
+        }
+    }
+
+
+    @Test
+    public void testConvertNotHexDigit() {
+        for (String input : new String[] { "%/1", "%:1", "%G1", "%g1", "%1/", "%1:", "%1G", "%1g" }) {
+            Assert.assertThrows(input, CharConversionException.class, () -> doTestConvert(input, false));
+        }
+    }
+
+
+    private String doTestConvert(String input, boolean query) throws IOException {
+        byte[] b = input.getBytes(StandardCharsets.UTF_8);
+        ByteChunk bc = new ByteChunk(16);
+        bc.setBytes(b, 0, b.length);
+        bc.setCharset(StandardCharsets.UTF_8);
+        new UDecoder().convert(bc, query);
+        return bc.toString();
+    }
+
+
+    @Test
+    public void testURLDecodeNull() {
+        Assert.assertNull(UDecoder.URLDecode(null, StandardCharsets.UTF_8));
+    }
+
+
+    @Test
+    public void testURLDecodeNullCharsetIsUtf8() {
+        Assert.assertEquals(new String(new char[] { (char) 0xE9 }), UDecoder.URLDecode("%C3%A9", null));
+    }
+
+
+    @Test
+    public void testURLDecodeNotHexDigit() {
+        for (String input : new String[] { "%x4", "%4x" }) {
+            Assert.assertThrows(input, IllegalArgumentException.class,
+                    () -> UDecoder.URLDecode(input, StandardCharsets.UTF_8));
+        }
+    }
+
+
+    @Test
+    public void testURLDecodeSolidus() {
+        Assert.assertEquals("a/b", doTestURLDecode("a%2Fb", EncodedSolidusHandling.DECODE,
+                EncodedSolidusHandling.REJECT));
+        Assert.assertEquals("a%2Fb", doTestURLDecode("a%2Fb", EncodedSolidusHandling.PASS_THROUGH,
+                EncodedSolidusHandling.REJECT));
+        Assert.assertThrows(IllegalArgumentException.class, () -> doTestURLDecode("a%2Fb",
+                EncodedSolidusHandling.REJECT, EncodedSolidusHandling.DECODE));
+    }
+
+
+    @Test
+    public void testURLDecodeReverseSolidus() {
+        Assert.assertEquals("a\\b", doTestURLDecode("a%5Cb", EncodedSolidusHandling.REJECT,
+                EncodedSolidusHandling.DECODE));
+        Assert.assertEquals("a%5Cb", doTestURLDecode("a%5Cb", EncodedSolidusHandling.REJECT,
+                EncodedSolidusHandling.PASS_THROUGH));
+        Assert.assertThrows(IllegalArgumentException.class, () -> doTestURLDecode("a%5Cb",
+                EncodedSolidusHandling.DECODE, EncodedSolidusHandling.REJECT));
+    }
+
+
+    @Test
+    public void testURLDecodePercent() {
+        // An encoded % is decoded unless an encoded solidus or reverse solidus is passed through
+        Assert.assertEquals("a%b", doTestURLDecode("a%25b", EncodedSolidusHandling.DECODE,
+                EncodedSolidusHandling.REJECT));
+        Assert.assertEquals("a%25b", doTestURLDecode("a%25b", EncodedSolidusHandling.PASS_THROUGH,
+                EncodedSolidusHandling.DECODE));
+        Assert.assertEquals("a%25b", doTestURLDecode("a%25b", EncodedSolidusHandling.DECODE,
+                EncodedSolidusHandling.PASS_THROUGH));
+    }
+
+
+    private String doTestURLDecode(String input, EncodedSolidusHandling solidusHandling,
+            EncodedSolidusHandling reverseSolidusHandling) {
+        return UDecoder.URLDecode(input, StandardCharsets.UTF_8, solidusHandling, reverseSolidusHandling);
+    }
 }
