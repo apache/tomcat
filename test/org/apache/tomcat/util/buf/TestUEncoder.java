@@ -64,4 +64,25 @@ public class TestUEncoder {
         Assert.assertEquals(fresh.encodeURL(low, 0, low.length()).toString(),
                 result);
     }
+
+
+    @Test
+    public void testEncodeURLUnpairedHighSurrogate() throws IOException {
+        char high = (char) 0xD800;
+        // Encoded in place, as the JDK's URLEncoder does
+        doTestEncodeURL(high + "x ", "%3fx%20");
+        doTestEncodeURL(high + "x", "%3fx");
+        doTestEncodeURL("a" + high, "a%3f");
+        doTestEncodeURL(high + "" + (char) 0xE000, "%3f%ee%80%80");
+        // An unpaired low surrogate is replaced by the encoder
+        doTestEncodeURL((char) 0xDC00 + "x", "%3fx");
+    }
+
+
+    private void doTestEncodeURL(String s, String expected) throws IOException {
+        UEncoder urlEncoder = new UEncoder(SafeCharsSet.DEFAULT);
+        Assert.assertEquals(expected, urlEncoder.encodeURL(s, 0, s.length()).toString());
+        // The same encoder again
+        Assert.assertEquals(expected, urlEncoder.encodeURL(s, 0, s.length()).toString());
+    }
 }
