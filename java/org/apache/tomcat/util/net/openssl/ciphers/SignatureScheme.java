@@ -151,6 +151,22 @@ public enum SignatureScheme {
     }
 
     /**
+     * Determines if this signature scheme may be used to sign a TLS 1.3 handshake. A TLS 1.3 client may offer the
+     * RSASSA-PKCS1-v1_5 schemes and the SHA-1 schemes but they only apply to the signatures in certificates. RFC 8446,
+     * section 4.4.3 does not allow them to be used for the signature of the handshake itself.
+     *
+     * @return {@code false} if this signature scheme must not be used to sign a TLS 1.3 handshake, otherwise
+     *             {@code true}
+     */
+    public boolean isPermittedForTls13Handshake() {
+        return switch (this) {
+            case rsa_pkcs1_sha1, rsa_pkcs1_sha256, rsa_pkcs1_sha384, rsa_pkcs1_sha512, ecdsa_sha1 -> false;
+            default -> true;
+        };
+    }
+
+
+    /**
      * Determines if a certificate with the given public key is able to produce signatures with this signature scheme.
      * {@link #getAuth()} only identifies the family of key (RSA, ECDSA, EdDSA etc.) so this checks the details that
      * differ between schemes of the same family:

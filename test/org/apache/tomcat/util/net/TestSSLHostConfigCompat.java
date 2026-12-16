@@ -17,12 +17,16 @@
 package org.apache.tomcat.util.net;
 
 import java.io.File;
+import java.lang.reflect.Method;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 
 import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSocket;
 
 import org.junit.Assert;
 import org.junit.Assume;
@@ -185,6 +189,47 @@ public class TestSSLHostConfigCompat extends TomcatBaseTest {
         configureHostEC();
         configureHostRSA();
         doTestHonorCipherOrderTls13("EC");
+    }
+
+
+    /*
+     * The client offers an RSASSA-PKCS1-v1_5 scheme, which only applies to the signatures in certificates with TLS 1.3,
+     * and no other RSA scheme. The RSA certificate can not be used for a TLS 1.3 handshake with this client so the EC
+     * certificate must be used although the RSA certificate is configured first.
+     */
+    @Test
+    public void testHostRSAandECHonorCipherOrderTls13Pkcs1Scheme() throws Exception {
+        Assume.assumeTrue(TesterSupport.TLSV13_AVAILABLE);
+        Method setSignatureSchemes;
+        try {
+            setSignatureSchemes = SSLParameters.class.getMethod("setSignatureSchemes", String[].class);
+        } catch (NoSuchMethodException e) {
+            Assume.assumeNoException("Requires Java 19 or later", e);
+            return;
+        }
+
+        configureHostRSA();
+        configureHostEC();
+        SSLHostConfig sslHostConfig = getSSLHostConfig();
+        sslHostConfig.setProtocols(Constants.SSL_PROTO_TLSv1_3);
+        sslHostConfig.setHonorCipherOrder(true);
+
+        Tomcat tomcat = getTomcatInstance();
+        tomcat.start();
+
+        SSLContext sslContext = SSLContext.getInstance("TLS");
+        sslContext.init(null, TesterSupport.getTrustManagers(), null);
+        try (SSLSocket socket = (SSLSocket) sslContext.getSocketFactory().createSocket("localhost", getPort())) {
+            SSLParameters sslParameters = socket.getSSLParameters();
+            // The JRE only offers the RSASSA-PKCS1-v1_5 schemes if TLS 1.2 is enabled as well
+            sslParameters.setProtocols(new String[] { Constants.SSL_PROTO_TLSv1_3, Constants.SSL_PROTO_TLSv1_2 });
+            setSignatureSchemes.invoke(sslParameters,
+                    (Object) new String[] { "ecdsa_secp256r1_sha256", "rsa_pkcs1_sha256" });
+            socket.setSSLParameters(sslParameters);
+            socket.startHandshake();
+            Assert.assertEquals(Constants.SSL_PROTO_TLSv1_3, socket.getSession().getProtocol());
+            Assert.assertEquals("EC", socket.getSession().getPeerCertificates()[0].getPublicKey().getAlgorithm());
+        }
     }
 
 
