@@ -629,7 +629,7 @@ public abstract class AbstractReplicatedMap<K, V>
             try {
                 if (channel != null && entry.getBackupNodes() != null && entry.getBackupNodes().length > 0) {
                     if (rentry != null) {
-                        rentry.setLastTimeReplicated(System.currentTimeMillis());
+                        rentry.updateLastTimeReplicated();
                     }
                     channel.send(entry.getBackupNodes(), msg, channelSendOptions);
                 }

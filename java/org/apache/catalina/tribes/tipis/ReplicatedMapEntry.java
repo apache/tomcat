@@ -132,6 +132,19 @@ public interface ReplicatedMapEntry extends Serializable {
     void setLastTimeReplicated(long lastTimeReplicated);
 
     /**
+     * Set the last replicate time to the current time. Implementations that also track the last replicate time with
+     * {@link System#nanoTime()} should override this method to read that clock directly rather than derive the value
+     * from the epoch timestamp.
+     *
+     * @return the timestamp that was set, in epoch milliseconds
+     */
+    default long updateLastTimeReplicated() {
+        long now = System.currentTimeMillis();
+        setLastTimeReplicated(now);
+        return now;
+    }
+
+    /**
      * Whether the object should be replicated to the backup nodes when it is accessed
      * (see {@link #accessEntry()}) without being modified.
      *
