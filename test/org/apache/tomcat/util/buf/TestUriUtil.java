@@ -64,4 +64,11 @@ public class TestUriUtil {
         URI result = UriUtil.resolve(base, target);
         Assert.assertEquals(new URI("jar:file:/aaa/bbb!/target.xml"), result);
     }
+
+
+    @Test
+    public void testIndexOfWarSeparator() {
+        Assert.assertEquals(17, UriUtil.indexOfWarSeparator("war:file:/aaa.war*/WEB-INF/lib/bbb.jar"));
+        Assert.assertEquals(-1, UriUtil.indexOfWarSeparator("war:file:/aaa.war"));
+    }
 }
