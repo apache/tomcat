@@ -16,9 +16,12 @@
  */
 package org.apache.tomcat.util.buf;
 
+import java.io.File;
+import java.io.IOException;
 import java.net.MalformedURLException;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.net.URL;
 
 import org.junit.Assert;
 import org.junit.Test;
@@ -70,5 +73,59 @@ public class TestUriUtil {
     public void testIndexOfWarSeparator() {
         Assert.assertEquals(17, UriUtil.indexOfWarSeparator("war:file:/aaa.war*/WEB-INF/lib/bbb.jar"));
         Assert.assertEquals(-1, UriUtil.indexOfWarSeparator("war:file:/aaa.war"));
+    }
+
+
+    @Test
+    public void testHasScheme() {
+        Assert.assertTrue(UriUtil.hasScheme("http://foo"));
+        Assert.assertTrue(UriUtil.hasScheme("svn+ssh:"));
+        Assert.assertTrue(UriUtil.hasScheme("a-b.c:foo"));
+        Assert.assertTrue(UriUtil.hasScheme(new StringBuilder("x1:")));
+        // No scheme before the colon
+        Assert.assertFalse(UriUtil.hasScheme(":foo"));
+        // A character that is not permitted in a scheme
+        Assert.assertFalse(UriUtil.hasScheme("a b:foo"));
+        Assert.assertFalse(UriUtil.hasScheme("/a:b"));
+        // No colon
+        Assert.assertFalse(UriUtil.hasScheme("foo"));
+        Assert.assertFalse(UriUtil.hasScheme(""));
+    }
+
+
+    @Test
+    public void testGetWarSeparator() {
+        Assert.assertEquals("*/", UriUtil.getWarSeparator());
+    }
+
+
+    @Test
+    public void testBuildJarUrlWithEntry() throws IOException {
+        Assert.assertEquals("jar:file:/aaa/bbb%21/ccc%2a/ddd.jar!/eee%21/fff%2a/ggg",
+                UriUtil.buildJarUrl("file:/aaa/bbb!/ccc*/ddd.jar", "eee!/fff*/ggg").toString());
+        Assert.assertEquals("jar:file:/aaa/bbb.jar!/", UriUtil.buildJarUrl("file:/aaa/bbb.jar").toString());
+    }
+
+
+    @Test
+    public void testBuildJarUrlFileWithEntry() throws IOException {
+        File f = new File("/aaa/bbb.jar");
+        Assert.assertEquals(UriUtil.buildJarUrl(f.toURI().toString(), "ccc"), UriUtil.buildJarUrl(f, "ccc"));
+    }
+
+
+    @Test
+    public void testBuildJarSafeUrl() throws IOException {
+        String result = UriUtil.buildJarSafeUrl(new File("/aaa/bbb!/ccc*/ddd.jar")).toString();
+        Assert.assertTrue(result, result.startsWith("file:/"));
+        Assert.assertTrue(result, result.endsWith("/aaa/bbb%21/ccc%2a/ddd.jar"));
+    }
+
+
+    @Test
+    public void testWarToJarNoSeparator() throws IOException {
+        // With the default separator and none present, the URL is used as it is
+        URL result = UriUtil.warToJar(new URL("jar:file:/aaa/bbb.jar!/ccc"));
+        Assert.assertEquals("jar:file:/aaa/bbb.jar!/ccc", result.toString());
     }
 }
