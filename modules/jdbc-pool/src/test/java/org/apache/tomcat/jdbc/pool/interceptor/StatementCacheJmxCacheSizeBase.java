@@ -34,6 +34,7 @@ import org.junit.jupiter.api.Test;
 
 import org.apache.tomcat.jdbc.JdbcPoolBaseTest;
 import org.apache.tomcat.jdbc.pool.DataSource;
+import org.apache.tomcat.jdbc.pool.PooledConnection;
 
 /**
  * The {@code CacheSize} attribute of the {@code StatementCache}
@@ -205,6 +206,42 @@ abstract class StatementCacheJmxCacheSizeBase extends JdbcPoolBaseTest {
             Assertions.assertEquals(2,
                     ((Number) server.getAttribute(oname, "CacheSize")).intValue(),
                     "the count the attribute reports must stay the one the limit is enforced with");
+        } finally {
+            ds.close();
+            ds.postDeregister();
+        }
+    }
+
+    @Test
+    void anAnonymousSubclassPublishesUnderTheBaseClassKey() throws Exception {
+        MBeanServer server = ManagementFactory.getPlatformMBeanServer();
+        String uid = Long.toString(System.nanoTime());
+        DataSource ds = newDataSource();
+        ds.getPoolProperties().setJmxEnabled(true);
+        ds.getPoolProperties().setInitialSize(0);
+        ds.getPoolProperties().setTimeBetweenEvictionRunsMillis(0);
+        ds.createPool();
+        ds.preRegister(server, new ObjectName(
+                "tomcat:type=StatementCacheTestDataSource,role=anonymous,uid=" + uid));
+
+        try (Connection connection = ds.getConnection()) {
+            PooledConnection pc = internalOf(connection);
+            StatementCache anonymous = new StatementCache() {
+            };
+            anonymous.reset(ds.getPool(), pc);
+            try {
+                ObjectName cacheName = null;
+                for (ObjectName name : server.queryNames(new ObjectName("tomcat.jdbc:*"), null)) {
+                    if (StatementCache.class.getSimpleName().equals(name.getKeyProperty("JdbcInterceptor"))
+                            && uid.equals(name.getKeyProperty("uid"))) {
+                        cacheName = name;
+                    }
+                }
+                Assertions.assertNotNull(cacheName,
+                        "an anonymous cache has no simple name and must publish under the base class key");
+            } finally {
+                anonymous.reset(null, null);
+            }
         } finally {
             ds.close();
             ds.postDeregister();
