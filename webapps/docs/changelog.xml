@@ -409,6 +409,16 @@
         already done for an unpaired low surrogate, rather than dropping it or
         moving it after the characters that follow it. (dsoumis)
       </fix>
+      <fix>
+        Correct the handling of security constraints defined via the
+        <code>@ServletSecurity</code> annotation or a call to
+        <code>ServletRegistration.Dynamic.setServletSecurity()</code> so that,
+        as required by the Servlet specification, they are replaced by a later
+        call to <code>setServletSecurity()</code>. Previously, such constraints
+        were treated as if they had been defined in <code>web.xml</code> so the
+        later call was ignored for any URL pattern that already had a
+        constraint. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
