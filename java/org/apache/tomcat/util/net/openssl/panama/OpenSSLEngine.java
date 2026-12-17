@@ -1182,8 +1182,19 @@ public final class OpenSSLEngine extends SSLEngine implements SSLUtil.ProtocolIn
                 ok = 1;
                 openssl_h_Compatibility.SSL_set_verify_result(state.ssl, X509_V_OK());
             }
+            boolean ocspDeferred = false;
             if (ok == 0 && errnum == X509_V_ERR_UNABLE_TO_GET_CRL()) {
+                /*
+                 * CAs may not issue CRLs so continue with the verification.
+                 *
+                 * OpenSSL checks for revocation before it verifies the certificates in the chain so the certificate
+                 * has not been verified at this point. OCSP must not be performed for a certificate that has not been
+                 * verified since that requires the use of data from the certificate. If the certificate is
+                 * successfully verified, OpenSSL will call this callback for it again and the OCSP check is performed
+                 * then.
+                 */
                 ok = 1;
+                ocspDeferred = true;
             }
             /*
              * Expired certificates vs. "expired" CRLs: by default, OpenSSL turns X509_V_ERR_CRL_HAS_EXPIRED into a
@@ -1199,7 +1210,7 @@ public final class OpenSSLEngine extends SSLEngine implements SSLUtil.ProtocolIn
             }
 
             // OCSP
-            if (!state.noOcspCheck && (ok > 0)) {
+            if (!state.noOcspCheck && (ok > 0) && !ocspDeferred) {
                 /*
                  * If there was an optional verification error, it's not possible to perform OCSP validation since the
                  * issuer may be missing/untrusted. Fail in that case.
@@ -1305,7 +1316,9 @@ public final class OpenSSLEngine extends SSLEngine implements SSLUtil.ProtocolIn
                                                 log.debug(sm.getString("engine.ocspResponse", urlString,
                                                         Integer.toString(ocspResponse)));
                                             }
-                                        } catch (MalformedURLException | URISyntaxException e) {
+                                        } catch (MalformedURLException | URISyntaxException |
+                                                IllegalArgumentException e) {
+                                            // URI.toURL() throws IllegalArgumentException for a relative URI
                                             log.warn(sm.getString("engine.invalidOCSPURL", urlString));
                                             // No response to process so skip to next URL
                                             continue;
