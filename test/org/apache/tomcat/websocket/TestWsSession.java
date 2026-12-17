@@ -17,6 +17,7 @@
 package org.apache.tomcat.websocket;
 
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 
 import org.junit.Assert;
 import org.junit.Test;
@@ -74,6 +75,47 @@ public class TestWsSession {
     @Test
     public void testAppendCloseReasonWithTruncation09() {
         doTestAppendCloseReasonWithTruncation(150);
+    }
+
+
+    @Test
+    public void testAppendCloseReasonWithTruncationSurrogatePairs() {
+        StringBuilder reason = new StringBuilder();
+        // 4 bytes each in UTF-8, 124 bytes in total
+        for (int i = 0; i < 31; i++) {
+            reason.appendCodePoint(0x1F600);
+        }
+
+        ByteBuffer buf = ByteBuffer.allocate(256);
+        WsSession.appendCloseReasonWithTruncation(buf, reason.toString());
+
+        // 30 emoji (120 bytes) and the 3 byte ellipsis
+        Assert.assertEquals(123, buf.position());
+        String result = new String(buf.array(), 0, buf.position(), StandardCharsets.UTF_8);
+        Assert.assertEquals(-1, result.indexOf('\uFFFD'));
+        Assert.assertEquals(-1, result.indexOf('?'));
+        Assert.assertEquals(30, result.codePointCount(0, result.length() - 1));
+    }
+
+
+    @Test
+    public void testAppendCloseReasonWithTruncationSurrogatePairFirst() {
+        StringBuilder reason = new StringBuilder();
+        reason.appendCodePoint(0x1F600);
+        for (int i = 0; i < 130; i++) {
+            reason.append('a');
+        }
+
+        ByteBuffer buf = ByteBuffer.allocate(256);
+        WsSession.appendCloseReasonWithTruncation(buf, reason.toString());
+
+        Assert.assertEquals(123, buf.position());
+        // Emoji U+1F600 in UTF-8
+        Assert.assertEquals(0xF0, buf.get(0) & 0xFF);
+        Assert.assertEquals(0x9F, buf.get(1) & 0xFF);
+        Assert.assertEquals(0x98, buf.get(2) & 0xFF);
+        Assert.assertEquals(0x80, buf.get(3) & 0xFF);
+        Assert.assertEquals('a', buf.get(4));
     }
 
 
