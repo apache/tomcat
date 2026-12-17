@@ -1151,6 +1151,12 @@
         the configuration dump, while leaving the raw statements accessible
         through the programmatic configuration objects. (remm)
       </fix>
+      <fix>
+        Mask passwords containing an unencoded nested <code>://</code> in URL
+        userinfo sections as well, in the credential masker used by
+        configuration dumps, bean and JMX display attributes and log
+        diagnostics. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Other">
