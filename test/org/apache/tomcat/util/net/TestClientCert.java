@@ -138,6 +138,30 @@ public class TestClientCert extends TomcatBaseTest {
     }
 
     @Test
+    public void testClientCertGetWithoutConnectionTimeout() throws Exception {
+        doTestClientCertGetConnectionTimeout("-1");
+    }
+
+    @Test
+    public void testClientCertGetWithZeroConnectionTimeout() throws Exception {
+        doTestClientCertGetConnectionTimeout("0");
+    }
+
+    private void doTestClientCertGetConnectionTimeout(String connectionTimeout) throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        Assert.assertTrue(tomcat.getConnector().setProperty("connectionTimeout", connectionTimeout));
+        tomcat.start();
+
+        Assume.assumeFalse("LibreSSL does not allow renegotiation",
+                TesterSupport.isOpenSSLVariant(sslImplementationName, OpenSSLStatus.Name.LIBRESSL));
+        Assume.assumeFalse("BoringSSL does not allow TLS renegotiation",
+                TesterSupport.isOpenSSLVariant(sslImplementationName, OpenSSLStatus.Name.BORINGSSL));
+
+        ByteChunk res = getUrl("https://localhost:" + getPort() + "/protected");
+        Assert.assertEquals("OK-" + TesterSupport.ROLE, res.toString());
+    }
+
+    @Test
     public void testClientCertPostZero() throws Exception {
         Tomcat tomcat = getTomcatInstance();
         tomcat.getConnector().setMaxSavePostSize(0);

@@ -383,7 +383,7 @@ public class SecureNioChannel extends NioChannel {
      * Force a blocking handshake to take place for this key. This requires that both network and application buffers
      * have been emptied out prior to this call taking place, or a IOException will be thrown.
      *
-     * @param timeout - timeout in milliseconds for each socket operation
+     * @param timeout - timeout in milliseconds for each socket operation, zero or less means no timeout
      *
      * @throws IOException            - if an IO exception occurs or if application or network buffers contain data
      * @throws SocketTimeoutException - if a socket operation timed out
@@ -428,8 +428,9 @@ public class SecureNioChannel extends NioChannel {
                         } else {
                             key.interestOps(hsStatus); // null warning suppressed
                         }
-                        int keyCount = selector.select(timeout);
-                        if (keyCount == 0 && ((System.nanoTime() - now) >= TimeUnit.MILLISECONDS.toNanos(timeout))) {
+                        int keyCount = timeout > 0 ? selector.select(timeout) : selector.select();
+                        if (keyCount == 0 && timeout > 0 &&
+                                ((System.nanoTime() - now) >= TimeUnit.MILLISECONDS.toNanos(timeout))) {
                             throw new SocketTimeoutException(sm.getString("channel.nio.ssl.timeoutDuringHandshake"));
                         }
                         isReadable = key.isReadable();
