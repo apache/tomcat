@@ -33,6 +33,7 @@ import org.junit.Test;
 import org.apache.catalina.Context;
 import org.apache.catalina.Wrapper;
 import org.apache.catalina.servlets.DefaultServlet;
+import org.apache.catalina.startup.SimpleHttpClient;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.startup.TomcatBaseTest;
 import org.apache.tomcat.util.buf.ByteChunk;
@@ -111,5 +112,39 @@ public class TestSsiServlet extends TomcatBaseTest {
         Assert.assertTrue(body.contains("[an error occurred"));
         // Processing of the remainder of the document stops at the failing directive
         Assert.assertFalse(body.contains("AFTER-CONTENT"));
+    }
+
+
+    @Test
+    public void testHttpHostHttp10WithoutHostHeader() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        File appDir = new File(getTemporaryDirectory(), "ssi-host");
+        Assert.assertTrue(appDir.mkdirs());
+        addDeleteOnTearDown(appDir);
+        File doc = new File(appDir, "host.shtml");
+        try (Writer writer = new OutputStreamWriter(new FileOutputStream(doc), StandardCharsets.ISO_8859_1)) {
+            writer.write("HTTP_HOST=[<!--#echo var=\"HTTP_HOST\" -->]");
+        }
+
+        Context ctxt = tomcat.addContext("", appDir.getAbsolutePath());
+        Tomcat.addServlet(ctxt, "ssi", new SSIServlet());
+        ctxt.addServletMapping("*.shtml", "ssi");
+
+        tomcat.start();
+
+        // HTTP/1.0 does not require a host header and none is invented
+        SimpleHttpClient client = new SimpleHttpClient() {
+            @Override
+            public boolean isResponseBodyOK() {
+                return true;
+            }
+        };
+        client.setPort(getPort());
+        client.setRequest(new String[] { "GET /host.shtml HTTP/1.0" + SimpleHttpClient.CRLF + SimpleHttpClient.CRLF });
+        client.connect();
+        client.processRequest();
+        Assert.assertTrue(client.getResponseLine(), client.isResponse200());
+        Assert.assertEquals("HTTP_HOST=[(none)]", client.getResponseBody());
     }
 }

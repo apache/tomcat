@@ -417,6 +417,11 @@
         days, which stopped expired sessions from being removed from the store.
         (abernal)
       </fix>
+      <fix>
+        Provide <code>HTTP_HOST</code> to CGI scripts and SSI pages for HTTP/2
+        requests, which use <code>:authority</code> rather than a
+        <code>host</code> header. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
