@@ -37,7 +37,6 @@ import javax.naming.NamingException;
 
 import jakarta.websocket.ClientEndpointConfig;
 import jakarta.websocket.CloseReason;
-import jakarta.websocket.CloseReason.CloseCode;
 import jakarta.websocket.CloseReason.CloseCodes;
 import jakarta.websocket.DeploymentException;
 import jakarta.websocket.Endpoint;
@@ -926,7 +925,7 @@ public class WsSession implements Session {
         Throwable writeFailure = wsRemoteEndpoint.getWriteFailure();
         if (writeFailure == null) {
             flushAndSendCloseMessage(closeReason);
-        } else if (closeReason.getCloseCode() != CloseCodes.CLOSED_ABNORMALLY) {
+        } else if (closeReason.getCloseCode().getCode() != CloseCodes.CLOSED_ABNORMALLY.getCode()) {
             fireEndpointOnError(writeFailure);
         }
     }
@@ -956,15 +955,19 @@ public class WsSession implements Session {
     private void sendCloseMessage(CloseReason closeReason) {
         // 125 is maximum size for the payload of a control message
         ByteBuffer msg = ByteBuffer.allocate(125);
-        CloseCode closeCode = closeReason.getCloseCode();
+        /*
+         * The handling of the close depends on the numeric value of the close code rather than the instance as an
+         * application may use its own CloseCode implementation.
+         */
+        int code = closeReason.getCloseCode().getCode();
         // NO_STATUS_CODE must not be put on the wire, send an empty close frame body instead
-        if (closeCode != CloseCodes.NO_STATUS_CODE) {
+        if (code != CloseCodes.NO_STATUS_CODE.getCode()) {
             // CLOSED_ABNORMALLY and TLS_HANDSHAKE_FAILURE should not be put on the wire
-            if (closeCode == CloseCodes.CLOSED_ABNORMALLY || closeCode == CloseCodes.TLS_HANDSHAKE_FAILURE) {
+            if (code == CloseCodes.CLOSED_ABNORMALLY.getCode() || code == CloseCodes.TLS_HANDSHAKE_FAILURE.getCode()) {
                 // PROTOCOL_ERROR is probably better than GOING_AWAY here
                 msg.putShort((short) CloseCodes.PROTOCOL_ERROR.getCode());
             } else {
-                msg.putShort((short) closeCode.getCode());
+                msg.putShort((short) code);
             }
 
             String reason = closeReason.getReasonPhrase();
@@ -974,7 +977,7 @@ public class WsSession implements Session {
         }
         msg.flip();
         try {
-            if (closeCode == CloseCodes.NORMAL_CLOSURE || closeCode == CloseCodes.NO_STATUS_CODE) {
+            if (code == CloseCodes.NORMAL_CLOSURE.getCode() || code == CloseCodes.NO_STATUS_CODE.getCode()) {
                 wsRemoteEndpoint.sendMessageBlock(Constants.OPCODE_CLOSE, msg, true);
             } else {
                 wsRemoteEndpoint.sendMessageBlock(Constants.OPCODE_CLOSE, msg, true,
@@ -991,7 +994,7 @@ public class WsSession implements Session {
             // an abnormal closure (usually triggered by a failure to read/write
             // from/to the client). In this case do not trigger the endpoint's
             // error handling
-            if (closeCode != CloseCodes.CLOSED_ABNORMALLY) {
+            if (code != CloseCodes.CLOSED_ABNORMALLY.getCode()) {
                 localEndpoint.onError(this, e);
             }
         }
