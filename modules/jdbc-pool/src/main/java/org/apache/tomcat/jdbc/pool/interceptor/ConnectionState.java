@@ -110,6 +110,14 @@ public class ConnectionState extends JdbcInterceptor {
     protected String catalog = null;
 
     /**
+     * Whether {@link #catalog} holds a catalog reported or applied to the
+     * current session. Kept apart from the value because a driver may
+     * legitimately report a null catalog, which is a known state to preserve
+     * and cache rather than an unknown one to restore on every borrow.
+     */
+    private boolean catalogKnown = false;
+
+    /**
      * The pooled connection whose current borrow this instance serves,
      * recorded by every {@link #reset} that arms the chain for a borrower
      * and cleared when the session is taken out of service. Cached state
@@ -242,6 +250,7 @@ public class ConnectionState extends JdbcInterceptor {
             transactionIsolation = initialTransactionIsolation;
             readOnly = initialReadOnly;
             catalog = initialCatalogKnown ? initialCatalog : null;
+            catalogKnown = initialCatalogKnown;
         }
         final Integer targetTransactionIsolation = defaultTransactionIsolation !=
                 DataSourceFactory.UNKNOWN_TRANSACTIONISOLATION
@@ -264,6 +273,7 @@ public class ConnectionState extends JdbcInterceptor {
         }
         if (!targetCatalogKnown) {
             catalog = null;
+            catalogKnown = false;
         }
         boolean resetTransactionIsolation = targetTransactionIsolation != null &&
                 refusedIsolationLevel != targetTransactionIsolation.intValue() &&
@@ -273,7 +283,9 @@ public class ConnectionState extends JdbcInterceptor {
                 (readOnly == null || readOnly.booleanValue() != targetReadOnly.booleanValue());
         boolean resetAutoCommit = targetAutoCommit != null &&
                 (autoCommit == null || autoCommit.booleanValue() != targetAutoCommit.booleanValue());
-        boolean resetCatalog = targetCatalogKnown && (catalog == null || !catalog.equals(targetCatalog));
+        boolean catalogMatches = catalogKnown &&
+                (catalog == null ? targetCatalog == null : catalog.equals(targetCatalog));
+        boolean resetCatalog = targetCatalogKnown && !catalogMatches;
         // The javadoc's terminate-first step, run on every borrow: with the
         // previous borrower's auto-commit already matching the target (the
         // configured default or the initial value) none of the booleans above
@@ -382,12 +394,12 @@ public class ConnectionState extends JdbcInterceptor {
         }
         if (resetCatalog) {
             try {
-                if (catalog == null || (!catalog.equals(targetCatalog))) {
-                    con.getConnection().setCatalog(targetCatalog);
-                    catalog = targetCatalog;
-                }
+                con.getConnection().setCatalog(targetCatalog);
+                catalog = targetCatalog;
+                catalogKnown = true;
             } catch (SQLException x) {
                 catalog = null;
+                catalogKnown = false;
                 // As for the read-only state above: the driver refused the
                 // target catalog even on a session freed of its transaction,
                 // so the borrower learns of the failure instead of getting a
@@ -396,6 +408,7 @@ public class ConnectionState extends JdbcInterceptor {
                         session -> session.setCatalog(targetCatalog));
                 if (confirmed == null) {
                     catalog = targetCatalog;
+                    catalogKnown = true;
                 } else {
                     throw new IllegalStateException(
                             MessageFactory.get("connectionState.unableToRestoreCatalog", targetCatalog),
@@ -416,6 +429,7 @@ public class ConnectionState extends JdbcInterceptor {
         transactionIsolation = null;
         readOnly = null;
         catalog = null;
+        catalogKnown = false;
         initialAutoCommit = null;
         initialTransactionIsolation = null;
         initialReadOnly = null;
@@ -690,7 +704,7 @@ public class ConnectionState extends JdbcInterceptor {
             // A cached read answers only while stillServed says it may
             // stand; otherwise it falls through to the chain's tail, which
             // answers the handle the way it answers every other call.
-            if (result != null && stillServed(proxy)) {
+            if (stillServed(proxy) && (index == 3 ? catalogKnown : result != null)) {
                 return result;
             }
         }
@@ -713,6 +727,7 @@ public class ConnectionState extends JdbcInterceptor {
                     }
                     case 3: {
                         catalog = (String) (read ? result : args[0]);
+                        catalogKnown = true;
                         break;
                     }
                 }
@@ -736,6 +751,7 @@ public class ConnectionState extends JdbcInterceptor {
                     }
                     case 3: {
                         catalog = null;
+                        catalogKnown = false;
                         break;
                     }
                 }

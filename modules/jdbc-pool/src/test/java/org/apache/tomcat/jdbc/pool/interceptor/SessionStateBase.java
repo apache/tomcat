@@ -16,8 +16,17 @@
  */
 package org.apache.tomcat.jdbc.pool.interceptor;
 
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.sql.Connection;
+import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.Properties;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -190,5 +199,149 @@ abstract class SessionStateBase extends JdbcPoolBaseTest {
             writer.commit();
         }
         Assertions.assertEquals(1, adminRowCount(table));
+    }
+
+    private DataSource nullCatalogPool(boolean rejectNullCatalog) throws Exception {
+        NullCatalogDriver.reset();
+        NullCatalogDriver.REJECT_NULL_CATALOG.set(rejectNullCatalog);
+        DataSource ds = newDataSource();
+        ds.setDriverClassName(NullCatalogDriver.class.getName());
+        ds.getPoolProperties().setJdbcInterceptors(ConnectionState.class.getSimpleName());
+        ds.getPoolProperties().setInitialSize(0);
+        ds.getPoolProperties().setMinIdle(0);
+        ds.getPoolProperties().setMaxActive(1);
+        ds.getPoolProperties().setMaxIdle(1);
+        ds.getPoolProperties().setTimeBetweenEvictionRunsMillis(-1);
+        ds.createPool();
+        return ds;
+    }
+
+    @Test
+    void aDriverReportingANullCatalogDoesNotFailOnSetCatalogNull() throws Exception {
+        DataSource ds = nullCatalogPool(true);
+        try (Connection first = ds.getConnection()) {
+            Assertions.assertNull(first.getCatalog(), "the driver reports no catalog");
+        }
+        Assertions.assertEquals(0, NullCatalogDriver.SET_CATALOG.get(),
+                "a known null initial catalog must not be restored with setCatalog(null)");
+        Assertions.assertEquals(1, NullCatalogDriver.GET_CATALOG.get(),
+                "initial state capture must be the only driver catalog read");
+
+        try (Connection second = ds.getConnection()) {
+            Assertions.assertNull(second.getCatalog(), "cached null catalog read must answer");
+            Assertions.assertNull(second.getCatalog(), "repeated cached null catalog read must answer");
+        }
+        Assertions.assertEquals(0, NullCatalogDriver.SET_CATALOG.get(),
+                "later borrows must not retry setCatalog(null)");
+        Assertions.assertEquals(1, NullCatalogDriver.GET_CATALOG.get(),
+                "cached null catalog reads must not fall through to the driver");
+        Assertions.assertEquals(1, ds.getSize(), "the session must survive reuse");
+        Assertions.assertEquals(1, poolSessions());
+    }
+
+    @Test
+    void aNullInitialCatalogIsNotReappliedOnEveryBorrow() throws Exception {
+        DataSource ds = nullCatalogPool(false);
+        try (Connection first = ds.getConnection()) {
+            Assertions.assertNull(first.getCatalog());
+        }
+        try (Connection second = ds.getConnection()) {
+            Assertions.assertNull(second.getCatalog());
+            Assertions.assertNull(second.getCatalog());
+        }
+        Assertions.assertEquals(0, NullCatalogDriver.SET_CATALOG.get(),
+                "a known null catalog must not be re-applied on every borrow");
+        Assertions.assertEquals(1, NullCatalogDriver.GET_CATALOG.get(),
+                "cached null catalog reads must not repeat driver roundtrips");
+        Assertions.assertEquals(1, ds.getSize(), "the session must survive reuse");
+        Assertions.assertEquals(1, poolSessions());
+    }
+
+    @Test
+    void aBorrowerChangedCatalogIsRestoredToTheInitialNullCatalog() throws Exception {
+        DataSource ds = nullCatalogPool(false);
+        try (Connection first = ds.getConnection()) {
+            Assertions.assertNull(first.getCatalog());
+            first.setCatalog("tenant");
+            Assertions.assertEquals("tenant", first.getCatalog(),
+                    "the borrower's own catalog change must be visible to it");
+        }
+        Assertions.assertEquals(1, NullCatalogDriver.SET_CATALOG.get(),
+                "precondition: the borrower changed the catalog");
+        Assertions.assertEquals(1, NullCatalogDriver.GET_CATALOG.get(),
+                "the initial capture is the only driver catalog read");
+
+        try (Connection second = ds.getConnection()) {
+            Assertions.assertNull(second.getCatalog(),
+                    "the session must be restored to its initial null catalog");
+        }
+        Assertions.assertEquals(2, NullCatalogDriver.SET_CATALOG.get(),
+                "the restore must call setCatalog(null) exactly once");
+        Assertions.assertEquals(1, NullCatalogDriver.GET_CATALOG.get(),
+                "the restored null catalog must be cached");
+
+        try (Connection third = ds.getConnection()) {
+            Assertions.assertNull(third.getCatalog());
+        }
+        Assertions.assertEquals(2, NullCatalogDriver.SET_CATALOG.get(),
+                "a known restored null catalog must not be re-applied on later borrows");
+        Assertions.assertEquals(1, NullCatalogDriver.GET_CATALOG.get(),
+                "cached null catalog reads must stay cache hits");
+        Assertions.assertEquals(1, ds.getSize(), "the session must survive reuse");
+        Assertions.assertEquals(1, poolSessions());
+    }
+
+    /**
+     * H2 driver whose connections report a null catalog until setCatalog()
+     * changes it, with optional refusal of setCatalog(null), counting catalog
+     * getter and setter calls. Configured through driverClassName, so it must
+     * stay a public static class with a no-arg constructor.
+     */
+    public static class NullCatalogDriver extends org.h2.Driver {
+
+        static final AtomicInteger GET_CATALOG = new AtomicInteger();
+        static final AtomicInteger SET_CATALOG = new AtomicInteger();
+        static final AtomicBoolean REJECT_NULL_CATALOG = new AtomicBoolean();
+
+        static void reset() {
+            GET_CATALOG.set(0);
+            SET_CATALOG.set(0);
+            REJECT_NULL_CATALOG.set(false);
+        }
+
+        @Override
+        public Connection connect(String url, Properties info) throws SQLException {
+            Connection delegate = super.connect(url, info);
+            if (delegate == null) {
+                return null;
+            }
+            final AtomicReference<String> currentCatalog = new AtomicReference<>();
+            InvocationHandler handler = new InvocationHandler() {
+                @Override
+                public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+                    String name = method.getName();
+                    if ("getCatalog".equals(name)) {
+                        GET_CATALOG.incrementAndGet();
+                        return currentCatalog.get();
+                    }
+                    if ("setCatalog".equals(name)) {
+                        SET_CATALOG.incrementAndGet();
+                        String value = args != null && args.length > 0 ? (String) args[0] : null;
+                        if (value == null && REJECT_NULL_CATALOG.get()) {
+                            throw new SQLException("null catalog refused by test driver");
+                        }
+                        currentCatalog.set(value);
+                        return null;
+                    }
+                    try {
+                        return method.invoke(delegate, args);
+                    } catch (InvocationTargetException x) {
+                        throw x.getCause();
+                    }
+                }
+            };
+            return (Connection) Proxy.newProxyInstance(NullCatalogDriver.class.getClassLoader(),
+                    new Class<?>[] { Connection.class }, handler);
+        }
     }
 }
