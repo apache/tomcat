@@ -877,7 +877,8 @@ public abstract class AbstractReplicatedMap<K, V>
         }
 
         if (mapmsg.getMsgType() == MapMessage.MSG_REMOVE) {
-            innerMap.remove(mapmsg.getKey());
+            // A primary entry that does not implement Serializable is never replicated, so the removal is not for it
+            innerMap.computeIfPresent((K) mapmsg.getKey(), (k, e) -> !e.isPrimary() || e.isSerializable() ? null : e);
         }
 
         if (mapmsg.getMsgType() == MapMessage.MSG_BACKUP || mapmsg.getMsgType() == MapMessage.MSG_COPY) {
@@ -1294,11 +1295,11 @@ public abstract class AbstractReplicatedMap<K, V>
         MapEntry<K,V> entry = innerMap.remove(key);
 
         try {
-            // Skip the notification for a key that cannot be serialized, as the message
-            // construction would fail on it, like the replication of put does
-            if (getMapMembers().length > 0 && notify && entry != null && key instanceof Serializable) {
-                MapMessage msg =
-                        createMapMessage(MapMessage.MSG_REMOVE, false, (Serializable) key, null, null, null, null);
+            // A primary entry that does not implement Serializable is never replicated, so there is nothing to remove
+            if (getMapMembers().length > 0 && notify && entry != null && entry.isKeySerializable() &&
+                    (!entry.isPrimary() || entry.isValueSerializable())) {
+                MapMessage msg = createMapMessage(MapMessage.MSG_REMOVE, false, (Serializable) entry.getKey(), null,
+                        null, null, null);
                 if (msg == null) {
                     return entry.getValue();
                 }
