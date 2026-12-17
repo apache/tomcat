@@ -282,10 +282,13 @@ public class ConnectionPool {
      * @param prop PoolProperties - all the properties for this connection pool
      *
      * @throws SQLException Pool initialization error
-     * @throws IllegalArgumentException if {@code prop} is a display-only bean/JMX configuration view, or is not a
-     *                                      {@link PoolProperties} implementation
+     * @throws IllegalArgumentException if {@code prop} is {@code null}, is a display-only bean/JMX configuration view,
+     *                                      or is not a {@link PoolProperties} implementation
      */
     public ConnectionPool(PoolConfiguration prop) throws SQLException {
+        if (prop == null) {
+            throw new IllegalArgumentException(MessageFactory.get("connectionPool.poolConfigurationNull"));
+        }
         if (prop instanceof DataSourceProxy || prop instanceof org.apache.tomcat.jdbc.pool.jmx.ConnectionPool) {
             throw new IllegalArgumentException(
                     MessageFactory.get("poolProperties.displayConfigurationNotAllowed"));
