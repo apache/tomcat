@@ -270,7 +270,13 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
                         long writeTimeout = handler.getProtocol().getStreamWriteTimeout();
                         allocationManager.waitForStream(writeTimeout);
                         windowSize = getWindowSize();
-                        if (windowSize == 0) {
+                        /*
+                         * A wait that ends without a notification has timed out. The window may be negative at that
+                         * point if the client has reduced the initial window size. A wait that was ended by a
+                         * notification without the window opening (e.g. the stream was reset) is not a timeout. The
+                         * check at the start of the loop handles that.
+                         */
+                        if (windowSize < 1 && canWrite() && allocationManager.isWaitingForStream()) {
                             doStreamCancel(sm.getString("stream.writeTimeout"), Http2Error.ENHANCE_YOUR_CALM);
                         }
                     } catch (InterruptedException e) {
@@ -1544,13 +1550,21 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
                     return endOfInput();
                 }
                 boolean canRead = false;
-                final long readTimeout = handler.getProtocol().getStreamReadTimeout();
-                final long startNanos = System.nanoTime();
+                // Only required if the read has to wait. The timeout is measured from the start of the wait.
+                boolean waiting = false;
+                long readTimeout = 0;
+                long startNanos = 0;
                 while (inBuffer.position() == 0 && (canRead = isActive() && !isInputFinished())) {
                     // Need to block until some data is written
                     try {
                         if (log.isTraceEnabled()) {
                             log.trace(sm.getString("stream.inputBuffer.empty"));
+                        }
+
+                        if (!waiting) {
+                            waiting = true;
+                            readTimeout = handler.getProtocol().getStreamReadTimeout();
+                            startNanos = System.nanoTime();
                         }
 
                         if (readTimeout > 0) {
@@ -1703,6 +1717,14 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
                 if (closed) {
                     swallowUnread();
                 } else if (readInterest) {
+                    if (available() == 0 && !isInputFinished()) {
+                        /*
+                         * There is nothing to read. Either the DATA frame was empty or the application has already
+                         * read the data. The ReadListener must not be notified, and the read interest and the read
+                         * timeout that belongs to it remain in place for the next DATA frame.
+                         */
+                        return;
+                    }
                     if (log.isTraceEnabled()) {
                         log.trace(sm.getString("stream.inputBuffer.dispatch"));
                     }
@@ -1817,6 +1839,26 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
 
         @Override
         final void notifyEof() {
+            /*
+             * The stream may be ended by a frame that is not a DATA frame (trailers), in which case there is no call
+             * to onDataAvailable(). A non-blocking read that is waiting for data needs to be told there is none.
+             */
+            readStateLock.lock();
+            try {
+                if (readInterest && !closed) {
+                    if (log.isTraceEnabled()) {
+                        log.trace(sm.getString("stream.inputBuffer.dispatch"));
+                    }
+                    readInterest = false;
+                    coyoteRequest.action(ActionCode.DISPATCH_READ, null);
+                    // Always need to dispatch since this thread is processing the incoming connection and streams are
+                    // processed on their own.
+                    coyoteRequest.action(ActionCode.DISPATCH_EXECUTE, null);
+                }
+            } finally {
+                readStateLock.unlock();
+            }
+            // Blocking reads wait internally
             if (inBuffer != null) {
                 synchronized (inBuffer) {
                     inBuffer.notifyAll();
