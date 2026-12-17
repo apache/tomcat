@@ -65,8 +65,8 @@
           itself.</li>
       <li>Tomcat jdbc pool is a Tomcat module, it depends on Tomcat JULI, a
           simplified logging framework used in Tomcat.</li>
-      <li>Retrieve the underlying connection using the
-          <code>javax.sql.PooledConnection</code> interface.</li>
+      <li>Retrieve the driver's connection using <code>unwrap(Connection.class)</code>
+          on the pooled connection.</li>
       <li>Starvation proof. If a pool is empty, and threads are waiting for a
           connection, when a connection is returned, the pool will awake the
           correct thread waiting. Most pools will simply starve.</li>
@@ -415,12 +415,12 @@
     </attribute>
 
     <attribute name="accessToUnderlyingConnectionAllowed" required="false">
-      <p>(boolean) Property not used. Access can be achieved by calling <code>unwrap</code> on the pooled connection.
-         see <code>javax.sql.DataSource</code> interface, or call <code>getConnection</code> through reflection or
-         cast the object as <code>javax.sql.PooledConnection</code>. The object returned by <code>unwrap</code> is
-         the driver's own connection and is not managed by the pool; closing it bypasses the pool and does not
-         return the connection to it. See <a href="#Getting_the_actual_JDBC_connection">Getting the actual JDBC
-         connection</a>.</p>
+      <p>(boolean) Property not used. Access is always allowed. The driver's own connection can be reached through
+         <code>isWrapperFor()</code> and <code>unwrap()</code> on the pooled handle, for example
+         <code>connection.unwrap(Connection.class)</code>. The object returned by <code>unwrap</code> is the driver's
+         own connection and is not managed by the pool; closing it bypasses the pool and does not return the connection
+         to it. <code>javax.sql.PooledConnection.getConnection()</code> returns the pooled logical handle, not the
+         driver connection. See <a href="#Getting_the_actual_JDBC_connection">Getting the actual JDBC connection</a>.</p>
     </attribute>
 
     <attribute name="removeAbandoned" required="false">
@@ -888,12 +888,11 @@
        The pool itself doesn't timeout the query, it is still up to the JDBC driver to enforce query timeouts.
     </p>
     <p><strong>Note:</strong> the timeout is applied by an interceptor, so it only covers statements that pass
-       through the interceptor chain. Statements created from a connection reached through
-       <code>XAConnection.getConnection()</code>, <code>PooledConnection.getConnection()</code> or
-       <code>unwrap()</code> are created outside the chain and keep whatever timeout the driver gives them. On a
-       pool backed by an <code>XADataSource</code> the first of these is the normal route an application takes to
-       its connection, so the pool logs a warning at startup when a positive query timeout is configured on such
-       a pool.
+       through the interceptor chain. A connection obtained through <code>XAConnection.getConnection()</code> or
+       <code>PooledConnection.getConnection()</code> is the pooled handle itself, so its statements pass through the
+       interceptor chain too. Only a connection reached through <code>unwrap()</code> leaves the chain: the driver's
+       own object is the documented escape, and statements created on it keep whatever timeout the driver gives them.
+       No bypass warning is logged for an XA pool.
     </p>
     <p><strong>Note:</strong> when combined with
        <code>org.apache.tomcat.jdbc.pool.interceptor.StatementCache</code>, a statement served from the cache keeps
