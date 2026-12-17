@@ -44,6 +44,10 @@ manual is described in more detail below.</p>
 
 </section>
 
+<section name="End of support">
+  <p>It is recommended to check the latest <a href="https://tomcat.apache.org/tomcat-9.0.x-eos.html">end
+     of support information</a> regularly.</p>
+</section>
 
 <section name="Apache Tomcat User Guide">
 
