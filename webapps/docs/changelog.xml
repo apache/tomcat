@@ -752,6 +752,12 @@
         start of the read rather than from the time the headers were read.
         (abernal)
       </fix>
+      <fix>
+        When a response sent using sendfile does not complete while the request
+        is being processed, measure the keep-alive timeout from the end of the
+        transfer rather than from the time the request was read, so that the
+        connection is not closed as soon as the transfer completes. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">

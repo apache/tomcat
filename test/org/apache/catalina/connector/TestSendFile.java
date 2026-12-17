@@ -304,4 +304,64 @@ public class TestSendFile extends TomcatBaseTest {
             }
         }
     }
+
+
+    /*
+     * If sendfile does not complete inline, keepAliveTimeout must be measured from the end of the transfer, not from
+     * the time the request was read.
+     */
+    @Test
+    public void testKeepAliveTimeoutStartsAfterPendingSendfile() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        tomcat.getConnector().setProperty("connectionTimeout", "30000");
+        tomcat.getConnector().setProperty("keepAliveTimeout", "3000");
+
+        Context ctx = tomcat.addContext("", TEMP_DIR);
+        // Large enough that sendfile can't complete while the client isn't reading
+        File file = generateFile(TEMP_DIR, "-keepalive-start", 32 * 1024 * 1024);
+        addDeleteOnTearDown(file);
+        Tomcat.addServlet(ctx, "test", new WritingServlet(file));
+        ctx.addServletMapping("/", "test");
+
+        tomcat.start();
+
+        try (Socket s = new Socket("localhost", getPort())) {
+            s.getOutputStream().write(("GET /test HTTP/1.1\r\nHost: localhost\r\n\r\n").getBytes(
+                    StandardCharsets.ISO_8859_1));
+            s.getOutputStream().flush();
+
+            // The transfer takes longer than keepAliveTimeout because the client does not read
+            Thread.sleep(3500);
+
+            InputStream is = s.getInputStream();
+            s.setSoTimeout(10000);
+            byte[] buf = new byte[65536];
+            long total = 0;
+            long expected = file.length();
+            StringBuilder hdr = new StringBuilder();
+            int b;
+            while (!hdr.toString().endsWith("\r\n\r\n") && (b = is.read()) != -1) {
+                hdr.append((char) b);
+            }
+            while (total < expected) {
+                int n = is.read(buf);
+                Assert.assertTrue("Premature EOF after [" + total + "] bytes", n > 0);
+                total += n;
+            }
+
+            // The Poller checks for timeouts every second so a connection timed out from the request would be
+            // closed within a second of the end of the transfer
+            s.setSoTimeout(1500);
+            try {
+                int r = is.read();
+                Assert.fail("Server closed the connection as soon as the transfer completed (read returned " + r + ")");
+            } catch (SocketTimeoutException expectedTimeout) {
+                // Connection still open - expected
+            }
+
+            // keepAliveTimeout runs from the end of the transfer and then the connection is closed
+            s.setSoTimeout(5000);
+            Assert.assertEquals("Connection not closed by keepAliveTimeout", -1, is.read());
+        }
+    }
 }

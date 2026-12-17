@@ -1324,6 +1324,8 @@ public class NioEndpoint extends AbstractJsseEndpoint<NioChannel,SocketChannel> 
                                 if (log.isTraceEnabled()) {
                                     log.trace("Connection is keep alive, registering back for OP_READ");
                                 }
+                                // Wait for the next request from the end of the transfer
+                                socketWrapper.updateLastRead();
                                 reg(sk, socketWrapper, SelectionKey.OP_READ);
                                 break;
                             }
