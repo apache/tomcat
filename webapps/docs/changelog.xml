@@ -853,6 +853,13 @@
         gigabyte and could exhaust the heap, stalling or crashing the node.
         Each fragment is now built directly from its slice of the payload. (remm)
       </fix>
+      <fix>
+        Do not notify the other nodes when an entry of a replicated map whose
+        value does not implement <code>Serializable</code>, and was therefore
+        never replicated, is removed, as that removed their own local entry
+        with the same key. A remove received from another node no longer
+        removes such a local entry. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
