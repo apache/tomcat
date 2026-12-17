@@ -57,8 +57,17 @@ public class KubernetesMembershipProvider extends CloudMembershipProvider {
 
     private static final Log log = LogFactory.getLog(KubernetesMembershipProvider.class);
 
+    private static final String SERVICE_ACCOUNT_NAMESPACE_FILE =
+            "/var/run/secrets/kubernetes.io/serviceaccount/namespace";
+
     private Path saTokenPath;
     private FileTime saTokenLastModifiedTime;
+
+    /*
+     * The file Kubernetes mounts with the service account credentials of every pod, holding the namespace of the pod.
+     * Package private so that tests can point it at another file.
+     */
+    Path serviceAccountNamespacePath = FileSystems.getDefault().getPath(SERVICE_ACCOUNT_NAMESPACE_FILE);
 
 
     @Override
@@ -148,6 +157,45 @@ public class KubernetesMembershipProvider extends CloudMembershipProvider {
 
         // Fetch initial members
         heartbeat();
+    }
+
+
+    /**
+     * {@inheritDoc}
+     * <p>
+     * When no namespace is set in the environment, the namespace of the pod is read from the service account namespace
+     * file that Kubernetes mounts in every pod, before falling back to the default namespace.
+     */
+    @Override
+    protected String getNamespace() {
+        String namespace = getEnv(CUSTOM_ENV_PREFIX + "NAMESPACE", "KUBERNETES_NAMESPACE");
+        if (namespace == null || namespace.isEmpty()) {
+            namespace = readServiceAccountNamespace();
+        }
+        if (namespace == null || namespace.isEmpty()) {
+            return super.getNamespace();
+        }
+        return namespace;
+    }
+
+
+    private String readServiceAccountNamespace() {
+        if (!Files.isReadable(serviceAccountNamespacePath)) {
+            return null;
+        }
+        try {
+            String namespace =
+                    new String(Files.readAllBytes(serviceAccountNamespacePath), StandardCharsets.US_ASCII).trim();
+            if (log.isDebugEnabled()) {
+                log.debug(sm.getString("kubernetesMembershipProvider.namespaceFromServiceAccount", namespace,
+                        serviceAccountNamespacePath));
+            }
+            return namespace;
+        } catch (IOException ioe) {
+            log.warn(sm.getString("kubernetesMembershipProvider.serviceAccountNamespaceReadFailed",
+                    serviceAccountNamespacePath), ioe);
+            return null;
+        }
     }
 
 
