@@ -19,10 +19,14 @@ package org.apache.catalina.core;
 import java.io.File;
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.atomic.AtomicReference;
@@ -44,6 +48,7 @@ import jakarta.servlet.annotation.HttpConstraint;
 import jakarta.servlet.annotation.HttpMethodConstraint;
 import jakarta.servlet.annotation.MultipartConfig;
 import jakarta.servlet.annotation.ServletSecurity;
+import jakarta.servlet.annotation.ServletSecurity.EmptyRoleSemantic;
 import jakarta.servlet.annotation.ServletSecurity.TransportGuarantee;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
@@ -447,6 +452,116 @@ public class TestStandardContext extends TomcatBaseTest {
             ServletSecurityElement sse = new ServletSecurityElement(hce);
             sr.setServletSecurity(sse);
         }
+    }
+
+    @Test
+    public void testServletSecurityReplaced() throws Exception {
+        // Test that servlet security constraints defined by an annotation or
+        // an earlier call to setServletSecurity() are replaced by a later
+        // call to setServletSecurity().
+
+        // Set up a container
+        Tomcat tomcat = getTomcatInstance();
+
+        // No file system docBase required
+        Context ctx = getProgrammaticRootContext();
+
+        // Setup realm
+        TesterMapRealm realm = new TesterMapRealm();
+        realm.addUser("tomcat", "tomcat");
+        realm.addUserRole("tomcat", "tomcat");
+        ctx.setRealm(realm);
+
+        // Configure app for BASIC auth
+        LoginConfig lc = new LoginConfig();
+        lc.setAuthMethod("BASIC");
+        ctx.setLoginConfig(lc);
+        ctx.getPipeline().addValve(new BasicAuthenticator());
+
+        // Add ServletContainerInitializer
+        ServletSecurityReplacedSCI sci = new ServletSecurityReplacedSCI();
+        ctx.addServletContainerInitializer(sci, null);
+
+        // Start the context
+        tomcat.start();
+
+        // None of the constraints are defined in web.xml so none of the calls
+        // should have reported a conflict
+        Assert.assertTrue(sci.getConflicts().toString(), sci.getConflicts().isEmpty());
+
+        // A user with the role that was permitted before the constraint was
+        // replaced with one that denies all access
+        Map<String,List<String>> reqHeaders = new HashMap<>();
+        List<String> authorization = new ArrayList<>();
+        authorization.add("Basic " +
+                Base64.getEncoder().encodeToString("tomcat:tomcat".getBytes(StandardCharsets.ISO_8859_1)));
+        reqHeaders.put("Authorization", authorization);
+
+        String[] paths = new String[] { "/annotation", "/twice", "/before", "/after", "/control", "/method" };
+        for (String path : paths) {
+            ByteChunk bc = new ByteChunk();
+            int rc = getUrl("http://localhost:" + getPort() + path, bc, reqHeaders, null);
+            Assert.assertEquals(path, 403, rc);
+        }
+
+        // The annotation only covered GET. The replacement covers all methods.
+        ByteChunk bc = new ByteChunk();
+        int rc = postUrl(new byte[0], "http://localhost:" + getPort() + "/method", bc, null);
+        Assert.assertEquals(403, rc);
+    }
+
+    public static final class ServletSecurityReplacedSCI implements ServletContainerInitializer {
+
+        private final Set<String> conflicts = new HashSet<>();
+
+        public Set<String> getConflicts() {
+            return conflicts;
+        }
+
+        @Override
+        public void onStartup(Set<Class<?>> c, ServletContext ctx) throws ServletException {
+            ServletSecurityElement deny = new ServletSecurityElement(new HttpConstraintElement(EmptyRoleSemantic.DENY));
+            ServletSecurityElement role =
+                    new ServletSecurityElement(new HttpConstraintElement(TransportGuarantee.NONE, "tomcat"));
+
+            // Constraint from an annotation replaced after the servlet is mapped
+            ServletRegistration.Dynamic sr = ctx.addServlet("annotation", ServletSecurityRoleServlet.class);
+            sr.addMapping("/annotation");
+            conflicts.addAll(sr.setServletSecurity(deny));
+
+            // Constraint from an earlier call replaced after the servlet is mapped
+            sr = ctx.addServlet("twice", new TesterServlet());
+            sr.addMapping("/twice");
+            conflicts.addAll(sr.setServletSecurity(role));
+            conflicts.addAll(sr.setServletSecurity(deny));
+
+            // As above but with a second mapping added after the replacement
+            sr = ctx.addServlet("mappings", new TesterServlet());
+            sr.addMapping("/before");
+            conflicts.addAll(sr.setServletSecurity(role));
+            conflicts.addAll(sr.setServletSecurity(deny));
+            sr.addMapping("/after");
+
+            // Constraint set once before the servlet is mapped
+            sr = ctx.addServlet("control", new TesterServlet());
+            conflicts.addAll(sr.setServletSecurity(deny));
+            sr.addMapping("/control");
+
+            // Constraint from an annotation that only covers GET replaced after the servlet is mapped
+            sr = ctx.addServlet("method", ServletSecurityGetServlet.class);
+            sr.addMapping("/method");
+            conflicts.addAll(sr.setServletSecurity(deny));
+        }
+    }
+
+    @ServletSecurity(@HttpConstraint(rolesAllowed = "tomcat"))
+    public static class ServletSecurityRoleServlet extends TesterServlet {
+        private static final long serialVersionUID = 1L;
+    }
+
+    @ServletSecurity(httpMethodConstraints = @HttpMethodConstraint(value = Method.GET, rolesAllowed = "tomcat"))
+    public static class ServletSecurityGetServlet extends TesterServlet {
+        private static final long serialVersionUID = 1L;
     }
 
     @Test
