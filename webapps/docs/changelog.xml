@@ -777,6 +777,12 @@
         connection without a response. With OpenSSL the response still cannot be
         sent. (abernal)
       </fix>
+      <fix>
+        When a TLS 1.3 client using the NIO2 connector sends its request
+        followed by a TLS <code>close_notify</code> alert, process the request
+        and send the response rather than closing the connection without a
+        response. With OpenSSL the response still cannot be sent. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">
