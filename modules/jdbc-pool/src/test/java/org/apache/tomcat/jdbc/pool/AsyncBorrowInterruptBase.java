@@ -16,6 +16,7 @@
  */
 package org.apache.tomcat.jdbc.pool;
 
+import java.lang.reflect.Field;
 import java.sql.Connection;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Future;
@@ -136,5 +137,76 @@ abstract class AsyncBorrowInterruptBase extends JdbcPoolBaseTest {
         Assertions.assertEquals(1, ds.getIdle(), "the produced connection must be returned to the pool");
         Assertions.assertEquals(0, pool.getBorrowedCount(), "the interrupted setup never reached a caller");
         Assertions.assertEquals(0, pool.getReturnedCount(), "the interrupted setup's cleanup is not a borrower's return");
+    }
+
+    @Test
+    void interruptingAfterTheConnectionIsDeliveredReturnsItToThePool() throws Exception {
+        DataSource ds = newDataSource();
+        ds.getPoolProperties().setFairQueue(true);
+        ds.getPoolProperties().setInitialSize(0);
+        ds.getPoolProperties().setMinIdle(0);
+        ds.getPoolProperties().setMaxActive(1);
+        ds.getPoolProperties().setMaxIdle(1);
+        ds.createPool();
+        ConnectionPool pool = ds.getPool();
+
+        Connection holder = ds.getConnection();
+        setSessionMarker(holder, 27);
+        Future<Connection> future = ds.getConnectionAsync();
+
+        Field idleField = ConnectionPool.class.getDeclaredField("idle");
+        idleField.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        FairBlockingQueue<PooledConnection> idle =
+                (FairBlockingQueue<PooledConnection>) idleField.get(pool);
+
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread caller = new Thread(() -> {
+            try {
+                future.get(AWAIT_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            } catch (Throwable x) {
+                failure.set(x);
+            }
+        }, "interrupted-delivered-async-waiter");
+        caller.setDaemon(true);
+        caller.start();
+        awaitUntil(() -> idle.waiters.size() == 1);
+        pool.resetStats();
+
+        // Hold the queue lock across the interrupt so the waiter is pinned
+        // between observing the interrupt and deregistering its waiter. An
+        // offer while the lock is held then commits the held connection to
+        // that waiter's latch before the waiter can decide it was interrupted.
+        idle.lock.lock();
+        try {
+            caller.interrupt();
+            awaitUntil(() -> !caller.isInterrupted());
+            holder.close();
+        } finally {
+            idle.lock.unlock();
+        }
+
+        caller.join(AWAIT_TIMEOUT_MS);
+        Assertions.assertFalse(caller.isAlive(), "the interrupted get must return");
+        Assertions.assertInstanceOf(InterruptedException.class, failure.get(),
+                "the interrupted get must report InterruptedException, got " + failure.get());
+
+        awaitUntil(() -> ds.getIdle() == 1 && ds.getActive() == 0 && ds.getSize() == 1);
+        Assertions.assertTrue(future.isDone(), "the interrupted borrow must be complete");
+        Assertions.assertFalse(future.isCancelled(), "an interruption is not a cancellation");
+        Assertions.assertFalse(future.cancel(true),
+                "a completed interrupted borrow must not be cancelled again");
+        Assertions.assertEquals(0, pool.getBorrowedCount(),
+                "the connection returned for the interrupted waiter never reached a borrower");
+        Assertions.assertEquals(1, pool.getReturnedCount(),
+                "only the holder's hand-back is a borrower's return; the cleanup is not");
+
+        try (Connection next = ds.getConnection()) {
+            Assertions.assertEquals(Integer.valueOf(27), sessionMarker(next),
+                    "the session handed to the interrupted waiter must serve the next borrower");
+        }
+        Assertions.assertEquals(1, poolSessions(), "the pool must keep its single physical session");
+        Assertions.assertEquals(1, ds.getIdle());
+        ds.close();
     }
 }
