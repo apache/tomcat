@@ -20,7 +20,9 @@ import java.lang.management.ManagementFactory;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.Statement;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -231,6 +233,57 @@ abstract class JmxCredentialAttributesBase extends JdbcPoolBaseTest {
                     "the programmatic configuration accessor must still return the raw interceptor string");
         } finally {
             ds.close();
+        }
+    }
+
+    @Test
+    void sqlAttributesOfThePoolMBeanAndDataSourceAreDisplayPlaceholders() throws Exception {
+        DataSource ds = newDataSource();
+        ds.setInitSQL("SET PASSWORD='init-secret'");
+        ds.setInitSQLs(Arrays.asList(
+                "SET PASSWORD='multi-one'",
+                "CREATE USER bob PASSWORD 'multi-two'"));
+        ds.setValidationQuery("SELECT 'validation-secret'");
+        ds.getPoolProperties().setJmxEnabled(true);
+        ds.getPoolProperties().setInitialSize(0);
+        ds.createPool();
+
+        Registration r = publish(ds, "sql-attributes");
+        try {
+            Assertions.assertEquals("<sql>",
+                    server().getAttribute(r.poolOname, "InitSQL"),
+                    "the pool MBean must not expose the init SQL text");
+            Assertions.assertEquals("<sql>",
+                    server().getAttribute(r.poolOname, "ValidationQuery"),
+                    "the pool MBean must not expose the validation query text");
+            Object publishedInitSQLs = server().getAttribute(r.poolOname, "InitSQLs");
+            Assertions.assertInstanceOf(Collection.class, publishedInitSQLs,
+                    "the InitSQLs attribute must keep its collection type");
+            Assertions.assertEquals(Arrays.asList("<sql>", "<sql>"),
+                    new ArrayList<>((Collection<?>) publishedInitSQLs),
+                    "the pool MBean must expose one display placeholder per init statement");
+
+            Assertions.assertEquals("<sql>", ds.getInitSQL(),
+                    "the data source bean getter must not expose the init SQL text");
+            Assertions.assertEquals("<sql>", ds.getValidationQuery(),
+                    "the data source bean getter must not expose the validation query text");
+            Assertions.assertEquals(Arrays.asList("<sql>", "<sql>"),
+                    new ArrayList<>(ds.getInitSQLs()),
+                    "the data source bean getter must expose one display placeholder per init statement");
+
+            Assertions.assertEquals("SET PASSWORD='init-secret'",
+                    ds.getPoolProperties().getInitSQL(),
+                    "the programmatic configuration accessor must keep the raw init SQL");
+            Assertions.assertEquals(Arrays.asList(
+                            "SET PASSWORD='multi-one'",
+                            "CREATE USER bob PASSWORD 'multi-two'"),
+                    new ArrayList<>(ds.getPoolProperties().getInitSQLs()),
+                    "the programmatic configuration accessor must keep the raw init statements");
+            Assertions.assertEquals("SELECT 'validation-secret'",
+                    ds.getPoolProperties().getValidationQuery(),
+                    "the programmatic configuration accessor must keep the raw validation query");
+        } finally {
+            closeAndUnpublish(r);
         }
     }
 

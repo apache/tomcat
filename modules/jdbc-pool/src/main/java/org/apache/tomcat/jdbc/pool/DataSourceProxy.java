@@ -1393,15 +1393,26 @@ public class DataSourceProxy implements PoolConfiguration {
     }
 
 
+    /**
+     * Returns a display placeholder in place of the configured init SQL, or {@code null} when none is configured.
+     * SQL statement text can embed a credential in syntax the credential masker does not recognise, so this bean/JMX
+     * surface reports only whether a statement is configured; use {@link #getPoolProperties()} for the raw statement.
+     * {@inheritDoc}
+     */
     @Override
     public String getInitSQL() {
-        return getPoolProperties().getInitSQL();
+        return PoolProperties.maskSql(getPoolProperties().getInitSQL());
     }
 
 
+    /**
+     * Returns an unmodifiable display collection with one placeholder per configured init statement, or an empty
+     * collection when none are configured. Use {@link #getPoolProperties()} for the raw statements.
+     * {@inheritDoc}
+     */
     @Override
     public Collection<String> getInitSQLs() {
-        return getPoolProperties().getInitSQLs();
+        return PoolProperties.maskSqlStatements(getPoolProperties().getInitSQLs());
     }
 
 
@@ -1517,9 +1528,14 @@ public class DataSourceProxy implements PoolConfiguration {
     }
 
 
+    /**
+     * Returns a display placeholder in place of the configured validation query, or {@code null} when none is
+     * configured. Use {@link #getPoolProperties()} for the raw query.
+     * {@inheritDoc}
+     */
     @Override
     public String getValidationQuery() {
-        return getPoolProperties().getValidationQuery();
+        return PoolProperties.maskSql(getPoolProperties().getValidationQuery());
     }
 
 
