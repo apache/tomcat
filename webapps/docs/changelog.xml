@@ -814,6 +814,13 @@
         extension of a chunked request body, as allowed by RFC 9112.
         (abernal)
       </fix>
+      <fix>
+        Do not fail a TLS renegotiation with the NIO connector when
+        <code>connectionTimeout</code> is set to <code>0</code> or
+        <code>-1</code> (no timeout).
+        Previously the renegotiation needed to obtain a client certificate
+        failed and the connection was closed. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">
