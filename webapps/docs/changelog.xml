@@ -1108,6 +1108,12 @@
         list its pods and its nodes never found each other. Pull request
         <pr>1305</pr> provided by Rajendra Alahari. (abernal)
       </fix>
+      <fix>
+        Do not send a remove to the other nodes when an entry of a replicated
+        map is replaced by an entry that is replicated. The remove was not
+        ordered with the new entry, so a node that applied it last lost the
+        entry. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="jdbc-pool">
