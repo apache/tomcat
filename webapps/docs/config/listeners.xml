@@ -343,6 +343,10 @@
         <p>FIPS mode <em>requires you to have a FIPS-capable OpenSSL library</em>.
         If this attribute is set to anything other than <code>off</code>, the
         <b>SSLEngine</b> must be enabled as well.</p>
+        <p>If this attribute is set to anything other than <code>off</code> and
+        FIPS mode cannot be provided, Tomcat will fail to start. This includes
+        when the FFM based OpenSSL support is not available because Tomcat is
+        running on a version of Java earlier than Java 25.</p>
         <p>The default value is <code>off</code>.</p>
       </attribute>
 
