@@ -494,7 +494,7 @@ public class JDBCStore extends StoreBase {
                     String keysSql =
                             "SELECT " + sessionIdCol + " FROM " + sessionTable + " WHERE " + sessionAppCol + " = ?";
                     if (expiredOnly) {
-                        keysSql += " AND (" + sessionLastAccessedCol + " + " + sessionMaxInactiveCol + " * 1000 < ?)";
+                        keysSql += " AND (" + sessionLastAccessedCol + " + " + sessionMaxInactiveCol + " * 1000.0 < ?)";
                     }
                     try (PreparedStatement preparedKeysSql = _conn.prepareStatement(keysSql)) {
                         preparedKeysSql.setString(1, getName());

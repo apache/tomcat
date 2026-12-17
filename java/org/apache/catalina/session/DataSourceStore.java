@@ -75,7 +75,7 @@ public class DataSourceStore extends JDBCStore {
         String sqlTmp = "SELECT " + sessionIdCol + " FROM " + sessionTable + " WHERE " + sessionAppCol + " = ?";
         if (expiredOnly) {
             sqlTmp += " AND " + sessionMaxInactiveCol + " > 0";
-            sqlTmp += " AND (" + sessionLastAccessedCol + " + " + sessionMaxInactiveCol + " * 1000 < ?)";
+            sqlTmp += " AND (" + sessionLastAccessedCol + " + " + sessionMaxInactiveCol + " * 1000.0 < ?)";
         }
         final String keysSql = sqlTmp;
 
