@@ -130,7 +130,7 @@ public class StatementDecoratorInterceptor extends AbstractCreateStatementInterc
                 return statement;
             }
             return createDecorator(proxy, method, args, statement, constructor, sql);
-        } catch (Exception x) {
+        } catch (Throwable x) {
             ExceptionUtils.handleThrowable(ExceptionUtils.unwrapInvocationTargetException(x));
             logger.warn(MessageFactory.get("statementDecoratorInterceptor.unableToCreateStatementProxy"),
                     PoolUtilities.maskCredentials(x));

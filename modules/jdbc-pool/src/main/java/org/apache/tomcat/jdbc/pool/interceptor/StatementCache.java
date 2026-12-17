@@ -773,6 +773,43 @@ public class StatementCache extends StatementDecoratorInterceptor implements Sta
     }
 
     /**
+     * A getter of one initial statement property.
+     */
+    private interface StatementPropertyReader {
+        int read() throws SQLException;
+    }
+
+
+    /**
+     * Captures one statement property as the driver prepared it. A getter the driver does not support returns
+     * {@code null}, so the recycle leaves that property untouched; a SQLException falls back to the JDBC default, as
+     * before, so an application change is still cleared. Non-fatal throwables follow the module fatal-error policy and
+     * are treated as an unavailable property.
+     *
+     * @param reader   the driver getter
+     * @param fallback the JDBC default for the property
+     *
+     * @return the captured value, the fallback, or {@code null} when the property is unsupported or unavailable
+     */
+    private static Integer readInitialStatementProperty(StatementPropertyReader reader, int fallback) {
+        try {
+            return Integer.valueOf(reader.read());
+        } catch (SQLFeatureNotSupportedException | UnsupportedOperationException | AbstractMethodError x) {
+            // The driver does not support this property getter; leave the
+            // property as the driver initialises it on recycle.
+            return null;
+        } catch (SQLException x) {
+            // A driver that cannot report the property is restored to the JDBC
+            // default, as before, so one failure does not discard the others.
+            return Integer.valueOf(fallback);
+        } catch (Throwable x) {
+            ExceptionUtils.handleThrowable(ExceptionUtils.unwrapInvocationTargetException(x));
+            return null;
+        }
+    }
+
+
+    /**
      * Proxy for a cached prepared statement.
      */
     protected class CachedStatement extends StatementDecoratorInterceptor.StatementProxy<PreparedStatement> {
@@ -812,11 +849,11 @@ public class StatementCache extends StatementDecoratorInterceptor implements Sta
          * Statement properties as the driver prepared them. A recycle restores these rather than zero, as a driver
          * may initialise them from connection properties.
          */
-        private final int initialQueryTimeout;
-        private final int initialMaxRows;
-        private final int initialFetchSize;
-        private final int initialMaxFieldSize;
-        private final int initialFetchDirection;
+        private final Integer initialQueryTimeout;
+        private final Integer initialMaxRows;
+        private final Integer initialFetchSize;
+        private final Integer initialMaxFieldSize;
+        private final Integer initialFetchDirection;
 
         /**
          * Constructs a CachedStatement, recording the physical connection the statement was prepared on as the
@@ -829,25 +866,11 @@ public class StatementCache extends StatementDecoratorInterceptor implements Sta
         public CachedStatement(PreparedStatement parent, String sql) {
             super(parent, sql);
             associatedConnection = associatedConnectionOf(parent);
-            int queryTimeout = 0;
-            int maxRows = 0;
-            int fetchSize = 0;
-            int maxFieldSize = 0;
-            int fetchDirection = ResultSet.FETCH_FORWARD;
-            try {
-                queryTimeout = parent.getQueryTimeout();
-                maxRows = parent.getMaxRows();
-                fetchSize = parent.getFetchSize();
-                maxFieldSize = parent.getMaxFieldSize();
-                fetchDirection = parent.getFetchDirection();
-            } catch (SQLException x) {
-                // A driver that cannot report them is restored to the defaults, as before.
-            }
-            initialQueryTimeout = queryTimeout;
-            initialMaxRows = maxRows;
-            initialFetchSize = fetchSize;
-            initialMaxFieldSize = maxFieldSize;
-            initialFetchDirection = fetchDirection;
+            initialQueryTimeout = readInitialStatementProperty(parent::getQueryTimeout, 0);
+            initialMaxRows = readInitialStatementProperty(parent::getMaxRows, 0);
+            initialFetchSize = readInitialStatementProperty(parent::getFetchSize, 0);
+            initialMaxFieldSize = readInitialStatementProperty(parent::getMaxFieldSize, 0);
+            initialFetchDirection = readInitialStatementProperty(parent::getFetchDirection, ResultSet.FETCH_FORWARD);
         }
 
         /**
@@ -901,7 +924,8 @@ public class StatementCache extends StatementDecoratorInterceptor implements Sta
                     return currentPhysicalConnection();
                 }
                 return reported;
-            } catch (SQLException x) {
+            } catch (Throwable x) {
+                ExceptionUtils.handleThrowable(ExceptionUtils.unwrapInvocationTargetException(x));
                 return currentPhysicalConnection();
             }
         }
@@ -965,19 +989,31 @@ public class StatementCache extends StatementDecoratorInterceptor implements Sta
                         delegate.clearBatch();
                         // Clear warnings
                         delegate.clearWarnings();
-                        // Reset the JDBC 4.2 large variants first: they share state with the int ones below.
-                        // A driver without them has no such state; a refusal leaves the recycle to the close path.
-                        resetLargeStatementState(delegate);
-                        // Restore the timeout
-                        delegate.setQueryTimeout(initialQueryTimeout);
-                        // Restore fetch direction
-                        delegate.setFetchDirection(initialFetchDirection);
-                        // Restore max field size
-                        delegate.setMaxFieldSize(initialMaxFieldSize);
-                        // Restore max rows
-                        delegate.setMaxRows(initialMaxRows);
-                        // Restore fetch size
-                        delegate.setFetchSize(initialFetchSize);
+                        // Reset the JDBC 4.2 large variants when the initial max rows are known: they share state
+                        // with the int ones restored below. A driver without them has no such state; a refusal
+                        // leaves the recycle to the close path. When the max-rows getter was unsupported, leave both
+                        // the large and int limits untouched rather than resetting the shared state to zero.
+                        if (initialMaxRows != null) {
+                            resetLargeStatementState(delegate);
+                        }
+                        // Restore the properties the driver reported; a property
+                        // whose getter was unsupported or unavailable is left as
+                        // the driver initialises the statement.
+                        if (initialQueryTimeout != null) {
+                            delegate.setQueryTimeout(initialQueryTimeout.intValue());
+                        }
+                        if (initialFetchDirection != null) {
+                            delegate.setFetchDirection(initialFetchDirection.intValue());
+                        }
+                        if (initialMaxFieldSize != null) {
+                            delegate.setMaxFieldSize(initialMaxFieldSize.intValue());
+                        }
+                        if (initialMaxRows != null) {
+                            delegate.setMaxRows(initialMaxRows.intValue());
+                        }
+                        if (initialFetchSize != null) {
+                            delegate.setFetchSize(initialFetchSize.intValue());
+                        }
                         // Reset the escape processing
                         delegate.setEscapeProcessing(true);
                         // Create a new facade
