@@ -1174,6 +1174,12 @@
         that baseline cannot be restored or is unknown, instead of leaking the
         borrower's isolation setting to the next borrower. (remm)
       </fix>
+      <fix>
+        Apply the configured catalog, read-only, transaction isolation and
+        auto-commit defaults before running init SQL when the
+        <code>ConnectionState</code> interceptor is configured, instead of
+        running initialization statements before those defaults. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Other">
