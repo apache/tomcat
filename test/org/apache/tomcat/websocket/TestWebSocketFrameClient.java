@@ -18,6 +18,7 @@ package org.apache.tomcat.websocket;
 
 import java.io.IOException;
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -27,6 +28,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
+import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -42,8 +44,11 @@ import org.junit.Test;
 
 import org.apache.catalina.Context;
 import org.apache.catalina.authenticator.AuthenticatorBase;
+import org.apache.catalina.connector.Request;
+import org.apache.catalina.connector.Response;
 import org.apache.catalina.servlets.DefaultServlet;
 import org.apache.catalina.startup.Tomcat;
+import org.apache.catalina.valves.ValveBase;
 import org.apache.tomcat.util.buf.ByteChunk;
 import org.apache.tomcat.util.descriptor.web.LoginConfig;
 import org.apache.tomcat.util.descriptor.web.SecurityCollection;
@@ -321,17 +326,24 @@ public class TestWebSocketFrameClient extends WebSocketBaseTest {
 
     @Test
     public void testConnectToDigestEndpoint() throws Exception {
-        doTestConnectToDigestEndpoint(null);
+        doTestConnectToDigestEndpoint(null, false);
     }
 
 
     @Test
     public void testConnectToDigestEndpointSha512256() throws Exception {
-        doTestConnectToDigestEndpoint("SHA-512-256");
+        doTestConnectToDigestEndpoint("SHA-512-256", false);
     }
 
 
-    private void doTestConnectToDigestEndpoint(String algorithms) throws Exception {
+    @Test
+    public void testConnectToDigestEndpointFirstChallengesUnsupported() throws Exception {
+        doTestConnectToDigestEndpoint(null, true);
+    }
+
+
+    private void doTestConnectToDigestEndpoint(String algorithms, boolean unsupportedChallengesFirst)
+            throws Exception {
 
         Tomcat tomcat = getTomcatInstance();
         Context ctx = tomcat.addContext(URI_PROTECTED, null);
@@ -359,6 +371,9 @@ public class TestWebSocketFrameClient extends WebSocketBaseTest {
         if (algorithms != null) {
             digestAuthenticator.setAlgorithms(algorithms);
         }
+        if (unsupportedChallengesFirst) {
+            ctx.getPipeline().addValve(new UnsupportedChallengesValve());
+        }
         ctx.getPipeline().addValve(digestAuthenticator);
 
         tomcat.start();
@@ -368,5 +383,26 @@ public class TestWebSocketFrameClient extends WebSocketBaseTest {
         clientEndpointConfig.getUserProperties().put(Constants.WS_AUTHENTICATION_PASSWORD, PWD);
 
         echoTester(URI_PROTECTED, clientEndpointConfig);
+    }
+
+
+    /*
+     * Puts challenges that the client does not support ahead of the ones added by the authenticator.
+     */
+    private static class UnsupportedChallengesValve extends ValveBase {
+
+        @Override
+        public void invoke(Request request, Response response) throws IOException, ServletException {
+            getNext().invoke(request, response);
+            if (response.getStatus() == HttpServletResponse.SC_UNAUTHORIZED) {
+                List<String> challenges = new ArrayList<>(response.getHeaders("WWW-Authenticate"));
+                response.setHeader("WWW-Authenticate", "Negotiate");
+                response.addHeader("WWW-Authenticate",
+                        "Digest realm=\"test\", qop=\"auth\", nonce=\"abc\", algorithm=UNKNOWN");
+                for (String challenge : challenges) {
+                    response.addHeader("WWW-Authenticate", challenge);
+                }
+            }
+        }
     }
 }
