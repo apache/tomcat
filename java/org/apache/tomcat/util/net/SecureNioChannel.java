@@ -660,8 +660,8 @@ public class SecureNioChannel extends NioChannel {
 
         // read from the network
         int netread = sc.read(netInBuffer);
-        // did we reach EOF? if so send EOF up one layer.
-        if (netread == -1) {
+        // Records received before the EOF must still be unwrapped, a client may send its request and then half-close.
+        if (netread == -1 && netInBuffer.position() == 0) {
             return -1;
         }
 
@@ -727,9 +727,10 @@ public class SecureNioChannel extends NioChannel {
                         throw new IOException(sm.getString("channel.nio.ssl.unwrapFailNoRoom", unwrap.getStatus()));
                     }
                 }
-            } else if (unwrap.getStatus() == Status.CLOSED && netInBuffer.position() == 0 && read > 0) {
-                // Clean TLS close on input side but there is application data
-                // to process. Can't tell if the client closed the connection
+            } else if (unwrap.getStatus() == Status.CLOSED && netInBuffer.position() == 0 &&
+                    (read > 0 || netread == -1)) {
+                // Clean TLS close on input side. Any application data read is
+                // returned. Can't tell if the client closed the connection
                 // mid-request or if the client is performing a half-close after
                 // a complete request. Assume it is a half-close and allow
                 // processing to continue. If the connection has been closed
@@ -740,7 +741,7 @@ public class SecureNioChannel extends NioChannel {
                 throw new IOException(sm.getString("channel.nio.ssl.unwrapFail", unwrap.getStatus()));
             }
         } while (netInBuffer.position() != 0); // continue unwrapping as long as the input buffer has stuff
-        return read;
+        return (read == 0 && netread == -1) ? -1 : read;
     }
 
     private static long remaining(ByteBuffer[] dsts, int offset, int length) {
@@ -765,8 +766,8 @@ public class SecureNioChannel extends NioChannel {
 
         // read from the network
         int netread = sc.read(netInBuffer);
-        // did we reach EOF? if so send EOF up one layer.
-        if (netread == -1) {
+        // Records received before the EOF must still be unwrapped, a client may send its request and then half-close.
+        if (netread == -1 && netInBuffer.position() == 0) {
             return -1;
         }
 
@@ -860,13 +861,17 @@ public class SecureNioChannel extends NioChannel {
                         overflowState = OverflowState.PROCESSING;
                     }
                 }
+            } else if (unwrap.getStatus() == Status.CLOSED && netInBuffer.position() == 0 &&
+                    (read > 0 || netread == -1)) {
+                // Clean TLS close. Return any data read; the EOF is reported once there is none.
             } else {
                 // Something else went wrong
                 throw new IOException(sm.getString("channel.nio.ssl.unwrapFail", unwrap.getStatus()));
             }
         } while ((netInBuffer.position() != 0 || overflowState == OverflowState.PROCESSING) &&
                 overflowState != OverflowState.DONE);
-        return read;
+        // Data may have been spilled into the socket read buffer
+        return (read == 0 && netread == -1 && overflowState == OverflowState.NONE) ? -1 : read;
     }
 
     /**
