@@ -554,13 +554,12 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
             if (interceptorList == null) {
                 interceptors = new InterceptorDefinition[0];
             } else {
-                String[] interceptorValues = interceptorList.split(";");
+                List<String> interceptorValues = splitInterceptorDefinitions(interceptorList);
                 List<InterceptorDefinition> definitions =
-                        new ArrayList<>(interceptorValues.length + 1);
+                        new ArrayList<>(interceptorValues.size() + 1);
                 // Always add the trap interceptor to the mix
                 definitions.add(new InterceptorDefinition(TrapException.class));
-                for (int i = 0; i < interceptorValues.length; i++) {
-                    String segment = interceptorValues[i];
+                for (String segment : interceptorValues) {
                     int propIndex = segment.indexOf('(');
                     String name;
                     String propsAsString = null;
@@ -589,12 +588,11 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
                         // there is nothing to load, and a definition without
                         // a class name fails the whole pool start later, on
                         // the generated "...pool.interceptor." class, with a
-                        // message naming nothing. split() already drops a
-                        // redundant trailing separator and the property parse
-                        // tolerates one inside the parentheses, so skipping
-                        // the empty name makes a redundant separator cosmetic
-                        // throughout the syntax rather than fatal wherever
-                        // split() kept it.
+                        // message naming nothing. The definition splitter keeps
+                        // empty segments and the property parse tolerates a
+                        // redundant separator inside the parentheses, so
+                        // skipping the empty name makes a redundant separator
+                        // cosmetic throughout the syntax rather than fatal.
                         continue;
                     }
                     InterceptorDefinition definition = new InterceptorDefinition(name);
@@ -624,6 +622,36 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
             }
         }
         return interceptors.clone();
+    }
+
+
+    /**
+     * Splits an interceptor definition list at semicolons that are not inside
+     * parentheses, so a property value or a nested property list may carry a
+     * semicolon without ending its definition. Empty segments are kept for the
+     * caller to tolerate.
+     *
+     * @param value the configured interceptor list
+     *
+     * @return the definition segments
+     */
+    private static List<String> splitInterceptorDefinitions(String value) {
+        List<String> segments = new ArrayList<>();
+        int start = 0;
+        int depth = 0;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '(') {
+                depth++;
+            } else if (c == ')' && depth > 0) {
+                depth--;
+            } else if (c == ';' && depth == 0) {
+                segments.add(value.substring(start, i));
+                start = i + 1;
+            }
+        }
+        segments.add(value.substring(start));
+        return segments;
     }
 
 
