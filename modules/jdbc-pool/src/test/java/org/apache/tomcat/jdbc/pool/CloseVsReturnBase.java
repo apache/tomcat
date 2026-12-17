@@ -354,4 +354,34 @@ abstract class CloseVsReturnBase extends JdbcPoolBaseTest {
                 "the published-then-reclaimed connection must count as retired");
         awaitSessions(0);
     }
+
+    @Test
+    void closingABorrowedConnectionAfterAGracefulCloseRemovesItFromBusy() throws Exception {
+        DataSource ds = newDataSource();
+        ds.getPoolProperties().setInitialSize(0);
+        ds.getPoolProperties().setMinIdle(0);
+        ds.getPoolProperties().setMaxActive(1);
+        ds.getPoolProperties().setMaxIdle(1);
+        ds.getPoolProperties().setTimeBetweenEvictionRunsMillis(-1); // sweeper off
+        ds.createPool();
+        ConnectionPool pool = ds.getPool();
+
+        Connection held = ds.getConnection();
+        awaitSessions(1);
+        Assertions.assertEquals(1, pool.getActive(),
+                "precondition: the borrowed connection is in the busy queue");
+
+        ds.close(false);
+        Assertions.assertTrue(pool.isClosed(), "precondition: the graceful close claimed the pool");
+        Assertions.assertEquals(1, pool.getActive(),
+                "a graceful close leaves the busy connection in service until it is closed");
+
+        held.close();
+
+        Assertions.assertEquals(0, pool.getActive(),
+                "closing a connection released by a closed pool must remove it from busy");
+        Assertions.assertEquals(0, pool.getIdle(), "a closed pool must hold no idle connection");
+        Assertions.assertEquals(0, pool.getSize(), "the released connection must leave the pool");
+        awaitSessions(0);
+    }
 }
