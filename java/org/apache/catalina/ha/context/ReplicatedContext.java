@@ -33,6 +33,7 @@ import org.apache.catalina.core.ApplicationContext;
 import org.apache.catalina.core.StandardContext;
 import org.apache.catalina.ha.CatalinaCluster;
 import org.apache.catalina.tribes.Channel;
+import org.apache.catalina.tribes.tipis.AbstractReplicatedMap;
 import org.apache.catalina.tribes.tipis.AbstractReplicatedMap.MapOwner;
 import org.apache.catalina.tribes.tipis.ReplicatedMap;
 import org.apache.juli.logging.Log;
@@ -238,22 +239,25 @@ public class ReplicatedContext extends StandardContext implements MapOwner {
          */
         public void setAttributeMap(Map<String,Object> map) {
             this.attributes = map;
-            // Attributes set while the context was starting were stored in the
-            // local map. Move them to the new map so that they are handled the
-            // same way as attributes set later on, in particular replicated to
-            // the other nodes. Values that cannot be serialized are stored
-            // locally by the replicated map.
-            for (Map.Entry<String,Object> entry : tomcatAttributes.entrySet()) {
-                if (!isNonReplicatedAttribute(entry.getKey())) {
-                    map.put(entry.getKey(), entry.getValue());
-                    tomcatAttributes.remove(entry.getKey());
-                }
-            }
         }
 
         @Override
         protected boolean isAttributeStored(String name) {
             return super.isAttributeStored(name) || tomcatAttributes.containsKey(name);
+        }
+
+        /**
+         * Remove an attribute from the attribute map without notifying the other nodes.
+         *
+         * @param name The attribute name
+         *
+         * @return The removed value, or {@code null} if there was none
+         */
+        private Object removeFromAttributeMap(String name) {
+            if (attributes instanceof AbstractReplicatedMap<?,?>) {
+                return ((AbstractReplicatedMap<?,?>) attributes).remove(name, false);
+            }
+            return attributes.remove(name);
         }
 
         @Override
@@ -262,12 +266,15 @@ public class ReplicatedContext extends StandardContext implements MapOwner {
                 return;
             }
             Object localValue = tomcatAttributes.remove(name);
-            boolean inAttributeMap = attributes.containsKey(name);
-            super.removeAttribute(name);
-            if (localValue != null && !inAttributeMap) {
-                // The attribute was only stored locally, so the removal event
-                // was not fired by the attribute map
-                fireContextAttributeRemoved(name, localValue);
+            // A node that is not available, for example because it is stopping, must not remove the attribute from the
+            // other nodes
+            Object value = (!getParent().getState().isAvailable() || isNonReplicatedAttribute(name)) ?
+                    removeFromAttributeMap(name) : attributes.remove(name);
+            if (value == null) {
+                value = localValue;
+            }
+            if (value != null) {
+                fireContextAttributeRemoved(name, value);
             }
         }
 
@@ -285,22 +292,36 @@ public class ReplicatedContext extends StandardContext implements MapOwner {
                     return;
                 }
                 Object oldValue = tomcatAttributes.put(name, value);
+                // The local value replaces one set while running. Do not remove it from the other nodes.
+                Object replacedValue = removeFromAttributeMap(name);
+                if (replacedValue != null) {
+                    oldValue = replacedValue;
+                }
                 // The attribute is stored locally, so the event has to be fired
                 // here rather than by the attribute map
                 fireContextAttributeAddedOrReplaced(oldValue != null, name, oldValue != null ? oldValue : value);
             } else {
-                super.setAttribute(name, value);
+                if (isReadOnlyAttribute(name)) {
+                    return;
+                }
+                // Store in the attribute map first so a value set during startup is replaced without a gap
+                Object oldValue = attributes.put(name, value);
+                Object localValue = tomcatAttributes.remove(name);
+                if (oldValue == null) {
+                    oldValue = localValue;
+                }
+                fireContextAttributeAddedOrReplaced(oldValue != null, name, oldValue != null ? oldValue : value);
             }
         }
 
         @Override
         public Object getAttribute(String name) {
-            Object obj = tomcatAttributes.get(name);
-            if (obj == null) {
-                return super.getAttribute(name);
-            } else {
-                return obj;
+            if (isNonReplicatedAttribute(name)) {
+                return tomcatAttributes.get(name);
             }
+            // A value changed at runtime, here or on another node, replaces the startup value
+            Object obj = super.getAttribute(name);
+            return obj != null ? obj : tomcatAttributes.get(name);
         }
 
         @SuppressWarnings("unchecked")
