@@ -531,6 +531,8 @@ public class WsWebSocketContainer implements WebSocketContainer, BackgroundProce
         // completed transformation chain to the remote end point.
         wsRemoteEndpointClient.setTransformation(wsFrameClient.getTransformation());
 
+        // Register before onOpen so that Session.getOpenSessions() includes this session
+        registerSession(wsSession.getLocal(), wsSession);
         try {
             wsSession.getLocal().onOpen(wsSession, clientEndpointConfiguration);
         } catch (Throwable t) {
@@ -543,9 +545,6 @@ public class WsWebSocketContainer implements WebSocketContainer, BackgroundProce
                 log.warn(sm.getString("wsWebSocketContainer.closeSessionFail"), ioe);
             }
             throw new IllegalArgumentException(t);
-        } finally {
-            // Always register the session to ensure the connection is closed in both normal and error cases.
-            registerSession(wsSession.getLocal(), wsSession);
         }
 
         /*
@@ -686,12 +685,7 @@ public class WsWebSocketContainer implements WebSocketContainer, BackgroundProce
     protected void registerSession(Object key, WsSession wsSession) {
 
         if (wsSession.isClosed()) {
-            /*
-             * The session was fully closed during onOpen. No need to register it. For all other states, including the
-             * partially closed ones, register the session to ensure that the connection is closed if the other endpoint
-             * doesn't complete the closing handshake in a timely manner.
-             */
-
+            // Fully closed sessions have already been unregistered and must not be added again
             return;
         }
         synchronized (endPointSessionMapLock) {
