@@ -1102,6 +1102,12 @@
         <code>StatementCache</code> before <code>QueryTimeoutInterceptor</code>
         is no longer needed and has been removed. (abernal)
       </fix>
+      <fix>
+        Return the pooled connection delivered to an asynchronous borrower
+        when its waiting thread is interrupted after the connection has been
+        handed to the queue latch, instead of leaving the connection and its
+        pool slot unreachable. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Other">
