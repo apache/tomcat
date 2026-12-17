@@ -222,23 +222,6 @@
       </fix>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
       <fix>
-        When a multi-range request contains at least one satisfiable range, skip
-        the unsatisfiable ranges and return a 206 response rather than a 416
-        response, as described in RFC 9110 section 14.2. (abernal)
-      </fix>
-      <fix>
-        A depth 0 WebDAV lock on a collection now protects its internal members.
-        Adding (including with a <code>LOCK</code> request), removing or
-        renaming members requires the lock token, in addition to the token of
-        the member if it is locked separately, as required by RFC 4918 section
-        7.4. (abernal)
-      </fix>
-      <fix>
-        When the static resource cache is full and none of the cached entries
-        has expired, do not scan the whole cache for entries to evict on every
-        cache miss until the first entry expires. (abernal)
-      </fix>
-      <fix>
         When processing an SSI <code>exec</code> directive with a
         <code>cmd</code> parameter, split the command into arguments before
         substituting variables rather than after so that the value of a
@@ -448,6 +431,13 @@
         a <code>MOVE</code> of a collection with <code>Depth</code> 0. (abernal)
       </fix>
       <fix>
+        A depth 0 WebDAV lock on a collection now protects its internal members.
+        Adding (including with a <code>LOCK</code> request), removing or
+        renaming members requires the lock token, in addition to the token of
+        the member if it is locked separately, as required by RFC 4918 section
+        7.4. (abernal)
+      </fix>
+      <fix>
         <bug>70315</bug>: <code>NetMaskSet</code>, used for the CIDR
         <code>internalProxies</code> and <code>trustedProxies</code> of the
         <code>RemoteIpValve</code> and <code>RemoteIpFilter</code>, no longer
@@ -457,6 +447,16 @@
         name lookup of the <code>RemoteIpValve</code> and
         <code>RemoteIpFilter</code> no longer resolves names either. Only IP
         address literals are matched. (abernal)
+      </fix>
+      <fix>
+        When a multi-range request contains at least one satisfiable range, skip
+        the unsatisfiable ranges and return a 206 response rather than a 416
+        response, as described in RFC 9110 section 14.2. (abernal)
+      </fix>
+      <fix>
+        When the static resource cache is full and none of the cached entries
+        has expired, do not scan the whole cache for entries to evict on every
+        cache miss until the first entry expires. (abernal)
       </fix>
       <fix>
         Improve robustness of the Catalina security and monitoring timers to
@@ -556,11 +556,6 @@
         Remove support for HTTP 0.9. (markt)
       </update>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
-      <fix>
-        When using HTTP/2, a blocking read of the request body now fails if the
-        stream has been reset because of a malformed request, rather than ending
-        as if the body was complete. (abernal)
-      </fix>
       <fix>
         When processing HTTP/2 <code>WINDOW_UPDATE</code> frames for a stream
         that is waiting for stream flow control window, include small
@@ -785,6 +780,11 @@
         response has been committed so the client can see that the response is
         incomplete. (abernal)
       </fix>
+      <fix>
+        When using HTTP/2, a blocking read of the request body now fails if the
+        stream has been reset because of a malformed request, rather than ending
+        as if the body was complete. (abernal)
+      </fix>
       <update>
         <bug>70400</bug>: When <code>honorCipherOrder</code> is
         <code>true</code> and TLSv1.3 is used, select the certificate in the
@@ -1001,16 +1001,6 @@
     <changelog>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
       <fix>
-        <bug>70414</bug>: Revert the change that moved the context attributes
-        set during web application startup into the replicated map of a
-        <code>ReplicatedContext</code>, as it allowed a node that started or
-        stopped to replace or remove the attributes of the other nodes. A later
-        change of such an attribute now replaces the local value. Stopping a
-        node no longer removes the attributes of the other nodes, including
-        attributes that the application removes while the node is stopping.
-        (abernal)
-      </fix>
-      <fix>
         When a stopped <code>SimpleTcpCluster</code> is started again, the
         cluster valves are added to the container pipeline again. Stopping the
         cluster destroyed the valves registered in the container pipeline and
@@ -1032,6 +1022,16 @@
         <code>System.nanoTime()</code> values, and the total request and send
         times that <code>ReplicationValve</code> accumulates are now in
         microseconds. (dsoumis)
+      </fix>
+      <fix>
+        <bug>70414</bug>: Revert the change that moved the context attributes
+        set during web application startup into the replicated map of a
+        <code>ReplicatedContext</code>, as it allowed a node that started or
+        stopped to replace or remove the attributes of the other nodes. A later
+        change of such an attribute now replaces the local value. Stopping a
+        node no longer removes the attributes of the other nodes, including
+        attributes that the application removes while the node is stopping.
+        (abernal)
       </fix>
     </changelog>
   </subsection>
