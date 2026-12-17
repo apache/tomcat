@@ -74,9 +74,11 @@ public class TestStreamInputBuffer {
                 synchronized (data) {
                     stream.receivedData(1);
                     data.put((byte) 'A');
-                    stream.receivedEndOfStream();
+                    // As Stream.receivedEndOfStream() but the consumer is notified once the state lock is released
+                    stream.state.receivedEndOfStream();
                 }
             }
+            stream.getInputBuffer().notifyEof();
             consumer.join(5000);
             Assert.assertFalse(consumer.isAlive());
 
@@ -119,9 +121,11 @@ public class TestStreamInputBuffer {
             synchronized (data) {
                 stream.receivedData(1);
                 data.put((byte) 'A');
-                stream.receivedEndOfStream();
+                // As Stream.receivedEndOfStream() but the consumer is notified once the state lock is released
+                stream.state.receivedEndOfStream();
             }
         }
+        stream.getInputBuffer().notifyEof();
         consumer.join(5000);
         Assert.assertFalse(consumer.isAlive());
 
