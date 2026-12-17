@@ -775,6 +775,14 @@
         transfer rather than from the time the request was read, so that the
         connection is not closed as soon as the transfer completes. (abernal)
       </fix>
+      <fix>
+        Send the <code>100 (Continue)</code> response before reading the request
+        body when a TLS renegotiation is required to obtain the client
+        certificate for a request that used <code>Expect: 100-continue</code>.
+        Previously the body was read without the 100 response, so a client that
+        waited for it timed out and the request failed authentication.
+        (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">
