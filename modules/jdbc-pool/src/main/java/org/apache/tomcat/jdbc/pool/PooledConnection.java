@@ -291,6 +291,30 @@ public class PooledConnection implements PooledConnectionMBean {
 
 
     /**
+     * Applies configured connection state defaults to a freshly established physical session. Called at connect time
+     * when no ConnectionState interceptor owns the defaults, and at init-time validation when a ConnectionState
+     * interceptor is configured but init SQL runs before the first borrow.
+     *
+     * @param configuration the configuration generation supplying the defaults
+     *
+     * @throws SQLException if the driver refuses any configured default
+     */
+    private void applyConfiguredDefaults(PoolConfiguration configuration) throws SQLException {
+        if (configuration.getDefaultTransactionIsolation() != DataSourceFactory.UNKNOWN_TRANSACTIONISOLATION) {
+            connection.setTransactionIsolation(configuration.getDefaultTransactionIsolation());
+        }
+        if (configuration.getDefaultReadOnly() != null) {
+            connection.setReadOnly(configuration.getDefaultReadOnly().booleanValue());
+        }
+        if (configuration.getDefaultAutoCommit() != null) {
+            connection.setAutoCommit(configuration.getDefaultAutoCommit().booleanValue());
+        }
+        if (configuration.getDefaultCatalog() != null) {
+            connection.setCatalog(configuration.getDefaultCatalog());
+        }
+    }
+
+    /**
      * Connects using one configuration generation. The generation decides the data source or driver route, the URL and
      * driver properties, the default connection state, and the interceptor configuration used when no chain exists yet.
      * Callers that must pair credentials or other decisions with the connect use this overload so a concurrent live
@@ -337,18 +361,7 @@ public class PooledConnection implements PooledConnectionMBean {
 
             // Set up the default state, unless we expect the interceptor to do it
             if (!hasConnectionStateInterceptor(configuration)) {
-                if (configuration.getDefaultTransactionIsolation() != DataSourceFactory.UNKNOWN_TRANSACTIONISOLATION) {
-                    connection.setTransactionIsolation(configuration.getDefaultTransactionIsolation());
-                }
-                if (configuration.getDefaultReadOnly() != null) {
-                    connection.setReadOnly(configuration.getDefaultReadOnly().booleanValue());
-                }
-                if (configuration.getDefaultAutoCommit() != null) {
-                    connection.setAutoCommit(configuration.getDefaultAutoCommit().booleanValue());
-                }
-                if (configuration.getDefaultCatalog() != null) {
-                    connection.setCatalog(configuration.getDefaultCatalog());
-                }
+                applyConfiguredDefaults(configuration);
             }
             this.lastConnectedNanos = Long.valueOf(System.nanoTime());
             this.lastConnected = System.currentTimeMillis();
@@ -1589,16 +1602,14 @@ public class PooledConnection implements PooledConnectionMBean {
             if (executingInitSql && hasConnectionStateInterceptor()) {
                 // A ConnectionState interceptor deliberately defers the
                 // configured defaults to the borrow-time reset, but the init
-                // SQL runs before the first borrow. Apply the configured
-                // auto-commit state here as well, so the statements share one
-                // transaction and the commit/rollback below has a transaction
-                // to terminate even when the interceptor owns the defaults.
-                // Without the interceptor the connect path has already applied
-                // the value, and an extra driver round trip is not wanted.
-                Boolean defaultAutoCommit = configuration.getDefaultAutoCommit();
-                if (defaultAutoCommit != null) {
-                    connection.setAutoCommit(defaultAutoCommit.booleanValue());
-                }
+                // SQL runs before the first borrow. Apply all configured
+                // defaults here so the statements run in the configured
+                // catalog, read-only and isolation state, and share one
+                // transaction the commit/rollback below can terminate even
+                // when the interceptor owns the defaults. Without the
+                // interceptor the connect path has already applied them, and
+                // an extra driver round trip is not wanted.
+                applyConfiguredDefaults(configuration);
             }
             stmt = connection.createStatement();
 

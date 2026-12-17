@@ -26,6 +26,9 @@ import java.sql.DriverPropertyInfo;
 import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
 import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Properties;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Logger;
@@ -76,6 +79,7 @@ abstract class DefaultStateAtConnectBase extends JdbcPoolBaseTest {
     private static final AtomicInteger SET_ISOLATION = new AtomicInteger();
     private static final AtomicInteger SET_CATALOG = new AtomicInteger();
     private static final AtomicInteger ROLLED_BACK = new AtomicInteger();
+    private static final List<String> EVENTS = Collections.synchronizedList(new ArrayList<>());
 
     private static void resetCounters() {
         SET_AUTOCOMMIT.set(0);
@@ -83,6 +87,7 @@ abstract class DefaultStateAtConnectBase extends JdbcPoolBaseTest {
         SET_ISOLATION.set(0);
         SET_CATALOG.set(0);
         ROLLED_BACK.set(0);
+        EVENTS.clear();
     }
 
     /* The catalog configuredPool() configures as the pool's default. */
@@ -236,6 +241,30 @@ abstract class DefaultStateAtConnectBase extends JdbcPoolBaseTest {
     }
 
     @Test
+    void initSqlWithConnectionStateRunsAfterTheConfiguredDefaults() throws Exception {
+        resetCounters();
+        DataSource ds = configuredPool("ConnectionState");
+        ds.getPoolProperties().setInitSQL("SELECT 1");
+        ds.createPool();
+
+        List<String> events;
+        synchronized (EVENTS) {
+            events = new ArrayList<>(EVENTS);
+        }
+        int execute = events.indexOf("execute:SELECT 1");
+        Assertions.assertTrue(execute >= 0,
+                "the init SQL must have executed during connection initialization, events: " + events);
+        for (String setter : new String[] {
+                "setTransactionIsolation", "setReadOnly", "setAutoCommit", "setCatalog" }) {
+            int index = events.indexOf(setter);
+            Assertions.assertTrue(index >= 0,
+                    setter + " must apply before the init SQL, events: " + events);
+            Assertions.assertTrue(index < execute,
+                    setter + " must apply before the init SQL, events: " + events);
+        }
+    }
+
+    @Test
     void theInitSqlSurvivesTheFirstBorrowWhicheverNameFormConfiguresTheInterceptor() throws Exception {
         for (String interceptorConfig : new String[] { "ConnectionState",
                 "org.apache.tomcat.jdbc.pool.interceptor.ConnectionState" }) {
@@ -353,23 +382,56 @@ abstract class DefaultStateAtConnectBase extends JdbcPoolBaseTest {
 
         @Override
         public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
-            switch (method.getName()) {
+            String name = method.getName();
+            switch (name) {
                 case "setAutoCommit":
                     SET_AUTOCOMMIT.incrementAndGet();
+                    EVENTS.add(name);
                     break;
                 case "setReadOnly":
                     SET_READ_ONLY.incrementAndGet();
+                    EVENTS.add(name);
                     break;
                 case "setTransactionIsolation":
                     SET_ISOLATION.incrementAndGet();
+                    EVENTS.add(name);
                     break;
                 case "setCatalog":
                     SET_CATALOG.incrementAndGet();
+                    EVENTS.add(name);
                     break;
                 case "rollback":
                     ROLLED_BACK.incrementAndGet();
                     break;
                 default: // NOOP
+            }
+            try {
+                Object result = method.invoke(vendor, args);
+                if ("createStatement".equals(name) && result instanceof Statement) {
+                    return Proxy.newProxyInstance(StateCountingDriver.class.getClassLoader(),
+                            new Class<?>[] { Statement.class },
+                            new StatementEventHandler((Statement) result));
+                }
+                return result;
+            } catch (InvocationTargetException x) {
+                throw x.getCause();
+            }
+        }
+    }
+
+    private static class StatementEventHandler implements InvocationHandler {
+
+        private final Statement vendor;
+
+        StatementEventHandler(Statement vendor) {
+            this.vendor = vendor;
+        }
+
+        @Override
+        public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+            if ("execute".equals(method.getName()) && args != null && args.length > 0
+                    && args[0] instanceof String) {
+                EVENTS.add("execute:" + args[0]);
             }
             try {
                 return method.invoke(vendor, args);
