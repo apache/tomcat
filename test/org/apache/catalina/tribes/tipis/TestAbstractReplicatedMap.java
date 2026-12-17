@@ -465,6 +465,102 @@ public class TestAbstractReplicatedMap {
     }
 
     @Test
+    public void testRemoveNonSerializableValueSendsNothing() throws Exception {
+        TestChannel channel = new TestChannel();
+        ReplicatedMap<String,Object> map = new ReplicatedMap<>((key, value) -> {
+            // Not made primary here
+        }, channel, 1000, "TestAbstractReplicatedMap", null);
+        map.memberAlive(new MemberImpl("localhost", 4030, -1));
+
+        Object value = new Object();
+        map.put("local", value);
+        Assert.assertEquals(0, channel.sendCalls.get());
+
+        Assert.assertSame(value, map.remove("local"));
+        Assert.assertNull(map.getInternal("local"));
+        Assert.assertEquals(0, channel.sendCalls.get());
+    }
+
+    @Test
+    public void testRemoveSerializableValueSendsRemove() throws Exception {
+        TestChannel channel = new TestChannel();
+        ReplicatedMap<String,Object> map = new ReplicatedMap<>((key, value) -> {
+            // Not made primary here
+        }, channel, 1000, "TestAbstractReplicatedMap", null);
+        map.memberAlive(new MemberImpl("localhost", 4031, -1));
+
+        map.put("shared", "value");
+        Assert.assertEquals(1, channel.sendCalls.get());
+
+        Assert.assertEquals("value", map.remove("shared"));
+        Assert.assertEquals(2, channel.sendCalls.get());
+    }
+
+    @Test
+    public void testReplaceWithNonSerializableValueRemovesOldEntry() throws Exception {
+        TestChannel channel = new TestChannel();
+        ReplicatedMap<String,Object> map = new ReplicatedMap<>((key, value) -> {
+            // Not made primary here
+        }, channel, 1000, "TestAbstractReplicatedMap", null);
+        map.memberAlive(new MemberImpl("localhost", 4032, -1));
+
+        map.put("key", "value");
+        Assert.assertEquals(1, channel.sendCalls.get());
+
+        Object local = new Object();
+        map.put("key", local);
+
+        // The remove for the old entry, nothing for the new one
+        Assert.assertEquals(2, channel.sendCalls.get());
+        Assert.assertSame(local, map.get("key"));
+    }
+
+    @Test
+    public void testReceivedRemoveKeepsLocalNonSerializableEntry() throws Exception {
+        ReplicatedMap<String,Object> map = new ReplicatedMap<>((key, value) -> {
+            // Not made primary here
+        }, new TestChannel(), 1000, "TestAbstractReplicatedMap", null);
+        map.memberAlive(new MemberImpl("localhost", 4033, -1));
+
+        Object local = new Object();
+        map.put("local", local);
+        map.put("shared", "value");
+
+        MapMessage removeLocal = new MapMessage("TestAbstractReplicatedMap".getBytes(StandardCharsets.UTF_8),
+                MapMessage.MSG_REMOVE, false, "local", null, null, null, null);
+        MapMessage removeShared = new MapMessage("TestAbstractReplicatedMap".getBytes(StandardCharsets.UTF_8),
+                MapMessage.MSG_REMOVE, false, "shared", null, null, null, null);
+        map.messageReceived(removeLocal, new MemberImpl("localhost", 4033, -1));
+        map.messageReceived(removeShared, new MemberImpl("localhost", 4033, -1));
+
+        Assert.assertSame(local, map.get("local"));
+        Assert.assertNull(map.getInternal("shared"));
+    }
+
+    /*
+     * An entry that became a proxy for an entry of another node is no longer the local non-serializable entry, so its
+     * removal must be sent.
+     */
+    @Test
+    public void testRemoveProxyWithNonSerializableValueSendsRemove() throws Exception {
+        TestChannel channel = new TestChannel();
+        LazyReplicatedMap<String,Object> map = new LazyReplicatedMap<>((key, value) -> {
+            // Not made primary here
+        }, channel, 1000, "TestAbstractReplicatedMap", null);
+        Member other = new MemberImpl("localhost", 4034, -1);
+        map.memberAlive(other);
+
+        map.put("key", new Object());
+        MapMessage proxy = new MapMessage("TestAbstractReplicatedMap".getBytes(StandardCharsets.UTF_8),
+                MapMessage.MSG_PROXY, false, "key", null, null, other, new Member[] { other });
+        map.messageReceived(proxy, other);
+        int sent = channel.sendCalls.get();
+
+        map.remove("key");
+        Assert.assertEquals(sent + 1, channel.sendCalls.get());
+    }
+
+    @Test
     public void testPutUnserializableKeyReplicatedMapKeepsEntryLocal() throws Exception {
         TestChannel channel = new TestChannel();
         ReplicatedMap<Object,String> map = new ReplicatedMap<>((key, value) -> {
