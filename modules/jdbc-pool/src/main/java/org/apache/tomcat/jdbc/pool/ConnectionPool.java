@@ -2574,8 +2574,10 @@ public class ConnectionPool {
         if (isClosed()) {
             // If the connection pool is closed
             // close the connection instead of returning it, but terminate a
-            // configured return transaction first
+            // configured return transaction first and take the connection out
+            // of the busy queue so a graceful close does not retain it there
             if (con != null) {
+                busy.remove(con);
                 con.lock();
                 try {
                     terminateTransactionBeforeClose(con);
