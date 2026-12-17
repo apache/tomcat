@@ -23,7 +23,11 @@ import java.io.FileReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.UnsupportedEncodingException;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.security.NoSuchAlgorithmException;
 import java.security.Principal;
@@ -1200,7 +1204,23 @@ public abstract class RealmBase extends LifecycleMBeanBase implements Realm {
 
         byte[] valueBytes;
         try {
-            valueBytes = digestValue.getBytes(getDigestCharset());
+            Charset charset = getDigestCharset();
+            /*
+             * String.getBytes(Charset) replaces each character that cannot be represented in the character set with
+             * '?'. The digest would then be the same for every user name, realm name or password that only differed in
+             * such characters. Fail the authentication if any character cannot be represented.
+             */
+            try {
+                ByteBuffer bb = charset.newEncoder().onMalformedInput(CodingErrorAction.REPORT)
+                        .onUnmappableCharacter(CodingErrorAction.REPORT).encode(CharBuffer.wrap(digestValue));
+                valueBytes = new byte[bb.remaining()];
+                bb.get(valueBytes);
+            } catch (CharacterCodingException cce) {
+                if (log.isDebugEnabled()) {
+                    log.debug(sm.getString("realmBase.digestUnmappable", username, charset.name()));
+                }
+                return null;
+            }
         } catch (UnsupportedEncodingException uee) {
             throw new IllegalArgumentException(sm.getString("realmBase.invalidDigestEncoding", getDigestEncoding()),
                     uee);

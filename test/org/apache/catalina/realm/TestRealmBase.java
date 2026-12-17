@@ -17,6 +17,8 @@
 package org.apache.catalina.realm;
 
 import java.io.IOException;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.security.Principal;
 import java.util.ArrayList;
 import java.util.List;
@@ -28,15 +30,18 @@ import org.junit.Assert;
 import org.junit.Test;
 
 import org.apache.catalina.Context;
+import org.apache.catalina.CredentialHandler;
 import org.apache.catalina.connector.Request;
 import org.apache.catalina.connector.Response;
 import org.apache.catalina.startup.TesterMapRealm;
 import org.apache.tomcat.unittest.TesterContext;
 import org.apache.tomcat.unittest.TesterRequest;
 import org.apache.tomcat.unittest.TesterResponse;
+import org.apache.tomcat.util.buf.HexUtils;
 import org.apache.tomcat.util.descriptor.web.SecurityCollection;
 import org.apache.tomcat.util.descriptor.web.SecurityConstraint;
 import org.apache.tomcat.util.http.Method;
+import org.apache.tomcat.util.security.ConcurrentMessageDigest;
 
 public class TestRealmBase {
 
@@ -44,6 +49,24 @@ public class TestRealmBase {
     private static final String USER2 = "user2";
     private static final String USER99 = "user99";
     private static final String PWD = "password";
+
+    // Greek alpha, beta, gamma, delta. None can be represented in ISO-8859-1.
+    private static final String USER_GREEK = "\u03b1\u03b2\u03b3\u03b4";
+    private static final String USER_GREEK_REPLACED = "????";
+    // Greek pi, rho, sigma, tau.
+    private static final String PWD_GREEK = "\u03c0\u03c1\u03c3\u03c4";
+    private static final String PWD_GREEK_REPLACED = "????";
+    private static final String USER_MIXED = "mixed";
+    private static final String PWD_MIXED = "\u03c0\u03c1\u03c3\u03c4Q9";
+    private static final String PWD_MIXED_REPLACED = "????Q9";
+    // Includes e acute which can be represented in ISO-8859-1
+    private static final String USER_LATIN1 = "latin1";
+    private static final String PWD_LATIN1 = "s\u00e9cret";
+    private static final String DIGEST_REALM = "test-realm";
+    private static final String DIGEST_NONCE = "nonce";
+    private static final String DIGEST_NC = "00000001";
+    private static final String DIGEST_CNONCE = "cnonce";
+    private static final String DIGEST_QOP = "auth";
     public static final String ROLE1 = "role1";
     private static final String ROLE2 = "role2";
     private static final String ROLE3 = "role3";
@@ -84,6 +107,99 @@ public class TestRealmBase {
     public void testDigestSSHAPrefix() throws Exception {
         doTestDigestDigestPasswords(PWD, "SHA", PWD_SSHA_PREFIX);
     }
+
+    /*
+     * DIGEST authentication with clear text passwords. The default credential handler uses UTF-8.
+     */
+    @Test
+    public void testDigestAuthDefaultCredentialHandler() throws Exception {
+        TesterMapRealm realm = createDigestAuthRealm(new MessageDigestCredentialHandler());
+
+        // All characters can be represented
+        Assert.assertNotNull(digestAuth(realm, USER_GREEK, USER_GREEK, PWD_GREEK, StandardCharsets.UTF_8));
+        Assert.assertNotNull(digestAuth(realm, USER_LATIN1, USER_LATIN1, PWD_LATIN1, StandardCharsets.UTF_8));
+        // The server must not replace characters with '?'
+        Assert.assertNull(
+                digestAuth(realm, USER_GREEK, USER_GREEK_REPLACED, PWD_GREEK_REPLACED, StandardCharsets.ISO_8859_1));
+    }
+
+
+    @Test
+    public void testDigestAuthNestedCredentialHandler() throws Exception {
+        NestedCredentialHandler nested = new NestedCredentialHandler();
+        nested.addCredentialHandler(new MessageDigestCredentialHandler());
+
+        doTestDigestAuthIso88591(nested);
+    }
+
+
+    @Test
+    public void testDigestAuthSecretKeyCredentialHandler() throws Exception {
+        doTestDigestAuthIso88591(new SecretKeyCredentialHandler());
+    }
+
+
+    @Test
+    public void testDigestAuthMessageDigestCredentialHandlerIso88591() throws Exception {
+        MessageDigestCredentialHandler ch = new MessageDigestCredentialHandler();
+        ch.setEncoding("ISO-8859-1");
+
+        doTestDigestAuthIso88591(ch);
+    }
+
+
+    /*
+     * DIGEST authentication with clear text passwords when ISO-8859-1 is used to calculate the digest.
+     */
+    private void doTestDigestAuthIso88591(CredentialHandler credentialHandler) throws Exception {
+        TesterMapRealm realm = createDigestAuthRealm(credentialHandler);
+
+        // All characters can be represented
+        Assert.assertNotNull(digestAuth(realm, USER_LATIN1, USER_LATIN1, PWD_LATIN1, StandardCharsets.ISO_8859_1));
+        // Characters that cannot be represented must not be replaced with '?'
+        Assert.assertNull(
+                digestAuth(realm, USER_GREEK, USER_GREEK_REPLACED, PWD_GREEK_REPLACED, StandardCharsets.ISO_8859_1));
+        Assert.assertNull(digestAuth(realm, USER_MIXED, USER_MIXED, PWD_MIXED_REPLACED, StandardCharsets.ISO_8859_1));
+        // The password cannot be represented so authentication is not possible
+        Assert.assertNull(digestAuth(realm, USER_GREEK, USER_GREEK, PWD_GREEK, StandardCharsets.UTF_8));
+        Assert.assertNull(digestAuth(realm, USER_MIXED, USER_MIXED, PWD_MIXED, StandardCharsets.UTF_8));
+    }
+
+
+    private TesterMapRealm createDigestAuthRealm(CredentialHandler credentialHandler) throws Exception {
+        Context context = new TesterContext();
+        TesterMapRealm realm = new TesterMapRealm();
+        realm.setContainer(context);
+        realm.setCredentialHandler(credentialHandler);
+        realm.start();
+
+        realm.addUser(USER_GREEK, PWD_GREEK);
+        realm.addUser(USER_MIXED, PWD_MIXED);
+        realm.addUser(USER_LATIN1, PWD_LATIN1);
+
+        return realm;
+    }
+
+
+    /*
+     * Authenticate using DIGEST. The user name sent to the server is username. The client calculates the digest from
+     * a1Username and a1Password using the given character set.
+     */
+    private Principal digestAuth(TesterMapRealm realm, String username, String a1Username, String a1Password,
+            Charset charset) {
+        String a1 = md5((a1Username + ":" + DIGEST_REALM + ":" + a1Password).getBytes(charset));
+        String a2 = md5("GET:/protected".getBytes(StandardCharsets.ISO_8859_1));
+        String response = md5((a1 + ":" + DIGEST_NONCE + ":" + DIGEST_NC + ":" + DIGEST_CNONCE + ":" + DIGEST_QOP +
+                ":" + a2).getBytes(StandardCharsets.ISO_8859_1));
+        return realm.authenticate(username, response, DIGEST_NONCE, DIGEST_NC, DIGEST_CNONCE, DIGEST_QOP,
+                DIGEST_REALM, a2, "MD5");
+    }
+
+
+    private static String md5(byte[] input) {
+        return HexUtils.toHexString(ConcurrentMessageDigest.digest("MD5", input));
+    }
+
 
     private void doTestDigestDigestPasswords(String password,
             String digest, String digestedPassword) throws Exception {

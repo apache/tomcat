@@ -209,6 +209,17 @@ techniques are supported:</p>
    not specified in web.xml, the default value of <code>Authentication
    required</code> is used.</p>
 
+<p>If using cleartext passwords with DIGEST authentication, Tomcat calculates
+   the digest from the user name, the realm name and the stored password. They
+   are converted to bytes using the encoding configured for the Realm's
+   <code>MessageDigestCredentialHandler</code>, which is UTF-8 by default. If
+   the Realm is configured with any other type of
+   <code>CredentialHandler</code>, including a
+   <code>NestedCredentialHandler</code>, ISO-8859-1 is used. If the user name,
+   the realm name or the password contains a character that cannot be
+   represented in that encoding, DIGEST authentication will always fail for that
+   user.</p>
+
 <p>Usernames and/or passwords using encodings other than the platform default
 are supported using</p>
 <source>CATALINA_HOME/bin/digest.[bat|sh] -a {algorithm} -e {encoding} {input}</source>
