@@ -120,7 +120,7 @@
              writeable="false"/>
 
     <attribute    name="validationQuery"
-           description="The query to run during validation"
+           description="The query to run during validation; the JMX read returns a display placeholder instead of the SQL text"
                   type="java.lang.String"
              writeable="false"/>
 
@@ -206,12 +206,12 @@
              writeable="false"/>
 
     <attribute    name="initSQL"
-           description="An SQL executed once per connection, when it is established"
+           description="An SQL executed once per connection, when it is established; the JMX read returns a display placeholder instead of the SQL text"
                   type="java.lang.String"
              writeable="false"/>
 
     <attribute    name="initSQLs"
-           description="The ordered SQL statements executed once per connection, when it is established"
+           description="The ordered SQL statements executed once per connection, when it is established; the JMX read returns display placeholders instead of the SQL text"
                   type="java.lang.Object"
              writeable="false"/>
 

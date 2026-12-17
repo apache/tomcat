@@ -1134,6 +1134,13 @@
         credential masker grammar so semicolons inside property values do not
         break interceptor parsing. (remm)
       </fix>
+      <fix>
+        Return display placeholders instead of raw SQL text from the
+        <code>initSQL</code>, <code>initSQLs</code> and
+        <code>validationQuery</code> bean and JMX attributes, consistent with
+        the configuration dump, while leaving the raw statements accessible
+        through the programmatic configuration objects. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Other">

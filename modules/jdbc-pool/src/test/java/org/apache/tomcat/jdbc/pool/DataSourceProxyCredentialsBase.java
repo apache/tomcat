@@ -16,6 +16,8 @@
  */
 package org.apache.tomcat.jdbc.pool;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Properties;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -128,6 +130,46 @@ abstract class DataSourceProxyCredentialsBase {
         Assertions.assertFalse(view.containsKey(PoolUtilities.PROP_PASSWORD),
                 "the copy must not carry the password");
         Assertions.assertNotSame(live, view, "the copy must not be the live store");
+    }
+
+    @Test
+    void sqlGettersExposeDisplayPlaceholdersWhilePoolPropertiesKeepsRawSql() {
+        DataSourceProxy proxy = new DataSourceProxy();
+        proxy.setInitSQL("SET PASSWORD='single-secret'");
+        proxy.setInitSQLs(Arrays.asList(
+                "SET PASSWORD='multi-one'",
+                "CREATE USER bob PASSWORD 'multi-two'"));
+        proxy.setValidationQuery("SELECT 'validation-secret'");
+
+        Assertions.assertEquals("<sql>", proxy.getInitSQL(),
+                "the bean getter must not expose the init SQL text");
+        Assertions.assertEquals("<sql>", proxy.getValidationQuery(),
+                "the bean getter must not expose the validation query text");
+        Assertions.assertEquals(Arrays.asList("<sql>", "<sql>"),
+                new ArrayList<>(proxy.getInitSQLs()),
+                "the bean getter must expose one display placeholder per init statement");
+        Assertions.assertThrows(UnsupportedOperationException.class,
+                () -> proxy.getInitSQLs().clear(),
+                "the displayed init statements must not be mutable");
+
+        Assertions.assertEquals("SET PASSWORD='single-secret'",
+                proxy.getPoolProperties().getInitSQL(),
+                "the programmatic configuration accessor must still return the raw init SQL");
+        Assertions.assertEquals(Arrays.asList(
+                        "SET PASSWORD='multi-one'",
+                        "CREATE USER bob PASSWORD 'multi-two'"),
+                new ArrayList<>(proxy.getPoolProperties().getInitSQLs()),
+                "the programmatic configuration accessor must still return the raw init statements");
+        Assertions.assertEquals("SELECT 'validation-secret'",
+                proxy.getPoolProperties().getValidationQuery(),
+                "the programmatic configuration accessor must still return the raw validation query");
+
+        DataSourceProxy empty = new DataSourceProxy();
+        Assertions.assertNull(empty.getInitSQL(), "an unset init SQL must still read as null");
+        Assertions.assertNull(empty.getValidationQuery(),
+                "an unset validation query must still read as null");
+        Assertions.assertTrue(empty.getInitSQLs().isEmpty(),
+                "unset init statements must still read as an empty collection");
     }
 
     @Test

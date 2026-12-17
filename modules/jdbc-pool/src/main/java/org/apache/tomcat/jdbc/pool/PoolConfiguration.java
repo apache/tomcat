@@ -684,6 +684,10 @@ public interface PoolConfiguration {
      * value is null. A blank query means the unset value: no statement, the built-in
      * {@link java.sql.Connection#isValid(int)} check runs instead. Example values are SELECT 1(mysql), select 1 from
      * dual(oracle), SELECT 1(MS Sql Server)
+     * <p>
+     * A public bean or JMX view of this configuration may return a display placeholder in place of the SQL text, since
+     * a statement can embed a credential; such a placeholder reports presence only and is not safe to write back.
+     * Programmatic callers read the raw query from the configuration object.
      *
      * @return the query used for validation or null if no validation is performed
      */
@@ -778,6 +782,10 @@ public interface PoolConfiguration {
      * validation query follows the opposite rule and terminates an open transaction by rollback, so a health check never
      * commits application work. A pool configured with a custom {@link Validator} does not run this query at all: the
      * validator replaces the validation itself.
+     * <p>
+     * A public bean or JMX view of this configuration may return a display placeholder in place of the SQL text, since
+     * a statement can embed a credential; such a placeholder reports presence only and is not safe to write back.
+     * Programmatic callers read the raw statement from the configuration object.
      *
      * @return the init SQL used to run against the DB or null if not set
      */
@@ -815,6 +823,10 @@ public interface PoolConfiguration {
      * <p>
      * This is a programmatic configuration surface. A JNDI/XML attribute cannot carry a collection; the single
      * {@link #setInitSQL(String)} attribute remains the declarative route.
+     * <p>
+     * A public bean or JMX view of this configuration may return a collection of display placeholders in place of the
+     * statement texts, since statements can embed credentials; such placeholders report presence and count only and
+     * are not safe to write back. Programmatic callers read the raw statements from the configuration object.
      *
      * @return the initialization statements, possibly empty but never {@code null}
      */
