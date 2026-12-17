@@ -22,6 +22,10 @@ import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.SQLFeatureNotSupportedException;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Assertions;
@@ -95,11 +99,164 @@ class TestStatementCacheInitialProperties {
         }
     }
 
+    private static DataSource cachedPool(AtomicInteger prepares, Map<String, Throwable> getterFailures) throws Exception {
+        PoolProperties p = new PoolProperties();
+        p.setDataSource(stubDriver(prepares, getterFailures));
+        p.setMaxActive(1);
+        p.setJdbcInterceptors("StatementCache");
+        DataSource ds = new DataSource(p);
+        ds.createPool();
+        return ds;
+    }
+
+    @Test
+    void aFailedGetterDoesNotDiscardTheOtherInitialProperties() throws Exception {
+        Map<String, Throwable> failures = new HashMap<>();
+        failures.put("getQueryTimeout", new SQLException("cannot report query timeout"));
+        AtomicInteger prepares = new AtomicInteger();
+        DataSource ds = cachedPool(prepares, failures);
+        try (Connection con = ds.getConnection()) {
+            try (PreparedStatement ps = con.prepareStatement("select 1")) {
+                ps.setQueryTimeout(9);
+                ps.setMaxRows(999);
+                ps.setFetchSize(777);
+                ps.setMaxFieldSize(3);
+                ps.setFetchDirection(ResultSet.FETCH_FORWARD);
+            }
+            failures.remove("getQueryTimeout");
+            try (PreparedStatement ps = con.prepareStatement("select 1")) {
+                Assertions.assertEquals(1, prepares.get(), "the statement was not served from the cache");
+                Assertions.assertEquals(0, ps.getQueryTimeout(),
+                        "a property whose getter failed falls back to its JDBC default rather than leaking");
+                Assertions.assertEquals(MAX_ROWS, ps.getMaxRows(),
+                        "a failure in one getter must not discard another captured property");
+                Assertions.assertEquals(FETCH_SIZE, ps.getFetchSize(),
+                        "a failure in one getter must not discard fetch size");
+                Assertions.assertEquals(MAX_FIELD_SIZE, ps.getMaxFieldSize(),
+                        "a failure in one getter must not discard max field size");
+                Assertions.assertEquals(FETCH_DIRECTION, ps.getFetchDirection(),
+                        "a failure in one getter must not discard fetch direction");
+            }
+        } finally {
+            ds.close(true);
+        }
+    }
+
+    @Test
+    void unsupportedGetterExceptionsDoNotEscapeOrDiscardOtherProperties() throws Exception {
+        Object[][] cases = {
+                { "getQueryTimeout", new SQLFeatureNotSupportedException("unsupported") },
+                { "getMaxRows", new UnsupportedOperationException("unsupported") },
+                { "getFetchSize", new AbstractMethodError("unsupported") },
+                { "getFetchDirection", new AbstractMethodError("unsupported") } };
+        for (Object[] testCase : cases) {
+            String getter = (String) testCase[0];
+            Map<String, Throwable> failures = new HashMap<>();
+            failures.put(getter, (Throwable) testCase[1]);
+            AtomicInteger prepares = new AtomicInteger();
+            DataSource ds = cachedPool(prepares, failures);
+            try (Connection con = ds.getConnection()) {
+                try (PreparedStatement ps = con.prepareStatement("select 1")) {
+                    if (!"getQueryTimeout".equals(getter)) {
+                        ps.setQueryTimeout(2);
+                    }
+                    if (!"getMaxRows".equals(getter)) {
+                        ps.setMaxRows(999);
+                    }
+                    if (!"getFetchSize".equals(getter)) {
+                        ps.setFetchSize(777);
+                    }
+                    if (!"getMaxFieldSize".equals(getter)) {
+                        ps.setMaxFieldSize(3);
+                    }
+                    if (!"getFetchDirection".equals(getter)) {
+                        ps.setFetchDirection(ResultSet.FETCH_FORWARD);
+                    }
+                }
+                failures.remove(getter);
+                try (PreparedStatement ps = con.prepareStatement("select 1")) {
+                    Assertions.assertEquals(1, prepares.get(),
+                            getter + ": the statement must still be cached");
+                    Assertions.assertEquals(QUERY_TIMEOUT, ps.getQueryTimeout(),
+                            getter + ": query timeout must be restored");
+                    Assertions.assertEquals(MAX_ROWS, ps.getMaxRows(),
+                            getter + ": max rows must be restored");
+                    Assertions.assertEquals(FETCH_SIZE, ps.getFetchSize(),
+                            getter + ": fetch size must be restored");
+                    Assertions.assertEquals(MAX_FIELD_SIZE, ps.getMaxFieldSize(),
+                            getter + ": max field size must be restored");
+                    Assertions.assertEquals(FETCH_DIRECTION, ps.getFetchDirection(),
+                            getter + ": fetch direction must be restored");
+                }
+            } finally {
+                ds.close(true);
+            }
+        }
+    }
+
+    @Test
+    void aGetConnectionErrorDoesNotEscapeProxyCreation() throws Exception {
+        Map<String, Throwable> failures = new HashMap<>();
+        failures.put("getConnection", new AbstractMethodError("unsupported"));
+        AtomicInteger prepares = new AtomicInteger();
+        DataSource ds = cachedPool(prepares, failures);
+        try (Connection con = ds.getConnection()) {
+            PreparedStatement ps = Assertions.assertDoesNotThrow(
+                    () -> con.prepareStatement("select 1"),
+                    "a non-fatal error from statement.getConnection() must not escape proxy creation");
+            Assertions.assertNotNull(ps);
+            ps.close();
+            failures.remove("getConnection");
+            try (PreparedStatement reused = con.prepareStatement("select 1")) {
+                Assertions.assertEquals(1, prepares.get(),
+                        "the statement whose connection binding degraded must still be cached");
+                Assertions.assertEquals(MAX_ROWS, reused.getMaxRows());
+                Assertions.assertEquals(FETCH_SIZE, reused.getFetchSize());
+            }
+        } finally {
+            ds.close(true);
+        }
+    }
+
+    @Test
+    void aNonfatalDecoratorErrorDegradesToTheDriverStatement() throws Exception {
+        AtomicInteger prepares = new AtomicInteger();
+        PoolProperties p = new PoolProperties();
+        p.setDataSource(stubDriver(prepares));
+        p.setMaxActive(1);
+        p.setJdbcInterceptors(ErrorDecorator.class.getName());
+        DataSource ds = new DataSource(p);
+        ds.createPool();
+        try (Connection con = ds.getConnection()) {
+            PreparedStatement ps = Assertions.assertDoesNotThrow(
+                    () -> con.prepareStatement("select 1"),
+                    "a non-fatal Error from a statement decorator must not escape prepareStatement");
+            Assertions.assertNotNull(ps);
+            ps.close();
+        } finally {
+            ds.close(true);
+        }
+    }
+
+    public static class ErrorDecorator extends StatementDecoratorInterceptor {
+
+        @Override
+        protected Object createDecorator(Object proxy, Method method, Object[] args, Object statement,
+                java.lang.reflect.Constructor<?> constructor, String sql)
+                throws InstantiationException, IllegalAccessException, java.lang.reflect.InvocationTargetException {
+            throw new LinkageError("injected decorator failure");
+        }
+    }
+
     /*
      * A DataSource whose statements start with the properties above, as a driver configured through URL
      * properties would, and which keeps what the setters store.
      */
     private static javax.sql.DataSource stubDriver(AtomicInteger prepares) {
+        return stubDriver(prepares, new HashMap<>());
+    }
+
+    private static javax.sql.DataSource stubDriver(AtomicInteger prepares, Map<String, Throwable> getterFailures) {
         ClassLoader cl = TestStatementCacheInitialProperties.class.getClassLoader();
         InvocationHandler driver = new InvocationHandler() {
             private int fetchSize = FETCH_SIZE;
@@ -110,8 +267,13 @@ class TestStatementCacheInitialProperties {
             private Object connection;
 
             @Override
-            public Object invoke(Object proxy, Method method, Object[] args) {
-                switch (method.getName()) {
+            public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+                String name = method.getName();
+                Throwable failure = getterFailures.get(name);
+                if (failure != null && proxy instanceof PreparedStatement) {
+                    throw failure;
+                }
+                switch (name) {
                 case "getConnection":
                     if (proxy instanceof PreparedStatement) {
                         return connection;
