@@ -48,6 +48,11 @@ public class TestClose extends WebSocketBaseTest {
 
     private static final Log log = LogFactory.getLog(TestClose.class);
 
+    // Unmasked Close frame with an empty payload
+    private static final byte[] EMPTY_CLOSE_FRAME = new byte[] { (byte) 0x88, 0 };
+    // Unmasked Close frame with the status code 1002 (protocol error) and no reason
+    private static final byte[] PROTOCOL_ERROR_CLOSE_FRAME = new byte[] { (byte) 0x88, 2, 0x03, (byte) 0xEA };
+
     // These are static because it is simpler than trying to inject them into
     // the endpoint
     private static volatile Events events;
@@ -276,48 +281,88 @@ public class TestClose extends WebSocketBaseTest {
 
     @Test
     public void testNoStatusCodeNotSentOnWire() throws Exception {
-        events.onMessageClose = new CloseReason(CloseCodes.NO_STATUS_CODE, "Test");
-        events.onMessageWait.countDown();
-
-        startServer(TestEndpointConfig.class);
-
-        TesterWsClient client = new TesterWsClient("localhost", getPort());
-        client.httpUpgrade(BaseEndpointConfig.PATH);
-        client.sendTextMessage("Test");
-
-        byte[] frame = new byte[125];
-        int read = readFrame(client, frame, 2);
-
         // RFC 6455, section 7.4.1: 1005 must not be set in a Close frame
-        // Unmasked Close frame with an empty payload
-        Assert.assertEquals(2, read);
-        Assert.assertEquals((byte) 0x88, frame[0]);
-        Assert.assertEquals(0, frame[1]);
-        awaitOnClose(CloseCodes.NO_STATUS_CODE);
+        doTestCloseFrameSent(new CloseReason(CloseCodes.NO_STATUS_CODE, "Test"), EMPTY_CLOSE_FRAME);
+    }
+
+
+    @Test
+    public void testCustomNoStatusCodeNotSentOnWire() throws Exception {
+        // As above, for a CloseCode that is not one of the CloseCodes
+        doTestCloseFrameSent(new CloseReason(() -> 1005, "Test"), EMPTY_CLOSE_FRAME);
     }
 
 
     @Test
     public void testTlsHandshakeFailureNotSentOnWire() throws Exception {
-        events.onMessageClose = new CloseReason(CloseCodes.TLS_HANDSHAKE_FAILURE, "");
+        // RFC 6455, section 7.4.1: 1015 must not be set in a Close frame
+        doTestCloseFrameSent(new CloseReason(CloseCodes.TLS_HANDSHAKE_FAILURE, ""), PROTOCOL_ERROR_CLOSE_FRAME);
+    }
+
+
+    @Test
+    public void testCustomTlsHandshakeFailureNotSentOnWire() throws Exception {
+        // As above, for a CloseCode that is not one of the CloseCodes
+        doTestCloseFrameSent(new CloseReason(() -> 1015, ""), PROTOCOL_ERROR_CLOSE_FRAME);
+    }
+
+
+    @Test
+    public void testCustomClosedAbnormallyNotSentOnWire() throws Exception {
+        // RFC 6455, section 7.4.1: 1006 must not be set in a Close frame
+        doTestCloseFrameSent(new CloseReason(() -> 1006, ""), PROTOCOL_ERROR_CLOSE_FRAME);
+    }
+
+
+    private void doTestCloseFrameSent(CloseReason closeReason, byte[] expectedFrame) throws Exception {
+        events.onMessageClose = closeReason;
         events.onMessageWait.countDown();
 
         startServer(TestEndpointConfig.class);
 
         TesterWsClient client = new TesterWsClient("localhost", getPort());
-        client.httpUpgrade(BaseEndpointConfig.PATH);
-        client.sendTextMessage("Test");
+        try {
+            client.httpUpgrade(BaseEndpointConfig.PATH);
+            client.sendTextMessage("Test");
 
+            assertFrameReceived(client, expectedFrame);
+
+            // The end point is told the close code that the application used
+            awaitLatch(events.onCloseCalled, "onClose not called");
+            Assert.assertEquals(closeReason.getCloseCode().getCode(), events.closeReason.getCloseCode().getCode());
+        } finally {
+            // Otherwise the session waits for the client's close frame until the session close timeout expires
+            client.closeSocket();
+        }
+    }
+
+
+    @Test
+    public void testEmptyCloseFrame() throws Exception {
+        startServer(TestEndpointConfig.class);
+
+        TesterWsClient client = new TesterWsClient("localhost", getPort());
+        try {
+            client.httpUpgrade(BaseEndpointConfig.PATH);
+            client.sendCloseFrame();
+
+            // RFC 6455, section 7.1.5: a Close frame without a status code is reported as 1005
+            awaitOnClose(CloseCodes.NO_STATUS_CODE);
+
+            // There is no status code to echo in the response
+            assertFrameReceived(client, EMPTY_CLOSE_FRAME);
+        } finally {
+            client.closeSocket();
+        }
+    }
+
+
+    private static void assertFrameReceived(TesterWsClient client, byte[] expectedFrame) throws IOException {
         byte[] frame = new byte[125];
-        int read = readFrame(client, frame, 4);
+        int read = readFrame(client, frame, expectedFrame.length);
 
-        // RFC 6455, section 7.4.1: 1015 must not be set in a Close frame
-        // Unmasked Close frame with the status code 1002 (protocol error)
-        Assert.assertEquals(4, read);
-        Assert.assertEquals((byte) 0x88, frame[0]);
-        Assert.assertEquals(2, frame[1]);
-        Assert.assertEquals(CloseCodes.PROTOCOL_ERROR.getCode(), ((frame[2] & 0xFF) << 8) | (frame[3] & 0xFF));
-        awaitOnClose(CloseCodes.TLS_HANDSHAKE_FAILURE);
+        Assert.assertEquals(expectedFrame.length, read);
+        Assert.assertArrayEquals(expectedFrame, Arrays.copyOf(frame, read));
     }
 
 
