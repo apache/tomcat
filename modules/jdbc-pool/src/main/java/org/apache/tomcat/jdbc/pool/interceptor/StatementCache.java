@@ -56,6 +56,16 @@ import org.apache.tomcat.jdbc.pool.util.MessageFactory;
  * not see reused statements. A {@link StatementFinalizer} beneath the cache would close a parked statement at
  * connection return, so it must be listed before the cache, and the cache otherwise refuses to park at all.
  * <p>
+ * The properties a recycled statement is restored to are the ones it reported when it was prepared. A driver that
+ * applies the query timeout to the session rather than to the statement reports, on every statement of the connection,
+ * the timeout last set through any of them. H2 is the only driver known to do this. With such a driver a statement
+ * prepared while a timeout the application set through another statement is in effect is restored to that timeout on
+ * every recycle, which can keep it in effect on the connection after the application has finished with it. A statement
+ * in the cache also takes on a timeout set through another statement, including the one the pool validates the
+ * connection with, so {@link QueryTimeoutInterceptor} must then be listed before the cache. The drivers for Apache
+ * Derby, HSQLDB, MariaDB, Microsoft SQL Server, MySQL, PostgreSQL and SQLite are known to keep the query timeout per
+ * statement and are not affected.
+ * <p>
  * With JMX enabled, a cache publishes an MBean below its connection's MBean. It is released when the connection goes
  * out of service (the chain teardown {@code reset(null, null)}), when the pool closes, or when the pool MBean is
  * deregistered - not on an ordinary return and re-borrow. A pool abandoned without closing keeps its registrations,
