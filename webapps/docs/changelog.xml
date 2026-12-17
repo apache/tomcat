@@ -733,6 +733,13 @@
         verified. Treat a relative OCSP responder URL in a certificate as
         invalid. (markt)
       </fix>
+      <fix>
+        When a TLS 1.3 client sends its request and then closes the connection
+        or half-closes it, process the TLS records that were received before
+        the end of the stream rather than discarding them and closing the
+        connection without a response. With OpenSSL the response still cannot be
+        sent. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">
