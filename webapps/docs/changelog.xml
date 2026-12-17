@@ -954,6 +954,15 @@
         once the payload has been passed to the compressor, and a buffer with no
         remaining bytes is treated as an empty message. (abernal)
       </fix>
+      <fix>
+        Truncate a WebSocket close reason phrase that is too long by code point
+        rather than by <code>char</code>, so that surrogate pairs are no longer
+        replaced by <code>?</code> and a reason made up of supplementary
+        characters no longer fails with a
+        <code>StringIndexOutOfBoundsException</code>. The exception meant that
+        no close frame was sent and the connection stayed open until the peer
+        closed it or the session close timeout expired. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">
