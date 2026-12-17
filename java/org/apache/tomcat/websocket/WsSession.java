@@ -1027,12 +1027,15 @@ public class WsSession implements Session {
             // Need to truncate
             int remaining = 123 - ELLIPSIS_BYTES_LEN;
             int pos = 0;
-            byte[] bytesNext = reason.substring(pos, pos + 1).getBytes(StandardCharsets.UTF_8);
+            // Work in code points so that surrogate pairs are not split
+            int codePoint = reason.codePointAt(pos);
+            byte[] bytesNext = new String(Character.toChars(codePoint)).getBytes(StandardCharsets.UTF_8);
             while (remaining >= bytesNext.length) {
                 msg.put(bytesNext);
                 remaining -= bytesNext.length;
-                pos++;
-                bytesNext = reason.substring(pos, pos + 1).getBytes(StandardCharsets.UTF_8);
+                pos += Character.charCount(codePoint);
+                codePoint = reason.codePointAt(pos);
+                bytesNext = new String(Character.toChars(codePoint)).getBytes(StandardCharsets.UTF_8);
             }
             msg.put(ELLIPSIS_BYTES);
         }
