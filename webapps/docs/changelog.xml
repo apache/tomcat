@@ -1089,6 +1089,12 @@
         gracefully closed pool, instead of releasing it while leaving it
         counted as active and retained by the pool. (remm)
       </fix>
+      <fix>
+        Track when a driver reports a null catalog as a known connection state
+        in the <code>ConnectionState</code> interceptor, avoiding repeated
+        <code>setCatalog(null)</code> calls and borrow failures while allowing
+        null catalog reads to be cached. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Other">
