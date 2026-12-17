@@ -592,6 +592,11 @@ public class SecurityConstraint extends XmlEncodingBase implements Serializable 
 
         SecurityConstraint constraint = new SecurityConstraint();
         SecurityCollection collection = new SecurityCollection();
+        /*
+         * Constraints created from an annotation or via the Servlet API must be marked as not being from the deployment
+         * descriptor so they can be replaced by a subsequent call to ServletRegistration.Dynamic.setServletSecurity().
+         */
+        collection.setFromDescriptor(false);
         boolean create = alwaysCreate;
 
         if (element.getTransportGuarantee() != ServletSecurity.TransportGuarantee.NONE) {
