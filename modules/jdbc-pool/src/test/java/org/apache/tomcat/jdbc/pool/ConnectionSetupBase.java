@@ -347,6 +347,101 @@ abstract class ConnectionSetupBase extends JdbcPoolBaseTest {
                 "and no later borrow may add another rollback");
     }
 
+    @Test
+    void aBorrowerIsolationChangeAfterARefusedDefaultIsRestoredToTheInitialLevel() throws Exception {
+        DataSource ds = newDataSource();
+        ds.setDriverClassName(FailingRestoreDriver.class.getName());
+        ds.getPoolProperties().setJdbcInterceptors(ConnectionState.class.getName());
+        ds.getPoolProperties().setDefaultTransactionIsolation(-55);
+        ds.createPool();
+        ROLLBACKS.set(0);
+        ISOLATION_ATTEMPTS.set(0);
+
+        try (Connection first = ds.getConnection()) {
+            Assertions.assertEquals(Connection.TRANSACTION_READ_COMMITTED,
+                    first.getTransactionIsolation(),
+                    "the refused default leaves the session at its initial level");
+            first.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE);
+            Assertions.assertEquals(Connection.TRANSACTION_SERIALIZABLE,
+                    first.getTransactionIsolation(),
+                    "the borrower's own isolation change must be visible to it");
+        }
+        Assertions.assertEquals(2, ISOLATION_ATTEMPTS.get(),
+                "the refused default was attempted once and the borrower changed the level once");
+
+        try (Connection second = ds.getConnection()) {
+            Assertions.assertEquals(Connection.TRANSACTION_READ_COMMITTED,
+                    second.getTransactionIsolation(),
+                    "the borrowed changed isolation must be restored to the session's initial level");
+            Connection raw = second.unwrap(Connection.class);
+            Assertions.assertEquals(Connection.TRANSACTION_READ_COMMITTED,
+                    raw.getTransactionIsolation(),
+                    "the physical session must really be back at its initial isolation");
+        }
+        Assertions.assertEquals(3, ISOLATION_ATTEMPTS.get(),
+                "the initial level must be restored once while the refused level is not retried");
+
+        try (Connection third = ds.getConnection()) {
+            Assertions.assertEquals(Connection.TRANSACTION_READ_COMMITTED,
+                    third.getTransactionIsolation(),
+                    "the restored initial level must stick for later borrowers");
+        }
+        Assertions.assertEquals(3, ISOLATION_ATTEMPTS.get(),
+                "a restored initial level must not be re-applied on later borrows");
+        Assertions.assertEquals(0, ROLLBACKS.get(), "no transaction work was pending");
+        Assertions.assertEquals(1, ds.getSize(), "the session must survive reuse");
+        Assertions.assertEquals(1, poolSessions());
+    }
+
+    @Test
+    void aFailedFallbackIsolationRestoreRetiresTheSession() throws Exception {
+        DataSource ds = newDataSource();
+        ds.setDriverClassName(FailingRestoreDriver.class.getName());
+        ds.getPoolProperties().setJdbcInterceptors(ConnectionState.class.getName());
+        ds.getPoolProperties().setDefaultTransactionIsolation(-55);
+        ds.createPool();
+        ROLLBACKS.set(0);
+        ISOLATION_ATTEMPTS.set(0);
+
+        try (Connection first = ds.getConnection()) {
+            Assertions.assertEquals(Connection.TRANSACTION_READ_COMMITTED,
+                    first.getTransactionIsolation(),
+                    "the refused default leaves the session at its initial level");
+            first.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE);
+        }
+
+        THROW_FROM.set("setTransactionIsolation");
+        SQLException borrowFailure;
+        try {
+            borrowFailure = Assertions.assertThrows(SQLException.class, ds::getConnection,
+                    "a failed restoration of the fallback isolation must fail the borrow");
+        } finally {
+            THROW_FROM.set(null);
+        }
+        Assertions.assertTrue(borrowFailure.getMessage().contains(ConnectionState.class.getName()),
+                "the borrow failure must name the failing interceptor, but was: " + borrowFailure);
+        Throwable restoreFailure = borrowFailure.getCause();
+        Assertions.assertInstanceOf(IllegalStateException.class, restoreFailure,
+                "the reset must report the failed fallback restore through the pool's discard path");
+        Assertions.assertTrue(restoreFailure.getMessage().contains("transaction isolation"),
+                "the failure must name the isolation restore it could not complete, but was: "
+                        + restoreFailure.getMessage());
+        Assertions.assertInstanceOf(SQLException.class, restoreFailure.getCause(),
+                "the driver's refusal must survive as the cause");
+
+        awaitSessions(0);
+        Assertions.assertEquals(0, ds.getIdle(), "the unrepaired session must not be pooled");
+        Assertions.assertEquals(0, ds.getSize(), "the unrepaired session must be retired");
+
+        try (Connection replacement = ds.getConnection()) {
+            Assertions.assertEquals(Connection.TRANSACTION_READ_COMMITTED,
+                    replacement.getTransactionIsolation(),
+                    "a replacement session must be served at its initial isolation");
+        }
+        Assertions.assertEquals(1, ds.getSize());
+        Assertions.assertEquals(1, poolSessions());
+    }
+
     /*
      * Not every refusal is the level's own. MySQL (error 1568, SQLSTATE
      * 25001) and PostgreSQL refuse an isolation change while a transaction
