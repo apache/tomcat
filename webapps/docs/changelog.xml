@@ -843,28 +843,6 @@
       </fix>
     </changelog>
   </subsection>
-  <subsection name="jdbc-pool">
-    <changelog>
-      <fix>
-        Fix a <code>ClassCastException</code> from
-        <code>ResultSet.getMetaData()</code> when the driver's result set is
-        also its own metadata, as with sqlite-jdbc. Pull request
-        <pr>1297</pr> provided by WebGENWorX. (abernal)
-      </fix>
-      <fix>
-        Improve robustness of the jdbc-pool connection tracking to system
-        clock jumps. (dsoumis)
-      </fix>
-      <fix>
-        Restore the query timeout, maximum rows, fetch size, maximum field size
-        and fetch direction a statement was prepared with when the
-        <code>StatementCache</code> interceptor recycles it, rather than
-        resetting them to the JDBC defaults. The warning about listing
-        <code>StatementCache</code> before <code>QueryTimeoutInterceptor</code>
-        is no longer needed and has been removed. (abernal)
-      </fix>
-    </changelog>
-  </subsection>
   <subsection name="Jasper">
     <changelog>
       <fix>
@@ -1071,6 +1049,34 @@
         jumps. The access times in the <code>AbstractReplicatedMap</code>
         <code>mapMembers</code> table are now <code>System.nanoTime()</code>
         values. (dsoumis)
+      </fix>
+    </changelog>
+  </subsection>
+  <subsection name="jdbc-pool">
+    <changelog>
+      <fix>
+        Fix a <code>ClassCastException</code> from
+        <code>ResultSet.getMetaData()</code> when the driver's result set is
+        also its own metadata, as with sqlite-jdbc. Pull request
+        <pr>1297</pr> provided by WebGENWorX. (abernal)
+      </fix>
+      <fix>
+        Improve robustness of the jdbc-pool connection tracking to system
+        clock jumps. (dsoumis)
+      </fix>
+      <fix>
+        Restore the query timeout, maximum rows, fetch size, maximum field size
+        and fetch direction a statement was prepared with when the
+        <code>StatementCache</code> interceptor recycles it, rather than
+        resetting them to the JDBC defaults. The warning about listing
+        <code>StatementCache</code> before <code>QueryTimeoutInterceptor</code>
+        is no longer needed and has been removed. (abernal)
+      </fix>
+      <fix>
+        Return the pooled connection delivered to an asynchronous borrower
+        when its waiting thread is interrupted after the connection has been
+        handed to the queue latch, instead of leaving the connection and its
+        pool slot unreachable. (remm)
       </fix>
     </changelog>
   </subsection>
