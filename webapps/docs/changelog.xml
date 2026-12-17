@@ -880,6 +880,12 @@
         no close frame was sent and the connection stayed open until the peer
         closed it or the session close timeout expired. (abernal)
       </fix>
+      <fix>
+        Include the session itself in the set returned by
+        <code>Session.getOpenSessions()</code> when it is called from
+        <code>onOpen()</code>, for both the WebSocket server and client.
+        (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Tribes">
