@@ -874,6 +874,11 @@
         Improve robustness of the Jasper compile and idle timers to system
         clock jumps. (dsoumis)
       </fix>
+      <fix>
+        Register the <code>Param</code> tag plugin in the sample
+        <code>tagPlugins.xml</code> so that <code>c:import</code> with a nested
+        <code>c:param</code> works when the sample is used. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Cluster">
