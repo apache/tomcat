@@ -1199,6 +1199,12 @@
         configuration dumps, bean and JMX display attributes and log
         diagnostics. (remm)
       </fix>
+      <fix>
+        Capture each recycled statement's initial property independently so a
+        failing getter does not discard the others, leave unsupported properties
+        untouched, and handle non-fatal errors during statement decoration or
+        binding without escaping proxy creation. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Other">
