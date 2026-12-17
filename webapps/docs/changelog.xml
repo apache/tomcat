@@ -428,6 +428,14 @@
         later call was ignored for any URL pattern that already had a
         constraint. (markt)
       </fix>
+      <fix>
+        When calculating the expected digest for DIGEST authentication from a
+        cleartext password, fail the authentication if the user name, the realm
+        name or the password contains a character that cannot be represented in
+        the character encoding being used. Previously, each such character was
+        replaced with <code>?</code> so different values could result in the
+        same digest. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
