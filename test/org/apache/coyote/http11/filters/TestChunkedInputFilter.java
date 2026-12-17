@@ -375,7 +375,24 @@ public class TestChunkedInputFilter extends TomcatBaseTest {
     }
 
 
+    @Test
+    public void testExtensionSizeLimitBwsExact() throws Exception {
+        doTestExtensionSizeLimit(EXT_SIZE_LIMIT, true, true);
+    }
+
+
+    @Test
+    public void testExtensionSizeLimitBwsOneOver() throws Exception {
+        doTestExtensionSizeLimit(EXT_SIZE_LIMIT + 1, false, true);
+    }
+
+
     private void doTestExtensionSizeLimit(int len, boolean ok) throws Exception {
+        doTestExtensionSizeLimit(len, ok, false);
+    }
+
+
+    private void doTestExtensionSizeLimit(int len, boolean ok, boolean bws) throws Exception {
         // Setup Tomcat instance
         Tomcat tomcat = getTomcatInstance();
 
@@ -392,8 +409,17 @@ public class TestChunkedInputFilter extends TomcatBaseTest {
 
         String extName = ";foo=";
         StringBuilder extValue = new StringBuilder(len);
-        for (int i = 0; i < (len - extName.length()); i++) {
-            extValue.append('x');
+        if (bws) {
+            // The BWS before the extension counts towards the limit
+            for (int i = 0; i < (len - extName.length() - 1); i++) {
+                extValue.append(' ');
+            }
+            extValue.append(extName).append('x');
+            extName = "";
+        } else {
+            for (int i = 0; i < (len - extName.length()); i++) {
+                extValue.append('x');
+            }
         }
 
         // @formatter:off
@@ -509,6 +535,32 @@ public class TestChunkedInputFilter extends TomcatBaseTest {
     public void testChunkSizeMinusOne() throws Exception {
         doTestChunkSize(false, false, "ffffffff" + CRLF
                 + "Hello World!" + CRLF, 10, 10);
+    }
+
+    @Test
+    public void testChunkSizeBwsBeforeExtension() throws Exception {
+        // RFC 9112, section 7.1.1: chunk-ext = *( BWS ";" BWS chunk-ext-name [ BWS "=" BWS chunk-ext-val ] )
+        doTestChunkSize(true, true, "C ;a=b" + CRLF + "Hello World!" + CRLF, 20, 12);
+    }
+
+    @Test
+    public void testChunkSizeBwsTabBeforeExtension() throws Exception {
+        doTestChunkSize(true, true, "C \t ;a" + CRLF + "Hello World!" + CRLF, 20, 12);
+    }
+
+    @Test
+    public void testChunkSizeBwsWithoutExtension() throws Exception {
+        doTestChunkSize(false, false, "C " + CRLF + "Hello World!" + CRLF, 20, 12);
+    }
+
+    @Test
+    public void testChunkSizeBwsBeforeChunkSize() throws Exception {
+        doTestChunkSize(false, false, " C;a" + CRLF + "Hello World!" + CRLF, 20, 12);
+    }
+
+    @Test
+    public void testChunkSizeBwsWithinChunkSize() throws Exception {
+        doTestChunkSize(false, false, "C C;a" + CRLF + "Hello World!" + CRLF, 20, 12);
     }
 
     /**
@@ -768,7 +820,27 @@ public class TestChunkedInputFilter extends TomcatBaseTest {
         doTestChunkHeaderBareCr("2;a\r5\n", true);
     }
 
+    @Test
+    public void testChunkSizeBwsBeforeExtensionAvailable() throws Exception {
+        doTestSecondChunkHeader("25 ;a" + CRLF, true, true);
+    }
+
+    @Test
+    public void testChunkSizeBwsWithoutExtensionAvailable() throws Exception {
+        doTestSecondChunkHeader("25 " + CRLF, true, false);
+    }
+
+    @Test
+    public void testChunkSizeBwsWithinChunkSizeAvailable() throws Exception {
+        doTestSecondChunkHeader("2 5;a" + CRLF, true, false);
+    }
+
     private void doTestChunkHeaderBareCr(String secondChunkHeader, boolean callAvailable) throws Exception {
+        doTestSecondChunkHeader(secondChunkHeader, callAvailable, false);
+    }
+
+    private void doTestSecondChunkHeader(String secondChunkHeader, boolean callAvailable, boolean expectPass)
+            throws Exception {
         Tomcat tomcat = getTomcatInstance();
 
         // No file system docBase required
@@ -780,7 +852,7 @@ public class TestChunkedInputFilter extends TomcatBaseTest {
 
         tomcat.start();
 
-        // The second chunk header is invalid. If it were accepted, the chunk size would be 0x25 (37)
+        // The second chunk has a size of 0x25 (37) if its header is accepted
         // @formatter:off
         String request =
                 "POST / HTTP/1.1" + CRLF +
@@ -811,6 +883,13 @@ public class TestChunkedInputFilter extends TomcatBaseTest {
             processException = e;
         }
 
+        if (expectPass) {
+            Assert.assertNull(processException);
+            Assert.assertTrue(client.getResponseLine(), client.isResponse200());
+            Assert.assertFalse("Valid chunk header was rejected", servlet.getExceptionDuringRead());
+            Assert.assertEquals(40, servlet.getCountRead());
+            return;
+        }
         if (processException == null) {
             Assert.assertTrue(client.getResponseLine(), client.isResponse400());
         }
