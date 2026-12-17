@@ -65,8 +65,7 @@ public class NetMaskSet {
     }
 
     /**
-     * Tests if the provided IP address matches any of the {@link NetMask}s in the set. The input is never resolved
-     * since it may come from an untrusted source such as a request header.
+     * Tests if the provided IP address matches any of the {@link NetMask}s in the set. Host names are not resolved.
      *
      * @param ipAddress an IPv4 or IPv6 address literal to check
      *
@@ -83,7 +82,7 @@ public class NetMaskSet {
      * Converts an IPv4 or IPv6 address literal to an InetAddress without any name resolution. An IPv6 address may be
      * enclosed in square brackets and may have a zone ID which is ignored.
      *
-     * @param ipAddress the address literal, which may come from an untrusted source such as a request header
+     * @param ipAddress the address literal
      *
      * @return the address
      *
