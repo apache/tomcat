@@ -118,6 +118,7 @@ public final class Response {
 
     // General information
     private long contentWritten = 0;
+    // Measured with System.nanoTime(). -1 means that the response has not been committed.
     private long commitTimeNanos = -1;
 
     /**
@@ -301,7 +302,13 @@ public final class Response {
      */
     public void setCommitted(boolean v) {
         if (v && !this.committed) {
-            this.commitTimeNanos = System.nanoTime();
+            long now = System.nanoTime();
+            if (now == -1) {
+                // Valid time but it is also used to indicate that the response has not been committed. 1ns makes no
+                // difference here.
+                now++;
+            }
+            this.commitTimeNanos = now;
         }
         this.committed = v;
     }
@@ -318,7 +325,7 @@ public final class Response {
     /**
      * Return the time the response was committed (based on System.nanoTime).
      *
-     * @return the time the response was committed
+     * @return the time the response was committed or -1 if the response has not been committed
      */
     public long getCommitTimeNanos() {
         return commitTimeNanos;

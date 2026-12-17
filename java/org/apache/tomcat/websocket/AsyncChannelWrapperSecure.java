@@ -174,8 +174,8 @@ public class AsyncChannelWrapperSecure implements AsyncChannelWrapper {
         private final int offset;
         private final int length;
         // The time by which the write must complete (a System.nanoTime()
-        // based deadline) or -1 if no timeout was requested
-        private final long deadline;
+        // based deadline) or null if no timeout was requested
+        private final Long deadline;
         private final WrapperFuture<Long,?> future;
 
         WriteTask(ByteBuffer[] srcs, int offset, int length, WrapperFuture<Long,?> future) {
@@ -190,7 +190,8 @@ public class AsyncChannelWrapperSecure implements AsyncChannelWrapper {
             this.length = length;
             // Match the AsynchronousSocketChannel semantics: a timeout of
             // zero or less means wait indefinitely
-            this.deadline = unit == null || timeout <= 0 ? -1 : System.nanoTime() + unit.toNanos(timeout);
+            this.deadline =
+                    unit == null || timeout <= 0 ? null : Long.valueOf(System.nanoTime() + unit.toNanos(timeout));
         }
 
         @Override
@@ -258,10 +259,10 @@ public class AsyncChannelWrapperSecure implements AsyncChannelWrapper {
 
         private Integer awaitWrite(Future<Integer> f)
                 throws InterruptedException, ExecutionException, TimeoutException {
-            if (deadline == -1) {
+            if (deadline == null) {
                 return f.get();
             }
-            long remaining = deadline - System.nanoTime();
+            long remaining = deadline.longValue() - System.nanoTime();
             if (remaining <= 0) {
                 throw new TimeoutException();
             }

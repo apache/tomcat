@@ -3494,12 +3494,9 @@ public class ConnectionPool {
             boolean timed = timeout != Long.MAX_VALUE;
             long deadline = 0;
             if (timed) {
-                long timeoutNanos = unit.toNanos(timeout);
-                long now = System.nanoTime();
-                deadline = now + timeoutNanos;
-                if (timeoutNanos > 0 && deadline < now) {
-                    deadline = Long.MAX_VALUE;
-                }
+                // The deadline may wrap around. The remaining time is always calculated by subtraction, which gives
+                // the correct result for any timeout that is not negative.
+                deadline = System.nanoTime() + Math.max(0, unit.toNanos(timeout));
             }
             PooledConnection pc;
             try {
@@ -3610,14 +3607,15 @@ public class ConnectionPool {
         }
 
         /**
-         * Returns the time remaining until the supplied monotonic deadline.
+         * Returns the time remaining until the supplied monotonic deadline. Only used for a timed get. Every long is
+         * a valid {@link System#nanoTime()} value so no value of the deadline is reserved to mean no deadline.
          *
-         * @param deadline the deadline from {@link System#nanoTime()}, or {@link Long#MAX_VALUE} for no deadline
+         * @param deadline the deadline from {@link System#nanoTime()}
          *
          * @return the remaining time in nanoseconds
          */
         private long remainingNanos(long deadline) {
-            return deadline == Long.MAX_VALUE ? Long.MAX_VALUE : deadline - System.nanoTime();
+            return deadline - System.nanoTime();
         }
 
         /**

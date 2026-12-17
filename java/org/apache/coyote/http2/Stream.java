@@ -1512,8 +1512,7 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
         private volatile int replayedBytes;
         private volatile boolean readInterest;
         // If readInterest is true, data must be available to read no later than this time, measured with
-        // System.nanoTime().
-        // Measured with System.nanoTime(). null means no timeout.
+        // System.nanoTime(). null means no timeout.
         private volatile Long readTimeoutExpiry;
         private volatile boolean closed;
         private volatile boolean resetReceived;
