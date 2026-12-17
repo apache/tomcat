@@ -1086,6 +1086,27 @@ abstract class PoolPropertiesBase {
     }
 
     @Test
+    void toStringDoesNotTreatAQueryOnlyHostPortAtSignAsAPassword() {
+        String url = "jdbc:mysql://host:5432?mail=admin@corp.com";
+        PoolProperties properties = new PoolProperties();
+        properties.setUrl(url);
+
+        String asString = properties.toString();
+        Assertions.assertTrue(asString.contains("url=" + url),
+                "a query-only host:port URL's '@' in the query must not trigger password masking, was: " + asString);
+
+        String credentialUrl = url + "&password=query-secret";
+        PoolProperties credentialProperties = new PoolProperties();
+        credentialProperties.setUrl(credentialUrl);
+        String credentialDump = credentialProperties.toString();
+        Assertions.assertFalse(credentialDump.contains("query-secret"),
+                "the actual query password must still be masked, was: " + credentialDump);
+        Assertions.assertTrue(credentialDump.contains(
+                        "url=jdbc:mysql://host:5432?mail=admin@corp.com&password=********"),
+                "only the credential pair must be masked, was: " + credentialDump);
+    }
+
+    @Test
     void toStringLeavesUrlAuthoritiesWithoutAUserinfoPasswordUntouched() {
         String[] urls = {
                 "jdbc:mysql://host:3306/db",
