@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 
 import jakarta.websocket.CloseReason;
+import jakarta.websocket.CloseReason.CloseCode;
 import jakarta.websocket.CloseReason.CloseCodes;
 import jakarta.websocket.Extension;
 import jakarta.websocket.MessageHandler;
@@ -352,7 +353,8 @@ public abstract class WsFrameBase {
         if (opCode == Constants.OPCODE_CLOSE) {
             open = false;
             String reason = null;
-            int code = CloseCodes.NORMAL_CLOSURE.getCode();
+            // RFC 6455, section 7.1.5: a close frame without a status code is reported as 1005 (no status code)
+            CloseCode closeCode = CloseCodes.NO_STATUS_CODE;
             if (controlBufferBinary.remaining() == 1) {
                 controlBufferBinary.clear();
                 // Payload must be zero or 2+ bytes long
@@ -361,7 +363,7 @@ public abstract class WsFrameBase {
             }
             if (controlBufferBinary.remaining() > 1) {
                 short rawCode = controlBufferBinary.getShort();
-                code = rawCode & 0xFFFF;
+                closeCode = Util.getCloseCode(rawCode & 0xFFFF);
                 if (controlBufferBinary.remaining() > 0) {
                     CoderResult cr = utf8DecoderControl.decode(controlBufferBinary, controlBufferText, true);
                     if (cr.isError()) {
@@ -377,7 +379,7 @@ public abstract class WsFrameBase {
                     reason = controlBufferText.toString();
                 }
             }
-            wsSession.onClose(new CloseReason(Util.getCloseCode(code), reason));
+            wsSession.onClose(new CloseReason(closeCode, reason));
         } else if (opCode == Constants.OPCODE_PING) {
             if (wsSession.isOpen()) {
                 try {
