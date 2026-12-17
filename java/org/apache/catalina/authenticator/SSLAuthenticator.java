@@ -53,6 +53,7 @@ public class SSLAuthenticator extends AuthenticatorBase {
     }
 
     private final Log log = LogFactory.getLog(SSLAuthenticator.class); // must not be static
+    private static final String AUTH_HEADER_VALUE_CLIENT_CERTIFICATE = "ClientCertificate";
 
     /**
      * Authenticate the user by checking for the existence of a certificate chain, validating it against the trust
@@ -92,6 +93,7 @@ public class SSLAuthenticator extends AuthenticatorBase {
             if (containerLog.isDebugEnabled()) {
                 containerLog.debug(sm.getString("sslAuthenticatorValve.noCertificates"));
             }
+            response.setHeader(AUTH_HEADER_NAME, AUTH_HEADER_VALUE_CLIENT_CERTIFICATE);
             response.sendError(HttpServletResponse.SC_UNAUTHORIZED, sm.getString("authenticator.certificates"));
             return false;
         }
@@ -102,6 +104,7 @@ public class SSLAuthenticator extends AuthenticatorBase {
             if (containerLog.isDebugEnabled()) {
                 containerLog.debug(sm.getString("sslAuthenticatorValve.authFailed"));
             }
+            response.setHeader(AUTH_HEADER_NAME, AUTH_HEADER_VALUE_CLIENT_CERTIFICATE);
             response.sendError(HttpServletResponse.SC_UNAUTHORIZED, sm.getString("authenticator.unauthorized"));
             return false;
         }
