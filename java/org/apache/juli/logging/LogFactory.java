@@ -61,6 +61,8 @@ public class LogFactory {
 
     private static final LogFactory singleton = new LogFactory();
 
+    private static final int FALLBACK_FAILURE_LIMIT = 100;
+
     private final Constructor<? extends Log> discoveredLogConstructor;
 
     /**
@@ -86,20 +88,25 @@ public class LogFactory {
         // providers may instead use a factory method.
         ClassLoader tccl = Thread.currentThread().getContextClassLoader();
         ClassLoader serviceClassLoader;
-        boolean lookupFailureRecoverable;
+        // The number of failures to iterate past before the discovery is abandoned
+        int failureLimit;
         try {
             serviceClassLoader = new ServiceLoaderClassLoader(tccl);
-            lookupFailureRecoverable = true;
+            // Every failure advances the iteration
+            failureLimit = Integer.MAX_VALUE;
         } catch (SecurityException e) {
             // A SecurityManager policy that does not grant createClassLoader to JULI. Use the context class loader
             // directly. A failure obtaining the service files is then not turned into an empty enumeration, so it
-            // would be repeated on every call of hasNext(). Stop the discovery at the first failure instead.
+            // would be repeated on every call of hasNext() without the iteration advancing.
+            // Individual service files and providers may still fail, so continue past failures, but only up to a
+            // limit as there is no means to tell which failures are which.
             serviceClassLoader = tccl;
-            lookupFailureRecoverable = false;
+            failureLimit = FALLBACK_FAILURE_LIMIT;
         }
         ServiceLoader<Log> logLoader = ServiceLoader.load(Log.class, serviceClassLoader);
         Constructor<? extends Log> m = null;
         Iterator<ServiceLoader.Provider<Log>> providers = logLoader.stream().iterator();
+        int failures = 0;
         while (m == null) {
             ServiceLoader.Provider<Log> provider;
             try {
@@ -110,10 +117,11 @@ public class LogFactory {
             } catch (ServiceConfigurationError | SecurityException | LinkageError e) {
                 // An individual service file or provider may be unusable. The resource enumeration has already
                 // advanced past it, so continue with the next file or provider.
-                if (lookupFailureRecoverable) {
-                    continue;
+                if (failures >= failureLimit) {
+                    break;
                 }
-                break;
+                failures++;
+                continue;
             }
             try {
                 Class<? extends Log> type = provider.type();

@@ -26,6 +26,7 @@ import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.Permission;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.List;
@@ -35,6 +36,7 @@ import javax.tools.JavaCompiler;
 import javax.tools.ToolProvider;
 
 import org.junit.Assert;
+import org.junit.Assume;
 import org.junit.Test;
 
 import org.apache.juli.logging.provider.TesterLogFactoryProvider;
@@ -171,6 +173,182 @@ public class TestLogFactory {
             }
         } finally {
             deleteRecursively(tempDir.toFile());
+        }
+    }
+
+
+    /*
+     * With a SecurityManager that does not allow JULI to create a class loader, discovery uses the context class
+     * loader directly. A provider that cannot be loaded must still not hide a usable one.
+     */
+    @Test
+    public void testUsableProviderAfterMissingOneWithoutCreateClassLoader() throws Exception {
+        Path tempDir = Files.createTempDirectory("juli-logfactory-nocreate-test");
+        try {
+            Path service = tempDir.resolve("first.services");
+            Files.writeString(service, MISSING + System.lineSeparator() + STRING_CONSTRUCTOR + System.lineSeparator(),
+                    StandardCharsets.UTF_8);
+            List<URL> resources = List.of(tempDir.resolve("missing.services").toUri().toURL(),
+                    tempDir.resolve("also-missing.services").toUri().toURL(), service.toUri().toURL());
+            URL[] urls = { codeSourceOf(LogFactory.class), codeSourceOf(TestLogFactory.class) };
+            try (URLClassLoader loader = new URLClassLoader(urls, ClassLoader.getPlatformClassLoader()) {
+                @Override
+                public Enumeration<URL> getResources(String name) throws IOException {
+                    if (name.equals("META-INF/services/" + Log.class.getName())) {
+                        return Collections.enumeration(resources);
+                    }
+                    return super.getResources(name);
+                }
+            }) {
+                Assert.assertEquals(STRING_CONSTRUCTOR,
+                        getLogFromFactoryWithoutCreateClassLoader(loader).getClass().getName());
+            }
+        } finally {
+            deleteRecursively(tempDir.toFile());
+        }
+    }
+
+
+    /*
+     * Two providers that fail in the same way are still two providers. The iteration has advanced past each.
+     */
+    @Test
+    public void testUsableProviderAfterIdenticalFailuresWithoutCreateClassLoader() throws Exception {
+        String first = "org.apache.juli.logging.TesterBrokenProviderOne";
+        String second = "org.apache.juli.logging.TesterBrokenProviderTwo";
+        Path tempDir = Files.createTempDirectory("juli-logfactory-identical-test");
+        try {
+            Path service = tempDir.resolve("providers.services");
+            Files.writeString(service, String.join(System.lineSeparator(), first, second, STRING_CONSTRUCTOR, ""),
+                    StandardCharsets.UTF_8);
+            List<URL> resources = List.of(service.toUri().toURL());
+            URL[] urls = { codeSourceOf(LogFactory.class), codeSourceOf(TestLogFactory.class) };
+            try (URLClassLoader loader = new URLClassLoader(urls, ClassLoader.getPlatformClassLoader()) {
+                @Override
+                public Enumeration<URL> getResources(String name) throws IOException {
+                    if (name.equals("META-INF/services/" + Log.class.getName())) {
+                        return Collections.enumeration(resources);
+                    }
+                    return super.getResources(name);
+                }
+
+                @Override
+                public Class<?> loadClass(String name) throws ClassNotFoundException {
+                    if (name.equals(first) || name.equals(second)) {
+                        throw new NoClassDefFoundError("org/apache/juli/logging/TesterMissingDependency");
+                    }
+                    return super.loadClass(name);
+                }
+            }) {
+                Assert.assertEquals(STRING_CONSTRUCTOR,
+                        getLogFromFactoryWithoutCreateClassLoader(loader).getClass().getName());
+            }
+        } finally {
+            deleteRecursively(tempDir.toFile());
+        }
+    }
+
+
+    /*
+     * A lookup that always fails, with a different message each time, must not be retried without limit.
+     */
+    @Test
+    public void testResourceLookupFailureStopsDiscoveryWithoutCreateClassLoader() throws Exception {
+        doTestResourceLookupFailureWithoutCreateClassLoader(false, Integer.MAX_VALUE);
+    }
+
+
+    @Test
+    public void testDeniedResourceLookupStopsDiscoveryWithoutCreateClassLoader() throws Exception {
+        doTestResourceLookupFailureWithoutCreateClassLoader(true, Integer.MAX_VALUE);
+    }
+
+
+    /*
+     * A lookup that fails and then works must not prevent the discovery continuing past a missing provider.
+     */
+    @Test
+    public void testUsableProviderAfterTransientLookupFailureWithoutCreateClassLoader() throws Exception {
+        doTestResourceLookupFailureWithoutCreateClassLoader(false, 1);
+    }
+
+
+    @Test
+    public void testUsableProviderAfterTransientLookupDenialWithoutCreateClassLoader() throws Exception {
+        doTestResourceLookupFailureWithoutCreateClassLoader(true, 1);
+    }
+
+
+    private void doTestResourceLookupFailureWithoutCreateClassLoader(boolean denied, int failingLookups)
+            throws Exception {
+        boolean recovers = failingLookups != Integer.MAX_VALUE;
+        // Without recovery, the lookup is repeated until the limit on failures is exceeded.
+        int expectedLookups = recovers ? failingLookups + 1 : 101;
+        Path tempDir = Files.createTempDirectory("juli-logfactory-lookup-test");
+        try {
+            Path service = tempDir.resolve("providers.services");
+            Files.writeString(service, String.join(System.lineSeparator(), MISSING, STRING_CONSTRUCTOR, ""),
+                    StandardCharsets.UTF_8);
+            List<URL> resources = List.of(service.toUri().toURL());
+            URL[] urls = { codeSourceOf(LogFactory.class), codeSourceOf(TestLogFactory.class) };
+            int[] lookups = new int[1];
+            try (URLClassLoader loader = new URLClassLoader(urls, ClassLoader.getPlatformClassLoader()) {
+                @Override
+                public Enumeration<URL> getResources(String name) throws IOException {
+                    if (name.equals("META-INF/services/" + Log.class.getName())) {
+                        // Fail further lookups immediately rather than letting a broken implementation loop
+                        // forever.
+                        int lookup = ++lookups[0];
+                        Assert.assertTrue("The resource enumeration was retried", lookup <= expectedLookups);
+                        if (lookup > failingLookups) {
+                            return Collections.enumeration(resources);
+                        }
+                        // A different message for every failure
+                        if (denied) {
+                            throw new SecurityException("Test resource lookup denial " + lookup);
+                        }
+                        throw new IOException("Test resource lookup failure " + lookup);
+                    }
+                    return super.getResources(name);
+                }
+            }) {
+                Assert.assertEquals(recovers ? STRING_CONSTRUCTOR : DIRECT_JDK_LOG,
+                        getLogFromFactoryWithoutCreateClassLoader(loader).getClass().getName());
+                Assert.assertEquals(expectedLookups, lookups[0]);
+            }
+        } finally {
+            deleteRecursively(tempDir.toFile());
+        }
+    }
+
+
+    /*
+     * Requires a JRE that allows a SecurityManager to be installed at run time.
+     */
+    @SuppressWarnings("removal")
+    private static Object getLogFromFactoryWithoutCreateClassLoader(ClassLoader loader) throws Exception {
+        SecurityManager securityManager = new SecurityManager() {
+            @Override
+            public void checkPermission(Permission perm) {
+                if (perm instanceof RuntimePermission && "createClassLoader".equals(perm.getName())) {
+                    // Only deny the class loader created by LogFactory. The JRE may create others.
+                    for (Class<?> clazz : getClassContext()) {
+                        if (clazz.getName().startsWith(LogFactory.class.getName() + "$")) {
+                            throw new SecurityException("Test createClassLoader denial");
+                        }
+                    }
+                }
+            }
+        };
+        try {
+            System.setSecurityManager(securityManager);
+        } catch (UnsupportedOperationException e) {
+            Assume.assumeNoException("A SecurityManager cannot be installed", e);
+        }
+        try {
+            return getLogFromFactory(loader);
+        } finally {
+            System.setSecurityManager(null);
         }
     }
 
