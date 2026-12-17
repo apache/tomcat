@@ -71,6 +71,33 @@ public class TestHttp2Timeouts extends Http2TestBase {
 
 
     /*
+     * The client reduces the initial window size while the response is blocked waiting for the stream window. That
+     * leaves the stream window negative. The write timeout still applies.
+     */
+    @Test
+    public void testClientWithNegativeWindowLargeResponse() throws Exception {
+        sendSettings(0, false, new SettingValue(Setting.INITIAL_WINDOW_SIZE.getId(), 10));
+        sendLargeGetRequest(3);
+
+        // Settings
+        parser.readFrame();
+        // Headers
+        parser.readFrame();
+        // Body up to the limit of the window
+        parser.readFrame();
+
+        sendSettings(0, false, new SettingValue(Setting.INITIAL_WINDOW_SIZE.getId(), 0));
+        // Settings
+        parser.readFrame();
+
+        output.clearTrace();
+
+        parser.readFrame();
+        Assert.assertEquals("3-RST-[11]\n", output.getTrace());
+    }
+
+
+    /*
      * Timeout with app reading request body directly.
      */
     @Test
