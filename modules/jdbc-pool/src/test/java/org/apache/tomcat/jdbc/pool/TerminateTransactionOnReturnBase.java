@@ -16,9 +16,16 @@
  */
 package org.apache.tomcat.jdbc.pool;
 
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.Properties;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -185,5 +192,204 @@ abstract class TerminateTransactionOnReturnBase extends JdbcPoolBaseTest {
         Assertions.assertEquals(1, adminRowCount(t),
                 "the return validation must not discard the work a "
                         + "configured commitOnReturn promised to commit");
+    }
+
+    private void insert(Connection c, String table, int value) throws Exception {
+        try (Statement st = c.createStatement()) {
+            st.executeUpdate("INSERT INTO " + table + " VALUES (" + value + ")");
+        }
+    }
+
+    /*
+     * A one-slot pool on a driver wrapper that records the transaction
+     * termination calls the pool makes before closing a session, so the
+     * assertions observe what the pool asked the driver to do rather than
+     * H2's own close behaviour.
+     */
+    private DataSource poolWithRecordingDriver() throws Exception {
+        DataSource ds = newDataSource();
+        ds.setDriverClassName(TransactionRecordingDriver.class.getName());
+        ds.getPoolProperties().setInitialSize(0);
+        ds.getPoolProperties().setMinIdle(0);
+        ds.getPoolProperties().setMaxActive(1);
+        ds.getPoolProperties().setMaxIdle(1);
+        ds.getPoolProperties().setTimeBetweenEvictionRunsMillis(0);
+        ds.createPool();
+        return ds;
+    }
+
+    @Test
+    void rollbackOnReturnTerminatesTransactionBeforeClosingPurgeStaleConnection() throws Exception {
+        TransactionRecordingDriver.reset();
+        DataSource ds = poolWithRecordingDriver();
+        ds.getPoolProperties().setRollbackOnReturn(true);
+        String t = createTable(ds);
+        TransactionRecordingDriver.reset();
+
+        Connection c1 = ds.getConnection();
+        c1.setAutoCommit(false);
+        insert(c1, t, 1);
+        ds.getPool().purgeOnReturn();
+        c1.close();
+
+        Assertions.assertEquals(1, TransactionRecordingDriver.ROLLBACKS.get(),
+                "rollbackOnReturn must roll back before a purge-stale connection is closed");
+        Assertions.assertEquals(1, TransactionRecordingDriver.CLOSES.get(),
+                "the purge-stale connection must still be closed");
+        Assertions.assertEquals(0, adminRowCount(t),
+                "uncommitted work must not survive the return");
+        awaitUntil(() -> ds.getSize() == 0);
+        Assertions.assertEquals(0, ds.getSize(),
+                "the purge-stale connection must be taken out of the pool");
+    }
+
+    @Test
+    void commitOnReturnTerminatesTransactionBeforeClosingPurgeStaleConnection() throws Exception {
+        TransactionRecordingDriver.reset();
+        DataSource ds = poolWithRecordingDriver();
+        ds.getPoolProperties().setCommitOnReturn(true);
+        String t = createTable(ds);
+        TransactionRecordingDriver.reset();
+
+        Connection c1 = ds.getConnection();
+        c1.setAutoCommit(false);
+        insert(c1, t, 1);
+        ds.getPool().purgeOnReturn();
+        c1.close();
+
+        Assertions.assertEquals(1, TransactionRecordingDriver.COMMITS.get(),
+                "commitOnReturn must commit before a purge-stale connection is closed");
+        Assertions.assertEquals(1, TransactionRecordingDriver.CLOSES.get(),
+                "the purge-stale connection must still be closed");
+        Assertions.assertEquals(1, adminRowCount(t),
+                "commitOnReturn must persist the work before the session is closed");
+        awaitUntil(() -> ds.getSize() == 0);
+        Assertions.assertEquals(0, ds.getSize(),
+                "the purge-stale connection must be taken out of the pool");
+    }
+
+    @Test
+    void rollbackOnReturnTerminatesTransactionOnGracefulPoolClose() throws Exception {
+        TransactionRecordingDriver.reset();
+        DataSource ds = poolWithRecordingDriver();
+        ds.getPoolProperties().setRollbackOnReturn(true);
+        String t = createTable(ds);
+        TransactionRecordingDriver.reset();
+
+        ConnectionPool pool = ds.getPool();
+        Connection c1 = ds.getConnection();
+        c1.setAutoCommit(false);
+        insert(c1, t, 1);
+        ds.close(false);
+        c1.close();
+
+        Assertions.assertEquals(1, TransactionRecordingDriver.ROLLBACKS.get(),
+                "rollbackOnReturn must roll back before a connection is released on pool close");
+        Assertions.assertEquals(1, TransactionRecordingDriver.CLOSES.get(),
+                "the connection must still be closed after a graceful pool close");
+        Assertions.assertEquals(0, adminRowCount(t),
+                "uncommitted work must not survive the return");
+        awaitUntil(() -> pool.getSize() == 0);
+        Assertions.assertEquals(0, pool.getSize(),
+                "the released connection must leave the pool");
+    }
+
+    @Test
+    void commitOnReturnTerminatesTransactionOnGracefulPoolClose() throws Exception {
+        TransactionRecordingDriver.reset();
+        DataSource ds = poolWithRecordingDriver();
+        ds.getPoolProperties().setCommitOnReturn(true);
+        String t = createTable(ds);
+        TransactionRecordingDriver.reset();
+
+        ConnectionPool pool = ds.getPool();
+        Connection c1 = ds.getConnection();
+        c1.setAutoCommit(false);
+        insert(c1, t, 1);
+        ds.close(false);
+        c1.close();
+
+        Assertions.assertEquals(1, TransactionRecordingDriver.COMMITS.get(),
+                "commitOnReturn must commit before a connection is released on pool close");
+        Assertions.assertEquals(1, TransactionRecordingDriver.CLOSES.get(),
+                "the connection must still be closed after a graceful pool close");
+        Assertions.assertEquals(1, adminRowCount(t),
+                "commitOnReturn must persist the work before the session is closed");
+        awaitUntil(() -> pool.getSize() == 0);
+        Assertions.assertEquals(0, pool.getSize(),
+                "the released connection must leave the pool");
+    }
+
+    @Test
+    void rollbackOnReturnTerminatesTransactionBeforeDiscardedConnectionRelease() throws Exception {
+        TransactionRecordingDriver.reset();
+        DataSource ds = poolWithRecordingDriver();
+        ds.getPoolProperties().setJdbcInterceptors(DiscardMarkingInterceptor.class.getName());
+        ds.getPoolProperties().setRollbackOnReturn(true);
+        String t = createTable(ds);
+        TransactionRecordingDriver.reset();
+
+        Connection c1 = ds.getConnection();
+        c1.setAutoCommit(false);
+        insert(c1, t, 1);
+        Assertions.assertTrue(c1.isValid(1),
+                "precondition: the probe marks the pooled connection discarded");
+        c1.close();
+
+        Assertions.assertEquals(1, TransactionRecordingDriver.ROLLBACKS.get(),
+                "rollbackOnReturn must roll back before a discarded connection is released");
+        Assertions.assertEquals(1, TransactionRecordingDriver.CLOSES.get(),
+                "the discarded connection must still be closed");
+        Assertions.assertEquals(0, adminRowCount(t),
+                "uncommitted work must not survive the return");
+        awaitUntil(() -> ds.getSize() == 0);
+        Assertions.assertEquals(0, ds.getSize(),
+                "the discarded connection must be taken out of the pool");
+    }
+
+    /**
+     * H2 driver whose physical connections count commit(), rollback() and
+     * close() calls. Configured through driverClassName, so it must stay a
+     * public static class with a no-arg constructor.
+     */
+    public static class TransactionRecordingDriver extends org.h2.Driver {
+
+        static final AtomicInteger COMMITS = new AtomicInteger();
+        static final AtomicInteger ROLLBACKS = new AtomicInteger();
+        static final AtomicInteger CLOSES = new AtomicInteger();
+
+        static void reset() {
+            COMMITS.set(0);
+            ROLLBACKS.set(0);
+            CLOSES.set(0);
+        }
+
+        @Override
+        public Connection connect(String url, Properties info) throws SQLException {
+            Connection delegate = super.connect(url, info);
+            if (delegate == null) {
+                return null;
+            }
+            InvocationHandler handler = new InvocationHandler() {
+                @Override
+                public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+                    String name = method.getName();
+                    if ("commit".equals(name)) {
+                        COMMITS.incrementAndGet();
+                    } else if ("rollback".equals(name)) {
+                        ROLLBACKS.incrementAndGet();
+                    } else if ("close".equals(name)) {
+                        CLOSES.incrementAndGet();
+                    }
+                    try {
+                        return method.invoke(delegate, args);
+                    } catch (InvocationTargetException x) {
+                        throw x.getCause();
+                    }
+                }
+            };
+            return (Connection) Proxy.newProxyInstance(TransactionRecordingDriver.class.getClassLoader(),
+                    new Class<?>[] { Connection.class }, handler);
+        }
     }
 }

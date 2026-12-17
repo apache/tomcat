@@ -1150,6 +1150,12 @@
         handed to the queue latch, instead of leaving the connection and its
         pool slot unreachable. (remm)
       </fix>
+      <fix>
+        Apply <code>rollbackOnReturn</code> and <code>commitOnReturn</code>
+        before closing a connection that is purge-stale, discarded, or
+        released by a graceful pool close, instead of skipping the configured
+        transaction termination on those paths. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Other">

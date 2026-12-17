@@ -2413,6 +2413,19 @@ public class ConnectionPool {
     }
 
     /**
+     * Terminates the pending transaction before an early return disposition closes a connection. Unresolved XA
+     * branches are not local transactions the pool can unwind with commit() or rollback(); they are left for the
+     * resource manager when the session is closed underneath them.
+     *
+     * @param con the connection about to be closed
+     */
+    private void terminateTransactionBeforeClose(PooledConnection con) {
+        if (!con.hasUnresolvedXaBranches()) {
+            terminateTransaction(con);
+        }
+    }
+
+    /**
      * Determines if a connection should be closed upon return to the pool.
      *
      * @param con    - the connection
@@ -2422,9 +2435,11 @@ public class ConnectionPool {
      */
     protected boolean shouldClose(PooledConnection con, int action) {
         if (con.getConnectionVersion() < getPoolVersion()) {
+            terminateTransactionBeforeClose(con);
             return true;
         }
         if (con.isDiscarded()) {
+            terminateTransactionBeforeClose(con);
             return true;
         }
         try {
@@ -2436,6 +2451,7 @@ public class ConnectionPool {
             return true;
         }
         if (isClosed()) {
+            terminateTransactionBeforeClose(con);
             return true;
         }
         if (con.hasUnresolvedXaBranches()) {
@@ -2554,7 +2570,20 @@ public class ConnectionPool {
         }
         if (isClosed()) {
             // If the connection pool is closed
-            // close the connection instead of returning it
+            // close the connection instead of returning it, but terminate a
+            // configured return transaction first
+            if (con != null) {
+                con.lock();
+                try {
+                    terminateTransactionBeforeClose(con);
+                } catch (Throwable x) {
+                    ExceptionUtils.handleThrowable(x);
+                    log.warn(MessageFactory.get("connectionPool.unableToTerminateTransaction"),
+                            PoolUtilities.maskCredentials(x));
+                } finally {
+                    con.unlock();
+                }
+            }
             release(con);
             return;
         }
