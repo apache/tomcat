@@ -578,14 +578,25 @@ public class ConnectionPool extends NotificationBroadcasterSupport implements Co
         return getPoolProperties().getInitialSize();
     }
 
+    /**
+     * Returns a display placeholder in place of the configured init SQL, or {@code null} when none is configured.
+     * SQL statement text can embed a credential in syntax the credential masker does not recognise, so this JMX
+     * attribute reports only whether a statement is configured; use {@link #getPool()} for the raw statement.
+     * {@inheritDoc}
+     */
     @Override
     public String getInitSQL() {
-        return getPoolProperties().getInitSQL();
+        return PoolProperties.maskSql(getPoolProperties().getInitSQL());
     }
 
+    /**
+     * Returns an unmodifiable display collection with one placeholder per configured init statement, or an empty
+     * collection when none are configured. Use {@link #getPool()} for the raw statements.
+     * {@inheritDoc}
+     */
     @Override
     public Collection<String> getInitSQLs() {
-        return getPoolProperties().getInitSQLs();
+        return PoolProperties.maskSqlStatements(getPoolProperties().getInitSQLs());
     }
 
     /**
@@ -691,9 +702,14 @@ public class ConnectionPool extends NotificationBroadcasterSupport implements Co
         return getPoolProperties().getValidationInterval();
     }
 
+    /**
+     * Returns a display placeholder in place of the configured validation query, or {@code null} when none is
+     * configured. Use {@link #getPool()} for the raw query.
+     * {@inheritDoc}
+     */
     @Override
     public String getValidationQuery() {
-        return getPoolProperties().getValidationQuery();
+        return PoolProperties.maskSql(getPoolProperties().getValidationQuery());
     }
 
     @Override
