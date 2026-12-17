@@ -149,6 +149,18 @@ public class AjpMessage {
             appendByte(0);
             return;
         }
+        toBytes(mb);
+        appendByteChunk(mb.getByteChunk());
+    }
+
+
+    /**
+     * Convert a MessageBytes to bytes if it is not already bytes. CTLs, excluding TAB, in converted values are replaced
+     * with spaces.
+     *
+     * @param mb The data to convert
+     */
+    static void toBytes(MessageBytes mb) {
         if (mb.getType() != MessageBytes.T_BYTES) {
             mb.toBytes();
             ByteChunk bc = mb.getByteChunk();
@@ -167,7 +179,6 @@ public class AjpMessage {
                 }
             }
         }
-        appendByteChunk(mb.getByteChunk());
     }
 
 
