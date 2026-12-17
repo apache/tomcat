@@ -1128,6 +1128,12 @@
         <code>ConnectionState</code> interceptor is configured, instead of
         running initialization statements before those defaults. (remm)
       </fix>
+      <fix>
+        Split the <code>jdbcInterceptors</code> definition list only on
+        semicolons outside parenthesized property lists, matching the
+        credential masker grammar so semicolons inside property values do not
+        break interceptor parsing. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Other">
