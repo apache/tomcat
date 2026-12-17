@@ -849,6 +849,16 @@
     <changelog>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
       <fix>
+        <bug>70414</bug>: Revert the change that moved the context attributes
+        set during web application startup into the replicated map of a
+        <code>ReplicatedContext</code>, as it allowed a node that started or
+        stopped to replace or remove the attributes of the other nodes. A later
+        change of such an attribute now replaces the local value. Stopping a
+        node no longer removes the attributes of the other nodes, including
+        attributes that the application removes while the node is stopping.
+        (abernal)
+      </fix>
+      <fix>
         When a stopped <code>SimpleTcpCluster</code> is started again, the
         cluster valves are added to the container pipeline again. Stopping the
         cluster destroyed the valves registered in the container pipeline and
