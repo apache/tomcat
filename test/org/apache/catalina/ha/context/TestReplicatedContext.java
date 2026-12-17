@@ -18,10 +18,20 @@ package org.apache.catalina.ha.context;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.Serializable;
 import java.lang.reflect.Field;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 import jakarta.servlet.ServletContext;
+import jakarta.servlet.ServletContextAttributeEvent;
+import jakarta.servlet.ServletContextAttributeListener;
+import jakarta.servlet.ServletContextEvent;
+import jakarta.servlet.ServletContextListener;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
@@ -37,6 +47,12 @@ import org.apache.catalina.core.StandardContext;
 import org.apache.catalina.core.StandardHost;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.startup.TomcatBaseTest;
+import org.apache.catalina.tribes.ErrorHandler;
+import org.apache.catalina.tribes.Member;
+import org.apache.catalina.tribes.UniqueId;
+import org.apache.catalina.tribes.group.GroupChannel;
+import org.apache.catalina.tribes.membership.MemberImpl;
+import org.apache.catalina.tribes.tipis.ReplicatedMap;
 import org.apache.tomcat.util.buf.ByteChunk;
 
 public class TestReplicatedContext extends TomcatBaseTest {
@@ -136,6 +152,226 @@ public class TestReplicatedContext extends TomcatBaseTest {
 
         servletContext.removeAttribute(ServletContext.TEMPDIR);
         Assert.assertSame(tempDir, servletContext.getAttribute(ServletContext.TEMPDIR));
+    }
+
+    @Test
+    public void testStopDoesNotRemoveAttributesOfOtherNodes() throws Exception {
+        CountingChannel channel = new CountingChannel();
+        Context context = startContextWithReplicatedMap(channel);
+        ServletContext servletContext = context.getServletContext();
+
+        servletContext.setAttribute("shared", "value");
+        servletContext.setAttribute("local", new Object());
+        int sent = channel.sendCalls.get();
+
+        context.stop();
+
+        Assert.assertEquals("Stopping the context must not send a message to the other nodes", sent,
+                channel.sendCalls.get());
+    }
+
+    @Test
+    public void testRemoveAttributeStillNotifiesOtherNodes() throws Exception {
+        CountingChannel channel = new CountingChannel();
+        Context context = startContextWithReplicatedMap(channel);
+        ServletContext servletContext = context.getServletContext();
+
+        servletContext.setAttribute("shared", "value");
+        int sent = channel.sendCalls.get();
+        servletContext.removeAttribute("shared");
+
+        Assert.assertEquals(sent + 1, channel.sendCalls.get());
+    }
+
+    @Test
+    public void testStartupAttributeStaysLocal() throws Exception {
+        CountingChannel channel = new CountingChannel();
+        Context context = startContextWithReplicatedMap(channel, "startup", "old");
+        ServletContext servletContext = context.getServletContext();
+
+        Assert.assertEquals("old", servletContext.getAttribute("startup"));
+        Assert.assertFalse(getReplApplContext(context).getAttributeMap().containsKey("startup"));
+        Assert.assertEquals(0, channel.sendCalls.get());
+    }
+
+    @Test
+    public void testSetAttributeReplacesStartupAttribute() throws Exception {
+        CountingChannel channel = new CountingChannel();
+        Context context = startContextWithReplicatedMap(channel, "startup", "old");
+        ServletContext servletContext = context.getServletContext();
+        List<Object> replaced = new ArrayList<>();
+        context.setApplicationEventListeners(new Object[] { new ServletContextAttributeListener() {
+            @Override
+            public void attributeReplaced(ServletContextAttributeEvent event) {
+                replaced.add(event.getValue());
+            }
+        } });
+
+        servletContext.setAttribute("startup", "new");
+
+        Assert.assertEquals("new", servletContext.getAttribute("startup"));
+        Assert.assertEquals("new", getReplApplContext(context).getAttributeMap().get("startup"));
+        Assert.assertEquals(1, channel.sendCalls.get());
+        Assert.assertEquals(1, replaced.size());
+        Assert.assertEquals("old", replaced.get(0));
+    }
+
+    @Test
+    public void testReplicatedValueTakesPrecedenceOverStartupAttribute() throws Exception {
+        CountingChannel channel = new CountingChannel();
+        Context context = startContextWithReplicatedMap(channel, "startup", "old");
+
+        getReplApplContext(context).getAttributeMap().put("startup", "fromOtherNode");
+
+        Assert.assertEquals("fromOtherNode", context.getServletContext().getAttribute("startup"));
+    }
+
+    @Test
+    public void testSetAttributeWhileStoppingReplacesReplicatedValue() throws Exception {
+        CountingChannel channel = new CountingChannel();
+        Context context = startContextWithReplicatedMap(channel);
+        List<Object> replaced = new ArrayList<>();
+        List<Object> read = new ArrayList<>();
+        stopWithDestroyAction(context, replaced, null, read,
+                servletContext -> servletContext.setAttribute("shared", "new"), channel);
+
+        Assert.assertEquals(Collections.singletonList("new"), read);
+        Assert.assertEquals(Collections.singletonList("old"), replaced);
+    }
+
+    @Test
+    public void testSetAttributeWhileStoppingWithoutReplicatedMap() throws Exception {
+        CountingChannel channel = new CountingChannel();
+        Context context = startContext(channel, "startup", "value", false);
+        // A startup attribute is stored locally and visible
+        Assert.assertEquals("value", context.getServletContext().getAttribute("startup"));
+        List<Object> replaced = new ArrayList<>();
+        List<Object> read = new ArrayList<>();
+        stopWithDestroyAction(context, replaced, null, read,
+                servletContext -> servletContext.setAttribute("shared", "new"), channel);
+
+        Assert.assertEquals(Collections.singletonList("new"), read);
+        Assert.assertEquals(Collections.singletonList("old"), replaced);
+    }
+
+    @Test
+    public void testRemoveAttributeWhileStoppingDoesNotNotifyOtherNodes() throws Exception {
+        CountingChannel channel = new CountingChannel();
+        Context context = startContextWithReplicatedMap(channel);
+        List<Object> removed = new ArrayList<>();
+        List<Object> read = new ArrayList<>();
+        stopWithDestroyAction(context, null, removed, read,
+                servletContext -> servletContext.removeAttribute("shared"), channel);
+
+        Assert.assertEquals(Collections.singletonList(null), read);
+        Assert.assertEquals(Collections.singletonList("old"), removed);
+    }
+
+    @Test
+    public void testSetAttributeNullWhileStoppingDoesNotNotifyOtherNodes() throws Exception {
+        CountingChannel channel = new CountingChannel();
+        Context context = startContextWithReplicatedMap(channel);
+        List<Object> removed = new ArrayList<>();
+        List<Object> read = new ArrayList<>();
+        stopWithDestroyAction(context, null, removed, read,
+                servletContext -> servletContext.setAttribute("shared", null), channel);
+
+        Assert.assertEquals(Collections.singletonList(null), read);
+        Assert.assertEquals(Collections.singletonList("old"), removed);
+    }
+
+    /*
+     * Sets the attribute "shared" to "old" while the context is running, then stops the context. The action is run
+     * from contextDestroyed and the value of "shared" is read after it. Nothing may be sent to the other nodes.
+     */
+    private void stopWithDestroyAction(Context context, List<Object> replaced, List<Object> removed, List<Object> read,
+            Consumer<ServletContext> action, CountingChannel channel) {
+        context.setApplicationEventListeners(new Object[] { new ServletContextAttributeListener() {
+            @Override
+            public void attributeReplaced(ServletContextAttributeEvent event) {
+                if (replaced != null) {
+                    replaced.add(event.getValue());
+                }
+            }
+
+            @Override
+            public void attributeRemoved(ServletContextAttributeEvent event) {
+                if (removed != null) {
+                    removed.add(event.getValue());
+                }
+            }
+        } });
+        context.setApplicationLifecycleListeners(new Object[] { new ServletContextListener() {
+            @Override
+            public void contextDestroyed(ServletContextEvent event) {
+                action.accept(event.getServletContext());
+                read.add(event.getServletContext().getAttribute("shared"));
+            }
+        } });
+        context.getServletContext().setAttribute("shared", "old");
+        int sent = channel.sendCalls.get();
+
+        try {
+            context.stop();
+        } catch (LifecycleException e) {
+            throw new IllegalStateException(e);
+        }
+
+        Assert.assertEquals(sent, channel.sendCalls.get());
+    }
+
+    private Context startContextWithReplicatedMap(CountingChannel channel) throws Exception {
+        return startContextWithReplicatedMap(channel, null, null);
+    }
+
+    private Context startContextWithReplicatedMap(CountingChannel channel, String startupName,
+            Object startupValue) throws Exception {
+        return startContext(channel, startupName, startupValue, true);
+    }
+
+    private Context startContext(CountingChannel channel, String startupName, Object startupValue,
+            boolean replicatedMap) throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        Host host = tomcat.getHost();
+        if (host instanceof StandardHost) {
+            ((StandardHost) host).setContextClass(ReplicatedContext.class.getName());
+        }
+        File root = new File("test/webapp");
+        ReplicatedContext context = (ReplicatedContext) tomcat.addWebapp(host, "", root.getAbsolutePath());
+        if (startupName != null) {
+            context.addServletContainerInitializer(
+                    (c, ctx) -> ctx.setAttribute(startupName, startupValue), null);
+        }
+        tomcat.start();
+        if (!replicatedMap) {
+            return context;
+        }
+
+        // Without a cluster, the context uses a local attribute map, so replace it with a replicated one
+        ReplicatedMap<String,Object> map =
+                new ReplicatedMap<>(context, channel, 1000, "TestReplicatedContext", null) {
+                    {
+                        memberAlive(new MemberImpl("localhost", 4040, -1));
+                    }
+                };
+        getReplApplContext(context).setAttributeMap(map);
+        return context;
+    }
+
+    private static final class CountingChannel extends GroupChannel {
+
+        private final AtomicInteger sendCalls = new AtomicInteger();
+
+        @Override
+        public Member getMember(Member mbr) {
+            return mbr;
+        }
+
+        @Override
+        public UniqueId send(Member[] destination, Serializable msg, int options, ErrorHandler handler) {
+            sendCalls.incrementAndGet();
+            return new UniqueId();
+        }
     }
 
     private static ReplicatedContext.ReplApplContext getReplApplContext(Context context) throws Exception {
