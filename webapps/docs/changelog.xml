@@ -812,6 +812,11 @@
         Previously the renegotiation needed to obtain a client certificate
         failed and the connection was closed. (abernal)
       </fix>
+      <fix>
+        Add the missing message used when FIPS mode is requested with the FFM
+        based OpenSSL support and OpenSSL 3 but the FIPS provider is not the
+        default provider. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">
