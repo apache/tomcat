@@ -1125,6 +1125,13 @@
         <code>setCatalog(null)</code> calls and borrow failures while allowing
         null catalog reads to be cached. (remm)
       </fix>
+      <fix>
+        Restore a borrower-changed transaction isolation level to the
+        session's initial level after a configured default isolation level
+        has been permanently refused, and fail and retire the connection when
+        that baseline cannot be restored or is unknown, instead of leaking the
+        borrower's isolation setting to the next borrower. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Other">
