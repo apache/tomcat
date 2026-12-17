@@ -50,6 +50,7 @@ import org.apache.tomcat.util.buf.ByteChunk;
 import org.apache.tomcat.util.buf.MessageBytes;
 import org.apache.tomcat.util.http.Method;
 import org.apache.tomcat.util.http.MimeHeaders;
+import org.apache.tomcat.util.http.parser.HttpParser;
 import org.apache.tomcat.util.net.AbstractEndpoint.Handler.SocketState;
 import org.apache.tomcat.util.net.ApplicationBufferHandler;
 import org.apache.tomcat.util.net.SSLSupport;
@@ -961,7 +962,19 @@ public class AjpProcessor extends AbstractProcessor {
 
         tmpMB.recycle();
 
+        /*
+         * RFC 9110, section 5.1 requires a field name to be a token. Remove any header with an invalid name before the
+         * number of headers is written so that removing them does not require the AJP message to be restarted.
+         */
         int numHeaders = headers.size();
+        for (int i = 0; i < numHeaders; i++) {
+            if (!HttpParser.isToken(headers.getName(i).toString())) {
+                log.warn(sm.getString("ajpprocessor.response.invalidHeader", headers.getName(i), headers.getValue(i)));
+                headers.removeHeader(i--);
+                numHeaders--;
+            }
+        }
+
         boolean needAjpMessageHeader = true;
         while (needAjpMessageHeader) {
             // Write AJP message header

@@ -23,6 +23,7 @@ import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -90,6 +91,10 @@ public class DeltaManager extends ClusterManagerBase {
     private boolean receiverQueue = false;
     private boolean stateTimestampDrop = true;
     private volatile long stateTransferCreateSendTime;
+    /**
+     * The wall clock time at which the current request for all sessions was created. Used for log messages only.
+     */
+    private volatile long stateTransferRequestTime;
 
     // -------------------------------------------------------- stats attributes
 
@@ -826,6 +831,9 @@ public class DeltaManager extends ClusterManagerBase {
     public synchronized void getAllClusterSessions() {
         if (cluster != null && cluster.getMembers().length > 0) {
             long beforeSendTime = System.currentTimeMillis();
+            // The start of the operation on the monotonic clock, from which waitForSendAllSessions() measures the
+            // durations it reports, so that they include the time taken to send the request
+            long beforeSendTimeNanos = System.nanoTime();
             Member mbr = findSessionMasterMember();
             if (mbr == null) { // No domain member found
                 return;
@@ -835,6 +843,7 @@ public class DeltaManager extends ClusterManagerBase {
             msg.setTimestamp(beforeSendTime);
             // set reference time
             stateTransferCreateSendTime = beforeSendTime;
+            stateTransferRequestTime = beforeSendTime;
             // request session state
             if (enableStatistics) {
                 counterSend_EVT_GET_ALL_SESSIONS.incrementAndGet();
@@ -856,7 +865,7 @@ public class DeltaManager extends ClusterManagerBase {
                 }
                 // FIXME At sender ack mode this method check only the state
                 // transfer and resend is a problem!
-                waitForSendAllSessions(beforeSendTime);
+                waitForSendAllSessions(beforeSendTimeNanos);
             } finally {
                 synchronized (receivedMessageQueue) {
                     for (SessionMessage smsg : receivedMessageQueue) {
@@ -911,11 +920,10 @@ public class DeltaManager extends ClusterManagerBase {
      * Wait that cluster session state is transferred or timeout after 60 Sec With stateTransferTimeout == -1 wait that
      * backup is transferred (forever mode)
      *
-     * @param beforeSendTime Start instant of the operation
+     * @param beforeSendTime Start instant of the operation, measured with {@link System#nanoTime()}
      */
     protected void waitForSendAllSessions(long beforeSendTime) {
-        long reqStart = System.currentTimeMillis();
-        long reqNow = reqStart;
+        long reqStart = System.nanoTime();
         boolean isTimeout = false;
         if (getStateTransferTimeout() > 0) {
             // wait that state is transferred with timeout check
@@ -925,8 +933,7 @@ public class DeltaManager extends ClusterManagerBase {
                 } catch (Exception ignore) {
                     // Ignore
                 }
-                reqNow = System.currentTimeMillis();
-                isTimeout = ((reqNow - reqStart) > (1000L * getStateTransferTimeout()));
+                isTimeout = (System.nanoTime() - reqStart) > TimeUnit.SECONDS.toNanos(getStateTransferTimeout());
             } while ((!getStateTransferred()) && (!isTimeout) && (!isNoContextManagerReceived()));
         } else {
             if (getStateTransferTimeout() == -1) {
@@ -938,24 +945,27 @@ public class DeltaManager extends ClusterManagerBase {
                         // Ignore
                     }
                 } while ((!getStateTransferred()) && (!isNoContextManagerReceived()));
-                reqNow = System.currentTimeMillis();
             }
         }
+        long duration = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - beforeSendTime);
+        // Report the wall clock time captured when the request was created so that the date matches the timestamp of
+        // the request even if the system clock has changed since
+        Date startDate = new Date(stateTransferRequestTime);
         if (isTimeout) {
             if (enableStatistics) {
                 counterNoStateTransferred.incrementAndGet();
             }
-            log.error(sm.getString("deltaManager.noSessionState", getName(), new Date(beforeSendTime),
-                    Long.valueOf(reqNow - beforeSendTime)));
+            log.error(sm.getString("deltaManager.noSessionState", getName(), startDate,
+                    Long.valueOf(duration)));
         } else if (isNoContextManagerReceived()) {
             if (log.isWarnEnabled()) {
-                log.warn(sm.getString("deltaManager.noContextManager", getName(), new Date(beforeSendTime),
-                        Long.valueOf(reqNow - beforeSendTime)));
+                log.warn(sm.getString("deltaManager.noContextManager", getName(), startDate,
+                        Long.valueOf(duration)));
             }
         } else {
             if (log.isInfoEnabled()) {
-                log.info(sm.getString("deltaManager.sessionReceived", getName(), new Date(beforeSendTime),
-                        Long.valueOf(reqNow - beforeSendTime)));
+                log.info(sm.getString("deltaManager.sessionReceived", getName(), startDate,
+                        Long.valueOf(duration)));
             }
         }
     }
@@ -1084,8 +1094,9 @@ public class DeltaManager extends ClusterManagerBase {
         }
         // check to see if we need to send out an access message
         if (!expires && (msg == null)) {
-            long replDelta = System.currentTimeMillis() - session.getLastTimeReplicated();
-            if (session.getMaxInactiveInterval() > 0 && replDelta > (session.getMaxInactiveInterval() * 1000L)) {
+            long replDelta = System.nanoTime() - session.getLastTimeReplicatedNanos();
+            if (session.getMaxInactiveInterval() > 0 &&
+                    replDelta > TimeUnit.SECONDS.toNanos(session.getMaxInactiveInterval())) {
                 if (enableStatistics) {
                     counterSend_EVT_SESSION_ACCESSED.incrementAndGet();
                 }
@@ -1099,8 +1110,7 @@ public class DeltaManager extends ClusterManagerBase {
 
         // update last replicated time
         if (msg != null) {
-            session.setLastTimeReplicated(System.currentTimeMillis());
-            msg.setTimestamp(session.getLastTimeReplicated());
+            msg.setTimestamp(session.updateLastTimeReplicated());
         }
         return msg;
     }
@@ -1109,7 +1119,7 @@ public class DeltaManager extends ClusterManagerBase {
      * Reset manager statistics
      */
     public synchronized void resetStatistics() {
-        processingTime = 0;
+        setProcessingTime(0);
         expiredSessions.set(0);
         synchronized (sessionCreationTiming) {
             sessionCreationTiming.clear();
@@ -1177,6 +1187,7 @@ public class DeltaManager extends ClusterManagerBase {
         int expireIndirect = 0;
 
         long timeNow = 0;
+        long start = System.nanoTime();
         if (log.isTraceEnabled()) {
             timeNow = System.currentTimeMillis();
             log.trace("Start expire all sessions " + getName() + " at " + timeNow + " sessioncount " + sessions.length);
@@ -1194,8 +1205,8 @@ public class DeltaManager extends ClusterManagerBase {
             } // end if
         } // for
         if (log.isTraceEnabled()) {
-            long timeEnd = System.currentTimeMillis();
-            log.trace("End expire sessions " + getName() + " expire processingTime " + (timeEnd - timeNow) +
+            long timeEnd = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+            log.trace("End expire sessions " + getName() + " expire processingTime " + timeEnd +
                     " expired direct sessions: " + expireDirect + " expired direct sessions: " + expireIndirect);
         }
     }

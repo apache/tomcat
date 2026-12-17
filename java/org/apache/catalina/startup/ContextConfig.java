@@ -43,6 +43,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 import jakarta.servlet.MultipartConfigElement;
@@ -322,13 +323,15 @@ public class ContextConfig implements LifecycleListener {
      */
     protected void applicationAnnotationsConfig() {
 
-        long t1 = System.currentTimeMillis();
+        long t1 = System.nanoTime();
 
         WebAnnotationSet.loadApplicationAnnotations(context);
 
-        long t2 = System.currentTimeMillis();
+        long t2 = System.nanoTime();
         if (context instanceof StandardContext) {
-            ((StandardContext) context).setStartupTime(t2 - t1 + ((StandardContext) context).getStartupTime());
+            long startupTimeMillis = TimeUnit.NANOSECONDS.toMillis(t2 - t1);
+            long startupTime = ((StandardContext) context).getStartupTime();
+            ((StandardContext) context).setStartupTime(startupTimeMillis + startupTime);
         }
     }
 

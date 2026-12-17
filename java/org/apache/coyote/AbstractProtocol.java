@@ -1004,7 +1004,11 @@ public abstract class AbstractProtocol<S> implements ProtocolHandler, MBeanRegis
                 }
                 if (timeoutEnabled) {
                     timeoutFuture = getUtilityExecutor().scheduleAtFixedRate(() -> {
-                        long now = System.currentTimeMillis();
+                        long now = System.nanoTime();
+                        if (now == Long.MIN_VALUE) {
+                            // Valid time but timeoutAsync() uses it to force a timeout. 1ns makes no difference here.
+                            now++;
+                        }
                         for (Processor processor : waitingProcessors) {
                             processor.timeoutAsync(now);
                         }
@@ -1086,7 +1090,7 @@ public abstract class AbstractProtocol<S> implements ProtocolHandler, MBeanRegis
         stopAsyncTimeout();
         // Timeout any waiting processor
         for (Processor processor : waitingProcessors) {
-            processor.timeoutAsync(-1);
+            processor.timeoutAsync(Long.MIN_VALUE);
         }
 
         endpoint.stop();

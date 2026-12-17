@@ -253,7 +253,8 @@ public class TestTlsChannel {
             FutureTask<IOException> serverTask = new FutureTask<>(() -> {
                 try (SocketChannel socket = server.accept()) {
                     socket.socket().setSoTimeout(5000);
-                    try (TlsChannel tls = new TlsChannel(socket.socket(), serverContext.createServerEngine())) {
+                    try (@SuppressWarnings("unused")
+                            TlsChannel tls = new TlsChannel(socket.socket(), serverContext.createServerEngine())) {
                         return null;
                     } catch (IOException e) {
                         return e;
@@ -272,7 +273,8 @@ public class TestTlsChannel {
                         s.getOutputStream().flush();
                     }
                 } else {
-                    try (TlsChannel tls = new TlsChannel(s, clientContext.createClientEngine())) {
+                    try (@SuppressWarnings("unused")
+                            TlsChannel tls = new TlsChannel(s, clientContext.createClientEngine())) {
                         Assert.fail("The handshake should have failed");
                     } catch (IOException e) {
                         clientException = e;

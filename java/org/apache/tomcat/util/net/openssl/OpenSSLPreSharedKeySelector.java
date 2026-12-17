@@ -42,10 +42,18 @@ public class OpenSSLPreSharedKeySelector implements PreSharedKeySelector {
      * Creates a selector for the given set of pre-shared keys.
      *
      * @param psks The pre-shared keys to select from
-     * @throws IllegalArgumentException if multiple pre-shared keys share the same identity
+     * @throws IllegalArgumentException if a pre-shared key is missing its identity or key, or if
+     *             multiple pre-shared keys share the same identity
      */
     public OpenSSLPreSharedKeySelector(Set<SSLHostConfigPreSharedKey> psks) {
         for (SSLHostConfigPreSharedKey psk : psks) {
+            if (psk.getIdentity() == null) {
+                throw new IllegalArgumentException(sm.getString("opensslPreSharedKeySelector.identity.missing"));
+            }
+            byte[] key = psk.getKeyInternal();
+            if (key == null || key.length == 0) {
+                throw new IllegalArgumentException(sm.getString("opensslPreSharedKeySelector.key.missing"));
+            }
             SSLHostConfigPreSharedKey old = identityToKeyMap.put(psk.getIdentity(), psk);
             if (old != null) {
                 throw new IllegalArgumentException(sm.getString("opensslPreSharedKeySelector.identity.duplicate",

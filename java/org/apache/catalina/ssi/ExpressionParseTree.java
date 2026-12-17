@@ -302,6 +302,20 @@ public class ExpressionParseTree {
 
 
         /**
+         * Determines if this node was written as a regular expression literal (/.../) in the expression. This is
+         * determined from the text of the expression before any variable substitution so that the value of a
+         * variable, which may be controlled by the client, can never cause the node to be treated as a regular
+         * expression.
+         *
+         * @return {@code true} if the node was written as a regular expression literal
+         */
+        boolean isRegularExpression() {
+            int len = value.length();
+            return len > 1 && value.charAt(0) == '/' && value.charAt(len - 1) == '/';
+        }
+
+
+        /**
          * Returns true if the string is not empty.
          */
         @Override
@@ -441,10 +455,14 @@ public class ExpressionParseTree {
     private abstract class CompareNode extends OppNode {
         protected int compareBranches() {
             String val1 = ((StringNode) left).getValue();
-            String val2 = ((StringNode) right).getValue();
+            StringNode rightNode = (StringNode) right;
+            String val2 = rightNode.getValue();
 
             int val2Len = val2.length();
-            if (val2Len > 1 && val2.charAt(0) == '/' && val2.charAt(val2Len - 1) == '/') {
+            // Only a regular expression written in the expression is treated as one. The decision is not made on the
+            // value after variable substitution as that could be controlled by the client.
+            if (rightNode.isRegularExpression() && val2Len > 1 && val2.charAt(0) == '/' &&
+                    val2.charAt(val2Len - 1) == '/') {
                 // Treat as a regular expression
                 String expr = val2.substring(1, val2Len - 1);
                 ssiMediator.clearMatchGroups();

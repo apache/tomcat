@@ -29,6 +29,7 @@ import org.apache.catalina.Container;
 import org.apache.catalina.Context;
 import org.apache.catalina.Engine;
 import org.apache.catalina.Host;
+import org.apache.catalina.Lifecycle;
 import org.apache.catalina.LifecycleException;
 import org.apache.catalina.LifecycleState;
 import org.apache.catalina.Manager;
@@ -643,7 +644,13 @@ public class SimpleTcpCluster extends LifecycleMBeanBase
     }
 
     /**
-     * register all cluster valve to host or engine
+     * Register all cluster valves with the pipeline of the host or engine.
+     * <p>
+     * If the cluster has been stopped and is being started again, the valves are the same instances that were removed
+     * from the pipeline when the cluster was stopped (see {@link #unregisterClusterValve()}). If the container is
+     * running, adding a valve to the pipeline also starts it. If the container is not running, which is the case if
+     * the cluster is being started as part of starting the container, the pipeline starts the valves when the
+     * container starts it.
      */
     protected void registerClusterValve() {
         if (container != null) {
@@ -653,15 +660,26 @@ public class SimpleTcpCluster extends LifecycleMBeanBase
                     log.trace("Invoking addValve on " + getContainer() + " with class=" + valve.getClass().getName());
                 }
                 if (valve != null) {
-                    container.getPipeline().addValve(valve);
+                    // Set the cluster before adding the valve. If the container is running, adding the valve starts
+                    // it and a valve that has been stopped with the cluster no longer has a reference to the cluster.
+                    // The valve must have its cluster when it starts. If starting the valve fails, the pipeline
+                    // destroys it.
                     valve.setCluster(this);
+                    container.getPipeline().addValve(valve);
                 }
             }
         }
     }
 
     /**
-     * unregister all cluster valve to host or engine
+     * Unregister all cluster valves from the host or engine.
+     * <p>
+     * The valves are stopped and removed from the pipeline but they are not destroyed. A destroyed valve can't be
+     * started again so destroying the valves would lose the configuration of any valve that was configured rather than
+     * created by default and would leave anything that holds a reference to a valve (such as a cluster manager) with a
+     * valve that can no longer be used. The cluster retains the valves so that, if it is started again,
+     * {@link #registerClusterValve()} can add the same valves to the pipeline again. The cluster is responsible for
+     * destroying the valves and does so when the cluster is destroyed (see {@link #destroyInternal()}).
      */
     protected void unregisterClusterValve() {
         if (container != null) {
@@ -671,7 +689,7 @@ public class SimpleTcpCluster extends LifecycleMBeanBase
                     log.trace("Invoking removeValve on " + getContainer() + " with class=" + valve.getClass().getName());
                 }
                 if (valve != null) {
-                    container.getPipeline().removeValve(valve);
+                    container.getPipeline().removeValve(valve, false);
                     valve.setCluster(null);
                 }
             }
@@ -785,6 +803,18 @@ public class SimpleTcpCluster extends LifecycleMBeanBase
         if (onameClusterDeployer != null) {
             unregister(onameClusterDeployer);
             onameClusterDeployer = null;
+        }
+        // The valves were stopped and removed from the pipeline, but not destroyed, when the cluster was stopped so
+        // that they could be used again if the cluster was started again. The cluster won't be started again so
+        // destroy them now. A valve that has already been destroyed (for example, by the pipeline) is skipped.
+        for (Valve v : valves) {
+            if (v instanceof Lifecycle lifecycle && lifecycle.getState() != LifecycleState.DESTROYED) {
+                try {
+                    lifecycle.destroy();
+                } catch (LifecycleException e) {
+                    log.error(sm.getString("simpleTcpCluster.valve.destroyFail", v.getClass().getName()), e);
+                }
+            }
         }
         super.destroyInternal();
     }

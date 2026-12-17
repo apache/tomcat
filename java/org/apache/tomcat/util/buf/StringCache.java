@@ -24,6 +24,7 @@ import java.util.HashMap;
 import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.TreeMap;
+import java.util.concurrent.TimeUnit;
 
 import org.apache.juli.logging.Log;
 import org.apache.juli.logging.LogFactory;
@@ -240,10 +241,12 @@ public class StringCache {
         synchronized (bcStats) {
             bcCache = null;
             bcCount = 0;
+            bcStats.clear();
         }
         synchronized (ccStats) {
             ccCache = null;
             ccCount = 0;
+            ccStats.clear();
         }
     }
 
@@ -294,7 +297,7 @@ public class StringCache {
                     // which case the cache must be created, or we just update
                     // the count for the string
                     if (bcCount > trainThreshold) {
-                        long t1 = System.currentTimeMillis();
+                        long t1 = System.nanoTime();
                         // Sort the entries according to occurrence
                         TreeMap<Integer,ArrayList<ByteEntry>> tempMap = new TreeMap<>();
                         for (Entry<ByteEntry,int[]> item : bcStats.entrySet()) {
@@ -321,13 +324,9 @@ public class StringCache {
                                 ByteEntry entry = list.get(i);
                                 tempChunk.setBytes(entry.name, 0, entry.name.length);
                                 int insertPos = findClosest(tempChunk, tempbcCache, n);
-                                if (insertPos == n) {
-                                    tempbcCache[n + 1] = entry;
-                                } else {
-                                    System.arraycopy(tempbcCache, insertPos + 1, tempbcCache, insertPos + 2,
-                                            n - insertPos - 1);
-                                    tempbcCache[insertPos + 1] = entry;
-                                }
+                                System.arraycopy(tempbcCache, insertPos + 1, tempbcCache, insertPos + 2,
+                                        n - insertPos - 1);
+                                tempbcCache[insertPos + 1] = entry;
                                 n++;
                             }
                             tempMap.remove(key);
@@ -336,14 +335,18 @@ public class StringCache {
                         bcStats.clear();
                         bcCache = tempbcCache;
                         if (log.isDebugEnabled()) {
-                            long t2 = System.currentTimeMillis();
-                            log.debug(sm.getString("stringCache.byteTime", Long.valueOf(t2 - t1)));
+                            long t2 = System.nanoTime();
+                            log.debug(sm.getString("stringCache.byteTime",
+                                    Long.valueOf(TimeUnit.NANOSECONDS.toMillis(t2 - t1))));
                         }
                     } else {
                         bcCount++;
                         // Allocate new ByteEntry for the lookup
                         ByteEntry entry = new ByteEntry();
                         entry.value = value;
+                        // The actions are part of the key so they must be set before the lookup
+                        entry.malformedInputAction = malformedInputAction;
+                        entry.unmappableCharacterAction = unmappableCharacterAction;
                         int[] count = bcStats.get(entry);
                         if (count == null) {
                             int end = bc.getEnd();
@@ -353,8 +356,6 @@ public class StringCache {
                             System.arraycopy(bc.getBuffer(), start, entry.name, 0, end - start);
                             // Set encoding
                             entry.charset = bc.getCharset();
-                            entry.malformedInputAction = malformedInputAction;
-                            entry.unmappableCharacterAction = unmappableCharacterAction;
                             // Initialize occurrence count to one
                             count = new int[1];
                             count[0] = 1;
@@ -407,7 +408,7 @@ public class StringCache {
                     // which case the cache must be created, or we just update
                     // the count for the string
                     if (ccCount > trainThreshold) {
-                        long t1 = System.currentTimeMillis();
+                        long t1 = System.nanoTime();
                         // Sort the entries according to occurrence
                         TreeMap<Integer,ArrayList<CharEntry>> tempMap = new TreeMap<>();
                         for (Entry<CharEntry,int[]> item : ccStats.entrySet()) {
@@ -435,13 +436,9 @@ public class StringCache {
                                 CharEntry entry = list.get(i);
                                 tempChunk.setChars(entry.name, 0, entry.name.length);
                                 int insertPos = findClosest(tempChunk, tempccCache, n);
-                                if (insertPos == n) {
-                                    tempccCache[n + 1] = entry;
-                                } else {
-                                    System.arraycopy(tempccCache, insertPos + 1, tempccCache, insertPos + 2,
-                                            n - insertPos - 1);
-                                    tempccCache[insertPos + 1] = entry;
-                                }
+                                System.arraycopy(tempccCache, insertPos + 1, tempccCache, insertPos + 2,
+                                        n - insertPos - 1);
+                                tempccCache[insertPos + 1] = entry;
                                 n++;
                             }
                             tempMap.remove(key);
@@ -450,8 +447,9 @@ public class StringCache {
                         ccStats.clear();
                         ccCache = tempccCache;
                         if (log.isDebugEnabled()) {
-                            long t2 = System.currentTimeMillis();
-                            log.debug(sm.getString("stringCache.charTime", Long.valueOf(t2 - t1)));
+                            long t2 = System.nanoTime();
+                            log.debug(sm.getString("stringCache.charTime",
+                                    Long.valueOf(TimeUnit.NANOSECONDS.toMillis(t2 - t1))));
                         }
                     } else {
                         ccCount++;

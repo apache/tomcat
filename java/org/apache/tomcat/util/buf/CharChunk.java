@@ -34,9 +34,11 @@ public final class CharChunk extends AbstractChunk implements CharSequence {
     public interface CharInputChannel {
 
         /**
-         * Read new characters.
+         * Read new characters and add them to the chunk. A return value of 0 means that no characters are available
+         * yet. That is fine for reads into an array but {@link CharChunk#subtract()}, which reads a single character,
+         * cannot report it and fails, so to support that method this must add at least one character or return -1.
          *
-         * @return The number of characters read
+         * @return The number of characters read or -1 at the end of the data
          *
          * @throws IOException If an I/O error occurs during reading
          */
@@ -327,11 +329,14 @@ public final class CharChunk extends AbstractChunk implements CharSequence {
      *
      * @return the character or -1 if end of stream
      *
-     * @throws IOException If an I/O error occurs
+     * @throws IOException If an I/O error occurs or the input channel did not add any characters
      */
     public int subtract() throws IOException {
         if (checkEof()) {
             return -1;
+        }
+        if (end == start) {
+            throw new IOException(sm.getString("chunk.noData"));
         }
         return buff[start++];
     }
@@ -383,7 +388,9 @@ public final class CharChunk extends AbstractChunk implements CharSequence {
                     sm.getString("chunk.overflow", Integer.valueOf(getLimit()), Integer.valueOf(buff.length)));
         }
         out.realWriteChars(buff, start, end - start);
-        end = start;
+        // The chunk is now empty so make the whole buffer available again
+        start = 0;
+        end = 0;
     }
 
 
@@ -397,7 +404,7 @@ public final class CharChunk extends AbstractChunk implements CharSequence {
         int limit = getLimitInternal();
 
         long newSize;
-        long desiredSize = end + count;
+        long desiredSize = (long) end + count;
 
         // Can't grow above the limit
         if (desiredSize > limit) {

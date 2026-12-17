@@ -168,23 +168,27 @@ public class WebAnnotationSet {
      * Process the annotations on a context for a given className.
      *
      * @param context The context which will have its annotations processed
-     * @param clazz   The class to examine for Servlet annotations
+     * @param clazz   The class to examine for Servlet annotations. The Resource and Resources annotations are also
+     *                    processed for all of its superclasses.
      */
     protected static void loadClassAnnotation(Context context, Class<?> clazz) {
         /*
-         * Process Resource annotation. Ref JSR 250
+         * Process Resource and Resources annotations. Ref JSR 250
+         *
+         * Neither annotation is inherited so, as for the annotated fields and methods (see loadFieldsAnnotation()),
+         * the whole class hierarchy is scanned. Without this, a resource declared on a class annotation of a
+         * superclass would not be registered for a component that extends that class.
          */
-        Resource resourceAnnotation = clazz.getAnnotation(Resource.class);
-        if (resourceAnnotation != null) {
-            addResource(context, resourceAnnotation);
-        }
-        /*
-         * Process Resources annotation. Ref JSR 250
-         */
-        Resources resourcesAnnotation = clazz.getAnnotation(Resources.class);
-        if (resourcesAnnotation != null && resourcesAnnotation.value() != null) {
-            for (Resource resource : resourcesAnnotation.value()) {
-                addResource(context, resource);
+        for (Class<?> c = clazz; c != null; c = c.getSuperclass()) {
+            Resource resourceAnnotation = c.getAnnotation(Resource.class);
+            if (resourceAnnotation != null) {
+                addResource(context, resourceAnnotation);
+            }
+            Resources resourcesAnnotation = c.getAnnotation(Resources.class);
+            if (resourcesAnnotation != null && resourcesAnnotation.value() != null) {
+                for (Resource resource : resourcesAnnotation.value()) {
+                    addResource(context, resource);
+                }
             }
         }
         /*
@@ -208,12 +212,18 @@ public class WebAnnotationSet {
      */
     protected static void loadFieldsAnnotation(Context context, Class<?> clazz) {
         // Initialize the annotations
-        for (Field field : clazz.getDeclaredFields()) {
-            Resource annotation = field.getAnnotation(Resource.class);
-            if (annotation != null) {
-                String defaultName = clazz.getName() + SEPARATOR + field.getName();
-                Class<?> defaultType = field.getType();
-                addResource(context, annotation, defaultName, defaultType);
+        // The runtime injection engine (DefaultInstanceManager) matches injection targets across the
+        // whole class hierarchy, so the whole hierarchy is scanned here. The declaring class is used
+        // for the default JNDI name, exactly as the injection engine derives the lookup name for
+        // members without an explicit name.
+        for (Class<?> c = clazz; c != null; c = c.getSuperclass()) {
+            for (Field field : c.getDeclaredFields()) {
+                Resource annotation = field.getAnnotation(Resource.class);
+                if (annotation != null) {
+                    String defaultName = c.getName() + SEPARATOR + field.getName();
+                    Class<?> defaultType = field.getType();
+                    addResource(context, annotation, defaultName, defaultType);
+                }
             }
         }
     }
@@ -227,17 +237,20 @@ public class WebAnnotationSet {
      */
     protected static void loadMethodsAnnotation(Context context, Class<?> clazz) {
         // Initialize the annotations
-        for (Method method : clazz.getDeclaredMethods()) {
-            Resource annotation = method.getAnnotation(Resource.class);
-            if (annotation != null) {
-                if (!Introspection.isValidSetter(method)) {
-                    throw new IllegalArgumentException(sm.getString("webAnnotationSet.invalidInjection"));
+        // See loadFieldsAnnotation(): the whole class hierarchy is scanned
+        for (Class<?> c = clazz; c != null; c = c.getSuperclass()) {
+            for (Method method : c.getDeclaredMethods()) {
+                Resource annotation = method.getAnnotation(Resource.class);
+                if (annotation != null) {
+                    if (!Introspection.isValidSetter(method)) {
+                        throw new IllegalArgumentException(sm.getString("webAnnotationSet.invalidInjection"));
+                    }
+
+                    String defaultName = c.getName() + SEPARATOR + Introspection.getPropertyName(method);
+
+                    Class<?> defaultType = (method.getParameterTypes()[0]);
+                    addResource(context, annotation, defaultName, defaultType);
                 }
-
-                String defaultName = clazz.getName() + SEPARATOR + Introspection.getPropertyName(method);
-
-                Class<?> defaultType = (method.getParameterTypes()[0]);
-                addResource(context, annotation, defaultName, defaultType);
             }
         }
     }

@@ -25,6 +25,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import jakarta.servlet.ServletContext;
@@ -100,7 +101,7 @@ public final class JspRuntimeContext {
         // directory, start the background compilation thread
         String appBase = context.getRealPath("/");
         if (!options.getDevelopment() && appBase != null && options.getCheckInterval() > 0) {
-            lastCompileCheck = System.currentTimeMillis();
+            lastCompileCheckNanos = Long.valueOf(System.nanoTime());
         }
 
         if (options.getMaxLoadedJsps() > 0) {
@@ -124,8 +125,10 @@ public final class JspRuntimeContext {
     private final Options options;
     private final ClassLoader parentClassLoader;
     private final String classpath;
-    private volatile long lastCompileCheck = -1L;
-    private volatile long lastJspQueueUpdate = System.currentTimeMillis();
+    /* Timestamp of the last background compile check, measured with System.nanoTime().
+       null means that background checking is disabled. */
+    private volatile Long lastCompileCheckNanos = null;
+    private volatile long lastJspQueueUpdateNanos = System.nanoTime();
     /* JSP idle timeout in milliseconds */
     private long jspIdleTimeout;
 
@@ -302,13 +305,14 @@ public final class JspRuntimeContext {
      */
     public void checkCompile() {
 
-        if (lastCompileCheck < 0) {
+        Long lastCompileCheckNanos = this.lastCompileCheckNanos;
+        if (lastCompileCheckNanos == null) {
             // Checking was disabled
             return;
         }
-        long now = System.currentTimeMillis();
-        if (now > (lastCompileCheck + (options.getCheckInterval() * 1000L))) {
-            lastCompileCheck = now;
+        long now = System.nanoTime();
+        if (now - lastCompileCheckNanos.longValue() > TimeUnit.SECONDS.toNanos(options.getCheckInterval())) {
+            this.lastCompileCheckNanos = Long.valueOf(now);
         } else {
             return;
         }
@@ -382,10 +386,21 @@ public final class JspRuntimeContext {
     /**
      * Returns the last time the update background task has run.
      *
-     * @return last time the update background task has run
+     * @return last time the update background task has run in milliseconds since the epoch, derived from the current
+     *             value of {@link System#currentTimeMillis()} and the time elapsed since the task ran
      */
     public long getLastJspQueueUpdate() {
-        return lastJspQueueUpdate;
+        return System.currentTimeMillis() - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - lastJspQueueUpdateNanos);
+    }
+
+    /**
+     * Returns the last time the update background task has run for use in calculating elapsed time or identifying a
+     * run of the task.
+     *
+     * @return last time the update background task has run, measured with {@link System#nanoTime()}
+     */
+    public long getLastJspQueueUpdateNanos() {
+        return lastJspQueueUpdateNanos;
     }
 
 
@@ -478,17 +493,18 @@ public final class JspRuntimeContext {
             log.trace(Localizer.getMessage("jsp.message.jsp_unload_check", context.getContextPath(), "" + jsps.size(),
                     "" + queueLength));
         }
-        long now = System.currentTimeMillis();
+        long now = System.nanoTime();
         if (jspIdleTimeout > 0) {
-            long unloadBefore = now - jspIdleTimeout;
+            long jspIdleTimeoutNanos = TimeUnit.MILLISECONDS.toNanos(jspIdleTimeout);
             Object[] wrappers = jsps.values().toArray();
             for (Object wrapper : wrappers) {
                 JspServletWrapper jsw = (JspServletWrapper) wrapper;
                 synchronized (jsw) {
-                    if (jsw.getLastUsageTime() < unloadBefore) {
+                    if (now - jsw.getLastUsageTimeNanos() > jspIdleTimeoutNanos) {
                         if (log.isTraceEnabled()) {
                             log.trace(Localizer.getMessage("jsp.message.jsp_removed_idle", jsw.getJspUri(),
-                                    context.getContextPath(), "" + (now - jsw.getLastUsageTime())));
+                                    context.getContextPath(),
+                                    "" + TimeUnit.NANOSECONDS.toMillis(now - jsw.getLastUsageTimeNanos())));
                         }
                         if (jspQueue != null) {
                             jspQueue.remove(jsw.getUnloadHandle());
@@ -498,6 +514,6 @@ public final class JspRuntimeContext {
                 }
             }
         }
-        lastJspQueueUpdate = now;
+        lastJspQueueUpdateNanos = now;
     }
 }

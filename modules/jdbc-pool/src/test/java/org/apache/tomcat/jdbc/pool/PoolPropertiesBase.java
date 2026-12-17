@@ -1036,6 +1036,38 @@ abstract class PoolPropertiesBase {
     }
 
     @Test
+    void toStringMasksUserinfoPasswordsCarryingANestedSchemeSeparator() {
+        String[][] cases = {
+                { "jdbc:mysql://user:pa://ss@host/db", "jdbc:mysql://user:********@host/db", "pa://ss" },
+                { "jdbc:mysql://user:p://u:s@host/db", "jdbc:mysql://user:********@host/db", "p://u:s" },
+                { "jdbc:mysql://user://ss@host/db", "jdbc:mysql://user:********@host/db", "//ss" },
+                { "jdbc:mysql://user:pa/ss://tail@host/db", "jdbc:mysql://user:********@host/db",
+                        "pa/ss://tail" },
+                { "jdbc:mysql://user:pa@ss://tail@host/db", "jdbc:mysql://user:********@host/db",
+                        "pa@ss://tail" } };
+        for (String[] testCase : cases) {
+            PoolProperties properties = new PoolProperties();
+            properties.setUrl(testCase[0]);
+
+            String asString = properties.toString();
+
+            Assertions.assertFalse(asString.contains(testCase[2]),
+                    "the password containing a nested :// must not leak: " + testCase[0] + ", was: " + asString);
+            Assertions.assertTrue(asString.contains("url=" + testCase[1]),
+                    "the user and host must stay readable around the mask: " + testCase[0] + ", was: " + asString);
+        }
+
+        PoolProperties fallback = new PoolProperties();
+        fallback.setUrl("jdbc:db://host:5432/db?fallback=jdbc:db://backup:pa://ss@h2:5432/db");
+        String fallbackDump = fallback.toString();
+        Assertions.assertFalse(fallbackDump.contains("pa://ss"),
+                "a nested :// password in a failover URL must not leak, was: " + fallbackDump);
+        Assertions.assertTrue(fallbackDump.contains(
+                        "url=jdbc:db://host:5432/db?fallback=jdbc:db://backup:********@h2:5432/db"),
+                "both URLs must stay readable around the masked password, was: " + fallbackDump);
+    }
+
+    @Test
     void toStringDoesNotMistakeAFragmentOrQueryAtSignForAUserinfoPassword() {
         String[] urls = {
                 "jdbc:mysql://host:80#frag@x",
@@ -1051,6 +1083,27 @@ abstract class PoolPropertiesBase {
                     "an '@' after the authority, in a fragment or query, must not be masked as a "
                             + "userinfo password: " + url + ", was: " + asString);
         }
+    }
+
+    @Test
+    void toStringDoesNotTreatAQueryOnlyHostPortAtSignAsAPassword() {
+        String url = "jdbc:mysql://host:5432?mail=admin@corp.com";
+        PoolProperties properties = new PoolProperties();
+        properties.setUrl(url);
+
+        String asString = properties.toString();
+        Assertions.assertTrue(asString.contains("url=" + url),
+                "a query-only host:port URL's '@' in the query must not trigger password masking, was: " + asString);
+
+        String credentialUrl = url + "&password=query-secret";
+        PoolProperties credentialProperties = new PoolProperties();
+        credentialProperties.setUrl(credentialUrl);
+        String credentialDump = credentialProperties.toString();
+        Assertions.assertFalse(credentialDump.contains("query-secret"),
+                "the actual query password must still be masked, was: " + credentialDump);
+        Assertions.assertTrue(credentialDump.contains(
+                        "url=jdbc:mysql://host:5432?mail=admin@corp.com&password=********"),
+                "only the credential pair must be masked, was: " + credentialDump);
     }
 
     @Test

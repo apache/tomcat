@@ -154,7 +154,7 @@ public class McastServiceImpl extends MembershipProviderBase {
      */
     protected final boolean localLoopbackDisabled;
 
-    private Channel channel;
+    private volatile Channel channel;
 
     /**
      * Create a new mcast service instance.
@@ -621,6 +621,32 @@ public class McastServiceImpl extends MembershipProviderBase {
     }
 
     /**
+     * Pause the receiver thread after a failed receive so that a persistent failure does not create a tight loop.
+     *
+     * @throws InterruptedException if the thread is interrupted during the pause
+     */
+    void receiveErrorBackoff() throws InterruptedException {
+        Thread.sleep(500);
+    }
+
+    /**
+     * Obtain the suffix used to identify the channel in the names of the threads created by this service.
+     *
+     * @return the channel name in square brackets or the empty string if the channel has been detached or has no name
+     */
+    String getChannelNameSuffix() {
+        // Read the field once. A full stop of the service detaches the channel while threads may still be running.
+        Channel channel = this.channel;
+        if (channel != null) {
+            String name = channel.getName();
+            if (name != null) {
+                return "[" + name + "]";
+            }
+        }
+        return "";
+    }
+
+    /**
      * Thread that receives multicast packets.
      */
     public class ReceiverThread extends Thread {
@@ -634,11 +660,7 @@ public class McastServiceImpl extends MembershipProviderBase {
          */
         public ReceiverThread() {
             super();
-            String channelName = "";
-            if (channel.getName() != null) {
-                channelName = "[" + channel.getName() + "]";
-            }
-            setName("Tribes-MembershipReceiver" + channelName);
+            setName("Tribes-MembershipReceiver" + getChannelNameSuffix());
         }
 
         @Override
@@ -665,11 +687,13 @@ public class McastServiceImpl extends MembershipProviderBase {
                     }
                     if (doRunReceiver) {
                         try {
-                            sleep(500);
+                            receiveErrorBackoff();
                         } catch (Exception ignore) {
                             // Ignore
                         }
-                        if ((++errorCounter) >= recoveryCounter) {
+                        // Re-check the flag after the sleep: the service may have been
+                        // stopped while sleeping and must not be recovered
+                        if (doRunReceiver && (++errorCounter) >= recoveryCounter) {
                             errorCounter = 0;
                             RecoveryThread.recover(McastServiceImpl.this);
                         }
@@ -699,11 +723,7 @@ public class McastServiceImpl extends MembershipProviderBase {
          */
         public SenderThread(long time) {
             this.time = time;
-            String channelName = "";
-            if (channel.getName() != null) {
-                channelName = "[" + channel.getName() + "]";
-            }
-            setName("Tribes-MembershipSender" + channelName);
+            setName("Tribes-MembershipSender" + getChannelNameSuffix());
 
         }
 
@@ -760,14 +780,23 @@ public class McastServiceImpl extends MembershipProviderBase {
                 return;
             }
 
-            Thread t = new RecoveryThread(parent);
-            String channelName = "";
-            if (parent.channel.getName() != null) {
-                channelName = "[" + parent.channel.getName() + "]";
+            boolean started = false;
+            try {
+                Thread t = new RecoveryThread(parent);
+                t.setName("Tribes-MembershipRecovery" + parent.getChannelNameSuffix());
+                t.setDaemon(true);
+                t.start();
+                started = true;
+            } finally {
+                if (!started) {
+                    /*
+                     * The recovery thread has not been started so its run() method will never reset the running flag.
+                     * Reset it here so that a failure, including an Error such as being unable to create a new thread,
+                     * does not permanently disable recovery for the whole JVM.
+                     */
+                    running.set(false);
+                }
             }
-            t.setName("Tribes-MembershipRecovery" + channelName);
-            t.setDaemon(true);
-            t.start();
         }
 
 

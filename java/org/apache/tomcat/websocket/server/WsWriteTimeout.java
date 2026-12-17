@@ -64,9 +64,15 @@ public class WsWriteTimeout implements BackgroundProcess {
              * Since it is not possible to order the endpoints by expiry time and process the endpoints in expiry time
              * order, every endpoint is checked.
              */
-            long now = System.currentTimeMillis();
             for (WsRemoteEndpointImplServer endpoint : endpointsForTimeoutCheck) {
-                if (endpoint.getTimeoutExpiry() < now) {
+                long timeoutExpiry = endpoint.getTimeoutExpiry();
+                /*
+                 * Read the current time after the expiry time. If the current time was read first, a write that
+                 * started in between could have an expiry time so far ahead of that earlier reading that the
+                 * difference overflowed and the write appeared to have timed out.
+                 */
+                long now = System.nanoTime();
+                if (timeoutExpiry != Long.MAX_VALUE && timeoutExpiry - now < 0) {
                     // Background thread, not the thread that triggered the write, so no need to use a dispatch
                     endpoint.onTimeout(false, now);
                 }

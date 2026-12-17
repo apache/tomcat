@@ -19,6 +19,7 @@ package org.apache.catalina.ha.tcp;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.regex.Pattern;
@@ -78,11 +79,12 @@ public class ReplicationValve extends ValveBase implements ClusterValve {
     protected boolean doProcessingStats = false;
 
     /**
-     * Total request time in nanoseconds.
+     * Total request time in microseconds. Microseconds retain sub-millisecond precision without the risk that the
+     * total overflows on a busy, long running instance.
      */
     protected LongAdder totalRequestTime = new LongAdder();
     /**
-     * Total send time in nanoseconds.
+     * Total send time in microseconds.
      */
     protected LongAdder totalSendTime = new LongAdder();
     /**
@@ -280,19 +282,19 @@ public class ReplicationValve extends ValveBase implements ClusterValve {
     /**
      * Return the total request time.
      *
-     * @return the total request time
+     * @return the total request time in milliseconds
      */
     public long getTotalRequestTime() {
-        return totalRequestTime.longValue();
+        return TimeUnit.MICROSECONDS.toMillis(totalRequestTime.longValue());
     }
 
     /**
      * Return the total send time.
      *
-     * @return the total send time
+     * @return the total send time in milliseconds
      */
     public long getTotalSendTime() {
-        return totalSendTime.longValue();
+        return TimeUnit.MICROSECONDS.toMillis(totalSendTime.longValue());
     }
 
     // --------------------------------------------------------- Public Methods
@@ -322,7 +324,7 @@ public class ReplicationValve extends ValveBase implements ClusterValve {
 
         // this happens before the request
         if (doStatistics()) {
-            totalstart = System.currentTimeMillis();
+            totalstart = System.nanoTime();
         }
         if (primaryIndicator) {
             createPrimaryIndicator(request);
@@ -399,7 +401,7 @@ public class ReplicationValve extends ValveBase implements ClusterValve {
      * Send a replication message for the given request.
      *
      * @param request        the request
-     * @param totalstart     the start time
+     * @param totalstart     the start time, as defined by {@link System#nanoTime()}
      * @param isCrossContext {@code true} if cross-context
      * @param isAsync        {@code true} if async
      * @param clusterManager the cluster manager
@@ -409,7 +411,7 @@ public class ReplicationValve extends ValveBase implements ClusterValve {
         // this happens after the request
         long start = 0;
         if (doStatistics()) {
-            start = System.currentTimeMillis();
+            start = System.nanoTime();
         }
         try {
             sendInvalidSessions(clusterManager);
@@ -572,15 +574,15 @@ public class ReplicationValve extends ValveBase implements ClusterValve {
     /**
      * Protocol cluster replications stats
      *
-     * @param requestTime Request time
-     * @param clusterTime Cluster time
+     * @param requestTime Request start time, as defined by {@link System#nanoTime()}
+     * @param clusterTime Cluster start time, as defined by {@link System#nanoTime()}
      * @param isAsync     if the request was in async mode
      */
     protected void updateStats(long requestTime, long clusterTime, boolean isAsync) {
-        long currentTime = System.currentTimeMillis();
-        lastSendTime.set(currentTime);
-        totalSendTime.add(currentTime - clusterTime);
-        totalRequestTime.add(currentTime - requestTime);
+        long currentTime = System.nanoTime();
+        lastSendTime.set(System.currentTimeMillis());
+        totalSendTime.add(TimeUnit.NANOSECONDS.toMicros(currentTime - clusterTime));
+        totalRequestTime.add(TimeUnit.NANOSECONDS.toMicros(currentTime - requestTime));
         if (!isAsync) {
             nrOfRequests.increment();
             if (log.isDebugEnabled()) {
@@ -588,13 +590,16 @@ public class ReplicationValve extends ValveBase implements ClusterValve {
                 // resetStatistics() runs concurrently (JMX operation)
                 long requests = nrOfRequests.longValue();
                 if (requests > 0 && (requests % 100) == 0) {
+                    long requestMicros = totalRequestTime.longValue();
+                    long sendMicros = totalSendTime.longValue();
                     log.debug(sm.getString("ReplicationValve.stats",
-                            Long.valueOf(totalRequestTime.longValue() / requests),
-                            Long.valueOf(totalSendTime.longValue() / requests),
+                            Long.valueOf(TimeUnit.MICROSECONDS.toMillis(requestMicros / requests)),
+                            Long.valueOf(TimeUnit.MICROSECONDS.toMillis(sendMicros / requests)),
                             Long.valueOf(requests), Long.valueOf(nrOfSendRequests.longValue()),
                             Long.valueOf(nrOfCrossContextSendRequests.longValue()),
-                            Long.valueOf(nrOfFilterRequests.longValue()), Long.valueOf(totalRequestTime.longValue()),
-                            Long.valueOf(totalSendTime.longValue())));
+                            Long.valueOf(nrOfFilterRequests.longValue()),
+                            Long.valueOf(TimeUnit.MICROSECONDS.toMillis(requestMicros)),
+                            Long.valueOf(TimeUnit.MICROSECONDS.toMillis(sendMicros))));
                 }
             }
         }

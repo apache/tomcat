@@ -18,6 +18,7 @@ package org.apache.coyote;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.Assert;
@@ -52,9 +53,9 @@ public class TestAbstractProcessorAsyncTimeout {
         // A dispatched event is not necessarily processed. It may be discarded, for example if another thread is
         // processing the socket when the event is dispatched, in which case the timeout remains in place so that the
         // next run of the timeout task dispatches it again.
-        long asyncStart = processor.asyncStateMachine.getLastAsyncStart();
+        long asyncStart = processor.asyncStateMachine.getLastAsyncStart().longValue();
 
-        processor.timeoutAsync(asyncStart + 2000);
+        processor.timeoutAsync(asyncStart + TimeUnit.MILLISECONDS.toNanos(2000));
 
         Assert.assertEquals("The timeout should have been dispatched", List.of(SocketEvent.TIMEOUT),
                 processor.getDispatchedEvents());
@@ -62,7 +63,7 @@ public class TestAbstractProcessorAsyncTimeout {
                 processor.getAsyncTimeout() > 0);
 
         // The event was not processed, so this run of the timeout task has to dispatch it again.
-        processor.timeoutAsync(asyncStart + 4000);
+        processor.timeoutAsync(asyncStart + TimeUnit.MILLISECONDS.toNanos(4000));
 
         Assert.assertEquals("The timeout should have been dispatched again",
                 List.of(SocketEvent.TIMEOUT, SocketEvent.TIMEOUT), processor.getDispatchedEvents());
@@ -77,10 +78,25 @@ public class TestAbstractProcessorAsyncTimeout {
                 processor.checkAsyncTimeoutGeneration());
 
         // Once processed, the timeout task must not dispatch it again.
-        processor.timeoutAsync(asyncStart + 6000);
+        processor.timeoutAsync(asyncStart + TimeUnit.MILLISECONDS.toNanos(6000));
 
         Assert.assertEquals("The timeout must not be dispatched once it has been processed",
                 List.of(SocketEvent.TIMEOUT, SocketEvent.TIMEOUT), processor.getDispatchedEvents());
+    }
+
+    @Test
+    public void testTimeoutIsNotDispatchedAfterRecycle() {
+        // The timeout task may check a processor after the state machine has been recycled. There is no start time to
+        // measure the timeout from in that case.
+        processor.asyncStateMachine.recycle();
+        Assert.assertNull(processor.asyncStateMachine.getLastAsyncStart());
+
+        processor.timeoutAsync(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(2000));
+        Assert.assertEquals(List.of(), processor.getDispatchedEvents());
+
+        // A forced timeout does not depend on the start time
+        processor.timeoutAsync(Long.MIN_VALUE);
+        Assert.assertEquals(List.of(SocketEvent.TIMEOUT), processor.getDispatchedEvents());
     }
 
     private static class TestProcessor extends Http11Processor {

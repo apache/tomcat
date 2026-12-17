@@ -169,6 +169,66 @@ public class TestThroughputInterceptor {
                 0, interceptor.access.get());
     }
 
+    /*
+     * The start times are reported using the wall clock and the receive window only starts once.
+     */
+    @Test
+    public void testStartTimes() throws Exception {
+        ThroughputInterceptor interceptor = new ThroughputInterceptor();
+        interceptor.setChannel(new GroupChannel());
+        interceptor.setNext(new PassThrough());
+        interceptor.setPrevious(new PassThrough());
+
+        Assert.assertEquals(0, interceptor.getRxStart());
+        Assert.assertEquals(0, interceptor.getTxStart());
+
+        MemberImpl member = new MemberImpl("localhost", 4000, -1);
+
+        long before = System.currentTimeMillis();
+        interceptor.messageReceived(createMessage(member));
+        long after = System.currentTimeMillis();
+        long rxStart = interceptor.getRxStart();
+        Assert.assertTrue(rxStart >= before && rxStart <= after);
+
+        Thread.sleep(20);
+        interceptor.messageReceived(createMessage(member));
+        Assert.assertEquals(rxStart, interceptor.getRxStart());
+        Assert.assertEquals(2, interceptor.getMsgRxCnt().get());
+
+        before = System.currentTimeMillis();
+        interceptor.sendMessage(new Member[] { member }, createMessage(member), null);
+        after = System.currentTimeMillis();
+        Assert.assertTrue(interceptor.getTxStart() >= before && interceptor.getTxStart() <= after);
+    }
+
+    /*
+     * The time spent sending is reported in seconds.
+     */
+    @Test
+    public void testTimeTx() throws Exception {
+        ThroughputInterceptor interceptor = new ThroughputInterceptor();
+        interceptor.setChannel(new GroupChannel());
+        interceptor.setNext(new ChannelInterceptorBase() {
+            @Override
+            public void sendMessage(Member[] destination, ChannelMessage msg, InterceptorPayload payload)
+                    throws ChannelException {
+                try {
+                    Thread.sleep(200);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        });
+
+        MemberImpl member = new MemberImpl("localhost", 4000, -1);
+        long start = System.nanoTime();
+        interceptor.sendMessage(new Member[] { member }, createMessage(member), null);
+        double elapsed = (System.nanoTime() - start) / 1_000_000_000d;
+
+        Assert.assertTrue(interceptor.getTimeTx() >= 0.19);
+        Assert.assertTrue(interceptor.getTimeTx() <= elapsed);
+    }
+
     @Test
     public void testConcurrentSendReceiveAndReport() throws Exception {
         ThroughputInterceptor interceptor = new ThroughputInterceptor();

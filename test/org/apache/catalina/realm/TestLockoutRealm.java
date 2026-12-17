@@ -68,6 +68,117 @@ public class TestLockoutRealm {
 
 
     @Test
+    public void testLockoutExpires() throws Exception {
+        realm.setLockOutTime(1);
+
+        realm.authenticate(USER_NAME, "wrong");
+        realm.authenticate(USER_NAME, "wrong");
+        Assert.assertTrue(realm.isLocked(USER_NAME));
+        Assert.assertNull(realm.authenticate(USER_NAME, PASSWORD));
+
+        Thread.sleep(1100);
+
+        // The lock out has expired
+        Assert.assertFalse(realm.isLocked(USER_NAME));
+        // A failure after the lock out has expired resets the failure count so a single failure does not lock the
+        // user again
+        realm.authenticate(USER_NAME, "wrong");
+        Assert.assertFalse(realm.isLocked(USER_NAME));
+        Assert.assertNotNull(realm.authenticate(USER_NAME, PASSWORD));
+    }
+
+
+    @Test
+    public void testRecordWithoutRegisteredFailure() throws Exception {
+        realm.setLockOutTime(1);
+
+        // A record that has a failure count but has never registered a failure is locked from the time it was created
+        LockOutRealm.LockRecord lockRecord = new LockOutRealm.LockRecord();
+        lockRecord.setFailures(realm.getFailureCount());
+        synchronized (realm) {
+            realm.failedUsers.put(USER_NAME, lockRecord);
+        }
+        Assert.assertTrue(realm.isLocked(USER_NAME));
+
+        Thread.sleep(1100);
+
+        // The lock out must expire rather than last indefinitely
+        Assert.assertFalse(realm.isLocked(USER_NAME));
+        Assert.assertNotNull(realm.authenticate(USER_NAME, PASSWORD));
+    }
+
+
+    @Test
+    public void testRecordWithCustomLastFailureTime() {
+        // A custom record that provides the last failure time itself rather than through registerFailure()
+        long lastFailureTime = System.nanoTime();
+        LockOutRealm.LockRecord lockRecord = new LockOutRealm.LockRecord() {
+            @Override
+            public long getLastFailureTime() {
+                return lastFailureTime;
+            }
+        };
+        lockRecord.setFailures(realm.getFailureCount());
+        synchronized (realm) {
+            realm.failedUsers.put(USER_NAME, lockRecord);
+        }
+
+        Assert.assertTrue(realm.isLocked(USER_NAME));
+        Assert.assertNull(realm.authenticate(USER_NAME, PASSWORD));
+    }
+
+
+    @Test
+    public void testLockRecordTimeSinceLastFailureNotNegative() {
+        // Simulates a failure registered by another thread while the elapsed time is being calculated. The last
+        // failure time is as late as it can be: the time at which it is read.
+        LockOutRealm.LockRecord lockRecord = new LockOutRealm.LockRecord() {
+            @Override
+            public long getLastFailureTime() {
+                long start = System.nanoTime();
+                long now = start;
+                // Ensure the clock has moved on
+                while (now == start) {
+                    now = System.nanoTime();
+                }
+                return now;
+            }
+        };
+
+        for (int i = 0; i < 1000; i++) {
+            long timeSinceLastFailure = lockRecord.getTimeSinceLastFailure();
+            Assert.assertTrue("Time since last failure [" + timeSinceLastFailure + "]", timeSinceLastFailure >= 0);
+        }
+
+        // With no lock out time, the user is never locked
+        realm.setLockOutTime(0);
+        lockRecord.setFailures(realm.getFailureCount());
+        synchronized (realm) {
+            realm.failedUsers.put(USER_NAME, lockRecord);
+        }
+        Assert.assertFalse(realm.isLocked(USER_NAME));
+    }
+
+
+    @Test
+    public void testLockRecordTimeSinceLastFailure() {
+        long created = System.nanoTime();
+        LockOutRealm.LockRecord lockRecord = new LockOutRealm.LockRecord();
+        // Until a failure is registered, the time is measured from the creation of the record
+        long timeSinceCreation = lockRecord.getTimeSinceLastFailure();
+        Assert.assertTrue(timeSinceCreation >= 0 && timeSinceCreation <= System.nanoTime() - created);
+
+        long before = System.nanoTime();
+        lockRecord.registerFailure();
+        long timeSinceLastFailure = lockRecord.getTimeSinceLastFailure();
+        long elapsed = System.nanoTime() - before;
+
+        Assert.assertEquals(1, lockRecord.getFailures());
+        Assert.assertTrue(timeSinceLastFailure >= 0 && timeSinceLastFailure <= elapsed);
+    }
+
+
+    @Test
     public void testLockoutAfterFailureCaseSensitiveDefault() {
         Principal p = realm.authenticate(USER_NAME, PASSWORD);
         Assert.assertNotNull(p);

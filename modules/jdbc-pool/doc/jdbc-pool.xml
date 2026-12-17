@@ -65,8 +65,8 @@
           itself.</li>
       <li>Tomcat jdbc pool is a Tomcat module, it depends on Tomcat JULI, a
           simplified logging framework used in Tomcat.</li>
-      <li>Retrieve the underlying connection using the
-          <code>javax.sql.PooledConnection</code> interface.</li>
+      <li>Retrieve the driver's connection using <code>unwrap(Connection.class)</code>
+          on the pooled connection.</li>
       <li>Starvation proof. If a pool is empty, and threads are waiting for a
           connection, when a connection is returned, the pool will awake the
           correct thread waiting. Most pools will simply starve.</li>
@@ -415,12 +415,12 @@
     </attribute>
 
     <attribute name="accessToUnderlyingConnectionAllowed" required="false">
-      <p>(boolean) Property not used. Access can be achieved by calling <code>unwrap</code> on the pooled connection.
-         see <code>javax.sql.DataSource</code> interface, or call <code>getConnection</code> through reflection or
-         cast the object as <code>javax.sql.PooledConnection</code>. The object returned by <code>unwrap</code> is
-         the driver's own connection and is not managed by the pool; closing it bypasses the pool and does not
-         return the connection to it. See <a href="#Getting_the_actual_JDBC_connection">Getting the actual JDBC
-         connection</a>.</p>
+      <p>(boolean) Property not used. Access is always allowed. The driver's own connection can be reached through
+         <code>isWrapperFor()</code> and <code>unwrap()</code> on the pooled handle, for example
+         <code>connection.unwrap(Connection.class)</code>. The object returned by <code>unwrap</code> is the driver's
+         own connection and is not managed by the pool; closing it bypasses the pool and does not return the connection
+         to it. <code>javax.sql.PooledConnection.getConnection()</code> returns the pooled logical handle, not the
+         driver connection. See <a href="#Getting_the_actual_JDBC_connection">Getting the actual JDBC connection</a>.</p>
     </attribute>
 
     <attribute name="removeAbandoned" required="false">
@@ -823,15 +823,37 @@
        statements are not returned to the cache and are closed immediately.
     </p>
     <p><strong>Note:</strong> a cache hit is answered by this interceptor without
-       invoking the rest of the interceptor chain, and recycled statements are reset to
-       driver defaults. Interceptors listed <em>after</em> the cache in
-       <code>jdbcInterceptors</code> do not see reused statements &#8211; for example,
-       <code>QueryTimeoutInterceptor</code> must be listed <em>before</em> the cache to keep
-       its timeout on cached statements. An interceptor that tracks statements in order to
-       close them when the connection is returned, such as <code>StatementFinalizer</code>,
-       must also be listed <em>before</em> the cache: a parked statement is deliberately
-       left open, so a tracker beneath the cache would close entries out from under a live
-       cache, and the cache therefore refuses to park statements at all in that order.
+       invoking the rest of the interceptor chain, and recycled statements are restored to
+       the properties the driver prepared them with. Interceptors listed <em>after</em> the
+       cache in <code>jdbcInterceptors</code> do not see reused statements. An interceptor
+       that tracks statements in order to close them when the connection is returned, such
+       as <code>StatementFinalizer</code>, must be listed <em>before</em> the cache: a parked
+       statement is deliberately left open, so a tracker beneath the cache would close
+       entries out from under a live cache, and the cache therefore refuses to park
+       statements at all in that order.
+    </p>
+    <p><strong>Note:</strong> the properties a recycled statement is restored to are the ones
+       it reported when it was prepared. Some drivers apply the query timeout to the session
+       rather than to the statement, so that <code>setQueryTimeout()</code> on one statement
+       changes the timeout of every statement of the connection. H2 is the only driver known
+       to do this. With such a driver:
+    </p>
+    <ul>
+      <li>A statement prepared while a query timeout set through another statement of the
+          connection is in effect records that timeout as its own, and the cache puts it back
+          each time the statement is recycled. The timeout can therefore stay in effect on
+          the connection, including for later borrowers, after the application has reset it
+          or has closed the statement it set it on.</li>
+      <li>A statement in the cache does not keep the timeout it was prepared with when a
+          timeout is set through another statement in the meantime. The pool does this itself
+          when it validates the connection with a <code>validationQuery</code> and a
+          <code>validationQueryTimeout</code>. A
+          <code>QueryTimeoutInterceptor</code> must therefore be listed <em>before</em> the
+          cache, so that it applies its timeout to every statement the cache serves.</li>
+    </ul>
+    <p>Neither applies to a driver that keeps the query timeout per statement. The drivers for
+       Apache Derby, HSQLDB, MariaDB, Microsoft SQL Server, MySQL, PostgreSQL and SQLite are
+       known to do so.
     </p>
     <attributes>
       <attribute name="prepared" required="false">
@@ -865,20 +887,24 @@
     <p>Automatically calls <code>java.sql.Statement.setQueryTimeout(seconds)</code> when a new statement is created.
        The pool itself doesn't timeout the query, it is still up to the JDBC driver to enforce query timeouts.
     </p>
-    <p><strong>Note:</strong> when combined with
-       <code>org.apache.tomcat.jdbc.pool.interceptor.StatementCache</code>, this interceptor must be listed
-       <em>before</em> the statement cache in the <code>jdbcInterceptors</code> attribute. The cache serves a hit
-       without invoking the rest of the interceptor chain and recycles statements with their query timeout reset
-       to zero, so an interceptor listed after the cache does not see cached statements on reuse and those
-       statements execute with no timeout.
-    </p>
     <p><strong>Note:</strong> the timeout is applied by an interceptor, so it only covers statements that pass
-       through the interceptor chain. Statements created from a connection reached through
-       <code>XAConnection.getConnection()</code>, <code>PooledConnection.getConnection()</code> or
-       <code>unwrap()</code> are created outside the chain and keep whatever timeout the driver gives them. On a
-       pool backed by an <code>XADataSource</code> the first of these is the normal route an application takes to
-       its connection, so the pool logs a warning at startup when a positive query timeout is configured on such
-       a pool.
+       through the interceptor chain. A connection obtained through <code>XAConnection.getConnection()</code> or
+       <code>PooledConnection.getConnection()</code> is the pooled handle itself, so its statements pass through the
+       interceptor chain too. Only a connection reached through <code>unwrap()</code> leaves the chain: the driver's
+       own object is the documented escape, and statements created on it keep whatever timeout the driver gives them.
+       No bypass warning is logged for an XA pool.
+    </p>
+    <p><strong>Note:</strong> when combined with
+       <code>org.apache.tomcat.jdbc.pool.interceptor.StatementCache</code>, a statement served from the cache keeps
+       the query timeout it was prepared with, so the order of the two interceptors in the
+       <code>jdbcInterceptors</code> attribute does not normally matter. The exception is a driver that applies the
+       query timeout to the session rather than to the statement, so that setting it on one statement changes it
+       for every statement of the connection. H2 is the only driver known to do this. With such a driver, and only
+       with such a driver, this interceptor must be listed <em>before</em> the statement cache. The cache serves a
+       hit without invoking the rest of the interceptor chain, so an interceptor listed after the cache does not
+       see cached statements on reuse and those statements execute with whichever timeout was last set on the
+       connection. The drivers for Apache Derby, HSQLDB, MariaDB, Microsoft SQL Server, MySQL, PostgreSQL and
+       SQLite are known to keep the query timeout per statement and work in either order.
     </p>
     <attributes>
       <attribute name="queryTimeout" required="false">

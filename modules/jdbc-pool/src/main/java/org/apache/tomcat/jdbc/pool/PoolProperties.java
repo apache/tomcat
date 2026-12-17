@@ -55,8 +55,9 @@ import org.apache.tomcat.jdbc.pool.util.MessageFactory;
  * the monitor, so a copy taken under it is not a consistent snapshot of those fields against a concurrent write.
  * <p>
  * This class is a programmatic configuration surface and returns raw configured values: {@link #getPassword()},
- * {@link #getUrl()}, {@link #getConnectionProperties()}, {@link #getJdbcInterceptors()} and the database-properties
- * entries are not masked here. The bean ({@link DataSourceProxy}) and JMX
+ * {@link #getUrl()}, {@link #getConnectionProperties()}, {@link #getInitSQL()}, {@link #getInitSQLs()},
+ * {@link #getValidationQuery()}, {@link #getJdbcInterceptors()} and the database-properties entries are not masked
+ * here. The bean ({@link DataSourceProxy}) and JMX
  * ({@link org.apache.tomcat.jdbc.pool.jmx.ConnectionPool}) surfaces that publish the same configuration mask
  * credentials for display; code that exposes configuration across a security boundary should use those masked
  * accessors rather than this object.
@@ -68,6 +69,9 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
 
     /** The mask the {@link #toString()} dump prints in place of a password. */
     private static final String PASSWORD_MASK = "********";
+
+    /** The display placeholder printed in place of SQL statement text. */
+    private static final String SQL_MASK = "<sql>";
 
     /**
      * Constructs a PoolProperties with default values and a generated default pool name. The counter makes the names of
@@ -554,13 +558,12 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
             if (interceptorList == null) {
                 interceptors = new InterceptorDefinition[0];
             } else {
-                String[] interceptorValues = interceptorList.split(";");
+                List<String> interceptorValues = splitInterceptorDefinitions(interceptorList);
                 List<InterceptorDefinition> definitions =
-                        new ArrayList<>(interceptorValues.length + 1);
+                        new ArrayList<>(interceptorValues.size() + 1);
                 // Always add the trap interceptor to the mix
                 definitions.add(new InterceptorDefinition(TrapException.class));
-                for (int i = 0; i < interceptorValues.length; i++) {
-                    String segment = interceptorValues[i];
+                for (String segment : interceptorValues) {
                     int propIndex = segment.indexOf('(');
                     String name;
                     String propsAsString = null;
@@ -589,12 +592,11 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
                         // there is nothing to load, and a definition without
                         // a class name fails the whole pool start later, on
                         // the generated "...pool.interceptor." class, with a
-                        // message naming nothing. split() already drops a
-                        // redundant trailing separator and the property parse
-                        // tolerates one inside the parentheses, so skipping
-                        // the empty name makes a redundant separator cosmetic
-                        // throughout the syntax rather than fatal wherever
-                        // split() kept it.
+                        // message naming nothing. The definition splitter keeps
+                        // empty segments and the property parse tolerates a
+                        // redundant separator inside the parentheses, so
+                        // skipping the empty name makes a redundant separator
+                        // cosmetic throughout the syntax rather than fatal.
                         continue;
                     }
                     InterceptorDefinition definition = new InterceptorDefinition(name);
@@ -624,6 +626,36 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
             }
         }
         return interceptors.clone();
+    }
+
+
+    /**
+     * Splits an interceptor definition list at semicolons that are not inside
+     * parentheses, so a property value or a nested property list may carry a
+     * semicolon without ending its definition. Empty segments are kept for the
+     * caller to tolerate.
+     *
+     * @param value the configured interceptor list
+     *
+     * @return the definition segments
+     */
+    private static List<String> splitInterceptorDefinitions(String value) {
+        List<String> segments = new ArrayList<>();
+        int start = 0;
+        int depth = 0;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '(') {
+                depth++;
+            } else if (c == ')' && depth > 0) {
+                depth--;
+            } else if (c == ';' && depth == 0) {
+                segments.add(value.substring(start, i));
+                start = i + 1;
+            }
+        }
+        segments.add(value.substring(start));
+        return segments;
     }
 
 
@@ -1444,7 +1476,7 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
                             // embed a credential in syntax the credential
                             // masker does not know. The dump reports only the
                             // presence of the statement.
-                            buf.append(value == null ? "null" : "<sql>");
+                            buf.append(value == null ? "null" : SQL_MASK);
                         } else {
                             buf.append(value == null ? "null" : sanitizeForLog(String.valueOf(value)));
                         }
@@ -1461,7 +1493,7 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
             // ALL_PROPERTIES. Report its presence without printing the SQL, as
             // the single initSQL field above does.
             if (initSQLs != null && initSQLs.length > 0) {
-                buf.append("initSQLs=<sql>; ");
+                buf.append("initSQLs=").append(SQL_MASK).append("; ");
             }
         } catch (Exception x) {
             // Shouldn't happen
@@ -1680,6 +1712,41 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
 
 
     /**
+     * Returns a display placeholder in place of configured SQL statement text, or {@code null} when no statement is
+     * configured. SQL is application-shaped and can embed credentials in syntax {@link #maskCredentials(String)} does
+     * not recognise, so display surfaces report only whether a statement is configured; use the programmatic
+     * configuration accessors for the raw SQL.
+     *
+     * @param sql the configured SQL statement, may be {@code null}
+     *
+     * @return {@code null} when {@code sql} is {@code null}, otherwise the SQL display placeholder
+     */
+    public static String maskSql(String sql) {
+        return sql == null ? null : SQL_MASK;
+    }
+
+
+    /**
+     * Returns an unmodifiable display view of configured SQL statements with one display placeholder per statement,
+     * preserving the collection shape without exposing statement text.
+     *
+     * @param statements the configured statements, may be {@code null}
+     *
+     * @return an unmodifiable placeholder collection, empty when no statements are configured
+     */
+    public static Collection<String> maskSqlStatements(Collection<String> statements) {
+        if (statements == null || statements.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<String> masked = new ArrayList<>(statements.size());
+        for (int i = 0; i < statements.size(); i++) {
+            masked.add(SQL_MASK);
+        }
+        return Collections.unmodifiableList(masked);
+    }
+
+
+    /**
      * Masks the credential values carried in an interceptor definition string, as a best-effort reading of that syntax
      * rather than a parse of it. Pairs at any parenthesis depth whose name is a key {@link #isCredentialKey recognises}
      * have their value replaced by the mask; class names, property names and non-credential values are copied verbatim.
@@ -1875,13 +1942,16 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
      * configuration string, as a best-effort reading of the URL rather than a
      * parse of a driver's dialect, covering the {@code user:password@host}
      * userinfo form of a {@code scheme://} URL and the {@code user/password@host}
-     * form of the legacy Oracle driver URLs. The scan of an authority is
-     * bounded at a line break and at a nested URL, and by the first
-     * path/query/fragment delimiter after a candidate {@code @}. Separators
-     * before that {@code @} are treated as part of the credential, because a
-     * driver can accept them unencoded in a password. The masking is
-     * intentionally conservative: if the text is ambiguous, masking it is
-     * preferred to leaving a possible password tail in cleartext.
+     * form of the legacy Oracle driver URLs. Every {@code scheme://} occurrence
+     * is scanned so a failover or logging URL carried in a value is covered
+     * too. The scan of an authority is bounded at a line break, a nested URL,
+     * and the first path/query/fragment delimiter after a candidate {@code @};
+     * a nested {@code ://} that follows a userinfo colon before any path or
+     * query separator can belong to an unencoded password and is kept in the
+     * scan. Separators before the candidate {@code @} are treated as part of
+     * the credential, because a driver can accept them unencoded in a password.
+     * The masking is intentionally conservative: if the text is ambiguous,
+     * masking it is preferred to leaving a possible password tail in cleartext.
      *
      * @param value the raw configuration string, not {@code null}
      *
@@ -1921,7 +1991,11 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
                     }
                 }
             }
-            from = Math.max(scanEnd, authorityStart + 1);
+            // Advance past this scheme separator, not past the whole scan:
+            // a nested :// kept in an unencoded password may still itself
+            // enclose another credential-bearing URL, and a scan may have
+            // swallowed a nested scheme separator as password text.
+            from = authorityStart;
         }
         // Legacy Oracle form, e.g. jdbc:oracle:thin:user/password@host:1521:sid,
         // wherever it appears in the string - as the URL itself or as the
@@ -1968,21 +2042,22 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
 
 
     /**
-     * Whether a candidate credential begins with digits followed by a path, fragment or value boundary, the shape a
-     * host:port authority followed by a path or fragment also has. The numeric prefix is what lets this helper leave
-     * {@code host:5432/db?mail=admin@corp.com} and {@code host:80#frag@x} readable instead of masking their host and
-     * path. A password whose own prefix is purely numeric and followed by one of those characters remains ambiguous
-     * and is not masked; no URL-shaped scan can distinguish the two.
+     * Whether a candidate credential begins with digits followed by a path, query, fragment or value boundary, the
+     * shape a host:port authority followed by a path, query or fragment also has. The numeric prefix is what lets this
+     * helper leave {@code host:5432/db?mail=admin@corp.com}, {@code host:5432?mail=admin@corp.com} and
+     * {@code host:80#frag@x} readable instead of masking their host and query or path. A password whose own prefix is
+     * purely numeric and followed by one of those characters remains ambiguous and is not masked; no URL-shaped scan
+     * can distinguish the two.
      *
      * @param candidate the text between the first colon and the last '@'
      *
-     * @return {@code true} when the candidate looks like a host:port followed by a path or fragment
+     * @return {@code true} when the candidate looks like a host:port followed by a path, query or fragment
      */
     private static boolean looksLikePortAndPath(String candidate) {
         int delimiter = -1;
         for (int i = 0; i < candidate.length(); i++) {
             char c = candidate.charAt(i);
-            if (c == '/' || c == '#' || isWhitespace(c)) {
+            if (c == '/' || c == '?' || c == '#' || isWhitespace(c)) {
                 delimiter = i;
                 break;
             }
@@ -2000,12 +2075,45 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
 
 
     /**
+     * Whether a nested {@code ://} at {@code schemeStart} can be part of the
+     * current authority's userinfo password rather than the start of an embedded
+     * URL. It can when the first colon after {@code authorityStart} comes at or
+     * before that separator and no authority delimiter or white space precedes
+     * the colon: that is the shape of a userinfo separator (or a host:port colon
+     * whose later numeric candidate {@link #looksLikePortAndPath} rules out a
+     * password). A colon in a path, query, or nested URL after a separator is
+     * not a userinfo separator and leaves the nested {@code ://} as a URL
+     * boundary.
+     *
+     * @param value          the raw configuration string
+     * @param authorityStart the first character after the outer {@code ://}
+     * @param schemeStart    the index of the nested {@code ://}'s colon
+     *
+     * @return {@code true} when the nested separator may be password text
+     */
+    private static boolean nestedSchemeMayBePassword(String value, int authorityStart, int schemeStart) {
+        int colon = value.indexOf(':', authorityStart);
+        if (colon < 0 || colon > schemeStart) {
+            return false;
+        }
+        int limit = colon < schemeStart ? colon : schemeStart;
+        for (int i = authorityStart; i < limit; i++) {
+            char c = value.charAt(i);
+            if (isAuthorityDelimiter(c) || isWhitespace(c)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+
+    /**
      * Finds the end of one scheme:// URL scan. The scan runs until a line break,
-     * a nested {@code ://}, the end of the string, or a
-     * path/query/fragment delimiter that follows a candidate '@'. Separators
-     * before that '@' are password characters, including white space: a URL
-     * password may carry them unencoded, and ending the authority at one would
-     * leave the password tail unmasked.
+     * a nested {@code ://} that is not part of the current userinfo password,
+     * the end of the string, or a path/query/fragment delimiter that follows a
+     * candidate '@'. Separators before that '@' are password characters,
+     * including white space: a URL password may carry them unencoded, and ending
+     * the authority at one would leave the password tail unmasked.
      *
      * @param value the raw configuration string
      * @param start the first character after the {@code ://}
@@ -2017,8 +2125,18 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
         int i = start;
         while (i < value.length()) {
             char c = value.charAt(i);
-            if (c == '\n' || c == '\r' || (i > start && value.startsWith("://", i))) {
+            if (c == '\n' || c == '\r') {
                 return i;
+            }
+            if (i > start && value.startsWith("://", i)) {
+                if (!nestedSchemeMayBePassword(value, start, i)) {
+                    return i;
+                }
+                // The separator's colon and slashes are password text, not an
+                // authority delimiter: skip them so the slash after an
+                // unencoded '@' inside the password does not end the scan.
+                i += 3;
+                continue;
             }
             if (c == '@') {
                 at = i;

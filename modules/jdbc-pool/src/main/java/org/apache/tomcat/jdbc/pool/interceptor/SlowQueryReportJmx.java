@@ -1051,9 +1051,10 @@ public class SlowQueryReportJmx extends SlowQueryReport implements NotificationE
     /**
      * Returns the JMX ObjectName for the given class and pool name.
      * <p>
-     * A property carrying no value - which the interceptor-string grammar cannot produce, but a programmatically built
-     * {@link org.apache.tomcat.jdbc.pool.PoolProperties.InterceptorDefinition} can hand through - names nothing to
-     * override, and reads as if the property were absent, the way every sibling property of this family reads its null
+     * A property carrying no value - a null value from a programmatically built
+     * {@link org.apache.tomcat.jdbc.pool.PoolProperties.InterceptorDefinition}, or an empty or blank value, which the
+     * interceptor-string grammar produces for {@code objectName=} because property values are trimmed - names nothing
+     * to override and reads as if the property were absent, the way every sibling property of this family reads its null
      * value.
      * </p>
      *
@@ -1068,8 +1069,9 @@ public class SlowQueryReportJmx extends SlowQueryReport implements NotificationE
         ObjectName oname;
         Map<String, InterceptorProperty> properties = getProperties();
         InterceptorProperty override = properties == null ? null : properties.get(objectNameAttribute);
-        if (override != null && override.getValue() != null) {
-            oname = new ObjectName(override.getValue());
+        String overrideValue = override == null ? null : override.getValue();
+        if (overrideValue != null && !overrideValue.trim().isEmpty()) {
+            oname = new ObjectName(overrideValue);
         } else {
             oname = new ObjectName(ConnectionPool.POOL_JMX_TYPE_PREFIX + clazz.getName() + ",name=" +
                     objectNameValue(poolName));

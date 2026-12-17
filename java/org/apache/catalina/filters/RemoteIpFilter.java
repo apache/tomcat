@@ -922,7 +922,7 @@ public class RemoteIpFilter extends GenericFilter {
                     // enableLookups is true is seems reasonable that the
                     // hostname will be required so look it up here.
                     try {
-                        InetAddress inetAddress = InetAddress.getByName(remoteIp);
+                        InetAddress inetAddress = NetMaskSet.toInetAddress(remoteIp);
                         // We know we need a DNS look up so use getCanonicalHostName()
                         xRequest.setRemoteHost(inetAddress.getCanonicalHostName());
                     } catch (UnknownHostException e) {

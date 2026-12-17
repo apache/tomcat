@@ -25,6 +25,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -106,6 +107,11 @@ public class PooledConnection implements PooledConnectionMBean {
      */
     private volatile long timestamp = System.currentTimeMillis();
     /**
+     * The same instant as {@link #timestamp}, measured with {@link System#nanoTime()}. The elapsed time checks that
+     * decide suspect marking, abandonment and idle eviction measure from it, so they do not depend on the wall clock.
+     */
+    private volatile long timestampNanos = System.nanoTime();
+    /**
      * Lock for this connection only
      */
     private final ReentrantReadWriteLock lock = new ReentrantReadWriteLock(false);
@@ -128,11 +134,23 @@ public class PooledConnection implements PooledConnectionMBean {
      */
     private volatile long lastConnected = -1;
     /**
+     * The same instant as {@link #lastConnected}, measured with {@link System#nanoTime()}, or <code>null</code>
+     * while this pooled connection has no physical session. The max age check measures from it, so it does not depend
+     * on the wall clock.
+     */
+    private volatile Long lastConnectedNanos = null;
+    /**
      * Timestamp of the last completed successful validation, used to keep track of validation intervals. Seeded with
      * the time this pooled connection was created, and reset to 0 when a new physical session is established: a
      * validation that completed on the session just replaced says nothing about the new one.
      */
     private volatile long lastValidated = System.currentTimeMillis();
+    /**
+     * The same instant as {@link #lastValidated}, measured with {@link System#nanoTime()}, or <code>null</code>
+     * while the current session has not been validated. Used for the validation interval elapsed time check, which
+     * must not depend on the wall clock.
+     */
+    private volatile Long lastValidatedNanos = Long.valueOf(System.nanoTime());
     /**
      * The parent
      */
@@ -273,6 +291,30 @@ public class PooledConnection implements PooledConnectionMBean {
 
 
     /**
+     * Applies configured connection state defaults to a freshly established physical session. Called at connect time
+     * when no ConnectionState interceptor owns the defaults, and at init-time validation when a ConnectionState
+     * interceptor is configured but init SQL runs before the first borrow.
+     *
+     * @param configuration the configuration generation supplying the defaults
+     *
+     * @throws SQLException if the driver refuses any configured default
+     */
+    private void applyConfiguredDefaults(PoolConfiguration configuration) throws SQLException {
+        if (configuration.getDefaultTransactionIsolation() != DataSourceFactory.UNKNOWN_TRANSACTIONISOLATION) {
+            connection.setTransactionIsolation(configuration.getDefaultTransactionIsolation());
+        }
+        if (configuration.getDefaultReadOnly() != null) {
+            connection.setReadOnly(configuration.getDefaultReadOnly().booleanValue());
+        }
+        if (configuration.getDefaultAutoCommit() != null) {
+            connection.setAutoCommit(configuration.getDefaultAutoCommit().booleanValue());
+        }
+        if (configuration.getDefaultCatalog() != null) {
+            connection.setCatalog(configuration.getDefaultCatalog());
+        }
+    }
+
+    /**
      * Connects using one configuration generation. The generation decides the data source or driver route, the URL and
      * driver properties, the default connection state, and the interceptor configuration used when no chain exists yet.
      * Callers that must pair credentials or other decisions with the connect use this overload so a concurrent live
@@ -319,19 +361,9 @@ public class PooledConnection implements PooledConnectionMBean {
 
             // Set up the default state, unless we expect the interceptor to do it
             if (!hasConnectionStateInterceptor(configuration)) {
-                if (configuration.getDefaultTransactionIsolation() != DataSourceFactory.UNKNOWN_TRANSACTIONISOLATION) {
-                    connection.setTransactionIsolation(configuration.getDefaultTransactionIsolation());
-                }
-                if (configuration.getDefaultReadOnly() != null) {
-                    connection.setReadOnly(configuration.getDefaultReadOnly().booleanValue());
-                }
-                if (configuration.getDefaultAutoCommit() != null) {
-                    connection.setAutoCommit(configuration.getDefaultAutoCommit().booleanValue());
-                }
-                if (configuration.getDefaultCatalog() != null) {
-                    connection.setCatalog(configuration.getDefaultCatalog());
-                }
+                applyConfiguredDefaults(configuration);
             }
+            this.lastConnectedNanos = Long.valueOf(System.nanoTime());
             this.lastConnected = System.currentTimeMillis();
             // A new session starts with no transaction of a previous borrower on it.
             this.transactionDirty = false;
@@ -340,6 +372,7 @@ public class PooledConnection implements PooledConnectionMBean {
             // recently validated predecessor lets the configured testOnBorrow /
             // testOnReturn policy skip the check on this one.
             this.lastValidated = 0;
+            this.lastValidatedNanos = null;
 
             // The physical session is up: this is the point at which the
             // connection can publish itself below the pool's MBean. Tying that to
@@ -844,7 +877,11 @@ public class PooledConnection implements PooledConnectionMBean {
         // describe a configuration that never existed.
         long maxAge = getPoolProperties().getMaxAge();
         if (maxAge > 0) {
-            return (System.currentTimeMillis() - getLastConnected()) > maxAge;
+            // Measured on the monotonic clock. A connection without a session has no connect time and is never young
+            // enough to keep
+            Long lastConnectedNanos = this.lastConnectedNanos;
+            return lastConnectedNanos == null ||
+                    (System.nanoTime() - lastConnectedNanos.longValue()) > TimeUnit.MILLISECONDS.toNanos(maxAge);
         } else {
             return false;
         }
@@ -900,7 +937,9 @@ public class PooledConnection implements PooledConnectionMBean {
         javax.sql.XAConnection servedXa;
         javax.sql.PooledConnection servedCpds;
         long servedLastConnected;
+        Long servedLastConnectedNanos;
         long servedLastValidated;
+        Long servedLastValidatedNanos;
         boolean servedDiscarded;
         Map<Object, Object> sessionAttributes = getAttributes();
         boolean hadUser;
@@ -916,7 +955,9 @@ public class PooledConnection implements PooledConnectionMBean {
             servedXa = xaConnection;
             servedCpds = cpdsConnection;
             servedLastConnected = lastConnected;
+            servedLastConnectedNanos = lastConnectedNanos;
             servedLastValidated = lastValidated;
+            servedLastValidatedNanos = lastValidatedNanos;
             servedDiscarded = discarded;
             hadUser = sessionAttributes.containsKey(PROP_USER);
             servedUser = sessionAttributes.get(PROP_USER);
@@ -934,10 +975,12 @@ public class PooledConnection implements PooledConnectionMBean {
             xaConnection = null;
             cpdsConnection = null;
             lastConnected = -1;
+            lastConnectedNanos = null;
             // The validation timestamp belongs to the session being replaced too. Clear it with the other
             // session fields so the per-connection MBean, which stays registered across this window, does
             // not report a timestamp for a session that is no longer current.
             lastValidated = 0;
+            lastValidatedNanos = null;
         }
 
         // Stage the credentials the attempt is made under. A null stands for
@@ -977,7 +1020,9 @@ public class PooledConnection implements PooledConnectionMBean {
                 xaConnection = null;
                 cpdsConnection = null;
                 lastConnected = -1;
+                lastConnectedNanos = null;
                 lastValidated = 0;
+                lastValidatedNanos = null;
                 releasedNow = released.get();
                 if (releasedNow) {
                     // Release owns the terminal lifecycle. Do not restore the
@@ -991,7 +1036,9 @@ public class PooledConnection implements PooledConnectionMBean {
                     xaConnection = servedXa;
                     cpdsConnection = servedCpds;
                     lastConnected = servedLastConnected;
+                    lastConnectedNanos = servedLastConnectedNanos;
                     lastValidated = servedLastValidated;
+                    lastValidatedNanos = servedLastValidatedNanos;
                     discarded = servedDiscarded;
                     if (hadUser) {
                         sessionAttributes.put(PROP_USER, servedUser);
@@ -1054,7 +1101,9 @@ public class PooledConnection implements PooledConnectionMBean {
         javax.sql.XAConnection acceptedXa;
         javax.sql.PooledConnection acceptedCpds;
         long acceptedLastConnected;
+        Long acceptedLastConnectedNanos;
         long acceptedLastValidated;
+        Long acceptedLastValidatedNanos;
         boolean releasedNow;
         boolean notifyServed;
         boolean acceptedOwned = false;
@@ -1063,7 +1112,9 @@ public class PooledConnection implements PooledConnectionMBean {
             acceptedXa = xaConnection;
             acceptedCpds = cpdsConnection;
             acceptedLastConnected = lastConnected;
+            acceptedLastConnectedNanos = lastConnectedNanos;
             acceptedLastValidated = lastValidated;
+            acceptedLastValidatedNanos = lastValidatedNanos;
             releasedNow = released.get();
             notifyServed = !releasedNow && accepted != null;
             if (notifyServed) {
@@ -1074,7 +1125,9 @@ public class PooledConnection implements PooledConnectionMBean {
                 xaConnection = null;
                 cpdsConnection = null;
                 lastConnected = -1;
+                lastConnectedNanos = null;
                 lastValidated = 0;
+                lastValidatedNanos = null;
             } else if (releasedNow) {
                 // A release won while the replacement was being established.
                 // If the fields still hold the accepted session, take it out
@@ -1085,7 +1138,9 @@ public class PooledConnection implements PooledConnectionMBean {
                     xaConnection = null;
                     cpdsConnection = null;
                     lastConnected = -1;
+                    lastConnectedNanos = null;
                     lastValidated = 0;
+                    lastValidatedNanos = null;
                     discarded = true;
                     acceptedOwned = true;
                 }
@@ -1113,7 +1168,9 @@ public class PooledConnection implements PooledConnectionMBean {
                 xaConnection = acceptedXa;
                 cpdsConnection = acceptedCpds;
                 lastConnected = acceptedLastConnected;
+                lastConnectedNanos = acceptedLastConnectedNanos;
                 lastValidated = acceptedLastValidated;
+                lastValidatedNanos = acceptedLastValidatedNanos;
             } else if (accepted != null) {
                 acceptedOwned = true;
             }
@@ -1162,12 +1219,14 @@ public class PooledConnection implements PooledConnectionMBean {
             xaConnection = null;
             cpdsConnection = null;
             lastConnected = -1;
+            lastConnectedNanos = null;
             // The validation timestamp belongs to the session that was just given
             // up. Clearing it here keeps the published value at the documented 0
             // for a connection whose current session has not been validated, even
             // across the reconnect window while the per-connection MBean stays
             // registered.
             lastValidated = 0;
+            lastValidatedNanos = null;
             transactionDirty = false;
         }
         if (session != null) {
@@ -1384,10 +1443,15 @@ public class PooledConnection implements PooledConnectionMBean {
             return true;
         }
 
-        // Don't bother validating if already have recently enough
-        long now = System.currentTimeMillis();
+        // Don't bother validating if already have recently enough. The elapsed time is measured on the monotonic
+        // clock, so a system clock jump can neither skip validations nor force them. An unvalidated session has no
+        // time to measure from so it is always validated.
+        long now = System.nanoTime();
+        Long lastValidatedNanos = this.lastValidatedNanos;
         if (validateAction != VALIDATE_INIT && configuration.getValidationInterval() > 0 &&
-                (now - this.lastValidated) < configuration.getValidationInterval()) {
+                lastValidatedNanos != null &&
+                (now - lastValidatedNanos.longValue()) <
+                        TimeUnit.MILLISECONDS.toNanos(configuration.getValidationInterval())) {
             return true;
         }
 
@@ -1430,6 +1494,7 @@ public class PooledConnection implements PooledConnectionMBean {
             }
             if (valid) {
                 this.lastValidated = System.currentTimeMillis();
+                this.lastValidatedNanos = Long.valueOf(System.nanoTime());
                 return true;
             } else {
                 if (configuration().getLogValidationErrors()) {
@@ -1467,6 +1532,7 @@ public class PooledConnection implements PooledConnectionMBean {
             try {
                 if (connection.isValid(validationQueryTimeout)) {
                     this.lastValidated = System.currentTimeMillis();
+                    this.lastValidatedNanos = Long.valueOf(System.nanoTime());
                     // Terminate - by rollback, never by commit - any
                     // transaction the isValid() call opened, or that a
                     // previous borrower left open: a read-only health check
@@ -1536,16 +1602,14 @@ public class PooledConnection implements PooledConnectionMBean {
             if (executingInitSql && hasConnectionStateInterceptor()) {
                 // A ConnectionState interceptor deliberately defers the
                 // configured defaults to the borrow-time reset, but the init
-                // SQL runs before the first borrow. Apply the configured
-                // auto-commit state here as well, so the statements share one
-                // transaction and the commit/rollback below has a transaction
-                // to terminate even when the interceptor owns the defaults.
-                // Without the interceptor the connect path has already applied
-                // the value, and an extra driver round trip is not wanted.
-                Boolean defaultAutoCommit = configuration.getDefaultAutoCommit();
-                if (defaultAutoCommit != null) {
-                    connection.setAutoCommit(defaultAutoCommit.booleanValue());
-                }
+                // SQL runs before the first borrow. Apply all configured
+                // defaults here so the statements run in the configured
+                // catalog, read-only and isolation state, and share one
+                // transaction the commit/rollback below can terminate even
+                // when the interceptor owns the defaults. Without the
+                // interceptor the connect path has already applied them, and
+                // an extra driver round trip is not wanted.
+                applyConfiguredDefaults(configuration);
             }
             stmt = connection.createStatement();
 
@@ -1563,6 +1627,7 @@ public class PooledConnection implements PooledConnectionMBean {
             }
             stmt.close();
             this.lastValidated = System.currentTimeMillis();
+            this.lastValidatedNanos = Long.valueOf(System.nanoTime());
             if (executingInitSql) {
                 // Terminate the transaction the init SQL executed into by
                 // committing it: this is the pool's own initialization of a
@@ -1806,8 +1871,67 @@ public class PooledConnection implements PooledConnectionMBean {
      * @param timestamp the timestamp as defined by {@link System#currentTimeMillis()}
      */
     public void setTimestamp(long timestamp) {
+        /*
+         * The monotonic time used by the elapsed time checks is written once so that those checks never see an
+         * intermediate value. If this is the current time from setTimestampNow(), use the reading taken with it.
+         * Otherwise, including when a sub-class has adjusted that time, preserve the age of the supplied timestamp.
+         */
+        CurrentTime now = CURRENT_TIME.get();
+        if (now != null && now.connection == this && now.millis == timestamp) {
+            this.timestampNanos = now.nanos;
+        } else {
+            this.timestampNanos =
+                    System.nanoTime() - TimeUnit.MILLISECONDS.toNanos(System.currentTimeMillis() - timestamp);
+        }
         this.timestamp = timestamp;
         setSuspect(false);
+    }
+
+    /**
+     * Sets the timestamp on this connection to the current time. This calls {@link #setTimestamp(long)} with the
+     * current time, so a sub-class that overrides that method still sees every update and may adjust the time. Unlike
+     * calling that method alone, when the time is not adjusted the time used by the elapsed time checks is the one
+     * read here rather than one calculated from a second reading of the system clock, so a change to the system clock
+     * between the two readings cannot alter it.
+     */
+    public void setTimestampNow() {
+        /*
+         * The reading is held for this thread and this connection only, so an update made at the same time by
+         * another thread, or to another connection from within an override, can neither use nor remove it.
+         */
+        CurrentTime enclosing = CURRENT_TIME.get();
+        CurrentTime now = new CurrentTime(this, System.currentTimeMillis(), System.nanoTime());
+        CURRENT_TIME.set(now);
+        try {
+            setTimestamp(now.millis);
+        } finally {
+            if (enclosing == null) {
+                CURRENT_TIME.remove();
+            } else {
+                CURRENT_TIME.set(enclosing);
+            }
+        }
+    }
+
+    /**
+     * The current time while {@link #setTimestampNow()} is passing it to {@link #setTimestamp(long)} on this thread.
+     * It is always removed before {@link #setTimestampNow()} returns.
+     */
+    private static final ThreadLocal<CurrentTime> CURRENT_TIME = new ThreadLocal<>();
+
+    /**
+     * A reading of the system clock and the reading of {@link System#nanoTime()} taken with it, for one connection.
+     */
+    private static final class CurrentTime {
+        final PooledConnection connection;
+        final long millis;
+        final long nanos;
+
+        CurrentTime(PooledConnection connection, long millis, long nanos) {
+            this.connection = connection;
+            this.millis = millis;
+            this.nanos = nanos;
+        }
     }
 
     @Override
@@ -1862,6 +1986,9 @@ public class PooledConnection implements PooledConnectionMBean {
      */
     public void setLastValidated(long lastValidated) {
         this.lastValidated = lastValidated;
+        // Preserve the age of the supplied timestamp when refreshing the monotonic anchor
+        this.lastValidatedNanos = Long.valueOf(
+                System.nanoTime() - TimeUnit.MILLISECONDS.toNanos(System.currentTimeMillis() - lastValidated));
     }
 
     /**
@@ -1896,6 +2023,15 @@ public class PooledConnection implements PooledConnectionMBean {
     @Override
     public long getTimestamp() {
         return timestamp;
+    }
+
+    /**
+     * Returns the timestamp of this connection, measured with {@link System#nanoTime()}.
+     *
+     * @return the time the connection was last 'touched' by the pool, as returned by {@link System#nanoTime()}
+     */
+    long getTimestampNanos() {
+        return timestampNanos;
     }
 
     /**

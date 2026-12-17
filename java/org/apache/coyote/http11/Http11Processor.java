@@ -619,7 +619,13 @@ public class Http11Processor extends AbstractProcessor {
 
 
     private void checkExpectationAndResponseStatus() {
-        if (request.hasExpectation() && !isRequestBodyFullyRead() &&
+        // A 101 Switching Protocols response is a successful protocol switch
+        // rather than a failed request, so when an upgrade is in progress the
+        // unread request body must still be swallowed. swallowInput is left at
+        // its default of true in that case so the body is discarded rather than
+        // surviving as leftover input that would be delivered to the upgraded
+        // protocol.
+        if (!isUpgrade() && request.hasExpectation() && !isRequestBodyFullyRead() &&
                 (response.getStatus() < 200 || response.getStatus() > 299)) {
             // Client sent Expect: 100-continue but received a
             // non-2xx final response. Disable keep-alive (if enabled)
@@ -982,7 +988,7 @@ public class Http11Processor extends AbstractProcessor {
 
         long contentLength = response.getContentLengthLong();
         boolean connectionClosePresent = isConnectionToken(headers, Constants.CLOSE);
-        if (http11 && response.getTrailerFields() != null) {
+        if (http11 && entityBody && response.getTrailerFields() != null) {
             // If trailer fields are set, always use chunking
             outputBuffer.addActiveFilter(outputFilters[Constants.CHUNKED_FILTER]);
             contentDelimitation = true;
@@ -1415,6 +1421,8 @@ public class Http11Processor extends AbstractProcessor {
             // interfere with the client's handshake messages
             InputFilter[] inputFilters = inputBuffer.getFilters();
             ((BufferedInputFilter) inputFilters[Constants.BUFFERED_FILTER]).setLimit(protocol.getMaxSavePostSize());
+            // Reading the body, so send any pending 100 response first
+            ack(ContinueResponseTiming.ALWAYS);
             inputBuffer.addActiveFilter(inputFilters[Constants.BUFFERED_FILTER]);
 
             /*

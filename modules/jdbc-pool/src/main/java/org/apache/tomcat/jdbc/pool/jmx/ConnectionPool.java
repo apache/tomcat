@@ -578,14 +578,25 @@ public class ConnectionPool extends NotificationBroadcasterSupport implements Co
         return getPoolProperties().getInitialSize();
     }
 
+    /**
+     * Returns a display placeholder in place of the configured init SQL, or {@code null} when none is configured.
+     * SQL statement text can embed a credential in syntax the credential masker does not recognise, so this JMX
+     * attribute reports only whether a statement is configured; use {@link #getPool()} for the raw statement.
+     * {@inheritDoc}
+     */
     @Override
     public String getInitSQL() {
-        return getPoolProperties().getInitSQL();
+        return PoolProperties.maskSql(getPoolProperties().getInitSQL());
     }
 
+    /**
+     * Returns an unmodifiable display collection with one placeholder per configured init statement, or an empty
+     * collection when none are configured. Use {@link #getPool()} for the raw statements.
+     * {@inheritDoc}
+     */
     @Override
     public Collection<String> getInitSQLs() {
-        return getPoolProperties().getInitSQLs();
+        return PoolProperties.maskSqlStatements(getPoolProperties().getInitSQLs());
     }
 
     /**
@@ -647,7 +658,14 @@ public class ConnectionPool extends NotificationBroadcasterSupport implements Co
     }
 
     /**
-     * @return DOES NOT RETURN THE PASSWORD, IT WOULD SHOW UP IN JMX
+     * Returns a display placeholder in place of the configured password. This JMX attribute never exposes the
+     * configured password; use {@link #getPool()} for the raw value.
+     * <p>
+     * The placeholder is a display value, not a safe value to write back: the ordinary read-modify-write passes it to
+     * {@link #setPassword(String)} as if it were the password and replaces the live credential with the placeholder,
+     * leaving the pool unable to authenticate. Change the password through {@link #setPassword(String)} directly, or
+     * read the raw value from {@link #getPool()}.
+     * {@inheritDoc}
      */
     @Override
     public String getPassword() {
@@ -691,9 +709,14 @@ public class ConnectionPool extends NotificationBroadcasterSupport implements Co
         return getPoolProperties().getValidationInterval();
     }
 
+    /**
+     * Returns a display placeholder in place of the configured validation query, or {@code null} when none is
+     * configured. Use {@link #getPool()} for the raw query.
+     * {@inheritDoc}
+     */
     @Override
     public String getValidationQuery() {
-        return getPoolProperties().getValidationQuery();
+        return PoolProperties.maskSql(getPoolProperties().getValidationQuery());
     }
 
     @Override
@@ -1040,10 +1063,11 @@ public class ConnectionPool extends NotificationBroadcasterSupport implements Co
      * refused sign-on or two on the renewals the pool runs by itself, and it does not leave sessions in service under
      * a superseded credential.
      * <p>
-     * To stop presenting the superseded credential now rather than connection by connection, expire the sessions that
-     * still carry it: {@link #purge()} closes the idle connections at once and the busy ones as they come back, while
-     * {@link #purgeOnReturn()} waits for each connection to come back, an idle one no sooner than it has been borrowed
-     * and returned. Whatever the pool establishes after either authenticates with the password set here.
+     * To expire the sessions that still carry it, {@link #purge()} closes idle connections at once and marks busy ones
+     * for closure as they come back, while {@link #purgeOnReturn()} marks existing connections stale without
+     * synchronously scanning idle ones: busy connections close as they return, and stale idle connections are retired
+     * by a later {@link #checkIdle()}, {@link #testIdle()} or pool cleaner pass, or when they are next borrowed and
+     * returned. Whatever the pool establishes after either authenticates with the password set here.
      *
      * @param password the password, or {@code null} to take the credential away
      */
@@ -1168,8 +1192,10 @@ public class ConnectionPool extends NotificationBroadcasterSupport implements Co
      * full, because the identity a session serves under is this user name together with that password: the borrow
      * compares the pair the session carries with the pair configured now and re-establishes the connection under the
      * new one, while a connection the pool renews on its own account signs on again with the pair it cached at its
-     * first sign-on and is retired when the database refuses it. {@link #purge()} and {@link #purgeOnReturn()} expire
-     * the sessions that still carry the superseded user name, on demand.
+     * first sign-on and is retired when the database refuses it. To expire sessions that still carry the superseded
+     * user name, {@link #purge()} closes idle connections at once and marks busy ones for closure as they come back,
+     * while {@link #purgeOnReturn()} marks existing connections stale without synchronously scanning idle ones; whatever
+     * the pool establishes after either uses the new user name and password.
      *
      * @param username the user name, or {@code null} to take the credential away
      */

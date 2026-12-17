@@ -862,6 +862,70 @@ public class TestAbstractAjpProcessor extends AjpBaseTest {
 
 
     /*
+     * RFC 9110, section 5.1 requires a field name to be a token. Header fields with any other name are not sent.
+     */
+    @Test
+    public void testResponseHeaderNameNotToken() throws Exception {
+
+        Tomcat tomcat = getTomcatInstance();
+
+        // No file system docBase required
+        Context ctx = getProgrammaticRootContext();
+
+        Tomcat.addServlet(ctx, "invalidName", new InvalidHeaderNameServlet());
+        ctx.addServletMapping("/", "invalidName");
+
+        tomcat.start();
+
+        SimpleAjpClient ajpClient = new SimpleAjpClient();
+        ajpClient.setPort(getPort());
+        ajpClient.connect();
+
+        validateCpong(ajpClient.cping());
+
+        TesterAjpMessage forwardMessage = ajpClient.createForwardMessage();
+        forwardMessage.end();
+
+        TesterAjpMessage responseHeaderMessage = ajpClient.sendMessage(forwardMessage, null);
+
+        Map<String, List<String>> responseHeaders = validateResponseHeaders(responseHeaderMessage, 200, "200");
+        Assert.assertTrue(responseHeaders.toString(), responseHeaders.containsKey("X-Valid"));
+        for (String name : InvalidHeaderNameServlet.INVALID_NAMES) {
+            Assert.assertFalse(name, responseHeaders.containsKey(name));
+        }
+        Assert.assertTrue(responseHeaders.toString(), responseHeaders.containsKey("X-Valid-2"));
+        // X-Valid, X-Valid-2 and Content-Length
+        Assert.assertEquals(responseHeaders.toString(), 3, responseHeaders.size());
+
+        validateResponseEnd(ajpClient.readMessage(), true);
+
+        // Double check the connection is still open
+        validateCpong(ajpClient.cping());
+
+        ajpClient.disconnect();
+    }
+
+
+    private static class InvalidHeaderNameServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        private static final String[] INVALID_NAMES = { "bad name", "X(Y)", "X:Y", "X\u00e9" };
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+            // Invalid names before, between and after the valid names, including consecutive invalid names
+            resp.setHeader(INVALID_NAMES[0], "v");
+            resp.setHeader(INVALID_NAMES[1], "v");
+            resp.setHeader("X-Valid", "v");
+            resp.setHeader(INVALID_NAMES[2], "v");
+            resp.setHeader("X-Valid-2", "v");
+            resp.setHeader(INVALID_NAMES[3], "v");
+        }
+    }
+
+
+    /*
      * https://bz.apache.org/bugzilla/show_bug.cgi?id=66591
      */
     @Test

@@ -16,6 +16,8 @@
  */
 package org.apache.tomcat.util.log;
 
+import java.util.concurrent.TimeUnit;
+
 import org.apache.juli.logging.Log;
 
 /**
@@ -46,7 +48,11 @@ public class UserDataHelper {
     // The value is milliseconds
     private final long suppressionTime;
 
-    private volatile long lastInfoTime = 0;
+    /**
+     * Time of the last log message at INFO level, measured with {@link System#nanoTime()}. <code>null</code> means that
+     * no message has been logged at INFO level yet.
+     */
+    private volatile Long lastInfoTimeNanos = null;
 
 
     /**
@@ -116,17 +122,20 @@ public class UserDataHelper {
      */
     private boolean logAtInfo() {
 
-        if (suppressionTime < 0 && lastInfoTime > 0) {
+        Long lastInfoTimeNanos = this.lastInfoTimeNanos;
+
+        if (suppressionTime < 0 && lastInfoTimeNanos != null) {
             return false;
         }
 
-        long now = System.currentTimeMillis();
+        long now = System.nanoTime();
 
-        if (lastInfoTime + suppressionTime > now) {
+        if (lastInfoTimeNanos != null &&
+                now - lastInfoTimeNanos.longValue() < TimeUnit.MILLISECONDS.toNanos(suppressionTime)) {
             return false;
         }
 
-        lastInfoTime = now;
+        this.lastInfoTimeNanos = Long.valueOf(now);
         return true;
     }
 

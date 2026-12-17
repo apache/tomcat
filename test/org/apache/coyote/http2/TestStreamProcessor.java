@@ -40,8 +40,11 @@ import org.junit.Test;
 import org.apache.catalina.Context;
 import org.apache.catalina.Wrapper;
 import org.apache.catalina.connector.Connector;
+import org.apache.catalina.connector.Request;
+import org.apache.catalina.connector.Response;
 import org.apache.catalina.connector.ResponseFacade;
 import org.apache.catalina.startup.Tomcat;
+import org.apache.catalina.valves.ValveBase;
 import org.apache.tomcat.util.compat.JrePlatform;
 import org.apache.tomcat.util.http.FastHttpDateFormat;
 import org.apache.tomcat.util.http.Method;
@@ -1305,6 +1308,295 @@ public class TestStreamProcessor extends Http2TestBase {
             } finally {
                 finished.countDown();
             }
+        }
+    }
+
+
+    /*
+     * The client must be able to see that the response is incomplete.
+     */
+    @Test
+    public void testFailureAfterCommit() throws Exception {
+        enableHttp2();
+
+        Tomcat tomcat = getTomcatInstance();
+
+        Context ctxt = getProgrammaticRootContext();
+        Tomcat.addServlet(ctxt, "simple", new SimpleServlet());
+        ctxt.addServletMapping("/simple", "simple");
+        Tomcat.addServlet(ctxt, "failure", new FailureAfterCommitServlet());
+        ctxt.addServletMapping("/failure", "failure");
+
+        tomcat.start();
+
+        openClientConnection();
+        doHttpUpgrade();
+        sendClientPreface();
+        validateHttp2InitialResponse();
+
+        byte[] frameHeader = new byte[9];
+        ByteBuffer headersPayload = ByteBuffer.allocate(128);
+        buildGetRequest(frameHeader, headersPayload, null, 3, "/failure");
+        writeFrame(frameHeader, headersPayload);
+
+        while (!output.getTrace().contains("3-RST-") && !output.getTrace().contains("3-EndOfStream")) {
+            parser.readFrame();
+        }
+
+        Assert.assertEquals("3-HeadersStart\n" + "3-Header-[:status]-[200]\n" +
+                "3-Header-[content-type]-[text/plain;charset=UTF-8]\n" +
+                "3-Header-[date]-[Wed, 11 Nov 2015 19:18:42 GMT]\n" + "3-HeadersEnd\n" + "3-Body-5\n" +
+                "3-RST-[" + Http2Error.INTERNAL_ERROR.getCode() + "]\n", output.getTrace());
+    }
+
+
+    /*
+     * A failure that is not handled by the error handling in the container pipeline, such as an exception thrown by
+     * a Valve configured on the Engine, must also allow the client to see that the response is incomplete.
+     */
+    @Test
+    public void testValveFailureAfterCommit() throws Exception {
+        doTestValveFailureAfterCommit(false);
+    }
+
+
+    @Test
+    public void testValveIOExceptionAfterCommit() throws Exception {
+        doTestValveFailureAfterCommit(true);
+    }
+
+
+    private void doTestValveFailureAfterCommit(boolean ioe) throws Exception {
+        doTestValveFailure(true, ioe);
+
+        Assert.assertEquals("3-HeadersStart\n" + "3-Header-[:status]-[200]\n" +
+                "3-Header-[content-type]-[text/plain;charset=UTF-8]\n" +
+                "3-Header-[date]-[Wed, 11 Nov 2015 19:18:42 GMT]\n" + "3-HeadersEnd\n" + "3-Body-5\n" +
+                "3-RST-[" + Http2Error.INTERNAL_ERROR.getCode() + "]\n", output.getTrace());
+    }
+
+
+    /*
+     * If the response has not been committed, the client is sent a complete error response.
+     */
+    @Test
+    public void testValveFailureBeforeCommit() throws Exception {
+        doTestValveFailure(false, false);
+
+        Assert.assertEquals("3-HeadersStart\n" + "3-Header-[:status]-[500]\n" +
+                "3-Header-[date]-[Wed, 11 Nov 2015 19:18:42 GMT]\n" + "3-HeadersEnd\n" + "3-Body-0\n" +
+                "3-EndOfStream\n", output.getTrace());
+    }
+
+
+    /*
+     * As testFailureAfterCommit() but with a compressed response. Abandoning the response must not write the end of
+     * the compressed data and must not prevent the stream from being reset.
+     */
+    @Test
+    public void testFailureAfterCommitWithCompression() throws Exception {
+        enableHttp2();
+
+        Tomcat tomcat = getTomcatInstance();
+
+        Context ctxt = getProgrammaticRootContext();
+        Tomcat.addServlet(ctxt, "simple", new SimpleServlet());
+        ctxt.addServletMapping("/simple", "simple");
+        Tomcat.addServlet(ctxt, "failure", new FailureAfterCommitServlet());
+        ctxt.addServletMapping("/failure", "failure");
+
+        Connector connector = tomcat.getConnector();
+        Assert.assertTrue(connector.setProperty("compression", "on"));
+
+        tomcat.start();
+
+        openClientConnection();
+        doHttpUpgrade();
+        sendClientPreface();
+        validateHttp2InitialResponse();
+
+        byte[] frameHeader = new byte[9];
+        ByteBuffer headersPayload = ByteBuffer.allocate(128);
+
+        List<Header> headers = new ArrayList<>(5);
+        headers.add(new Header(":method", Method.GET));
+        headers.add(new Header(":scheme", "http"));
+        headers.add(new Header(":path", "/failure"));
+        headers.add(new Header(":authority", "localhost:" + getPort()));
+        headers.add(new Header("accept-encoding", "gzip"));
+
+        buildGetRequest(frameHeader, headersPayload, null, headers, 3);
+        writeFrame(frameHeader, headersPayload);
+
+        while (!output.getTrace().contains("3-RST-") && !output.getTrace().contains("3-EndOfStream")) {
+            parser.readFrame();
+        }
+
+        String trace = output.getTrace();
+        Assert.assertTrue(trace, trace.contains("3-Header-[content-encoding]-[gzip]\n"));
+        Assert.assertTrue(trace, trace.endsWith("3-RST-[" + Http2Error.INTERNAL_ERROR.getCode() + "]\n"));
+        // The headers, the data that was flushed and the reset. Nothing is written when the response is abandoned.
+        Assert.assertEquals(trace, 1, trace.split("3-Body-").length - 1);
+    }
+
+
+    /*
+     * A failure during an asynchronous dispatch, after part of a compressed response has been written, must reset the
+     * stream.
+     */
+    @Test
+    public void testAsyncDispatchFailureAfterCommitWithCompression() throws Exception {
+        enableHttp2();
+
+        Tomcat tomcat = getTomcatInstance();
+
+        Context ctxt = getProgrammaticRootContext();
+        Tomcat.addServlet(ctxt, "simple", new SimpleServlet());
+        ctxt.addServletMapping("/simple", "simple");
+        Wrapper w = Tomcat.addServlet(ctxt, "asyncFailure", new AsyncDispatchFailureServlet());
+        w.setAsyncSupported(true);
+        ctxt.addServletMapping("/asyncFailure", "asyncFailure");
+
+        tomcat.getEngine().getPipeline().addValve(new AsyncDispatchFailureValve());
+
+        Connector connector = tomcat.getConnector();
+        Assert.assertTrue(connector.setProperty("compression", "on"));
+
+        tomcat.start();
+
+        openClientConnection();
+        doHttpUpgrade();
+        sendClientPreface();
+        validateHttp2InitialResponse();
+
+        byte[] frameHeader = new byte[9];
+        ByteBuffer headersPayload = ByteBuffer.allocate(128);
+
+        List<Header> headers = new ArrayList<>(5);
+        headers.add(new Header(":method", Method.GET));
+        headers.add(new Header(":scheme", "http"));
+        headers.add(new Header(":path", "/asyncFailure"));
+        headers.add(new Header(":authority", "localhost:" + getPort()));
+        headers.add(new Header("accept-encoding", "gzip"));
+
+        buildGetRequest(frameHeader, headersPayload, null, headers, 3);
+        writeFrame(frameHeader, headersPayload);
+
+        while (!output.getTrace().contains("3-RST-") && !output.getTrace().contains("3-EndOfStream")) {
+            parser.readFrame();
+        }
+
+        String trace = output.getTrace();
+        Assert.assertTrue(trace, trace.contains("3-Header-[content-encoding]-[gzip]\n"));
+        Assert.assertTrue(trace, trace.endsWith("3-RST-[" + Http2Error.INTERNAL_ERROR.getCode() + "]\n"));
+    }
+
+
+    private static class AsyncDispatchFailureServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+            AsyncContext ac = req.startAsync();
+            resp.setContentType("text/plain");
+            resp.setCharacterEncoding("UTF-8");
+            resp.getWriter().print("hello");
+            resp.flushBuffer();
+            req.setAttribute(AsyncDispatchFailureValve.FAIL, Boolean.TRUE);
+            ac.dispatch();
+        }
+    }
+
+
+    private static class AsyncDispatchFailureValve extends ValveBase {
+
+        private static final String FAIL = "org.apache.coyote.http2.TestStreamProcessor.FAIL";
+
+        AsyncDispatchFailureValve() {
+            super(true);
+        }
+
+        @Override
+        public void invoke(Request request, Response response) throws IOException, ServletException {
+            if (request.getAttribute(FAIL) != null) {
+                throw new ServletException("Simulated failure");
+            }
+            getNext().invoke(request, response);
+        }
+    }
+
+
+    private void doTestValveFailure(boolean commit, boolean ioe) throws Exception {
+        enableHttp2();
+
+        Tomcat tomcat = getTomcatInstance();
+
+        Context ctxt = getProgrammaticRootContext();
+        Tomcat.addServlet(ctxt, "simple", new SimpleServlet());
+        ctxt.addServletMapping("/simple", "simple");
+
+        tomcat.getEngine().getPipeline().addValve(new FailureValve(commit, ioe));
+
+        tomcat.start();
+
+        openClientConnection();
+        doHttpUpgrade();
+        sendClientPreface();
+        validateHttp2InitialResponse();
+
+        byte[] frameHeader = new byte[9];
+        ByteBuffer headersPayload = ByteBuffer.allocate(128);
+        buildGetRequest(frameHeader, headersPayload, null, 3, "/failure");
+        writeFrame(frameHeader, headersPayload);
+
+        while (!output.getTrace().contains("3-RST-") && !output.getTrace().contains("3-EndOfStream")) {
+            parser.readFrame();
+        }
+    }
+
+
+    private static class FailureValve extends ValveBase {
+
+        private final boolean commit;
+        private final boolean ioe;
+
+        FailureValve(boolean commit, boolean ioe) {
+            this.commit = commit;
+            this.ioe = ioe;
+        }
+
+        @Override
+        public void invoke(Request request, Response response) throws IOException, ServletException {
+            if (!"/failure".equals(request.getRequestURI())) {
+                getNext().invoke(request, response);
+                return;
+            }
+            if (commit) {
+                response.setContentType("text/plain");
+                response.setCharacterEncoding("UTF-8");
+                response.getWriter().print("hello");
+                response.flushBuffer();
+            }
+            if (ioe) {
+                throw new IOException("Simulated failure");
+            }
+            throw new ServletException("Simulated failure");
+        }
+    }
+
+
+    private static class FailureAfterCommitServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+            resp.setContentType("text/plain");
+            resp.setCharacterEncoding("UTF-8");
+            resp.getWriter().print("hello");
+            resp.flushBuffer();
+            throw new IOException();
         }
     }
 }

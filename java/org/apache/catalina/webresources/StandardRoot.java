@@ -889,7 +889,7 @@ public class StandardRoot extends LifecycleMBeanBase implements WebResourceRoot 
                 if ("jar".equals(url.getProtocol())) {
                     endOfFileUrl = jarUrl.indexOf("!/");
                 } else {
-                    endOfFileUrl = jarUrl.indexOf(UriUtil.getWarSeparator());
+                    endOfFileUrl = UriUtil.indexOfWarSeparator(jarUrl);
                 }
                 if (endOfFileUrl == -1) {
                     throw new IllegalArgumentException(sm.getString("standardRoot.missingSeparator", jarUrl));

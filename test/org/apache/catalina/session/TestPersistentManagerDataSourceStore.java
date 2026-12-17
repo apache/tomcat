@@ -19,8 +19,11 @@ package org.apache.catalina.session;
 import java.io.IOException;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.concurrent.atomic.AtomicInteger;
+
+import javax.sql.DataSource;
 
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServlet;
@@ -38,6 +41,7 @@ import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.startup.TomcatBaseTest;
 import org.apache.tomcat.unittest.TesterContext;
 import org.apache.tomcat.unittest.TesterServletContext;
+import org.easymock.EasyMock;
 
 public class TestPersistentManagerDataSourceStore extends TomcatBaseTest {
 
@@ -183,6 +187,128 @@ public class TestPersistentManagerDataSourceStore extends TomcatBaseTest {
         } finally {
             store.clear();
             store.stop();
+        }
+    }
+
+    @Test
+    public void testExpiredKeysLongMaxInactiveInterval() throws Exception {
+        StandardManager manager = new StandardManager();
+        TesterContext testerContext = new TesterContext();
+        testerContext.setServletContext(new TesterServletContext());
+        manager.setContext(testerContext);
+
+        DerbyDataSourceStore store = new DerbyDataSourceStore("expiredkeyslong");
+        store.setSessionTable("tomcatsessions");
+        store.setManager(manager);
+        store.start();
+        try {
+            // 30 days, more than Integer.MAX_VALUE milliseconds.
+            StandardSession longLived = (StandardSession) manager.createSession("long-lived");
+            longLived.setManager(manager);
+            longLived.setMaxInactiveInterval(2592000);
+            store.save(longLived);
+
+            StandardSession expiring = (StandardSession) manager.createSession("expiring");
+            expiring.setManager(manager);
+            expiring.setMaxInactiveInterval(1);
+            store.save(expiring);
+
+            String dbUrl = "jdbc:derby:" + getTemporaryDirectory().getAbsolutePath() +
+                    "/store-expiredkeyslong";
+            try (Connection conn = DriverManager.getConnection(dbUrl);
+                    Statement statement = conn.createStatement()) {
+                statement.execute("update tomcatsessions set lastaccess = lastaccess - 60000");
+            }
+
+            Assert.assertArrayEquals(new String[] { "expiring" }, store.expiredKeys());
+        } finally {
+            store.clear();
+            store.stop();
+        }
+    }
+
+    @Test
+    public void testUnavailableDatabase() throws Exception {
+        StandardManager manager = new StandardManager();
+        TesterContext testerContext = new TesterContext();
+        testerContext.setServletContext(new TesterServletContext());
+        manager.setContext(testerContext);
+
+        UnavailableDataSourceStore store = new UnavailableDataSourceStore();
+        store.setManager(manager);
+        store.start();
+        try {
+            StandardSession session = (StandardSession) manager.createSession("unavailable-db");
+            session.setManager(manager);
+
+            // All operations must fail with an IOException rather than
+            // silently reporting success or an empty store
+            Assert.assertThrows(IOException.class, () -> store.save(session));
+            Assert.assertThrows(IOException.class, () -> store.load(session.getId()));
+            Assert.assertThrows(IOException.class, () -> store.keys());
+            Assert.assertThrows(IOException.class, () -> store.expiredKeys());
+            Assert.assertThrows(IOException.class, () -> store.getSize());
+            Assert.assertThrows(IOException.class, () -> store.remove(session.getId()));
+            Assert.assertThrows(IOException.class, () -> store.clear());
+        } finally {
+            store.stop();
+        }
+    }
+
+    @Test
+    public void testConnectionReleasedWhenValidationFails() throws Exception {
+        doTestConnectionReleasedWhenValidationFails(false);
+    }
+
+    @Test
+    public void testReopenedConnectionReleasedWhenValidationFails() throws Exception {
+        doTestConnectionReleasedWhenValidationFails(true);
+    }
+
+    private void doTestConnectionReleasedWhenValidationFails(boolean reopen) throws Exception {
+        StandardManager manager = new StandardManager();
+        TesterContext testerContext = new TesterContext();
+        testerContext.setServletContext(new TesterServletContext());
+        manager.setContext(testerContext);
+
+        SQLException failure = new SQLException("Test connection validation failure");
+        Connection connection = EasyMock.createMock(Connection.class);
+        EasyMock.expect(Boolean.valueOf(connection.isClosed())).andThrow(failure);
+        EasyMock.expect(Boolean.valueOf(connection.getAutoCommit())).andReturn(Boolean.TRUE);
+        connection.close();
+        EasyMock.replay(connection);
+
+        DataSource dataSource = EasyMock.createMock(DataSource.class);
+        Connection closedConnection = null;
+        if (reopen) {
+            closedConnection = EasyMock.createMock(Connection.class);
+            EasyMock.expect(Boolean.valueOf(closedConnection.isClosed())).andReturn(Boolean.TRUE);
+            EasyMock.replay(closedConnection);
+            EasyMock.expect(dataSource.getConnection()).andReturn(closedConnection);
+        }
+        EasyMock.expect(dataSource.getConnection()).andReturn(connection);
+        EasyMock.replay(dataSource);
+
+        DataSourceStore store = new DataSourceStore();
+        store.dataSource = dataSource;
+        store.setManager(manager);
+        store.start();
+        try {
+            IOException ioe = Assert.assertThrows(IOException.class, store::clear);
+            Assert.assertSame(failure, ioe.getCause());
+            EasyMock.verify(dataSource, connection);
+            if (closedConnection != null) {
+                EasyMock.verify(closedConnection);
+            }
+        } finally {
+            store.stop();
+        }
+    }
+
+    private static class UnavailableDataSourceStore extends DataSourceStore {
+        @Override
+        protected Connection open() throws SQLException {
+            throw new SQLException("Test database unavailable");
         }
     }
 

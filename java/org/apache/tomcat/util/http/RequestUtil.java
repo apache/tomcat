@@ -36,6 +36,29 @@ public class RequestUtil {
 
 
     /**
+     * Collapse any run of leading <code>/</code> and <code>\</code> characters in a request URI to a single
+     * <code>/</code>. Browsers treat <code>\</code> as <code>/</code> so, to avoid a redirect to a URI such as
+     * <code>//host</code> or <code>/\host</code> being interpreted as a protocol relative redirect to a different host,
+     * both characters must be handled.
+     *
+     * @param uri The URI to process
+     *
+     * @return The URI with any leading run of slashes and backslashes replaced with a single slash
+     */
+    public static String collapseLeadingSlashes(String uri) {
+        int i = 0;
+        final int len = uri.length();
+        while (i < len && (uri.charAt(i) == '/' || uri.charAt(i) == '\\')) {
+            i++;
+        }
+        if (i == 0 || i == 1 && uri.charAt(0) == '/') {
+            return uri;
+        }
+        return "/" + uri.substring(i);
+    }
+
+
+    /**
      * Normalize a relative URI path. This method normalizes "/./", "/../", "//" and "\". If the input path is an
      * attempt to 'escape the root' (e.g. /../input.txt) then {@code null} is returned to prevent attempts to 'escape
      * the root'. URI paths containing null bytes will be rejected.

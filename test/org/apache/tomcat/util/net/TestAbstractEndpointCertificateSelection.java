@@ -107,4 +107,43 @@ public class TestAbstractEndpointCertificateSelection {
         // The RSA certificate does not have an RSASSA-PSS key so the rsa_pss_pss scheme is not usable. The EC one is.
         Assert.assertEquals(Type.EC, select(SignatureScheme.rsa_pss_pss_sha256, SignatureScheme.ecdsa_secp256r1_sha256));
     }
+
+
+    @Test
+    public void testHonorCipherOrderUsesConfiguredOrder() {
+        sslHostConfig.setHonorCipherOrder(true);
+        // Both certificates are usable. The configured order wins over the order of the client's schemes.
+        Assert.assertEquals(Type.RSA, select(SignatureScheme.ecdsa_secp256r1_sha256, SignatureScheme.rsa_pss_rsae_sha256));
+    }
+
+
+    /*
+     * RFC 8446, section 4.4.3: the RSASSA-PKCS1-v1_5 schemes and the SHA-1 schemes can not be used to sign a TLS 1.3
+     * handshake so they must not select a certificate.
+     */
+    @Test
+    public void testSchemeNotPermittedForHandshakeIsSkipped() {
+        Assert.assertEquals(Type.EC, select(SignatureScheme.rsa_pkcs1_sha256, SignatureScheme.ecdsa_secp256r1_sha256));
+        Assert.assertEquals(Type.EC, select(SignatureScheme.rsa_pkcs1_sha384, SignatureScheme.ecdsa_secp256r1_sha256));
+        Assert.assertEquals(Type.EC, select(SignatureScheme.rsa_pkcs1_sha512, SignatureScheme.ecdsa_secp256r1_sha256));
+        Assert.assertEquals(Type.EC, select(SignatureScheme.rsa_pkcs1_sha1, SignatureScheme.ecdsa_secp256r1_sha256));
+        Assert.assertEquals(Type.RSA, select(SignatureScheme.ecdsa_sha1, SignatureScheme.rsa_pss_rsae_sha256));
+    }
+
+
+    @Test
+    public void testHonorCipherOrderSchemeNotPermittedForHandshakeIsSkipped() {
+        sslHostConfig.setHonorCipherOrder(true);
+        // The first configured certificate (RSA) can only use a scheme that is not permitted for the handshake
+        Assert.assertEquals(Type.EC, select(SignatureScheme.ecdsa_secp256r1_sha256, SignatureScheme.rsa_pkcs1_sha256));
+        Assert.assertEquals(Type.EC, select(SignatureScheme.rsa_pkcs1_sha256, SignatureScheme.ecdsa_secp256r1_sha256));
+    }
+
+
+    @Test
+    public void testHonorCipherOrderSkipsUnusableCertificate() {
+        sslHostConfig.setHonorCipherOrder(true);
+        // The first configured certificate (RSA) has no key that can use the offered schemes
+        Assert.assertEquals(Type.EC, select(SignatureScheme.rsa_pss_pss_sha256, SignatureScheme.ecdsa_secp256r1_sha256));
+    }
 }

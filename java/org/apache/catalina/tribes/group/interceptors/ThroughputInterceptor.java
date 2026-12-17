@@ -19,6 +19,7 @@ package org.apache.catalina.tribes.group.interceptors;
 import java.text.DecimalFormat;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.apache.catalina.tribes.ChannelException;
 import org.apache.catalina.tribes.ChannelMessage;
@@ -63,15 +64,32 @@ public class ThroughputInterceptor extends ChannelInterceptorBase implements Thr
     final AtomicLong msgTxErr = new AtomicLong(0);
     int interval = 10000;
     final AtomicInteger access = new AtomicInteger(0);
-    volatile long txStart = 0;
-    volatile long rxStart = 0;
+    /**
+     * The start of the transmit window. {@code null} means that no message has been sent yet.
+     */
+    private volatile StartTime txStart = null;
+    /**
+     * The start of the receive window, which is set once. {@code null} means that no message has been received yet.
+     */
+    private final AtomicReference<StartTime> rxStart = new AtomicReference<>();
+
+
+    /*
+     * The start of a window. The monotonic time is used to measure elapsed time. The wall clock time is captured with
+     * it so that a system clock change does not move the reported start time. Both are held by a single immutable
+     * object so that they are always published together.
+     */
+    private static final class StartTime {
+        private final long nanos = System.nanoTime();
+        private final long wallTimeMillis = System.currentTimeMillis();
+    }
 
 
     @Override
     public void sendMessage(Member[] destination, ChannelMessage msg, InterceptorPayload payload)
             throws ChannelException {
         if (access.addAndGet(1) == 1) {
-            txStart = System.currentTimeMillis();
+            txStart = new StartTime();
         }
         boolean completed = false;
         try {
@@ -86,8 +104,11 @@ public class ThroughputInterceptor extends ChannelInterceptorBase implements Thr
         } finally {
             // Release the in-flight slot exactly once for every exit path.
             if (access.addAndGet(-1) == 0 && completed) {
-                long stop = System.currentTimeMillis();
-                timeTx += (stop - txStart) / 1000d;
+                long stop = System.nanoTime();
+                StartTime start = txStart;
+                if (start != null) {
+                    timeTx += (stop - start.nanos) / 1_000_000_000d;
+                }
                 if ((msgTxCnt.get() / (double) interval) >= lastCnt) {
                     lastCnt++;
                     report(timeTx);
@@ -99,8 +120,9 @@ public class ThroughputInterceptor extends ChannelInterceptorBase implements Thr
 
     @Override
     public void messageReceived(ChannelMessage msg) {
-        if (rxStart == 0) {
-            rxStart = System.currentTimeMillis();
+        if (rxStart.get() == null) {
+            // Only the first message received sets the start of the receive window
+            rxStart.compareAndSet(null, new StartTime());
         }
         long bytes = XByteBuffer.getDataPackageLength(((ChannelData) msg).getDataPackageLength());
         mbRx += bytes / (1024d * 1024d);
@@ -120,7 +142,8 @@ public class ThroughputInterceptor extends ChannelInterceptorBase implements Thr
             DecimalFormat df = new DecimalFormat("#0.00");
             double txRate = timeTx > 0 ? mbTx / timeTx : 0;
             double appTxRate = timeTx > 0 ? mbAppTx / timeTx : 0;
-            double rxElapsed = (System.currentTimeMillis() - rxStart) / 1000d;
+            StartTime start = rxStart.get();
+            double rxElapsed = start == null ? 0 : (System.nanoTime() - start.nanos) / 1_000_000_000d;
             double rxRate = rxElapsed > 0 ? mbRx / rxElapsed : 0;
             log.info(sm.getString("throughputInterceptor.report", msgTxCnt, df.format(mbTx), df.format(mbAppTx),
                     df.format(timeTx), df.format(txRate), df.format(appTxRate), msgTxErr, msgRxCnt,
@@ -175,7 +198,8 @@ public class ThroughputInterceptor extends ChannelInterceptorBase implements Thr
 
     @Override
     public long getRxStart() {
-        return rxStart;
+        StartTime start = rxStart.get();
+        return start == null ? 0 : start.wallTimeMillis;
     }
 
     @Override
@@ -185,7 +209,8 @@ public class ThroughputInterceptor extends ChannelInterceptorBase implements Thr
 
     @Override
     public long getTxStart() {
-        return txStart;
+        StartTime start = txStart;
+        return start == null ? 0 : start.wallTimeMillis;
     }
 
 }

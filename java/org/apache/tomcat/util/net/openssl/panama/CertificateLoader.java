@@ -65,26 +65,16 @@ import org.apache.tomcat.util.res.StringManager;
  * <p>
  * Also hosts the TLS 1.3 server-side pre-shared key support: the find-session
  * callback installed by
- * {@link #installFindSessionCallback(MemorySegment, Function, Arena)} sits on
- * a context's SSL_CTX and resolves the per-host selector per connection,
- * since a single listener serves all hosts. OpenSSL copies the context's
- * callback to every connection SSL it creates, so a context-level callback is
- * sufficient. The session id context constant
- * {@link #DEFAULT_SESSION_ID_CONTEXT} is shared with {@link OpenSSLContext}.
+ * {@link #installFindSessionCallback(MemorySegment, Function, byte[], Arena)}
+ * sits on a context's SSL_CTX and resolves the per-host selector per
+ * connection, since a single listener serves all hosts. OpenSSL copies the
+ * context's callback to every connection SSL it creates, so a context-level
+ * callback is sufficient.
  */
 public final class CertificateLoader {
 
     private static final Log log = LogFactory.getLog(CertificateLoader.class);
     private static final StringManager sm = StringManager.getManager(CertificateLoader.class);
-
-    /**
-     * The session id context used for TLS 1.3 pre-shared key sessions. The
-     * socket {@link OpenSSLContext} sets the same context on its server
-     * session context: a pre-shared key session created for a connection is
-     * only accepted when it carries the context of the connection's context.
-     */
-    public static final byte[] DEFAULT_SESSION_ID_CONTEXT =
-            new byte[] { 'd', 'e', 'f', 'a', 'u', 'l', 't' };
 
     private CertificateLoader() {
         // Utility class, not instantiable
@@ -1048,19 +1038,24 @@ public final class CertificateLoader {
      * Installs the TLS 1.3 server-side pre-shared key callback on the given
      * context.
      *
-     * @param sslCtx    The native SSL_CTX to configure
-     * @param resolver  Maps the connection's SSL object to the selector for
-     *                  the pre-shared keys to use for that connection. A
-     *                  {@code null} result means no pre-shared keys are
-     *                  configured for the host the connection is served by,
-     *                  and the handshake continues without pre-shared key
-     *                  authentication
-     * @param arena     The arena that owns the callback stub
+     * @param sslCtx           The native SSL_CTX to configure
+     * @param resolver         Maps the connection's SSL object to the selector
+     *                         for the pre-shared keys to use for that
+     *                         connection. A {@code null} result means no
+     *                         pre-shared keys are configured for the host the
+     *                         connection is served by, and the handshake
+     *                         continues without pre-shared key authentication
+     * @param sessionIdContext The session id context that is configured for
+     *                         the given context. A pre-shared key session
+     *                         created for a connection is only accepted when
+     *                         it carries the session id context of the
+     *                         connection's context
+     * @param arena            The arena that owns the callback stub
      */
     public static void installFindSessionCallback(MemorySegment sslCtx,
-            Function<MemorySegment, OpenSSLPreSharedKeySelector> resolver, Arena arena) {
-        openssl_h.SSL_CTX_set_psk_find_session_callback(sslCtx,
-                SSL_psk_find_session_cb_func.allocate(new FindSessionCallback(resolver), arena));
+            Function<MemorySegment, OpenSSLPreSharedKeySelector> resolver, byte[] sessionIdContext, Arena arena) {
+        openssl_h.SSL_CTX_set_psk_find_session_callback(sslCtx, SSL_psk_find_session_cb_func
+                .allocate(new FindSessionCallback(resolver, sessionIdContext), arena));
     }
 
 
@@ -1080,10 +1075,12 @@ public final class CertificateLoader {
             implements SSL_psk_find_session_cb_func.Function {
 
         private final Function<MemorySegment, OpenSSLPreSharedKeySelector> resolver;
+        private final byte[] sessionIdContext;
 
         FindSessionCallback(
-                Function<MemorySegment, OpenSSLPreSharedKeySelector> resolver) {
+                Function<MemorySegment, OpenSSLPreSharedKeySelector> resolver, byte[] sessionIdContext) {
             this.resolver = resolver;
+            this.sessionIdContext = sessionIdContext;
         }
 
         @Override
@@ -1151,16 +1148,15 @@ public final class CertificateLoader {
                     MemorySegment keySegment = localArena.allocateFrom(ValueLayout.JAVA_BYTE, key);
                     try {
                         // The session id context must be the one the server
-                        // context uses; it is shared with OpenSSLContext where
-                        // the socket contexts set it.
+                        // context uses.
                         MemorySegment sidCtxSegment = localArena.allocateFrom(ValueLayout.JAVA_BYTE,
-                                DEFAULT_SESSION_ID_CONTEXT);
+                                sessionIdContext);
                         if (openssl_h.SSL_SESSION_set1_master_key(session, keySegment, key.length) == 0 ||
                                 openssl_h.SSL_SESSION_set_cipher(session, cipher) == 0 ||
                                 openssl_h.SSL_SESSION_set_protocol_version(session,
                                         openssl_h.TLS1_3_VERSION()) == 0 ||
                                 openssl_h.SSL_SESSION_set1_id_context(session, sidCtxSegment,
-                                        DEFAULT_SESSION_ID_CONTEXT.length) == 0) {
+                                        sessionIdContext.length) == 0) {
                             return 0;
                         }
                     } finally {

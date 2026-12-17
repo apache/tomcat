@@ -173,11 +173,13 @@ public final class RemoteCIDRFilter extends FilterBase {
         final InetAddress addr;
 
         try {
-            addr = InetAddress.getByName(property);
+            addr = NetMaskSet.toInetAddress(property);
         } catch (UnknownHostException e) {
-            // This should be in the 'could never happen' category but handle it
-            // to be safe.
-            log.error(sm.getString("remoteCidrFilter.noRemoteIp"), e);
+            // Not a literal, e.g. a name taken from X-Forwarded-For by the RemoteIp valve or filter. Since the client
+            // may control the value, do not log it as an error.
+            if (log.isDebugEnabled()) {
+                log.debug(sm.getString("remoteCidrFilter.noRemoteIp"), e);
+            }
             return false;
         }
 

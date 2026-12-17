@@ -44,6 +44,7 @@ import java.util.List;
  * ignored.
  * </p>
  */
+@SuppressWarnings("javadoc")
 public class ByteArrayOutputStream extends OutputStream {
 
     static final int DEFAULT_SIZE = 1024;

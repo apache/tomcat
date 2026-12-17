@@ -27,6 +27,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 import javax.net.ssl.SSLEngine;
 import javax.net.ssl.SSLEngineResult;
@@ -372,7 +373,7 @@ public class SecureNioChannel extends NioChannel {
      * Force a blocking handshake to take place for this key. This requires that both network and application buffers
      * have been emptied out prior to this call taking place, or a IOException will be thrown.
      *
-     * @param timeout - timeout in milliseconds for each socket operation
+     * @param timeout - timeout in milliseconds for each socket operation, zero or less means no timeout
      *
      * @throws IOException            - if an IO exception occurs or if application or network buffers contain data
      * @throws SocketTimeoutException - if a socket operation timed out
@@ -410,15 +411,16 @@ public class SecureNioChannel extends NioChannel {
                         handshaking = false;
                         break;
                     default:
-                        long now = System.currentTimeMillis();
+                        long now = System.nanoTime();
                         if (selector == null) {
                             selector = Selector.open();
                             key = getIOChannel().register(selector, hsStatus);
                         } else {
                             key.interestOps(hsStatus); // null warning suppressed
                         }
-                        int keyCount = selector.select(timeout);
-                        if (keyCount == 0 && ((System.currentTimeMillis() - now) >= timeout)) {
+                        int keyCount = timeout > 0 ? selector.select(timeout) : selector.select();
+                        if (keyCount == 0 && timeout > 0 &&
+                                ((System.nanoTime() - now) >= TimeUnit.MILLISECONDS.toNanos(timeout))) {
                             throw new SocketTimeoutException(sm.getString("channel.nio.ssl.timeoutDuringHandshake"));
                         }
                         isReadable = key.isReadable();
@@ -651,8 +653,8 @@ public class SecureNioChannel extends NioChannel {
 
         // read from the network
         int netread = sc.read(netInBuffer);
-        // did we reach EOF? if so send EOF up one layer.
-        if (netread == -1) {
+        // Records received before the EOF must still be unwrapped, a client may send its request and then half-close.
+        if (netread == -1 && netInBuffer.position() == 0) {
             return -1;
         }
 
@@ -718,9 +720,10 @@ public class SecureNioChannel extends NioChannel {
                         throw new IOException(sm.getString("channel.nio.ssl.unwrapFailNoRoom", unwrap.getStatus()));
                     }
                 }
-            } else if (unwrap.getStatus() == Status.CLOSED && netInBuffer.position() == 0 && read > 0) {
-                // Clean TLS close on input side but there is application data
-                // to process. Can't tell if the client closed the connection
+            } else if (unwrap.getStatus() == Status.CLOSED && netInBuffer.position() == 0 &&
+                    (read > 0 || netread == -1)) {
+                // Clean TLS close on input side. Any application data read is
+                // returned. Can't tell if the client closed the connection
                 // mid-request or if the client is performing a half-close after
                 // a complete request. Assume it is a half-close and allow
                 // processing to continue. If the connection has been closed
@@ -731,7 +734,7 @@ public class SecureNioChannel extends NioChannel {
                 throw new IOException(sm.getString("channel.nio.ssl.unwrapFail", unwrap.getStatus()));
             }
         } while (netInBuffer.position() != 0); // continue unwrapping as long as the input buffer has stuff
-        return read;
+        return (read == 0 && netread == -1) ? -1 : read;
     }
 
     private static long remaining(ByteBuffer[] dsts, int offset, int length) {
@@ -756,8 +759,8 @@ public class SecureNioChannel extends NioChannel {
 
         // read from the network
         int netread = sc.read(netInBuffer);
-        // did we reach EOF? if so send EOF up one layer.
-        if (netread == -1) {
+        // Records received before the EOF must still be unwrapped, a client may send its request and then half-close.
+        if (netread == -1 && netInBuffer.position() == 0) {
             return -1;
         }
 
@@ -851,13 +854,17 @@ public class SecureNioChannel extends NioChannel {
                         overflowState = OverflowState.PROCESSING;
                     }
                 }
+            } else if (unwrap.getStatus() == Status.CLOSED && netInBuffer.position() == 0 &&
+                    (read > 0 || netread == -1)) {
+                // Clean TLS close. Return any data read; the EOF is reported once there is none.
             } else {
                 // Something else went wrong
                 throw new IOException(sm.getString("channel.nio.ssl.unwrapFail", unwrap.getStatus()));
             }
         } while ((netInBuffer.position() != 0 || overflowState == OverflowState.PROCESSING) &&
                 overflowState != OverflowState.DONE);
-        return read;
+        // Data may have been spilled into the socket read buffer
+        return (read == 0 && netread == -1 && overflowState == OverflowState.NONE) ? -1 : read;
     }
 
     /**

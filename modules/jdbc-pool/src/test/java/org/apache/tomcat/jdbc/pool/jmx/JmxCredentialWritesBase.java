@@ -24,6 +24,7 @@ import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Properties;
@@ -200,18 +201,23 @@ abstract class JmxCredentialWritesBase extends JdbcPoolBaseTest {
         ds.getPoolProperties().setMaxAge(1);
         sleep(5);
         ds.getPool().getJmxPool().testIdle();
-        Assertions.assertEquals("first-secret", RotatingDriver.lastPresented(),
+        // Two sign-ons: the one for the borrow above and the one for the renewal.
+        // The last password presented is the same with or without the second.
+        Assertions.assertEquals(Arrays.asList("first-secret", "first-secret"), RotatingDriver.snapshot(),
                 "a connection the pool renews on its own account signs on again with the credential it cached");
-        Assertions.assertEquals(0, poolSessions(),
-                "the refused session leaves the pool rather than staying in service on the old credential");
+        // The refused session leaves the pool rather than staying in service
+        // on the old credential.
+        awaitSessions(0);
+        // Only the renewal above depends on the max age. Left in place, it
+        // would expire any connection below that is in use for more than 1ms.
+        ds.getPoolProperties().setMaxAge(0);
 
         // The next borrow is served by a connection established with the
         // password written here.
         borrowAndReturn(ds);
         Assertions.assertEquals("rotated-secret", RotatingDriver.lastPresented(),
                 "the connection the pool establishes after the rotation carries the password written through it");
-        Assertions.assertEquals(1, poolSessions());
-        ds.getPoolProperties().setMaxAge(0);
+        awaitSessions(1);
 
         // A borrowed connection takes the rotation up in place, without the
         // purge the setters offer as the immediate remedy.
@@ -245,6 +251,9 @@ abstract class JmxCredentialWritesBase extends JdbcPoolBaseTest {
         properties.setInitialSize(0);
         properties.setUsername("alice");
         properties.setPassword("first-secret");
+        // No background cleaner. A max age shortens its interval to match, so
+        // it would race the idle renewal the test asks for and counts.
+        properties.setTimeBetweenEvictionRunsMillis(0);
         ds.createPool();
         Assertions.assertNotNull(ds.getPool().getJmxPool(),
                 "precondition: the fixture must have published the pool's own MBean");

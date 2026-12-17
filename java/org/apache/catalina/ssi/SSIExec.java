@@ -21,6 +21,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.PrintWriter;
 import java.util.ArrayList;
+import java.util.List;
 
 import org.apache.catalina.util.IOTools;
 import org.apache.tomcat.util.res.StringManager;
@@ -59,37 +60,15 @@ public class SSIExec implements SSICommand {
         String configErrMsg = ssiMediator.getConfigErrMsg();
         String paramName = paramNames[0];
         String paramValue = paramValues[0];
-        String substitutedValue = ssiMediator.substituteVariables(paramValue);
         if (paramName.equalsIgnoreCase("cgi")) {
+            String substitutedValue = ssiMediator.substituteVariables(paramValue);
             lastModified = ssiInclude.process(ssiMediator, "include", new String[] { "virtual" },
                     new String[] { substitutedValue }, writer);
         } else if (paramName.equalsIgnoreCase("cmd")) {
             boolean foundProgram = false;
             try {
                 Runtime rt = Runtime.getRuntime();
-                ArrayList<String> tokens = new ArrayList<>();
-                StringBuilder current = new StringBuilder();
-                boolean inDoubleQuote = false;
-                boolean inSingleQuote = false;
-                for (int j = 0; j < substitutedValue.length(); j++) {
-                    char c = substitutedValue.charAt(j);
-                    if (c == '"' && !inSingleQuote) {
-                        inDoubleQuote = !inDoubleQuote;
-                    } else if (c == '\'' && !inDoubleQuote) {
-                        inSingleQuote = !inSingleQuote;
-                    } else if (Character.isWhitespace(c) && !inDoubleQuote && !inSingleQuote) {
-                        if (current.length() > 0) {
-                            tokens.add(current.toString());
-                            current.setLength(0);
-                        }
-                    } else {
-                        current.append(c);
-                    }
-                }
-                if (current.length() > 0) {
-                    tokens.add(current.toString());
-                }
-                String[] cmdArray = tokens.toArray(new String[0]);
+                String[] cmdArray = parseCommand(ssiMediator, paramValue);
                 if (cmdArray.length == 0) {
                     throw new IOException(sm.getString("ssiExec.noCommand"));
                 }
@@ -114,16 +93,65 @@ public class SSIExec implements SSICommand {
                 // Restore the interrupt status so that the enclosing container
                 // thread can continue its shutdown processing
                 Thread.currentThread().interrupt();
-                ssiMediator.log(sm.getString("ssiExec.executeFailed", substitutedValue), e);
+                ssiMediator.log(sm.getString("ssiExec.executeFailed", paramValue), e);
                 writer.write(configErrMsg);
             } catch (IOException ioe) {
                 if (!foundProgram) {
                     // Apache doesn't output an error message if it can't find
                     // a program
                 }
-                ssiMediator.log(sm.getString("ssiExec.executeFailed", substitutedValue), ioe);
+                ssiMediator.log(sm.getString("ssiExec.executeFailed", paramValue), ioe);
             }
         }
         return lastModified;
+    }
+
+
+    /**
+     * Splits the value of a <code>cmd</code> parameter into the command and its arguments. The value is split into
+     * tokens, using whitespace as the separator and honouring single and double quotes, before any variables are
+     * substituted. Variables are then substituted in each token individually. This ensures that the value of a
+     * variable, which may be controlled by the client, can not add to, remove or alter the arguments written in the
+     * directive.
+     *
+     * @param ssiMediator The mediator used to substitute variables
+     * @param value       The unprocessed value of the <code>cmd</code> parameter
+     *
+     * @return The command and its arguments
+     */
+    static String[] parseCommand(SSIMediator ssiMediator, String value) {
+        ArrayList<String> tokens = new ArrayList<>();
+        StringBuilder current = new StringBuilder();
+        boolean inDoubleQuote = false;
+        boolean inSingleQuote = false;
+        for (int j = 0; j < value.length(); j++) {
+            char c = value.charAt(j);
+            if (c == '"' && !inSingleQuote) {
+                inDoubleQuote = !inDoubleQuote;
+            } else if (c == '\'' && !inDoubleQuote) {
+                inSingleQuote = !inSingleQuote;
+            } else if (Character.isWhitespace(c) && !inDoubleQuote && !inSingleQuote) {
+                addToken(ssiMediator, tokens, current);
+            } else {
+                current.append(c);
+            }
+        }
+        addToken(ssiMediator, tokens, current);
+        return tokens.toArray(new String[0]);
+    }
+
+
+    /*
+     * Substitutes the variables in the current token and, unless the result is empty, adds it to the list of tokens.
+     * The current token is then cleared.
+     */
+    private static void addToken(SSIMediator ssiMediator, List<String> tokens, StringBuilder current) {
+        if (current.length() > 0) {
+            String token = ssiMediator.substituteVariables(current.toString());
+            if (!token.isEmpty()) {
+                tokens.add(token);
+            }
+            current.setLength(0);
+        }
     }
 }

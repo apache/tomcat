@@ -42,6 +42,7 @@ import org.apache.tomcat.util.buf.MessageBytes;
 import org.apache.tomcat.util.descriptor.web.LoginConfig;
 import org.apache.tomcat.util.http.Method;
 import org.apache.tomcat.util.http.MimeHeaders;
+import org.apache.tomcat.util.http.RequestUtil;
 
 /**
  * An <b>Authenticator</b> and <b>Valve</b> implementation of FORM BASED Authentication, as described in the Servlet API
@@ -781,10 +782,6 @@ public class FormAuthenticator extends AuthenticatorBase {
         }
 
         // Avoid protocol relative redirects
-        while (sb.length() > 1 && sb.charAt(1) == '/') {
-            sb.deleteCharAt(0);
-        }
-
-        return sb.toString();
+        return RequestUtil.collapseLeadingSlashes(sb.toString());
     }
 }

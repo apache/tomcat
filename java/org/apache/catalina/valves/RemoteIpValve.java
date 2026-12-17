@@ -638,7 +638,7 @@ public class RemoteIpValve extends ValveBase {
                     // enableLookups is true it seems reasonable that the
                     // hotsname will be required so look it up here.
                     try {
-                        InetAddress inetAddress = InetAddress.getByName(remoteIp);
+                        InetAddress inetAddress = NetMaskSet.toInetAddress(remoteIp);
                         // We know we need a DNS look up so use getCanonicalHostName()
                         request.setRemoteHost(inetAddress.getCanonicalHostName());
                     } catch (UnknownHostException e) {
@@ -788,7 +788,9 @@ public class RemoteIpValve extends ValveBase {
         try {
             return netMaskSet.contains(remoteIp);
         } catch (UnknownHostException uhe) {
-            log.debug(sm.getString("remoteIpFilter.invalidRemoteAddress", remoteIp), uhe);
+            if (log.isDebugEnabled()) {
+                log.debug(sm.getString("remoteIpValve.invalidRemoteAddress", remoteIp), uhe);
+            }
         }
         return false;
     }

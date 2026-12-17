@@ -48,6 +48,11 @@ public class TestClose extends WebSocketBaseTest {
 
     private static final Log log = LogFactory.getLog(TestClose.class);
 
+    // Unmasked Close frame with an empty payload
+    private static final byte[] EMPTY_CLOSE_FRAME = new byte[] { (byte) 0x88, 0 };
+    // Unmasked Close frame with the status code 1002 (protocol error) and no reason
+    private static final byte[] PROTOCOL_ERROR_CLOSE_FRAME = new byte[] { (byte) 0x88, 2, 0x03, (byte) 0xEA };
+
     // These are static because it is simpler than trying to inject them into
     // the endpoint
     private static volatile Events events;
@@ -69,6 +74,9 @@ public class TestClose extends WebSocketBaseTest {
 
         // This is set to true for tests where the @OnMessage should send a message
         public volatile boolean onMessageSends = false;
+
+        // When set, the @OnMessage closes the session with this reason
+        public volatile CloseReason onMessageClose = null;
     }
 
 
@@ -271,6 +279,109 @@ public class TestClose extends WebSocketBaseTest {
     }
 
 
+    @Test
+    public void testNoStatusCodeNotSentOnWire() throws Exception {
+        // RFC 6455, section 7.4.1: 1005 must not be set in a Close frame
+        doTestCloseFrameSent(new CloseReason(CloseCodes.NO_STATUS_CODE, "Test"), EMPTY_CLOSE_FRAME);
+    }
+
+
+    @Test
+    public void testCustomNoStatusCodeNotSentOnWire() throws Exception {
+        // As above, for a CloseCode that is not one of the CloseCodes
+        doTestCloseFrameSent(new CloseReason(() -> 1005, "Test"), EMPTY_CLOSE_FRAME);
+    }
+
+
+    @Test
+    public void testTlsHandshakeFailureNotSentOnWire() throws Exception {
+        // RFC 6455, section 7.4.1: 1015 must not be set in a Close frame
+        doTestCloseFrameSent(new CloseReason(CloseCodes.TLS_HANDSHAKE_FAILURE, ""), PROTOCOL_ERROR_CLOSE_FRAME);
+    }
+
+
+    @Test
+    public void testCustomTlsHandshakeFailureNotSentOnWire() throws Exception {
+        // As above, for a CloseCode that is not one of the CloseCodes
+        doTestCloseFrameSent(new CloseReason(() -> 1015, ""), PROTOCOL_ERROR_CLOSE_FRAME);
+    }
+
+
+    @Test
+    public void testCustomClosedAbnormallyNotSentOnWire() throws Exception {
+        // RFC 6455, section 7.4.1: 1006 must not be set in a Close frame
+        doTestCloseFrameSent(new CloseReason(() -> 1006, ""), PROTOCOL_ERROR_CLOSE_FRAME);
+    }
+
+
+    private void doTestCloseFrameSent(CloseReason closeReason, byte[] expectedFrame) throws Exception {
+        events.onMessageClose = closeReason;
+        events.onMessageWait.countDown();
+
+        startServer(TestEndpointConfig.class);
+
+        TesterWsClient client = new TesterWsClient("localhost", getPort());
+        try {
+            client.httpUpgrade(BaseEndpointConfig.PATH);
+            client.sendTextMessage("Test");
+
+            assertFrameReceived(client, expectedFrame);
+
+            // The end point is told the close code that the application used
+            awaitLatch(events.onCloseCalled, "onClose not called");
+            Assert.assertEquals(closeReason.getCloseCode().getCode(), events.closeReason.getCloseCode().getCode());
+        } finally {
+            // Otherwise the session waits for the client's close frame until the session close timeout expires
+            client.closeSocket();
+        }
+    }
+
+
+    @Test
+    public void testEmptyCloseFrame() throws Exception {
+        startServer(TestEndpointConfig.class);
+
+        TesterWsClient client = new TesterWsClient("localhost", getPort());
+        try {
+            client.httpUpgrade(BaseEndpointConfig.PATH);
+            client.sendCloseFrame();
+
+            // RFC 6455, section 7.1.5: a Close frame without a status code is reported as 1005
+            awaitOnClose(CloseCodes.NO_STATUS_CODE);
+
+            // There is no status code to echo in the response
+            assertFrameReceived(client, EMPTY_CLOSE_FRAME);
+        } finally {
+            client.closeSocket();
+        }
+    }
+
+
+    private static void assertFrameReceived(TesterWsClient client, byte[] expectedFrame) throws IOException {
+        byte[] frame = new byte[125];
+        int read = readFrame(client, frame, expectedFrame.length);
+
+        Assert.assertEquals(expectedFrame.length, read);
+        Assert.assertArrayEquals(expectedFrame, Arrays.copyOf(frame, read));
+    }
+
+
+    private static int readFrame(TesterWsClient client, byte[] frame, int expected) throws IOException {
+        byte[] chunk = new byte[frame.length];
+        int total = 0;
+        // A frame may arrive in more than one TCP read
+        while (total < expected) {
+            int read = client.read(chunk);
+            if (read < 0) {
+                break;
+            }
+            System.arraycopy(chunk, 0, frame, total, Math.min(read, frame.length - total));
+            total += read;
+        }
+        return total;
+    }
+
+
     public static class TestEndpoint {
 
         @OnOpen
@@ -283,6 +394,15 @@ public class TestClose extends WebSocketBaseTest {
             log.info("Message received: " + message);
             events.onMessageCalled.countDown();
             awaitLatch(events.onMessageWait, "onMessageWait not triggered");
+
+            if (events.onMessageClose != null) {
+                try {
+                    session.close(events.onMessageClose);
+                } catch (IOException e) {
+                    log.info("close failed", e);
+                }
+                return;
+            }
 
             if (events.onMessageSends) {
                 try {

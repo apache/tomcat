@@ -110,6 +110,14 @@ public class ConnectionState extends JdbcInterceptor {
     protected String catalog = null;
 
     /**
+     * Whether {@link #catalog} holds a catalog reported or applied to the
+     * current session. Kept apart from the value because a driver may
+     * legitimately report a null catalog, which is a known state to preserve
+     * and cache rather than an unknown one to restore on every borrow.
+     */
+    private boolean catalogKnown = false;
+
+    /**
      * The pooled connection whose current borrow this instance serves,
      * recorded by every {@link #reset} that arms the chain for a borrower
      * and cleared when the session is taken out of service. Cached state
@@ -189,9 +197,12 @@ public class ConnectionState extends JdbcInterceptor {
      * the pool hands out must not reach a borrower. A refusal the driver blames on the session's transaction state is
      * confirmed first, against a session freed of it ({@link #confirmAgainstFreedSession}).
      * <p>
-     * A transaction isolation level the driver refuses on a freed session is the one confirmed failure that does not
-     * retire the connection: the level is recorded ({@link #refusedIsolationLevel}) and stops counting as a pending
-     * restore, so later borrows do not retry it.
+     * A configured transaction isolation level the driver refuses on a freed session is the one confirmed failure that
+     * does not retire the connection: the level is recorded ({@link #refusedIsolationLevel}) and stops counting as a
+     * pending restore, so later borrows do not retry it. The session then falls back to the isolation level it was
+     * established with ({@link #initialTransactionIsolation}), captured for every session, and a borrower that changes
+     * isolation is restored to that baseline; if the baseline is unknown while a changed isolation is cached, or its
+     * restoration fails, the borrow fails and retires the session instead of passing the changed state on.
      *
      * @param parent the pool the connection belongs to, or {@code null} when the interceptor chain is being torn down
      * @param con    the pooled connection being set up for its next borrower
@@ -222,11 +233,12 @@ public class ConnectionState extends JdbcInterceptor {
         final String defaultCatalog = poolProperties.getDefaultCatalog();
         Connection raw = con.getConnection();
         if (raw != null && newSession) {
-            // Capture the session's initial state once, for the fields the
-            // pool does not configure, before a borrower can change it.
+            // Capture the session's initial state once, before a borrower can
+            // change it. The isolation level is captured even when a default is
+            // configured, as the fallback baseline if the driver later refuses
+            // that configured level for this session.
             initialAutoCommit = defaultAutoCommit == null ? readAutoCommit(raw) : null;
-            initialTransactionIsolation = defaultTransactionIsolation == DataSourceFactory.UNKNOWN_TRANSACTIONISOLATION
-                    ? readTransactionIsolation(raw) : null;
+            initialTransactionIsolation = readTransactionIsolation(raw);
             initialReadOnly = defaultReadOnly == null ? readReadOnly(raw) : null;
             if (defaultCatalog == null) {
                 initialCatalogKnown = captureCatalog(raw);
@@ -237,15 +249,25 @@ public class ConnectionState extends JdbcInterceptor {
             // The captured values are also the session's current state, so
             // seed the cache with them: a borrower that makes no change has
             // nothing to restore, and a cached read answers correctly until
-            // a restore replaces the value.
+            // a restore replaces the value. A configured isolation default is
+            // still applied once on the first borrow, as before, so its cache
+            // entry starts unknown.
             autoCommit = initialAutoCommit;
-            transactionIsolation = initialTransactionIsolation;
+            transactionIsolation = defaultTransactionIsolation == DataSourceFactory.UNKNOWN_TRANSACTIONISOLATION
+                    ? initialTransactionIsolation : null;
             readOnly = initialReadOnly;
             catalog = initialCatalogKnown ? initialCatalog : null;
+            catalogKnown = initialCatalogKnown;
         }
-        final Integer targetTransactionIsolation = defaultTransactionIsolation !=
+        final Integer configuredTransactionIsolation = defaultTransactionIsolation !=
                 DataSourceFactory.UNKNOWN_TRANSACTIONISOLATION
-                        ? Integer.valueOf(defaultTransactionIsolation) : initialTransactionIsolation;
+                        ? Integer.valueOf(defaultTransactionIsolation) : null;
+        final Integer targetTransactionIsolation = configuredTransactionIsolation != null
+                ? configuredTransactionIsolation : initialTransactionIsolation;
+        final boolean configuredIsolationRefused = configuredTransactionIsolation != null &&
+                refusedIsolationLevel == configuredTransactionIsolation.intValue();
+        final Integer restoreTransactionIsolation = configuredIsolationRefused
+                ? initialTransactionIsolation : targetTransactionIsolation;
         final Boolean targetReadOnly = defaultReadOnly != null ? defaultReadOnly : initialReadOnly;
         final Boolean targetAutoCommit = defaultAutoCommit != null ? defaultAutoCommit : initialAutoCommit;
         final String targetCatalog = defaultCatalog != null ? defaultCatalog : initialCatalog;
@@ -256,7 +278,15 @@ public class ConnectionState extends JdbcInterceptor {
             // previous borrower's setting.
             autoCommit = null;
         }
-        if (targetTransactionIsolation == null) {
+        if (restoreTransactionIsolation == null) {
+            if (transactionIsolation != null) {
+                // A known isolation state is cached, but there is no baseline
+                // to restore it to (the configured default was refused and the
+                // initial level is unknown). Handing the changed state on would
+                // leak it to the next borrower, so fail the borrow instead.
+                throw new IllegalStateException(
+                        MessageFactory.get("connectionState.unableToRestoreTransactionIsolation"));
+            }
             transactionIsolation = null;
         }
         if (targetReadOnly == null) {
@@ -264,16 +294,18 @@ public class ConnectionState extends JdbcInterceptor {
         }
         if (!targetCatalogKnown) {
             catalog = null;
+            catalogKnown = false;
         }
-        boolean resetTransactionIsolation = targetTransactionIsolation != null &&
-                refusedIsolationLevel != targetTransactionIsolation.intValue() &&
+        boolean resetTransactionIsolation = restoreTransactionIsolation != null &&
                 (transactionIsolation == null ||
-                        transactionIsolation.intValue() != targetTransactionIsolation.intValue());
+                        transactionIsolation.intValue() != restoreTransactionIsolation.intValue());
         boolean resetReadOnly = targetReadOnly != null &&
                 (readOnly == null || readOnly.booleanValue() != targetReadOnly.booleanValue());
         boolean resetAutoCommit = targetAutoCommit != null &&
                 (autoCommit == null || autoCommit.booleanValue() != targetAutoCommit.booleanValue());
-        boolean resetCatalog = targetCatalogKnown && (catalog == null || !catalog.equals(targetCatalog));
+        boolean catalogMatches = catalogKnown &&
+                (catalog == null ? targetCatalog == null : catalog.equals(targetCatalog));
+        boolean resetCatalog = targetCatalogKnown && !catalogMatches;
         // The javadoc's terminate-first step, run on every borrow: with the
         // previous borrower's auto-commit already matching the target (the
         // configured default or the initial value) none of the booleans above
@@ -299,31 +331,48 @@ public class ConnectionState extends JdbcInterceptor {
                     MessageFactory.get("connectionState.unableToTerminatePendingTransaction"), x);
         }
         if (resetTransactionIsolation) {
+            Integer previousIsolation = transactionIsolation;
             try {
                 if (transactionIsolation == null ||
-                        transactionIsolation.intValue() != targetTransactionIsolation.intValue()) {
-                    con.getConnection().setTransactionIsolation(targetTransactionIsolation.intValue());
-                    transactionIsolation = targetTransactionIsolation;
+                        transactionIsolation.intValue() != restoreTransactionIsolation.intValue()) {
+                    con.getConnection().setTransactionIsolation(restoreTransactionIsolation.intValue());
+                    transactionIsolation = restoreTransactionIsolation;
                 }
             } catch (SQLException x) {
                 transactionIsolation = null;
-                // A driver that refuses a level refuses it for this session,
-                // and the level changes rarely, so retrying per borrow would
-                // keep the pool paying a doomed round trip and its error log
-                // forever - the refusal is recorded (refusedIsolationLevel)
-                // and reported here, at refusal time. A refusal reported as a
-                // transaction-state error may instead blame state the
-                // auto-commit probe above never saw, so it first gets its
-                // confirmation against a freed session.
+                // A refusal reported as a transaction-state error may instead
+                // blame state the auto-commit probe above never saw, so it
+                // first gets its confirmation against a freed session.
                 SQLException confirmed = confirmAgainstFreedSession(con, x,
-                        session -> session.setTransactionIsolation(targetTransactionIsolation.intValue()));
+                        session -> session.setTransactionIsolation(restoreTransactionIsolation.intValue()));
                 if (confirmed == null) {
-                    transactionIsolation = targetTransactionIsolation;
+                    transactionIsolation = restoreTransactionIsolation;
                 } else {
-                    refusedIsolationLevel = targetTransactionIsolation.intValue();
-                    log.error(MessageFactory.get("connectionState.unableToResetTransactionIsolation",
-                            targetTransactionIsolation),
-                            PoolUtilities.maskCredentials(confirmed));
+                    boolean restoringConfigured = configuredTransactionIsolation != null &&
+                            !configuredIsolationRefused;
+                    if (restoringConfigured) {
+                        // A driver that refuses a configured level refuses it
+                        // for this session, and the level changes rarely, so
+                        // retrying per borrow would keep the pool paying a
+                        // doomed round trip and its error log forever - the
+                        // refusal is recorded (refusedIsolationLevel) and
+                        // reported here, at refusal time. The cache is put back
+                        // on the session's unchanged baseline, known from the
+                        // initial capture when it had no known value before.
+                        refusedIsolationLevel = restoreTransactionIsolation.intValue();
+                        log.error(MessageFactory.get("connectionState.unableToResetTransactionIsolation",
+                                restoreTransactionIsolation),
+                                PoolUtilities.maskCredentials(confirmed));
+                        transactionIsolation = previousIsolation != null
+                                ? previousIsolation : initialTransactionIsolation;
+                    } else {
+                        // Restoring the fallback baseline failed as well: the
+                        // session sits in a state the pool cannot repair, so it
+                        // must not reach the next borrower.
+                        throw new IllegalStateException(
+                                MessageFactory.get("connectionState.unableToRestoreTransactionIsolation"),
+                                confirmed);
+                    }
                 }
             }
         }
@@ -382,12 +431,12 @@ public class ConnectionState extends JdbcInterceptor {
         }
         if (resetCatalog) {
             try {
-                if (catalog == null || (!catalog.equals(targetCatalog))) {
-                    con.getConnection().setCatalog(targetCatalog);
-                    catalog = targetCatalog;
-                }
+                con.getConnection().setCatalog(targetCatalog);
+                catalog = targetCatalog;
+                catalogKnown = true;
             } catch (SQLException x) {
                 catalog = null;
+                catalogKnown = false;
                 // As for the read-only state above: the driver refused the
                 // target catalog even on a session freed of its transaction,
                 // so the borrower learns of the failure instead of getting a
@@ -396,6 +445,7 @@ public class ConnectionState extends JdbcInterceptor {
                         session -> session.setCatalog(targetCatalog));
                 if (confirmed == null) {
                     catalog = targetCatalog;
+                    catalogKnown = true;
                 } else {
                     throw new IllegalStateException(
                             MessageFactory.get("connectionState.unableToRestoreCatalog", targetCatalog),
@@ -416,6 +466,7 @@ public class ConnectionState extends JdbcInterceptor {
         transactionIsolation = null;
         readOnly = null;
         catalog = null;
+        catalogKnown = false;
         initialAutoCommit = null;
         initialTransactionIsolation = null;
         initialReadOnly = null;
@@ -690,7 +741,7 @@ public class ConnectionState extends JdbcInterceptor {
             // A cached read answers only while stillServed says it may
             // stand; otherwise it falls through to the chain's tail, which
             // answers the handle the way it answers every other call.
-            if (result != null && stillServed(proxy)) {
+            if (stillServed(proxy) && (index == 3 ? catalogKnown : result != null)) {
                 return result;
             }
         }
@@ -713,6 +764,7 @@ public class ConnectionState extends JdbcInterceptor {
                     }
                     case 3: {
                         catalog = (String) (read ? result : args[0]);
+                        catalogKnown = true;
                         break;
                     }
                 }
@@ -736,6 +788,7 @@ public class ConnectionState extends JdbcInterceptor {
                     }
                     case 3: {
                         catalog = null;
+                        catalogKnown = false;
                         break;
                     }
                 }

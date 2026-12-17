@@ -24,6 +24,7 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
@@ -166,7 +167,7 @@ public class LockOutRealm extends CombinedRealm {
             protected boolean removeEldestEntry(Map.Entry<String,LockRecord> eldest) {
                 if (size() > cacheSize) {
                     // Check to see if this element has been removed too quickly
-                    long timeInCache = (System.currentTimeMillis() - eldest.getValue().getLastFailureTime()) / 1000;
+                    long timeInCache = TimeUnit.NANOSECONDS.toSeconds(eldest.getValue().getTimeSinceLastFailure());
 
                     if (timeInCache < cacheRemovalWarningTime) {
                         log.warn(
@@ -302,7 +303,7 @@ public class LockOutRealm extends CombinedRealm {
         // Check to see if user is locked
         // Otherwise, user has not, yet, exceeded lock thresholds
         return lockRecord.getFailures() >= failureCount &&
-                (System.currentTimeMillis() - lockRecord.getLastFailureTime()) / 1000 < lockOutTime;
+                lockRecord.getTimeSinceLastFailure() < TimeUnit.SECONDS.toNanos(lockOutTime);
 
     }
 
@@ -330,7 +331,7 @@ public class LockOutRealm extends CombinedRealm {
             } else {
                 lockRecord = failedUsers.get(username);
                 if (lockRecord.getFailures() >= failureCount &&
-                        ((System.currentTimeMillis() - lockRecord.getLastFailureTime()) / 1000) > lockOutTime) {
+                        lockRecord.getTimeSinceLastFailure() >= TimeUnit.SECONDS.toNanos(lockOutTime)) {
                     // User was previously locked out but lockout has now
                     // expired so reset failure count
                     lockRecord.setFailures(0);
@@ -943,9 +944,10 @@ public class LockOutRealm extends CombinedRealm {
          */
         private final AtomicInteger failures = new AtomicInteger(0);
         /**
-         * The time of the last failure.
+         * The time of the last failure, measured with {@link System#nanoTime()}. Until a failure is registered, this is
+         * the time that the record was created.
          */
-        private volatile long lastFailureTime = 0;
+        private volatile long lastFailureTimeNanos = System.nanoTime();
 
         /**
          * Default constructor.
@@ -974,18 +976,35 @@ public class LockOutRealm extends CombinedRealm {
         /**
          * Get the time of the last failure.
          *
-         * @return the lastFailureTime
+         * @return the last failure time, measured with {@link System#nanoTime()}
          */
         public long getLastFailureTime() {
-            return lastFailureTime;
+            return lastFailureTimeNanos;
+        }
+
+        /**
+         * Get the time that has elapsed since the last failure. Until a failure is registered, this is the time since
+         * the record was created.
+         *
+         * @return the time since the last failure in nanoseconds
+         */
+        public long getTimeSinceLastFailure() {
+            // Use the getter so that a sub-class that provides its own last failure time is respected. Read the last
+            // failure time before the current time so that a failure registered concurrently cannot result in a
+            // negative elapsed time.
+            long lastFailureTime = getLastFailureTime();
+            return System.nanoTime() - lastFailureTime;
         }
 
         /**
          * Register a new authentication failure.
          */
         public void registerFailure() {
+            // Set the time before incrementing the failure count so that a concurrent
+            // check never sees a failure count at or above the threshold without a
+            // failure time.
+            lastFailureTimeNanos = System.nanoTime();
             failures.incrementAndGet();
-            lastFailureTime = System.currentTimeMillis();
         }
     }
 }

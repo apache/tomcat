@@ -527,6 +527,8 @@ public class WsWebSocketContainer implements WebSocketContainer, BackgroundProce
         // completed transformation chain to the remote end point.
         wsRemoteEndpointClient.setTransformation(wsFrameClient.getTransformation());
 
+        // Register before onOpen so that Session.getOpenSessions() includes this session
+        registerSession(wsSession.getLocal(), wsSession);
         try {
             wsSession.getLocal().onOpen(wsSession, clientEndpointConfiguration);
         } catch (Throwable t) {
@@ -539,9 +541,6 @@ public class WsWebSocketContainer implements WebSocketContainer, BackgroundProce
                 log.warn(sm.getString("wsWebSocketContainer.closeSessionFail"), ioe);
             }
             throw new IllegalArgumentException(t);
-        } finally {
-            // Always register the session to ensure the connection is closed in both normal and error cases.
-            registerSession(wsSession.getLocal(), wsSession);
         }
 
         /*
@@ -592,20 +591,44 @@ public class WsWebSocketContainer implements WebSocketContainer, BackgroundProce
                     Integer.toString(httpResponse.status), authenticationType.getAuthenticateHeaderName()));
         }
 
-        String authScheme = authenticateHeaders.getFirst().split("\\s+", 2)[0];
-
-        Authenticator auth = AuthenticatorFactory.getAuthenticator(authScheme);
-
-        if (auth == null) {
-            throw new DeploymentException(sm.getString("wsWebSocketContainer.unsupportedAuthScheme",
-                    Integer.valueOf(httpResponse.status), authScheme));
-        }
-
-        userProperties.put(authenticationType.getAuthorizationHeaderName(),
-                auth.getAuthorization(authenticationMethod, authenticationUri, authenticateHeaders.getFirst(),
+        // RFC 7616, section 3.7: use the first challenge that is supported
+        String authorization = null;
+        AuthenticationException failure = null;
+        String unsupportedScheme = null;
+        for (String authenticateHeader : authenticateHeaders) {
+            if (authenticateHeader == null || authenticateHeader.isEmpty()) {
+                continue;
+            }
+            String authScheme = authenticateHeader.split("\\s+", 2)[0];
+            Authenticator auth = AuthenticatorFactory.getAuthenticator(authScheme);
+            if (auth == null) {
+                if (unsupportedScheme == null) {
+                    unsupportedScheme = authScheme;
+                }
+                continue;
+            }
+            try {
+                authorization = auth.getAuthorization(authenticationMethod, authenticationUri, authenticateHeader,
                         (String) userProperties.get(authenticationType.getUserNameProperty()),
                         (String) userProperties.get(authenticationType.getUserPasswordProperty()),
-                        (String) userProperties.get(authenticationType.getUserRealmProperty())));
+                        (String) userProperties.get(authenticationType.getUserRealmProperty()));
+                break;
+            } catch (AuthenticationException e) {
+                if (failure == null) {
+                    failure = e;
+                }
+            }
+        }
+
+        if (authorization == null) {
+            if (failure != null) {
+                throw failure;
+            }
+            throw new DeploymentException(sm.getString("wsWebSocketContainer.unsupportedAuthScheme",
+                    Integer.valueOf(httpResponse.status), unsupportedScheme));
+        }
+
+        userProperties.put(authenticationType.getAuthorizationHeaderName(), authorization);
 
         return connectToServerRecursive(clientEndpointHolder, clientEndpointConfiguration, serverEndpointUri,
                 redirectSet);
@@ -682,12 +705,7 @@ public class WsWebSocketContainer implements WebSocketContainer, BackgroundProce
     protected void registerSession(Object key, WsSession wsSession) {
 
         if (wsSession.isClosed()) {
-            /*
-             * The session was fully closed during onOpen. No need to register it. For all other states, including the
-             * partially closed ones, register the session to ensure that the connection is closed if the other endpoint
-             * doesn't complete the closing handshake in a timely manner.
-             */
-
+            // Fully closed sessions have already been unregistered and must not be added again
             return;
         }
         synchronized (endPointSessionMapLock) {

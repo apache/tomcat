@@ -29,6 +29,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -36,7 +37,6 @@ import javax.naming.NamingException;
 
 import jakarta.websocket.ClientEndpointConfig;
 import jakarta.websocket.CloseReason;
-import jakarta.websocket.CloseReason.CloseCode;
 import jakarta.websocket.CloseReason.CloseCodes;
 import jakarta.websocket.DeploymentException;
 import jakarta.websocket.Endpoint;
@@ -91,6 +91,7 @@ public class WsSession implements Session {
 
     private final Endpoint localEndpoint;
     private final WsRemoteEndpointImplBase wsRemoteEndpoint;
+    private final AtomicBoolean connectionClosed = new AtomicBoolean();
     private final RemoteEndpoint.Async remoteEndpointAsync;
     private final RemoteEndpoint.Basic remoteEndpointBasic;
     private final ClassLoader applicationClassLoader;
@@ -117,8 +118,8 @@ public class WsSession implements Session {
     private volatile int maxBinaryMessageBufferSize = Constants.DEFAULT_BUFFER_SIZE;
     private volatile int maxTextMessageBufferSize = Constants.DEFAULT_BUFFER_SIZE;
     private volatile long maxIdleTimeout = 0;
-    private volatile long lastActiveRead = System.currentTimeMillis();
-    private volatile long lastActiveWrite = System.currentTimeMillis();
+    private volatile long lastActiveReadNanos = System.nanoTime();
+    private volatile long lastActiveWriteNanos = System.nanoTime();
     private final Map<FutureToSendHandler,FutureToSendHandler> futures = new ConcurrentHashMap<>();
     private volatile Long sessionCloseTimeoutExpiry;
 
@@ -611,22 +612,43 @@ public class WsSession implements Session {
             log.trace(sm.getString("wsSession.doClose", id));
         }
 
-        // Flush any batched messages not yet sent.
         try {
-            wsRemoteEndpoint.setBatchingAllowed(false);
-        } catch (Throwable t) {
-            ExceptionUtils.handleThrowable(t);
-            log.warn(sm.getString("wsSession.flushFailOnClose"), t);
-            fireEndpointOnError(t);
+            sendCloseMessageIfPossible(closeReasonMessage);
+        } finally {
+            /*
+             * The end point's error handling may throw an exception. The close still has to be completed.
+             *
+             * If a write to the connection has failed, before or during the above, an incomplete frame may have been
+             * written. No close message has been sent, so there is no closing handshake to wait for.
+             */
+            completeClose(closeReasonLocal, closeSocket || wsRemoteEndpoint.getWriteFailure() != null);
         }
+    }
 
-        // Send the close message to the remote endpoint.
-        sendCloseMessage(closeReasonMessage);
-        fireEndpointOnClose(closeReasonLocal);
+
+    /*
+     * The end point's close and error handling may throw an exception. The state still has to be updated, the
+     * connection closed if required and the uncompleted messages failed.
+     */
+    private void completeClose(CloseReason closeReasonLocal, boolean closeSocket) {
+        try {
+            fireEndpointOnClose(closeReasonLocal);
+        } finally {
+            try {
+                completeCloseState(closeSocket);
+            } finally {
+                failUncompletedMessages();
+            }
+        }
+    }
+
+
+    private void completeCloseState(boolean closeSocket) {
         if (!state.compareAndSet(State.OUTPUT_CLOSING, State.OUTPUT_CLOSED) || closeSocket) {
             /*
-             * A close message was received in another thread or this is handling an error condition. Either way, no
-             * further close message is expected to be received. Mark the session as fully closed...
+             * A close message was received in another thread, this is handling an error condition or no close message
+             * could be sent. In all cases, no further close message is expected to be received. Mark the session as
+             * fully closed...
              */
             state.set(State.CLOSED);
             // ... and close the network connection.
@@ -639,8 +661,10 @@ public class WsSession implements Session {
             sessionCloseTimeoutExpiry =
                     Long.valueOf(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(getSessionCloseTimeout()));
         }
+    }
 
-        // Fail any uncompleted messages.
+
+    private void failUncompletedMessages() {
         IOException ioe = new IOException(sm.getString("wsSession.messageFailed"));
         SendResult sr = new SendResult(this, ioe);
         for (FutureToSendHandler f2sh : futures.keySet()) {
@@ -652,10 +676,11 @@ public class WsSession implements Session {
     /**
      * Closes the session without waiting for the remote endpoint to complete the closing handshake. This is used when
      * the connection could not be established, for example because the end point's onOpen method threw an exception.
-     * Such a session is not registered with the container so, unlike other sessions that are waiting for the closing
-     * handshake to complete, the session close timeout processing will never see this session. The close process has to
-     * be completed here instead, otherwise the resources associated with the session are never released - notably the
-     * end point instance and the encoders held by the instance manager.
+     * Unlike other sessions that are waiting for the closing handshake to complete, such a session is not left for the
+     * container's session close timeout processing. A session that was not yet registered with the container, for
+     * example because the frame used to process the WebSocket protocol could not be created, would never be seen by
+     * that processing. The close process has to be completed here, otherwise the resources associated with the session
+     * are never released - notably the end point instance and the encoders held by the instance manager.
      * <p>
      * If the close process has already been started, for example because the end point closed the session from its
      * onOpen method, the close reason provided here is ignored and the close process that was started is completed.
@@ -711,24 +736,22 @@ public class WsSession implements Session {
         if (state.compareAndSet(State.OPEN, State.CLOSING)) {
             // Standard close.
 
-            // Flush any batched messages not yet sent.
+            // Send the close message response to the remote endpoint, unless a failed write means that nothing more
+            // can be written to the connection.
+            // The end point's close and error handling may throw an exception. The close still has to be completed.
             try {
-                wsRemoteEndpoint.setBatchingAllowed(false);
-            } catch (Throwable t) {
-                ExceptionUtils.handleThrowable(t);
-                log.warn(sm.getString("wsSession.flushFailOnClose"), t);
-                fireEndpointOnError(t);
+                sendCloseMessageIfPossible(closeReason);
+            } finally {
+                try {
+                    fireEndpointOnClose(closeReason);
+                } finally {
+                    // Mark the session as fully closed.
+                    state.set(State.CLOSED);
+
+                    // Close the network connection.
+                    closeConnection();
+                }
             }
-
-            // Send the close message response to the remote endpoint.
-            sendCloseMessage(closeReason);
-            fireEndpointOnClose(closeReason);
-
-            // Mark the session as fully closed.
-            state.set(State.CLOSED);
-
-            // Close the network connection.
-            closeConnection();
         } else if (state.compareAndSet(State.OUTPUT_CLOSING, State.CLOSING)) {
             /*
              * The local endpoint sent a close message at the same time as the remote endpoint. The local close is still
@@ -748,14 +771,24 @@ public class WsSession implements Session {
 
     private void closeConnection() {
         /*
-         * Close the network connection.
+         * There are several routes to this method and more than one may be taken while a session is closed, for example
+         * when the close message can't be sent. The connection is only closed once.
          */
-        wsRemoteEndpoint.close();
-        /*
-         * Don't unregister the session until the connection is fully closed since webSocketContainer is responsible for
-         * tracking the session close timeout.
-         */
-        webSocketContainer.unregisterSession(getSessionMapKey(), this);
+        if (!connectionClosed.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            /*
+             * Close the network connection.
+             */
+            wsRemoteEndpoint.close();
+        } finally {
+            /*
+             * Don't unregister the session until the connection is fully closed since webSocketContainer is responsible
+             * for tracking the session close timeout.
+             */
+            webSocketContainer.unregisterSession(getSessionMapKey(), this);
+        }
     }
 
 
@@ -877,25 +910,68 @@ public class WsSession implements Session {
     }
 
 
+    /*
+     * Flushes any batched messages and sends the close message unless a write to the connection has already failed. In
+     * that case nothing is written. The failure is passed to the end point's error handling under the same conditions
+     * as a failure to send the close message is.
+     */
+    private void sendCloseMessageIfPossible(CloseReason closeReason) {
+        Throwable writeFailure = wsRemoteEndpoint.getWriteFailure();
+        if (writeFailure == null) {
+            flushAndSendCloseMessage(closeReason);
+        } else if (closeReason.getCloseCode().getCode() != CloseCodes.CLOSED_ABNORMALLY.getCode()) {
+            fireEndpointOnError(writeFailure);
+        }
+    }
+
+
+    private void flushAndSendCloseMessage(CloseReason closeReason) {
+        // Flush any batched messages not yet sent.
+        try {
+            wsRemoteEndpoint.setBatchingAllowed(false);
+        } catch (Throwable t) {
+            ExceptionUtils.handleThrowable(t);
+            log.warn(sm.getString("wsSession.flushFailOnClose"), t);
+            fireEndpointOnError(t);
+        }
+
+        if (wsRemoteEndpoint.getWriteFailure() != null) {
+            // The flush failed part way through a write. The failure has been reported above and a close message can't
+            // be sent after what may be an incomplete frame.
+            return;
+        }
+
+        // Send the close message to the remote endpoint.
+        sendCloseMessage(closeReason);
+    }
+
+
     private void sendCloseMessage(CloseReason closeReason) {
         // 125 is maximum size for the payload of a control message
         ByteBuffer msg = ByteBuffer.allocate(125);
-        CloseCode closeCode = closeReason.getCloseCode();
-        // CLOSED_ABNORMALLY should not be put on the wire
-        if (closeCode == CloseCodes.CLOSED_ABNORMALLY) {
-            // PROTOCOL_ERROR is probably better than GOING_AWAY here
-            msg.putShort((short) CloseCodes.PROTOCOL_ERROR.getCode());
-        } else {
-            msg.putShort((short) closeCode.getCode());
-        }
+        /*
+         * The handling of the close depends on the numeric value of the close code rather than the instance as an
+         * application may use its own CloseCode implementation.
+         */
+        int code = closeReason.getCloseCode().getCode();
+        // NO_STATUS_CODE must not be put on the wire, send an empty close frame body instead
+        if (code != CloseCodes.NO_STATUS_CODE.getCode()) {
+            // CLOSED_ABNORMALLY and TLS_HANDSHAKE_FAILURE should not be put on the wire
+            if (code == CloseCodes.CLOSED_ABNORMALLY.getCode() || code == CloseCodes.TLS_HANDSHAKE_FAILURE.getCode()) {
+                // PROTOCOL_ERROR is probably better than GOING_AWAY here
+                msg.putShort((short) CloseCodes.PROTOCOL_ERROR.getCode());
+            } else {
+                msg.putShort((short) code);
+            }
 
-        String reason = closeReason.getReasonPhrase();
-        if (reason != null && !reason.isEmpty()) {
-            appendCloseReasonWithTruncation(msg, reason);
+            String reason = closeReason.getReasonPhrase();
+            if (reason != null && !reason.isEmpty()) {
+                appendCloseReasonWithTruncation(msg, reason);
+            }
         }
         msg.flip();
         try {
-            if (closeCode == CloseCodes.NORMAL_CLOSURE) {
+            if (code == CloseCodes.NORMAL_CLOSURE.getCode() || code == CloseCodes.NO_STATUS_CODE.getCode()) {
                 wsRemoteEndpoint.sendMessageBlock(Constants.OPCODE_CLOSE, msg, true);
             } else {
                 wsRemoteEndpoint.sendMessageBlock(Constants.OPCODE_CLOSE, msg, true,
@@ -912,7 +988,7 @@ public class WsSession implements Session {
             // an abnormal closure (usually triggered by a failure to read/write
             // from/to the client). In this case do not trigger the endpoint's
             // error handling
-            if (closeCode != CloseCodes.CLOSED_ABNORMALLY) {
+            if (code != CloseCodes.CLOSED_ABNORMALLY.getCode()) {
                 localEndpoint.onError(this, e);
             }
         }
@@ -949,12 +1025,15 @@ public class WsSession implements Session {
             // Need to truncate
             int remaining = 123 - ELLIPSIS_BYTES_LEN;
             int pos = 0;
-            byte[] bytesNext = reason.substring(pos, pos + 1).getBytes(StandardCharsets.UTF_8);
+            // Work in code points so that surrogate pairs are not split
+            int codePoint = reason.codePointAt(pos);
+            byte[] bytesNext = new String(Character.toChars(codePoint)).getBytes(StandardCharsets.UTF_8);
             while (remaining >= bytesNext.length) {
                 msg.put(bytesNext);
                 remaining -= bytesNext.length;
-                pos++;
-                bytesNext = reason.substring(pos, pos + 1).getBytes(StandardCharsets.UTF_8);
+                pos += Character.charCount(codePoint);
+                codePoint = reason.codePointAt(pos);
+                bytesNext = new String(Character.toChars(codePoint)).getBytes(StandardCharsets.UTF_8);
             }
             msg.put(ELLIPSIS_BYTES);
         }
@@ -1125,7 +1204,7 @@ public class WsSession implements Session {
      * Updates the last active read timestamp to the current time.
      */
     protected void updateLastActiveRead() {
-        lastActiveRead = System.currentTimeMillis();
+        lastActiveReadNanos = System.nanoTime();
     }
 
 
@@ -1133,7 +1212,7 @@ public class WsSession implements Session {
      * Updates the last active write timestamp to the current time.
      */
     protected void updateLastActiveWrite() {
-        lastActiveWrite = System.currentTimeMillis();
+        lastActiveWriteNanos = System.nanoTime();
     }
 
 
@@ -1146,15 +1225,16 @@ public class WsSession implements Session {
         long timeoutRead = getMaxIdleTimeoutRead();
         long timeoutWrite = getMaxIdleTimeoutWrite();
 
-        long currentTime = System.currentTimeMillis();
+        long currentTime = System.nanoTime();
         String key = null;
 
-        if (timeoutRead > 0 && (currentTime - lastActiveRead) > timeoutRead) {
+        if (timeoutRead > 0 && (currentTime - lastActiveReadNanos) > TimeUnit.MILLISECONDS.toNanos(timeoutRead)) {
             key = "wsSession.timeoutRead";
-        } else if (timeoutWrite > 0 && (currentTime - lastActiveWrite) > timeoutWrite) {
+        } else if (timeoutWrite > 0 &&
+                (currentTime - lastActiveWriteNanos) > TimeUnit.MILLISECONDS.toNanos(timeoutWrite)) {
             key = "wsSession.timeoutWrite";
-        } else if (timeout > 0 && (currentTime - lastActiveRead) > timeout &&
-                (currentTime - lastActiveWrite) > timeout) {
+        } else if (timeout > 0 && (currentTime - lastActiveReadNanos) > TimeUnit.MILLISECONDS.toNanos(timeout) &&
+                (currentTime - lastActiveWriteNanos) > TimeUnit.MILLISECONDS.toNanos(timeout)) {
             key = "wsSession.timeout";
         }
 

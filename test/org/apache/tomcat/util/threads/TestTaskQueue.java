@@ -69,9 +69,9 @@ public class TestTaskQueue {
             Assert.assertEquals(2, executed.getCount());
             Assert.assertEquals(0, executor.getActiveCount());
             // Threads are only due to be stopped if they were created strictly before the context stopped (compared
-            // in milliseconds) so make sure the clock has moved on from the creation of the workers
-            long created = System.currentTimeMillis();
-            while (System.currentTimeMillis() <= created) {
+            // on the monotonic clock) so make sure the clock has moved on from the creation of the workers
+            long created = System.nanoTime();
+            while (System.nanoTime() - created <= 0) {
                 Thread.sleep(1);
             }
 

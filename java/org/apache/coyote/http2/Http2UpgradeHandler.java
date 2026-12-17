@@ -21,6 +21,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -35,6 +36,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ConcurrentNavigableMap;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.ConcurrentSkipListSet;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -157,7 +159,8 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
 
     // Simple state machine (sequence of states)
     private final AtomicReference<ConnectionState> connectionState = new AtomicReference<>(ConnectionState.NEW);
-    private volatile long pausedNanoTime = Long.MAX_VALUE;
+    // Measured with System.nanoTime(). null means the time at which the connection was paused has not been recorded.
+    private volatile Long pausedNanoTime = null;
     // Set once the client's connection preface has been received. When the preface is read asynchronously, a call to
     // upgradeDispatch() may be made before this is the case.
     private volatile boolean prefaceReceived = false;
@@ -189,9 +192,9 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
     private volatile int newStreamsSinceLastPrune = 0;
     private final Set<Stream> backLogStreams = new HashSet<>();
     private long backLogSize = 0;
-    // The time at which the connection will timeout unless data arrives before
-    // then. -1 means no timeout.
-    private volatile long connectionTimeout = -1;
+    // The time, measured with System.nanoTime(), at which the connection will timeout unless data arrives before
+    // then. null means no timeout.
+    private volatile Long connectionTimeoutNanos = null;
 
     // Stream concurrency control
     private AtomicInteger streamConcurrency = null;
@@ -547,6 +550,9 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
             log.trace(sm.getString("upgradeHandler.upgradeDispatch.entry", connectionId, status));
         }
 
+        // With async IO, the preface read for a new connection starts reading frames itself
+        boolean newAsyncConnection = socketWrapper.hasAsyncIO() && connectionState.get() == ConnectionState.NEW;
+
         // WebConnection is not used so passing null here is fine
         // Might not be necessary. init() will handle that.
         init(null);
@@ -556,15 +562,10 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
         try {
             switch (status) {
                 case OPEN_READ:
-                    if (!prefaceReceived) {
+                    if (!prefaceReceived || newAsyncConnection) {
                         /*
-                         * The connection preface is being read asynchronously (a direct HTTP/2 connection or a
-                         * connection that used ALPN) and has not been received yet. The read for it is already
-                         * pending and, once it has completed, frame processing will be started by a further call to
-                         * this method.
-                         *
-                         * Do not start reading frames now. Starting a read here would replace the read timeout that
-                         * applies while waiting for the preface.
+                         * The preface read starts frame processing once it completes, so do not start a second
+                         * reader here. It would replace the preface read timeout or process frames out of order.
                          */
                         result = SocketState.ASYNC_IO;
                         break;
@@ -581,7 +582,7 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
                     }
                     try {
                         // Disable the connection timeout while frames are processed
-                        setConnectionTimeout(-1);
+                        setConnectionTimeout(null);
                         while (true) {
                             try {
                                 if (!parser.readFrame()) {
@@ -622,13 +623,15 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
                             }
                         }
 
-                        // Need to know the correct timeout before starting the read
-                        // but that may not be known at this time if one or more
-                        // requests are currently being processed so don't set a
-                        // timeout for the socket...
-                        socketWrapper.setReadTimeout(-1);
-
-                        // ...set a timeout on the connection
+                        // The socket read timeout is managed by the parser for the pending
+                        // frame read and must not be reset here. As with the synchronous
+                        // parser, once a frame read has started the protocol read timeout
+                        // applies until the frame has been completely read, so that a client
+                        // that stalls part way through a frame cannot hold the connection
+                        // open indefinitely. It is cleared again when the next frame read
+                        // starts. Set a timeout on the connection for the case where the
+                        // connection is waiting for a new frame. The number of active streams
+                        // determines whether the keep-alive timeout applies.
                         setConnectionTimeoutForStreamCount(activeRemoteStreamCount.get());
 
                     } catch (Http2Exception ce) {
@@ -702,27 +705,29 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
             // timeout for the connection.
             long keepAliveTimeout = protocol.getKeepAliveTimeout();
             if (keepAliveTimeout == -1) {
-                setConnectionTimeout(-1);
+                setConnectionTimeout(null);
             } else {
-                setConnectionTimeout(System.currentTimeMillis() + keepAliveTimeout);
+                setConnectionTimeout(
+                        Long.valueOf(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(keepAliveTimeout)));
             }
         } else {
             // Streams currently active. Individual streams have
             // timeouts so keep the connection open.
-            setConnectionTimeout(-1);
+            setConnectionTimeout(null);
         }
     }
 
 
-    private void setConnectionTimeout(long connectionTimeout) {
-        this.connectionTimeout = connectionTimeout;
+    private void setConnectionTimeout(Long connectionTimeoutNanos) {
+        this.connectionTimeoutNanos = connectionTimeoutNanos;
     }
 
 
     @Override
     public void timeoutAsync(long now) {
-        long connectionTimeout = this.connectionTimeout;
-        if (now == -1 || connectionTimeout > -1 && now > connectionTimeout) {
+        Long connectionTimeoutNanos = this.connectionTimeoutNanos;
+        if (now == Long.MIN_VALUE ||
+                (connectionTimeoutNanos != null && connectionTimeoutNanos.longValue() - now < 0)) {
             // Have to dispatch as this will be executed from a non-container
             // thread.
             socketWrapper.processSocket(SocketEvent.TIMEOUT, true);
@@ -752,16 +757,42 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
         }
 
         if (connectionState.compareAndSet(ConnectionState.CONNECTED, ConnectionState.PAUSING)) {
-            pausedNanoTime = System.nanoTime();
-
             try {
-                writeGoAwayFrame((1 << 31) - 1, Http2Error.NO_ERROR.getCode(), null);
+                writeInitialGoAwayFrame();
             } catch (IOException ignore) {
                 // This is fatal for the connection. Ignore it here. There will be
                 // further attempts at I/O in upgradeDispatch() and it can better
                 // handle the IO errors.
             }
         }
+    }
+
+
+    /**
+     * Write the initial GOAWAY frame for a connection that is being paused and start the drain period once that write
+     * has finished, whether or not it was successful.
+     * <p>
+     * The final GOAWAY frame is not sent until the drain period is complete. If the drain period started before the
+     * initial frame was written, a concurrent check could send the final frame first and the last stream identifier
+     * would then increase, which is not permitted. The drain period could also be over before the client had been sent
+     * the initial frame.
+     *
+     * @throws IOException if an I/O error occurs
+     */
+    void writeInitialGoAwayFrame() throws IOException {
+        try {
+            writeGoAwayFrame((1 << 31) - 1, Http2Error.NO_ERROR.getCode(), null);
+        } finally {
+            startDrain();
+        }
+    }
+
+
+    /**
+     * Start the drain period for a connection that is being paused.
+     */
+    void startDrain() {
+        pausedNanoTime = Long.valueOf(System.nanoTime());
     }
 
 
@@ -773,11 +804,35 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
 
     void checkPauseState() throws IOException {
         if (connectionState.get() == ConnectionState.PAUSING) {
-            if (pausedNanoTime + pingManager.getRoundTripTimeNano() + drainTimeout < System.nanoTime()) {
+            if (isDrainComplete(pausedNanoTime, System.nanoTime(), pingManager.getRoundTripTimeNano(),
+                    drainTimeout)) {
                 connectionState.compareAndSet(ConnectionState.PAUSING, ConnectionState.PAUSED);
                 writeGoAwayFrame(maxProcessedStreamId, Http2Error.NO_ERROR.getCode(), null);
             }
         }
+    }
+
+
+    /**
+     * Determine if a paused connection has been given long enough to drain.
+     *
+     * @param pausedNanoTime     the time the connection was paused, measured with {@link System#nanoTime()}, or
+     *                               {@code null} if that time has not been recorded yet
+     * @param now                the current time, measured with {@link System#nanoTime()}
+     * @param roundTripTimeNanos the round trip time for the connection in nanoseconds
+     * @param drainTimeout       the drain timeout in nanoseconds
+     *
+     * @return {@code true} if the round trip time plus the drain timeout have passed since the connection was paused
+     */
+    static boolean isDrainComplete(Long pausedNanoTime, long now, long roundTripTimeNanos, long drainTimeout) {
+        if (pausedNanoTime == null) {
+            // The time is not recorded until the initial GOAWAY frame has been written so a concurrent check may get
+            // here first. The drain period has not started.
+            return false;
+        }
+        // The round trip time plus an extreme drain timeout would overflow their sum, so the comparison is written in
+        // the difference form, which gives the same result whenever the sum does not overflow
+        return roundTripTimeNanos < now - pausedNanoTime.longValue() - drainTimeout;
     }
 
 
@@ -2110,6 +2165,16 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
         try {
             Stream stream = getStream(streamId, false);
             if (stream == null) {
+                AbstractNonZeroStream closedStream = getAbstractNonZeroStream(streamId);
+                if (closedStream != null && closedStream.state.isFrameTypePermitted(FrameType.HEADERS)) {
+                    // Trailers sent before the client saw the reset. Decode them for the HPACK state and discard.
+                    increaseOverheadCount(FrameType.HEADERS);
+                    getHpackDecoder().setMaxHeaderCount(getProtocol().getMaxTrailerCount());
+                    getHpackDecoder().setMaxHeaderSize(getProtocol().getMaxTrailerSize());
+                    getHpackDecoder().setHeaderEmitter(new ResetStreamHeaderSink());
+                    return;
+                }
+
                 // New stream
 
                 /*
@@ -2182,6 +2247,11 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
 
     @Override
     public void headersEnd(int streamId, boolean endOfStream) throws Http2Exception {
+        if (getHpackDecoder().getHeaderEmitter() instanceof ResetStreamHeaderSink sink && sink.pseudoHeaderSeen) {
+            // Trailers do not have pseudo-headers so this is a new request re-using the stream ID
+            throw new ConnectionException(sm.getString("upgradeHandler.stream.old", Integer.valueOf(streamId),
+                    Integer.valueOf(maxProcessedStreamId)), Http2Error.PROTOCOL_ERROR);
+        }
         AbstractNonZeroStream abstractNonZeroStream =
                 getAbstractNonZeroStream(streamId, connectionState.get().isNewStreamAllowed());
         if (abstractNonZeroStream instanceof Stream stream) {
@@ -2680,7 +2750,11 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
 
         @Override
         public void startFrame() {
-            // NO-OP
+            // The header array is reused for every frame of the block and the flags byte is only
+            // assigned for the first frame and added to for the last one, so without the reset a
+            // flag set on an earlier frame (e.g. END_STREAM) would leak onto the following
+            // CONTINUATION frames, which do not define it.
+            Arrays.fill(header, (byte) 0);
         }
 
 
@@ -2720,6 +2794,20 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
                         sm.getString("upgradeHandler.headerWorkspaceTooBig", Integer.toString(workspaceLimit)));
             }
             payload = ByteBuffer.allocate(Integer.min(payload.capacity() * 2, workspaceLimit));
+        }
+    }
+
+
+    // Discards the headers for a stream the server has reset but notes any pseudo-header
+    private static class ResetStreamHeaderSink extends HeaderSink {
+
+        private boolean pseudoHeaderSeen = false;
+
+        @Override
+        public void emitHeader(String name, String value) {
+            if (name.startsWith(":")) {
+                pseudoHeaderSeen = true;
+            }
         }
     }
 }

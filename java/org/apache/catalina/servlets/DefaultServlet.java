@@ -80,6 +80,7 @@ import org.apache.catalina.webresources.CachedResource;
 import org.apache.tomcat.util.buf.B2CConverter;
 import org.apache.tomcat.util.http.FastHttpDateFormat;
 import org.apache.tomcat.util.http.Method;
+import org.apache.tomcat.util.http.RequestUtil;
 import org.apache.tomcat.util.http.ResponseUtil;
 import org.apache.tomcat.util.http.parser.AcceptEncoding;
 import org.apache.tomcat.util.http.parser.ContentRange;
@@ -1634,10 +1635,8 @@ public class DefaultServlet extends HttpServlet {
             location.append(request.getQueryString());
         }
         // Avoid protocol relative redirects
-        while (location.length() > 1 && location.charAt(1) == '/') {
-            location.deleteCharAt(0);
-        }
-        response.sendRedirect(response.encodeRedirectURL(location.toString()), directoryRedirectStatusCode);
+        response.sendRedirect(response.encodeRedirectURL(RequestUtil.collapseLeadingSlashes(location.toString())),
+                directoryRedirectStatusCode);
     }
 
     /**
@@ -1771,13 +1770,39 @@ public class DefaultServlet extends HttpServlet {
             return null;
         }
 
-        if (!validate(ranges, fileLength)) {
+        Ranges satisfiableRanges = getSatisfiableRanges(ranges, fileLength);
+
+        if (satisfiableRanges == null || !validate(satisfiableRanges, fileLength)) {
             response.addHeader("Content-Range", "bytes */" + fileLength);
             response.sendError(HttpServletResponse.SC_REQUESTED_RANGE_NOT_SATISFIABLE);
             return null;
         }
 
-        return ranges;
+        return satisfiableRanges;
+    }
+
+
+    /*
+     * RFC 9110, sections 14.1.1 and 14.2: skip the unsatisfiable range-specs. Invalid range-specs, including those with
+     * a last-pos that is less than the first-pos, have already been rejected when the header was parsed.
+     */
+    private static Ranges getSatisfiableRanges(Ranges ranges, long length) {
+        List<Ranges.Entry> satisfiable = new ArrayList<>(ranges.getEntries().size());
+        for (Ranges.Entry range : ranges.getEntries()) {
+            long start = range.getStart();
+            // RFC 9110, section 14.1.2: first-pos must be below the length, suffix-length must be non-zero
+            boolean isSatisfiable = start == -1 ? range.getEnd() > 0 : start < length;
+            if (isSatisfiable) {
+                satisfiable.add(range);
+            }
+        }
+        if (satisfiable.isEmpty()) {
+            return null;
+        }
+        if (satisfiable.size() == ranges.getEntries().size()) {
+            return ranges;
+        }
+        return new Ranges(ranges.getUnits(), satisfiable);
     }
 
 

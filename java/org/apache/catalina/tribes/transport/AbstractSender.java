@@ -18,6 +18,7 @@ package org.apache.catalina.tribes.transport;
 
 import java.net.InetAddress;
 import java.net.UnknownHostException;
+import java.util.concurrent.TimeUnit;
 
 import org.apache.catalina.tribes.Member;
 
@@ -40,8 +41,16 @@ public abstract class AbstractSender implements DataSender {
     private int keepAliveCount = -1;
     /** Current request count. */
     private int requestCount = 0;
-    /** Timestamp when the connection was established. */
+    /**
+     * Timestamp when the connection was established, in epoch milliseconds as exposed by the {@link DataSender}
+     * interface.
+     */
     private long connectTime;
+    /**
+     * Timestamp when the connection was established, measured with {@link System#nanoTime()}. Used for the elapsed
+     * time check that decides keepalive expiry. <code>null</code> means that the sender has never connected.
+     */
+    private Long connectTimeNanos = null;
     /** Maximum time in milliseconds before disconnecting for keepalive. -1 means disabled. */
     private long keepAliveTime = -1;
     /** Connection timeout in milliseconds. */
@@ -125,7 +134,8 @@ public abstract class AbstractSender implements DataSender {
             disconnect = true; // always disconnect UDP
         } else if (keepAliveCount >= 0 && requestCount > keepAliveCount) {
             disconnect = true;
-        } else if (keepAliveTime >= 0 && (System.currentTimeMillis() - connectTime) > keepAliveTime) {
+        } else if (keepAliveTime >= 0 && (connectTimeNanos == null ||
+                (System.nanoTime() - connectTimeNanos.longValue()) > TimeUnit.MILLISECONDS.toNanos(keepAliveTime))) {
             disconnect = true;
         }
         if (disconnect) {
@@ -368,10 +378,23 @@ public abstract class AbstractSender implements DataSender {
     }
 
     /**
-     * Sets the connection timestamp.
-     * @param connectTime the connect time timestamp
+     * Records the current time as the time the connection was established. The time used for the keepalive expiry
+     * check is read directly from {@link System#nanoTime()} so that it is not affected by a change to the system clock.
+     */
+    protected void recordConnectTime() {
+        this.connectTimeNanos = Long.valueOf(System.nanoTime());
+        this.connectTime = System.currentTimeMillis();
+    }
+
+    /**
+     * Sets the connection timestamp. The time used for the keepalive expiry check is derived from the age of the
+     * provided timestamp. Use {@link #recordConnectTime()} when the connection has just been established.
+     * @param connectTime the connect time timestamp, in epoch milliseconds
      */
     public void setConnectTime(long connectTime) {
+        // Preserve the age of the supplied timestamp in the monotonic time used by the keepalive expiry check
+        this.connectTimeNanos = Long.valueOf(
+                System.nanoTime() - TimeUnit.MILLISECONDS.toNanos(System.currentTimeMillis() - connectTime));
         this.connectTime = connectTime;
     }
 

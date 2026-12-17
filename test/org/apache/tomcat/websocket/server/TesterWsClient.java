@@ -64,6 +64,13 @@ public class TesterWsClient {
         write(createFrame(true, 1, utf8Bytes));
     }
 
+    /*
+     * Send a close frame that does not have a status code
+     */
+    public void sendCloseFrame() throws IOException {
+        write(createFrame(true, 8, new byte[0]));
+    }
+
     public void sendCloseFrame(CloseCode closeCode) throws IOException {
         int code = closeCode.getCode();
         byte[] codeBytes = new byte[2];

@@ -19,6 +19,8 @@ package org.apache.tomcat.util.net;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
+import java.lang.reflect.Method;
+import java.net.URI;
 import java.nio.file.Files;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateFactory;
@@ -32,7 +34,9 @@ import java.util.logging.Level;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
 
+import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
@@ -178,6 +182,68 @@ public class TestSSLHostConfigCompat extends TomcatBaseTest {
         clientSSLSocketFactory.setCipher(new String[] {"TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384"});
 
         doTest(false);
+    }
+
+
+    /*
+     * With honorCipherOrder and TLS 1.3 the first configured certificate the client supports is used, whatever the
+     * client's order of signature schemes. Which order differs from the client's preference depends on the client, so
+     * both are tested.
+     */
+    @Test
+    public void testHostRSAandECHonorCipherOrderTls13() throws Exception {
+        configureHostRSA();
+        configureHostEC();
+        doTestHonorCipherOrderTls13("RSA");
+    }
+
+
+    @Test
+    public void testHostECandRSAHonorCipherOrderTls13() throws Exception {
+        configureHostEC();
+        configureHostRSA();
+        doTestHonorCipherOrderTls13("EC");
+    }
+
+
+    /*
+     * The client offers an RSASSA-PKCS1-v1_5 scheme, which only applies to the signatures in certificates with TLS 1.3,
+     * and no other RSA scheme. The RSA certificate can not be used for a TLS 1.3 handshake with this client so the EC
+     * certificate must be used although the RSA certificate is configured first.
+     */
+    @Test
+    public void testHostRSAandECHonorCipherOrderTls13Pkcs1Scheme() throws Exception {
+        Assume.assumeTrue(TesterSupport.TLSV13_AVAILABLE);
+        Method setSignatureSchemes;
+        try {
+            setSignatureSchemes = SSLParameters.class.getMethod("setSignatureSchemes", String[].class);
+        } catch (NoSuchMethodException e) {
+            Assume.assumeNoException("Requires Java 19 or later", e);
+            return;
+        }
+
+        configureHostRSA();
+        configureHostEC();
+        SSLHostConfig sslHostConfig = getSSLHostConfig();
+        sslHostConfig.setProtocols(Constants.SSL_PROTO_TLSv1_3);
+        sslHostConfig.setHonorCipherOrder(true);
+
+        Tomcat tomcat = getTomcatInstance();
+        tomcat.start();
+
+        SSLContext sslContext = SSLContext.getInstance("TLS");
+        sslContext.init(null, TesterSupport.getTrustManagers(), null);
+        try (SSLSocket socket = (SSLSocket) sslContext.getSocketFactory().createSocket("localhost", getPort())) {
+            SSLParameters sslParameters = socket.getSSLParameters();
+            // The JRE only offers the RSASSA-PKCS1-v1_5 schemes if TLS 1.2 is enabled as well
+            sslParameters.setProtocols(new String[] { Constants.SSL_PROTO_TLSv1_3, Constants.SSL_PROTO_TLSv1_2 });
+            setSignatureSchemes.invoke(sslParameters,
+                    (Object) new String[] { "ecdsa_secp256r1_sha256", "rsa_pkcs1_sha256" });
+            socket.setSSLParameters(sslParameters);
+            socket.startHandshake();
+            Assert.assertEquals(Constants.SSL_PROTO_TLSv1_3, socket.getSession().getProtocol());
+            Assert.assertEquals("EC", socket.getSession().getPeerCertificates()[0].getPublicKey().getAlgorithm());
+        }
     }
 
 
@@ -644,6 +710,29 @@ public class TestSSLHostConfigCompat extends TomcatBaseTest {
     private void doTest() throws Exception {
         // Use the default client TLS config
         doTest(true);
+    }
+
+
+    private void doTestHonorCipherOrderTls13(String expectedKeyAlgorithm) throws Exception {
+        Assume.assumeTrue(TesterSupport.TLSV13_AVAILABLE);
+
+        SSLHostConfig sslHostConfig = getSSLHostConfig();
+        sslHostConfig.setProtocols(Constants.SSL_PROTO_TLSv1_3);
+        sslHostConfig.setHonorCipherOrder(true);
+        TesterSupport.configureClientSsl();
+
+        Tomcat tomcat = getTomcatInstance();
+        tomcat.start();
+
+        HttpsURLConnection connection =
+                (HttpsURLConnection) new URI("https://localhost:" + getPort() + "/").toURL().openConnection();
+        try {
+            Assert.assertEquals(200, connection.getResponseCode());
+            Assert.assertEquals(expectedKeyAlgorithm,
+                    connection.getServerCertificates()[0].getPublicKey().getAlgorithm());
+        } finally {
+            connection.disconnect();
+        }
     }
 
 

@@ -222,6 +222,44 @@
       </fix>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
       <fix>
+        When a multi-range request contains at least one satisfiable range, skip
+        the unsatisfiable ranges and return a 206 response rather than a 416
+        response, as described in RFC 9110 section 14.2. (abernal)
+      </fix>
+      <fix>
+        A depth 0 WebDAV lock on a collection now protects its internal members.
+        Adding (including with a <code>LOCK</code> request), removing or
+        renaming members requires the lock token, in addition to the token of
+        the member if it is locked separately, as required by RFC 4918 section
+        7.4. (abernal)
+      </fix>
+      <fix>
+        When the static resource cache is full and none of the cached entries
+        has expired, do not scan the whole cache for entries to evict on every
+        cache miss until the first entry expires. (abernal)
+      </fix>
+      <fix>
+        When processing an SSI <code>exec</code> directive with a
+        <code>cmd</code> parameter, split the command into arguments before
+        substituting variables rather than after so that the value of a
+        variable can no longer add to or alter the arguments of the command.
+        (markt)
+      </fix>
+      <fix>
+        When evaluating an SSI conditional expression, only treat the right
+        hand side of a comparison as a regular expression if it is written as
+        one in the expression. A variable with a value that starts and ends
+        with <code>/</code> is now compared as a string. (markt)
+      </fix>
+      <fix>
+        When the <code>DefaultServlet</code>, <code>FormAuthenticator</code> or
+        <code>LoadBalancerDrainingValve</code> redirect to a request URI, treat
+        a leading <code>\</code> the same as a leading <code>/</code> when
+        collapsing leading slashes so that, if the connector is configured with
+        <code>allowBackslash</code> set to <code>true</code>, the redirect
+        cannot be to a different host. (markt)
+      </fix>
+      <fix>
         Set a default umask of <code>0027</code> in <code>makebase.sh</code>, as
         is already done in <code>catalina.sh</code>, so, unless the parent
         directory has a default ACL, the directories and files it creates are
@@ -312,34 +350,176 @@
         <code>WWW-Authenticate</code> header. (abernal)
       </fix>
       <fix>
-        Quote the opaque value in DIGEST authentication challenges so that a
-        value containing a quote or a backslash produces a valid
-        <code>WWW-Authenticate</code> header. (markt)
-      </fix>
-      <fix>
         Include the <code>Vary</code> header in a 304 response from the
         <code>DefaultServlet</code> for a resource that has a precompressed
         variant. (abernal)
       </fix>
       <fix>
-        When matching a saved request after a successful FORM authentication,
-        only treat <code>GET</code> and <code>HEAD</code> requests as the
-        redirect back to the original resource. (markt)
+        When a database connection cannot be obtained, the
+        <code>DataSourceStore</code> session store operations now fail with an
+        <code>IOException</code> instead of silently reporting success. This
+        prevents sessions from being passivated out of memory and lost when the
+        database is temporarily unavailable. Release acquired connections if
+        checking whether they are closed fails. (remm)
       </fix>
       <fix>
-        A call to <code>AsyncContext.dispatch()</code> with no arguments now
-        fails if the request URI contains an encoded solidus or encoded reverse
-        solidus that the Connector is configured to pass through unchanged but
-        the Context is configured to decode, since the dispatch would otherwise
-        be mapped differently from the request. (markt)
+        Fix the merging of web application fragments that declare identical
+        <code>error-page</code> elements. <code>ErrorPage</code> did not
+        override <code>equals()</code> and <code>hashCode()</code>, so two
+        fragments declaring the same error page were reported as defined
+        inconsistently and the application failed to deploy. (remm)
       </fix>
-      <docs>
-        Clarify that the <code>encodedSolidusHandling</code> and
-        <code>encodedReverseSolidusHandling</code> attributes of the Context
-        apply to paths used to obtain a request dispatcher and that the
-        attributes of the same name on the Connector apply to the request URI.
-        (markt)
-      </docs>
+      <fix>
+        Do not report a merge conflict for identical <code>display-name</code>
+        declarations when merging web application fragments. The display-name
+        merge failed whenever more than one fragment defined a display-name,
+        even when all the values were the same, so valid applications failed to
+        deploy. (remm)
+      </fix>
+      <fix>
+        Register naming resources for <code>@Resource</code> annotated fields
+        and setters that web application components inherit from superclasses.
+        Annotation processing only scanned the component class itself while the
+        runtime injection engine injects inherited members, so applications
+        using this common base-class pattern failed to deploy with a
+        <code>NameNotFoundException</code>. Resources declared by
+        <code>@Resource</code> and <code>@Resources</code> annotations on a
+        superclass are now also registered. (remm/markt)
+      </fix>
+      <fix>
+        When stopping or reloading a web application, the wait for in-flight
+        requests to complete no longer hangs if a small <code>unloadDelay</code>
+        of less than 20 ms truncates the wait to zero, and a negative
+        <code>unloadDelay</code> no longer throws an
+        <code>IllegalArgumentException</code> that left the wrapper stuck in
+        the unloading state. The wait is now always at least 1 ms and negative
+        values are rejected by the setter. (remm)
+      </fix>
+      <fix>
+        Isolate failures between the access logs wrapped by an
+        <code>AccessLogAdapter</code>. A failing access log no longer prevents
+        the remaining access logs from logging the request and no longer
+        escalates the failure into an HTTP 500 response for a request that was
+        processed successfully. (remm)
+      </fix>
+      <fix>
+        When the log file cannot be opened, for example because of a transient
+        I/O error when a new file is opened after a date rollover, the
+        <code>AccessLogValve</code> now retries the open on a subsequent
+        rotation check instead of silently discarding every access log entry
+        until the next date change or restart. (remm)
+      </fix>
+      <fix>
+        Do not persist, remove from the manager, or recycle the session for
+        requests rejected by the <code>PersistentValve</code> because the
+        per-session semaphore could not be acquired. The rejected request
+        could otherwise corrupt the session of the concurrent request holding
+        the semaphore, clearing its attributes and marking it invalid
+        mid-processing. (remm)
+      </fix>
+      <fix>
+        Fix the <code>ssoReauthenticationMode</code> setting of
+        <code>full</code> for an Authenticator. When the SSO Valve required
+        re-authentication, a request carrying only an SSO cookie could still be
+        re-authenticated from the user name and password cached in the SSO
+        entry, even though <code>full</code> mode is documented to perform only
+        a normal authentication and to effectively ignore the SSO Valve. The
+        fallback to cached credentials is now applied only in the default mode.
+        (remm)
+      </fix>
+      <fix>
+        The date format of the <code>%{xxx}t</code> access log pattern element
+        is now validated when the pattern is configured. Previously an invalid
+        <code>SimpleDateFormat</code> pattern was only detected when the first
+        request was logged, causing an <code>IllegalArgumentException</code> on
+        every request that broke request processing and meant that no access
+        log entries were written at all. (remm)
+      </fix>
+      <fix>
+        When writing the new configuration file fails, for example because of a
+        disk full error, the existing <code>server.xml</code> is no longer
+        replaced by the truncated or empty new file. The write error is now
+        detected and logged, and the store operation reports failure instead of
+        success. (remm)
+      </fix>
+      <fix>
+        Validate the <code>Depth</code> header of WebDAV <code>COPY</code> and
+        <code>MOVE</code> requests before the destination is deleted, and reject
+        a <code>MOVE</code> of a collection with <code>Depth</code> 0. (abernal)
+      </fix>
+      <fix>
+        <bug>70315</bug>: <code>NetMaskSet</code>, used for the CIDR
+        <code>internalProxies</code> and <code>trustedProxies</code> of the
+        <code>RemoteIpValve</code> and <code>RemoteIpFilter</code>, no longer
+        resolves host names. The <code>RemoteCIDRValve</code> and
+        <code>RemoteCIDRFilter</code> no longer resolve a remote address that
+        is not an IP address literal, and the <code>enableLookups</code> host
+        name lookup of the <code>RemoteIpValve</code> and
+        <code>RemoteIpFilter</code> no longer resolves names either. Only IP
+        address literals are matched. (abernal)
+      </fix>
+      <fix>
+        Improve robustness of the Catalina security and monitoring timers to
+        system clock jumps. The lock-out realm now resets the failure count as
+        soon as the lock-out time has elapsed rather than only after a further
+        second. The last failure time of <code>LockOutRealm.LockRecord</code>
+        is now a <code>System.nanoTime()</code> value. (dsoumis)
+      </fix>
+      <fix>
+        Improve robustness of the Catalina session expiry, deployment timing
+        and web resource caching to system clock jumps. The
+        <code>ManagerBase</code> session timing records and the
+        <code>CachedResource</code> next check time now hold
+        <code>System.nanoTime()</code> values. (dsoumis)
+      </fix>
+      <add>
+        Add a <code>removeValve(Valve, boolean)</code> method to
+        <code>Pipeline</code> that allows a valve to be removed from the
+        pipeline without being destroyed so that it can be added to a pipeline
+        again. (markt)
+      </add>
+      <fix>
+        When the <code>org.apache.tomcat.util.buf.UriUtil.WAR_SEPARATOR</code>
+        system property is set to a hexadecimal digit, do not mistake the end
+        of an encoded character followed by <code>/</code> for the separator
+        when building JAR URLs, converting WAR URLs to JAR URLs or finding the
+        WAR file that a WAR URL refers to. (dsoumis)
+      </fix>
+      <fix>
+        When a redirect location is converted to an absolute URL, encode an
+        unpaired high surrogate as <code>%3f</code> in its own position, as is
+        already done for an unpaired low surrogate, rather than dropping it or
+        moving it after the characters that follow it. (dsoumis)
+      </fix>
+      <fix>
+        Correct the handling of security constraints defined via the
+        <code>@ServletSecurity</code> annotation or a call to
+        <code>ServletRegistration.Dynamic.setServletSecurity()</code> so that,
+        as required by the Servlet specification, they are replaced by a later
+        call to <code>setServletSecurity()</code>. Previously, such constraints
+        were treated as if they had been defined in <code>web.xml</code> so the
+        later call was ignored for any URL pattern that already had a
+        constraint. (markt)
+      </fix>
+      <fix>
+        When calculating the expected digest for DIGEST authentication from a
+        cleartext password, fail the authentication if the user name, the realm
+        name or the password contains a character that cannot be represented in
+        the character encoding being used. Previously, each such character was
+        replaced with <code>?</code> so different values could result in the
+        same digest. (markt)
+      </fix>
+      <fix>
+        Fix the session expiry query of <code>DataSourceStore</code> overflowing
+        a 32 bit integer on some databases when a session has a maximum inactive
+        interval longer than about 24.8 days, which stopped expired sessions
+        from being removed from the store. (abernal)
+      </fix>
+      <fix>
+        Provide <code>HTTP_HOST</code> to CGI scripts and SSI pages for HTTP/2
+        requests, which use <code>:authority</code> rather than a
+        <code>host</code> header. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
@@ -371,6 +551,11 @@
       </update>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
       <fix>
+        When using HTTP/2, a blocking read of the request body now fails if the
+        stream has been reset because of a malformed request, rather than ending
+        as if the body was complete. (abernal)
+      </fix>
+      <fix>
         When processing HTTP/2 <code>WINDOW_UPDATE</code> frames for a stream
         that is waiting for stream flow control window, include small
         increments in the HTTP/2 overhead calculation. (markt)
@@ -392,6 +577,10 @@
         <bug>70392</bug>: Read all the extensions of a TLS client hello, so the
         supported groups and signature algorithms are not ignored when they
         follow the SNI, ALPN and supported versions extensions. (abernal)
+      </fix>
+      <fix>
+        <bug>70405</bug>: When using HTTP/2 with async IO, ensure that only one
+        thread reads frames when a new connection starts. (abernal)
       </fix>
       <fix>
         When an HTTP/2 request is rejected before any of its body has been
@@ -516,6 +705,216 @@
         Ignore HTTP/1.1 response header fields whose name is not a token, as is
         already done for HTTP/2, and log a warning. (abernal)
       </fix>
+      <fix>
+        Do not add leading whitespace to an HTTP/1.1 header field value when an
+        obs-fold precedes the first non-whitespace character of the value.
+        (abernal)
+      </fix>
+      <fix>
+        When using HTTP/2, end the stream for a response to a <code>HEAD</code>
+        request, or a 204, 205 or 304 response, even if the application set
+        trailer fields. Previously the response never completed. (abernal)
+      </fix>
+      <fix>
+        When using HTTP/2 and non-blocking I/O, calling <code>close()</code> on
+        the <code>ServletOutputStream</code> with data still to write no longer
+        truncates and resets the response. (abernal)
+      </fix>
+      <fix>
+        When using HTTP/2, do not close the connection if the client sends
+        trailer fields for a stream that the server has reset. (abernal)
+      </fix>
+      <fix>
+        Fail fast when a pre-shared key is misconfigured. A pre-shared key with
+        a missing identity or a missing or empty key now causes the SSL host
+        configuration to fail at startup with a clear error message, instead of
+        the configuration being accepted and causing a
+        <code>NullPointerException</code> during a later TLS handshake which,
+        with the FFM OpenSSL implementation, can abort the JVM. (remm)
+      </fix>
+      <fix>
+        When using HTTP/2 with non-blocking IO, apply the read timeout to a
+        frame that has only been partially read. Previously a frame read that
+        had started but not completed was not time bounded while a stream was
+        active, allowing a client that stalled part way through a frame to
+        hold the connection open indefinitely. This matches the behaviour of
+        the HTTP/2 parser used with blocking IO. (remm)
+      </fix>
+      <fix>
+        When a request that used <code>Expect: 100-continue</code> was
+        completed by a protocol upgrade, the unread request body was not
+        swallowed and could be delivered to the upgraded protocol as leftover
+        input instead of being discarded. The request body is now swallowed
+        for upgrades in the same way as for any other request. (remm)
+      </fix>
+      <fix>
+        When a header block is abandoned because of a header validation error,
+        any undecoded bytes left at the end of the block are now discarded.
+        Previously they remained in the parser's header read buffer and were
+        decoded as part of the next header block on the same connection,
+        corrupting the headers of the subsequent requests on that connection.
+        (remm)
+      </fix>
+      <fix>
+        When a connector not using non-blocking IO sent a body-less response whose
+        encoded headers exceeded the 1024 byte frame workspace, the header block
+        was split across HEADERS and CONTINUATION frames and the END_STREAM flag
+        of the first HEADERS frame leaked onto the subsequent CONTINUATION frames.
+        That is not valid HTTP/2 framing and could cause strict peers to reset the
+        stream or connection. The flags of each frame are now reset before the
+        frame is serialised, matching the behaviour of the non-blocking IO path.
+        (remm)
+      </fix>
+      <fix>
+        Do not add <code>Transfer-Encoding: chunked</code> to an HTTP/1.1 1xx,
+        204, 205 or 304 response when the application set trailer fields. A 205
+        response was left incomplete. (abernal)
+      </fix>
+      <fix>
+        Ignore AJP response header fields whose name is not a token, as is
+        already done for HTTP/1.1 and HTTP/2, and log a warning. (abernal)
+      </fix>
+      <fix>
+        When using HTTP/2, reset the stream if an error occurs after the
+        response has been committed so the client can see that the response is
+        incomplete. (abernal)
+      </fix>
+      <update>
+        <bug>70400</bug>: When <code>honorCipherOrder</code> is
+        <code>true</code> and TLSv1.3 is used, select the certificate in the
+        order the certificates are configured rather than in the client's order
+        of signature schemes. (abernal)
+      </update>
+      <fix>
+        Improve robustness of the HTTP/2 and asynchronous timeouts to system
+        clock jumps. The time passed to <code>Processor.timeoutAsync()</code>
+        and <code>InternalHttpUpgradeHandler.timeoutAsync()</code> is now a
+        <code>System.nanoTime()</code> value, and <code>Long.MIN_VALUE</code>
+        rather than any negative value forces the timeout. (dsoumis)
+      </fix>
+      <fix>
+        Improve robustness of the NIO endpoint and thread pool timers to
+        system clock jumps. (dsoumis)
+      </fix>
+      <fix>
+        Compare the value of the HTTP/2 <code>te</code> request header to
+        <code>trailers</code> case-insensitively, rather than resetting the
+        stream when the value is not in lower case. (abernal)
+      </fix>
+      <fix>
+        Fix a bug in HTTP/2 where a blocking read of the request body treated
+        any wake-up without data, such as the receipt of an empty
+        <code>DATA</code> frame, as a read timeout and reset the stream. The
+        stream read timeout is now measured from the start of the read.
+        (abernal)
+      </fix>
+      <fix>
+        When using OpenSSL, either via Tomcat Native or via FFM, use a different
+        TLS session ID context for each TLS virtual host so that a TLS session
+        established with one TLS virtual host can not be resumed with another.
+        With Tomcat Native, a TLS virtual host that is configured with
+        pre-shared keys continues to use the default TLS session ID context.
+        (markt)
+      </fix>
+      <fix>
+        Fix the training of the byte cache of the <code>StringCache</code> so
+        that it counts how often each string is used. Previously every string
+        was counted once, so the cache did not hold the most used strings.
+        (dsoumis)
+      </fix>
+      <fix>
+        Ensure that resetting the <code>StringCache</code> also clears the
+        counts gathered to train the cache, so that training starts again from
+        nothing. (dsoumis)
+      </fix>
+      <fix>
+        Fix appending to a <code>ByteChunk</code> or <code>CharChunk</code>
+        with an output channel after all of its content had been read up to
+        its limit. Appending a single byte or character failed with an
+        <code>ArrayIndexOutOfBoundsException</code> and appending more than the
+        limit to a <code>ByteChunk</code> never returned. (dsoumis)
+      </fix>
+      <fix>
+        When reading a single byte or character from a <code>ByteChunk</code>
+        or <code>CharChunk</code> whose input channel returns without adding
+        any data, throw an <code>IOException</code> rather than reading beyond
+        the end of the chunk. (dsoumis)
+      </fix>
+      <fix>
+        When a <code>MessageBytes</code> copies bytes or characters from
+        another <code>MessageBytes</code>, clear its cached hash code and
+        numeric value so they describe the copied content. (dsoumis)
+      </fix>
+      <fix>
+        Fix <code>Utf8Encoder</code> so that it reads from and writes to the
+        correct part of the array of a buffer that is a slice of a larger
+        buffer. (dsoumis)
+      </fix>
+      <fix>
+        Fix <code>C2BConverter</code> so that, when converting a
+        <code>CharBuffer</code> into a <code>ByteBuffer</code>, it reads from
+        and writes to the correct part of the array of a buffer that is a slice
+        of a larger buffer. (dsoumis)
+      </fix>
+      <fix>
+        Fix <code>C2BConverter</code> so that a character it holds back
+        between conversions, such as the first half of a surrogate pair, is no
+        longer lost when the next conversion has no input, does not have room
+        for the complete character, or starts with a surrogate pair after a
+        held back character that is malformed. (dsoumis)
+      </fix>
+      <fix>
+        Fix <code>B2CConverter</code> so that, when converting a
+        <code>ByteBuffer</code> into a <code>CharBuffer</code>, it reads from
+        and writes to the correct part of the array of a buffer that is a slice
+        of a larger buffer. (dsoumis)
+      </fix>
+      <fix>
+        When using the FFM based OpenSSL implementation with both certificate
+        revocation lists and OCSP enabled, do not perform the OCSP check for a
+        client certificate that has no CRL until the certificate has been
+        verified. Treat a relative OCSP responder URL in a certificate as
+        invalid. (markt)
+      </fix>
+      <fix>
+        When a TLS 1.3 client sends its request and then closes the connection
+        or half-closes it, process the TLS records that were received before
+        the end of the stream rather than discarding them and closing the
+        connection without a response. With OpenSSL the response still cannot be
+        sent. (abernal)
+      </fix>
+      <fix>
+        When a servlet starts a blocking read of the request body some time
+        after the request headers were read, measure the read timeout from the
+        start of the read rather than from the time the headers were read.
+        (abernal)
+      </fix>
+      <fix>
+        When a response sent using sendfile does not complete while the request
+        is being processed, measure the keep-alive timeout from the end of the
+        transfer rather than from the time the request was read, so that the
+        connection is not closed as soon as the transfer completes. (abernal)
+      </fix>
+      <fix>
+        Send the <code>100 (Continue)</code> response before reading the request
+        body when a TLS renegotiation is required to obtain the client
+        certificate for a request that used <code>Expect: 100-continue</code>.
+        Previously the body was read without the 100 response, so a client that
+        waited for it timed out and the request failed authentication.
+        (abernal)
+      </fix>
+      <fix>
+        Accept optional whitespace between the chunk size and the first chunk
+        extension of a chunked request body, as allowed by RFC 9112.
+        (abernal)
+      </fix>
+      <fix>
+        Do not fail a TLS renegotiation with the NIO connector when
+        <code>connectionTimeout</code> is set to <code>0</code> or
+        <code>-1</code> (no timeout).
+        Previously the renegotiation needed to obtain a client certificate
+        failed and the connection was closed. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
@@ -576,11 +975,58 @@
         source files, TLDs and tag files that is written to comments in the
         generated Java source. (markt)
       </fix>
+      <fix>
+        Accept a page directive buffer size of <code>0kb</code> again. The JSP
+        specification only requires the size to be expressed in kilobytes.
+        (abernal)
+      </fix>
+      <fix>
+        Improve robustness of the Jasper compile and idle timers to system
+        clock jumps. (dsoumis)
+      </fix>
+      <fix>
+        Register the <code>Param</code> tag plugin in the sample
+        <code>tagPlugins.xml</code> so that <code>c:import</code> with a nested
+        <code>c:param</code> works when the sample is used. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Cluster">
     <changelog>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
+      <fix>
+        <bug>70414</bug>: Revert the change that moved the context attributes
+        set during web application startup into the replicated map of a
+        <code>ReplicatedContext</code>, as it allowed a node that started or
+        stopped to replace or remove the attributes of the other nodes. A later
+        change of such an attribute now replaces the local value. Stopping a
+        node no longer removes the attributes of the other nodes, including
+        attributes that the application removes while the node is stopping.
+        (abernal)
+      </fix>
+      <fix>
+        When a stopped <code>SimpleTcpCluster</code> is started again, the
+        cluster valves are added to the container pipeline again. Stopping the
+        cluster destroyed the valves registered in the container pipeline and
+        they were never recreated on the subsequent start, leaving the cluster
+        running without session replication or jvmRoute binding. Stopping the
+        cluster now removes the valves from the pipeline without destroying
+        them so that the same valves, including any configured valves and their
+        configuration, are used when the cluster is started again. The valves
+        are destroyed when the cluster is destroyed. A cluster that is replaced
+        on a container is now destroyed after it has been stopped. (remm/markt)
+      </fix>
+      <fix>
+        Improve robustness of the cluster session replication and
+        deployment to system clock jumps. The start times passed to the
+        <code>sendReplicationMessage()</code> and <code>updateStats()</code>
+        methods of <code>ReplicationValve</code> and to
+        <code>DeltaManager.waitForSendAllSessions()</code>, and the
+        <code>FileMessageFactory</code> last modified time, are now
+        <code>System.nanoTime()</code> values, and the total request and send
+        times that <code>ReplicationValve</code> accumulates are now in
+        microseconds. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="WebSocket">
@@ -621,6 +1067,83 @@
         Do not allow the WebSocket client to follow a redirect from a
         <code>wss</code> URI to a <code>ws</code> URI. (markt)
       </fix>
+      <fix>
+        A failed send no longer leaves the remote endpoint stuck in a writing
+        state where every later send fails even though the session is still
+        open. For text that cannot be encoded, for example because it contains
+        unpaired surrogates, the endpoint state is now restored after the
+        failure, unless part of a message has already been written to the
+        wire, in which case the session is closed because that message can
+        never be completed. Asynchronous sends that cannot be encoded now
+        report the failure through the <code>SendHandler</code> instead of
+        throwing. (remm)
+      </fix>
+      <fix>
+        Improve robustness of the WebSocket timeouts to system clock jumps.
+        The timeout expiry passed to
+        <code>WsRemoteEndpointImplBase.doWrite()</code> and
+        <code>WsRemoteEndpointImplBase.acquireMessagePartInProgressSemaphore()</code>,
+        and the one used by the <code>getTimeoutExpiry()</code> and
+        <code>onTimeout()</code> methods of
+        <code>WsRemoteEndpointImplServer</code>, is now a
+        <code>System.nanoTime()</code> value. (dsoumis)
+      </fix>
+      <fix>
+        Do not send the reserved WebSocket close codes 1005
+        (<code>NO_STATUS_CODE</code>) and 1015
+        (<code>TLS_HANDSHAKE_FAILURE</code>) in a close frame, as required by
+        RFC 6455 section 7.4.1. A close frame for 1005 has no payload, so any
+        reason phrase is not sent, and 1015 is sent as 1002 (protocol error).
+        (abernal)
+      </fix>
+      <fix>
+        Do not fail a WebSocket message written with the <code>Writer</code>
+        returned by <code>getSendWriter()</code> when a surrogate pair is split
+        across the writer's internal buffer. The write failed with an
+        <code>IllegalArgumentException</code> and a truncated message was then
+        sent when the writer was closed. (abernal)
+      </fix>
+      <fix>
+        Correct the handling of the <code>ByteBuffer</code> passed to an
+        asynchronous WebSocket send when <code>permessage-deflate</code> is in
+        use. The position of an array-backed buffer is now advanced to its limit
+        once the payload has been passed to the compressor, and a buffer with no
+        remaining bytes is treated as an empty message. (abernal)
+      </fix>
+      <fix>
+        Truncate a WebSocket close reason phrase that is too long by code point
+        rather than by <code>char</code>, so that surrogate pairs are no longer
+        replaced by <code>?</code> and a reason made up of supplementary
+        characters no longer fails with a
+        <code>StringIndexOutOfBoundsException</code>. The exception meant that
+        no close frame was sent and the connection stayed open until the peer
+        closed it or the session close timeout expired. (abernal)
+      </fix>
+      <fix>
+        Include the session itself in the set returned by
+        <code>Session.getOpenSessions()</code> when it is called from
+        <code>onOpen()</code>, for both the WebSocket server and client.
+        (abernal)
+      </fix>
+      <fix>
+        Support the <code>SHA-512-256</code> and <code>SHA-512-256-sess</code>
+        algorithms in the DIGEST authentication of the WebSocket client by
+        mapping the RFC 7616 algorithm name to the JRE name. Also send the
+        <code>qop</code> parameter as a token rather than a quoted string, as
+        required by RFC 7616 section 3.4. (abernal)
+      </fix>
+      <fix>
+        When sending a text message, report a high surrogate that is followed
+        by a character from U+E000 to U+FFFF as malformed rather than encoding
+        the two characters as if they were a surrogate pair. (dsoumis)
+      </fix>
+      <fix>
+        When a server or proxy sends more than one
+        <code>WWW-Authenticate</code> or <code>Proxy-Authenticate</code>
+        header, have the WebSocket client use the first one it supports rather
+        than always the first one, as recommended by RFC 7616 section 3.7.
+        (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">
@@ -655,6 +1178,12 @@
         already done for the JSP examples, rather than using hand-written
         listings. (markt)
       </fix>
+      <fix>
+        Examples: Fix <code>isReady()</code> in the compression filter
+        example's <code>CompressionResponseStream</code> so that it returns
+        <code>true</code> for blocking IO rather than always returning
+        <code>false</code>. Pull request <pr>1311</pr> provided by hammad-16.
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Tribes">
@@ -679,6 +1208,51 @@
         secure sends are now also reported as <code>ChannelException</code>s.
         (remm)
       </fix>
+      <fix>
+        When a large message was fragmented, every fragment was built by cloning
+        the whole message and then discarding the copy, so sending a message
+        retained one full-size copy per fragment until the fragments had been
+        sent. A 10 MB message with the default fragment size retained about a
+        gigabyte and could exhaust the heap, stalling or crashing the node.
+        Each fragment is now built directly from its slice of the payload. (remm)
+      </fix>
+      <fix>
+        A failure while scheduling membership recovery no longer disables recovery
+        permanently for the whole JVM. Previously, when a receiver or sender thread
+        reached the recovery threshold after the service had been stopped, the
+        recovery could fail after the flag that only one recovery may run at a time
+        had been claimed, leaving the flag set for the lifetime of the JVM so that
+        no further recovery was ever attempted. The flag is now reset when
+        scheduling fails. (remm)
+      </fix>
+      <fix>
+        Improve robustness of the Tribes membership and transport code to
+        system clock jumps. The <code>ObjectReader</code> last access time,
+        the <code>NioReceiver</code> last check time and the
+        <code>TcpFailureDetector</code> suspect tables now hold
+        <code>System.nanoTime()</code> values, and the
+        <code>Membership.MbrEntry</code> last heard from field is renamed to
+        <code>lastHeardFromNanos</code>. (dsoumis)
+      </fix>
+      <fix>
+        Improve robustness of the Tribes interceptors to system clock jumps.
+        The arrival times that <code>TwoPhaseCommitInterceptor</code> keeps in
+        its <code>MapEntry</code> records and early confirmations are now
+        <code>System.nanoTime()</code> values. (dsoumis)
+      </fix>
+      <fix>
+        Improve robustness of the Tribes replicated maps to system clock
+        jumps. The access times in the <code>AbstractReplicatedMap</code>
+        <code>mapMembers</code> table are now <code>System.nanoTime()</code>
+        values. (dsoumis)
+      </fix>
+      <fix>
+        Do not notify the other nodes when an entry of a replicated map whose
+        value does not implement <code>Serializable</code>, and was therefore
+        never replicated, is removed, as that removed their own local entry
+        with the same key. A remove received from another node no longer
+        removes such a local entry. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="jdbc-pool">
@@ -689,6 +1263,79 @@
         <code>ResultSet.getMetaData()</code> when the driver's result set is
         also its own metadata, as with sqlite-jdbc. Pull request
         <pr>1297</pr> provided by WebGENWorX. (abernal)
+      </fix>
+      <fix>
+        Improve robustness of the jdbc-pool connection tracking to system
+        clock jumps. (dsoumis)
+      </fix>
+      <fix>
+        Restore the query timeout, maximum rows, fetch size, maximum field size
+        and fetch direction a statement was prepared with when the
+        <code>StatementCache</code> interceptor recycles it, rather than
+        resetting them to the JDBC defaults. The warning about listing
+        <code>StatementCache</code> before <code>QueryTimeoutInterceptor</code>
+        is no longer needed and has been removed. (abernal)
+      </fix>
+      <fix>
+        Return the pooled connection delivered to an asynchronous borrower
+        when its waiting thread is interrupted after the connection has been
+        handed to the queue latch, instead of leaving the connection and its
+        pool slot unreachable. (remm)
+      </fix>
+      <fix>
+        Apply <code>rollbackOnReturn</code> and <code>commitOnReturn</code>
+        before closing a connection that is purge-stale, discarded, or
+        released by a graceful pool close, instead of skipping the configured
+        transaction termination on those paths. (remm)
+      </fix>
+      <fix>
+        Remove a connection from the busy queue when it is returned to a
+        gracefully closed pool, instead of releasing it while leaving it
+        counted as active and retained by the pool. (remm)
+      </fix>
+      <fix>
+        Track when a driver reports a null catalog as a known connection state
+        in the <code>ConnectionState</code> interceptor, avoiding repeated
+        <code>setCatalog(null)</code> calls and borrow failures while allowing
+        null catalog reads to be cached. (remm)
+      </fix>
+      <fix>
+        Restore a borrower-changed transaction isolation level to the
+        session's initial level after a configured default isolation level
+        has been permanently refused, and fail and retire the connection when
+        that baseline cannot be restored or is unknown, instead of leaking the
+        borrower's isolation setting to the next borrower. (remm)
+      </fix>
+      <fix>
+        Apply the configured catalog, read-only, transaction isolation and
+        auto-commit defaults before running init SQL when the
+        <code>ConnectionState</code> interceptor is configured, instead of
+        running initialization statements before those defaults. (remm)
+      </fix>
+      <fix>
+        Split the <code>jdbcInterceptors</code> definition list only on
+        semicolons outside parenthesized property lists, matching the
+        credential masker grammar so semicolons inside property values do not
+        break interceptor parsing. (remm)
+      </fix>
+      <fix>
+        Return display placeholders instead of raw SQL text from the
+        <code>initSQL</code>, <code>initSQLs</code> and
+        <code>validationQuery</code> bean and JMX attributes, consistent with
+        the configuration dump, while leaving the raw statements accessible
+        through the programmatic configuration objects. (remm)
+      </fix>
+      <fix>
+        Mask passwords containing an unencoded nested <code>://</code> in URL
+        userinfo sections as well, in the credential masker used by
+        configuration dumps, bean and JMX display attributes and log
+        diagnostics. (remm)
+      </fix>
+      <fix>
+        Capture each recycled statement's initial property independently so a
+        failing getter does not discard the others, leave unsupported properties
+        untouched, and handle non-fatal errors during statement decoration or
+        binding without escaping proxy creation. (remm)
       </fix>
     </changelog>
   </subsection>
@@ -717,6 +1364,26 @@
         Align the classes in the internal fork of Apache Commons FileUpload
         that were copied from Apache Commons IO with the code in Apache Commons
         IO 2.19.0. (markt)
+      </update>
+      <fix>
+        A <code>FileHandler</code> that failed to open its log file, for example
+        because of a transient file system error, now retries the open on the
+        next record. Previously the failure was reported once and the handler
+        never attempted to open the file again, so all further records were
+        discarded until the next date change for rotatable handlers, or
+        permanently for non-rotatable handlers. (remm)
+      </fix>
+      <fix>
+        Improve robustness of the user data log suppression and string
+        cache statistics to system clock jumps. (dsoumis)
+      </fix>
+      <update>
+        Exclude code that is not Tomcat's own production code from the code
+        coverage report: the code merged from other Apache projects (BCEL,
+        Commons DBCP, Commons FileUpload and Commons Pool), the build-time
+        tools, the minimal Jakarta Mail, Persistence and Transaction API
+        classes, the generic JavaCC parser classes and the OpenSSL bindings
+        generated by jextract. (dsoumis)
       </update>
     </changelog>
   </subsection>

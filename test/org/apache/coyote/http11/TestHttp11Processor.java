@@ -17,6 +17,7 @@
 package org.apache.coyote.http11;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -37,6 +38,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import jakarta.servlet.AsyncContext;
 import jakarta.servlet.DispatcherType;
@@ -1885,6 +1887,143 @@ public class TestHttp11Processor extends TomcatBaseTest {
     }
 
 
+    /*
+     * The time a blocking read of the request body waits for data is measured from the start of the read, not from the
+     * time the request headers were read. The servlet starts reading after connectionTimeout has passed and the client
+     * sends the body half way through the next timeout.
+     */
+    @Test
+    public void testBlockingReadTimeoutStartsAtRead() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        tomcat.getConnector().setProperty("connectionTimeout", "3000");
+
+        Context ctx = getProgrammaticRootContext();
+        CountDownLatch reading = new CountDownLatch(1);
+        Tomcat.addServlet(ctx, "SlowReader", new SlowReaderServlet(3500, reading));
+        ctx.addServletMapping("/foo", "SlowReader");
+
+        tomcat.start();
+
+        try (Socket socket = new Socket("localhost", getPort())) {
+            socket.setSoTimeout(10000);
+            // @formatter:off
+            String request =
+                    "POST /foo HTTP/1.1" + CRLF +
+                    "Host: localhost:" + getPort() + CRLF +
+                    "Content-Length: 5" + CRLF +
+                    "Connection: close" + CRLF +
+                    CRLF;
+            // @formatter:on
+            OutputStream os = socket.getOutputStream();
+            os.write(request.getBytes(StandardCharsets.ISO_8859_1));
+            os.flush();
+
+            Assert.assertTrue(reading.await(10, TimeUnit.SECONDS));
+            Thread.sleep(1500);
+            os.write("hello".getBytes(StandardCharsets.ISO_8859_1));
+            os.flush();
+
+            String response = new String(readToEnd(socket.getInputStream()), StandardCharsets.ISO_8859_1);
+            Assert.assertTrue(response, response.startsWith("HTTP/1.1 200"));
+            Assert.assertTrue(response, response.endsWith("count=5"));
+        }
+    }
+
+
+    /*
+     * Regression guard: passes with and without the fix. A client that sends nothing times out after one
+     * connectionTimeout from the start of the read.
+     */
+    @Test
+    public void testBlockingReadTimeoutSilentClient() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        tomcat.getConnector().setProperty("connectionTimeout", "3000");
+
+        Context ctx = getProgrammaticRootContext();
+        SlowReaderServlet servlet = new SlowReaderServlet(0, new CountDownLatch(1));
+        Tomcat.addServlet(ctx, "SlowReader", servlet);
+        ctx.addServletMapping("/foo", "SlowReader");
+
+        tomcat.start();
+
+        try (Socket socket = new Socket("localhost", getPort())) {
+            socket.setSoTimeout(15000);
+            // @formatter:off
+            String request =
+                    "POST /foo HTTP/1.1" + CRLF +
+                    "Host: localhost:" + getPort() + CRLF +
+                    "Content-Length: 5" + CRLF +
+                    "Connection: close" + CRLF +
+                    CRLF;
+            // @formatter:on
+            socket.getOutputStream().write(request.getBytes(StandardCharsets.ISO_8859_1));
+            socket.getOutputStream().flush();
+
+            readToEnd(socket.getInputStream());
+        }
+
+        long elapsed = servlet.getReadMillis();
+        Assert.assertTrue("Read timed out after [" + elapsed + "] ms", elapsed >= 2500 && elapsed < 5500);
+    }
+
+
+    private static byte[] readToEnd(InputStream is) throws IOException {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        byte[] buf = new byte[1024];
+        int n;
+        while ((n = is.read(buf)) != -1) {
+            baos.write(buf, 0, n);
+        }
+        return baos.toByteArray();
+    }
+
+
+    private static class SlowReaderServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        private final long delay;
+        private final transient CountDownLatch reading;
+        private final transient CountDownLatch done = new CountDownLatch(1);
+        private volatile long readMillis;
+
+        SlowReaderServlet(long delay, CountDownLatch reading) {
+            this.delay = delay;
+            this.reading = reading;
+        }
+
+        long getReadMillis() throws InterruptedException {
+            Assert.assertTrue(done.await(10, TimeUnit.SECONDS));
+            return readMillis;
+        }
+
+        @Override
+        protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+            try {
+                Thread.sleep(delay);
+            } catch (InterruptedException e) {
+                throw new ServletException(e);
+            }
+            reading.countDown();
+            long start = System.nanoTime();
+            byte[] body = new byte[5];
+            int count = 0;
+            try {
+                int n;
+                while (count < body.length && (n = req.getInputStream().read(body, count, body.length - count)) > 0) {
+                    count += n;
+                }
+            } catch (IOException e) {
+                // The read timed out, readMillis records when
+            }
+            readMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+            done.countDown();
+            resp.setContentType("text/plain");
+            resp.getWriter().print("count=" + count);
+        }
+    }
+
+
     private static class SwallowBodyTesterServlet extends TesterServlet {
 
         private static final long serialVersionUID = 1L;
@@ -2318,6 +2457,79 @@ public class TestHttp11Processor extends TomcatBaseTest {
         String newEncodings = protocol.getNoCompressionEncodings();
         Assert.assertTrue(newEncodings.contains("br"));
         Assert.assertFalse(newEncodings.contains("gzip"));
+    }
+
+
+    @Test
+    public void testNoContentWithTrailerFields204() throws Exception {
+        doTestNoContentWithTrailerFields(204);
+    }
+
+
+    @Test
+    public void testNoContentWithTrailerFields205() throws Exception {
+        doTestNoContentWithTrailerFields(205);
+    }
+
+
+    @Test
+    public void testNoContentWithTrailerFields304() throws Exception {
+        doTestNoContentWithTrailerFields(304);
+    }
+
+
+    private void doTestNoContentWithTrailerFields(int status) throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        Context ctxt = getProgrammaticRootContext();
+        Tomcat.addServlet(ctxt, "noContent", new NoContentTrailerServlet(status));
+        ctxt.addServletMapping("/noContent", "noContent");
+        Tomcat.addServlet(ctxt, "ok", new TesterServlet());
+        ctxt.addServletMapping("/ok", "ok");
+
+        tomcat.start();
+
+        String response;
+        try (Socket socket = new Socket("localhost", getPort())) {
+            socket.setSoTimeout(10000);
+            OutputStream os = socket.getOutputStream();
+            os.write(("GET /noContent HTTP/1.1" + CRLF + "Host: localhost" + CRLF + CRLF +
+                    "GET /ok HTTP/1.1" + CRLF + "Host: localhost" + CRLF + "Connection: close" + CRLF + CRLF)
+                            .getBytes(StandardCharsets.ISO_8859_1));
+            os.flush();
+            response = new String(socket.getInputStream().readAllBytes(), StandardCharsets.ISO_8859_1);
+        }
+
+        int secondResponse = response.indexOf("HTTP/1.1 200");
+        Assert.assertTrue(response, secondResponse > 0);
+        String first = response.substring(0, secondResponse);
+        Assert.assertTrue(first, first.startsWith("HTTP/1.1 " + status));
+        // Nothing may follow the header section of the first response
+        Assert.assertEquals(first, first.length() - 4, first.indexOf(CRLF + CRLF));
+        Assert.assertFalse(first, first.contains("Transfer-Encoding"));
+        if (status == 205) {
+            Assert.assertTrue(first, first.contains("Content-Length: 0"));
+        } else {
+            Assert.assertFalse(first, first.contains("Content-Length"));
+        }
+    }
+
+
+    private static class NoContentTrailerServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        private final int status;
+
+        NoContentTrailerServlet(int status) {
+            this.status = status;
+        }
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+            resp.setTrailerFields(() -> Map.of("x-trailer", "value"));
+            resp.setStatus(status);
+        }
     }
 
 

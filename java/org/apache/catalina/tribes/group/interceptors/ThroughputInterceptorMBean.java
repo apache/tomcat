@@ -84,8 +84,8 @@ public interface ThroughputInterceptorMBean {
     AtomicLong getMsgTxErr();
 
     /**
-     * Returns the receive start timestamp.
-     * @return the timestamp
+     * Returns the time at which the receive window started.
+     * @return the time, as returned by {@link System#currentTimeMillis()}, or zero if no message has been received yet
      */
     long getRxStart();
 
@@ -96,8 +96,8 @@ public interface ThroughputInterceptorMBean {
     double getTimeTx();
 
     /**
-     * Returns the transmit start timestamp.
-     * @return the timestamp
+     * Returns the time at which the transmit window started.
+     * @return the time, as returned by {@link System#currentTimeMillis()}, or zero if no message has been sent yet
      */
     long getTxStart();
 

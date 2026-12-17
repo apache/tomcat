@@ -917,72 +917,82 @@ public class StandardWrapper extends ContainerBase implements ServletConfig, Wra
         }
         unloading = true;
 
-        // Wait a while if the current instance is allocated. Use wait() to
-        // release the lock while waiting to avoid blocking other threads.
-        if (countAllocated.get() > 0) {
-            int nRetries = 0;
-            long delay = unloadDelay / 20;
-            while ((nRetries < 21) && (countAllocated.get() > 0)) {
-                if ((nRetries % 10) == 0) {
-                    log.info(sm.getString("standardWrapper.waiting", countAllocated.toString(), getName()));
-                }
-                try {
-                    wait(delay);
-                } catch (InterruptedException e) {
-                    // Ignore
-                }
-                nRetries++;
-            }
-        }
-
         ServletException servletException = null;
 
-        if (instanceInitialized) {
-            PrintStream out = System.out;
-            if (swallowOutput) {
-                SystemLogHandler.startCapture();
+        try {
+            // Wait a while if the current instance is allocated. Use wait() to
+            // release the lock while waiting to avoid blocking other threads.
+            if (countAllocated.get() > 0) {
+                int nRetries = 0;
+                // The delay is always at least 1 ms: an unloadDelay of less than
+                // 20 would truncate to zero and wait(0) waits forever (nothing
+                // ever notifies this wrapper), and a negative unloadDelay would
+                // make wait() throw IllegalArgumentException.
+                long delay = Math.max(1, unloadDelay / 20);
+                while ((nRetries < 21) && (countAllocated.get() > 0)) {
+                    if ((nRetries % 10) == 0) {
+                        log.info(sm.getString("standardWrapper.waiting", countAllocated.toString(), getName()));
+                    }
+                    try {
+                        wait(delay);
+                    } catch (InterruptedException e) {
+                        // Ignore
+                    }
+                    nRetries++;
+                }
             }
 
-            // Call the servlet destroy() method
-            try {
-                instance.destroy();
-            } catch (Throwable t) {
-                Throwable throwable = ExceptionUtils.unwrapInvocationTargetException(t);
-                ExceptionUtils.handleThrowable(throwable);
-                servletException = new ServletException(sm.getString("standardWrapper.destroyException", getName()), throwable);
-            } finally {
-                // Annotation processing
-                if (!((Context) getParent()).getIgnoreAnnotations()) {
-                    try {
-                        ((Context) getParent()).getInstanceManager().destroyInstance(instance);
-                    } catch (Throwable t) {
-                        ExceptionUtils.handleThrowable(t);
-                        log.error(sm.getString("standardWrapper.destroyInstance", getName()), t);
-                    }
-                }
-                // Write captured output
+            if (instanceInitialized) {
+                PrintStream out = System.out;
                 if (swallowOutput) {
-                    String log = SystemLogHandler.stopCapture();
-                    if (log != null && !log.isEmpty()) {
-                        if (getServletContext() != null) {
-                            getServletContext().log(log);
-                        } else {
-                            out.println(log);
+                    SystemLogHandler.startCapture();
+                }
+
+                // Call the servlet destroy() method
+                try {
+                    instance.destroy();
+                } catch (Throwable t) {
+                    Throwable throwable = ExceptionUtils.unwrapInvocationTargetException(t);
+                    ExceptionUtils.handleThrowable(throwable);
+                    servletException = new ServletException(
+                            sm.getString("standardWrapper.destroyException", getName()), throwable);
+                } finally {
+                    // Annotation processing
+                    if (!((Context) getParent()).getIgnoreAnnotations()) {
+                        try {
+                            ((Context) getParent()).getInstanceManager().destroyInstance(instance);
+                        } catch (Throwable t) {
+                            ExceptionUtils.handleThrowable(t);
+                            log.error(sm.getString("standardWrapper.destroyInstance", getName()), t);
                         }
                     }
+                    // Write captured output
+                    if (swallowOutput) {
+                        String log = SystemLogHandler.stopCapture();
+                        if (log != null && !log.isEmpty()) {
+                            if (getServletContext() != null) {
+                                getServletContext().log(log);
+                            } else {
+                                out.println(log);
+                            }
+                        }
+                    }
+                    instanceInitialized = false;
                 }
-                instanceInitialized = false;
             }
+
+            // Deregister the destroyed instance
+            instance = null;
+
+            if (isJspServlet && jspMonitorON != null) {
+                Registry.getRegistry(null).unregisterComponent(jspMonitorON);
+            }
+        } finally {
+            // Ensure the wrapper does not stay stuck in the unloading state if
+            // something unexpected is thrown
+            unloading = false;
         }
 
-        // Deregister the destroyed instance
-        instance = null;
-
-        if (isJspServlet && jspMonitorON != null) {
-            Registry.getRegistry(null).unregisterComponent(jspMonitorON);
-        }
-
-        unloading = false;
         fireContainerEvent("unload", this);
 
         if (servletException != null) {

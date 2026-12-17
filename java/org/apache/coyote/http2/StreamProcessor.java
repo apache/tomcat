@@ -90,6 +90,7 @@ class StreamProcessor extends AbstractProcessor implements NonPipeliningProcesso
     private SendfileData sendfileData = null;
     private SendfileState sendfileState = null;
     private boolean responseFinished = false;
+    private boolean swallowResponse = false;
 
     static {
         H2_PSEUDO_HEADERS_REQUEST.add(":method");
@@ -378,6 +379,10 @@ class StreamProcessor extends AbstractProcessor implements NonPipeliningProcesso
             return;
         }
         responseFinished = true;
+        if (swallowResponse) {
+            // Do not end the stream normally so that it is reset when it is closed
+            return;
+        }
         sendfileState = handler.processSendfile(sendfileData);
         if (!(sendfileState == SendfileState.PENDING)) {
             stream.getOutputBuffer().end();
@@ -435,7 +440,7 @@ class StreamProcessor extends AbstractProcessor implements NonPipeliningProcesso
 
     @Override
     protected final void setSwallowResponse() {
-        // NO-OP
+        swallowResponse = true;
     }
 
 
@@ -695,6 +700,12 @@ class StreamProcessor extends AbstractProcessor implements NonPipeliningProcesso
          */
         request.getRequestProcessor().recycleStatistcs();
 
+        /*
+         * If the response was abandoned, the output filters will not have been asked to end the response. Release any
+         * resources they hold. This is a NO-OP for filters that ended the response normally.
+         */
+        stream.recycleOutputFilters();
+
         // Clear fields that can be cleared to aid GC and trigger NPEs if this
         // is reused
         setSocketWrapper(null);
@@ -734,6 +745,14 @@ class StreamProcessor extends AbstractProcessor implements NonPipeliningProcesso
                 log.debug(sm.getString("streamProcessor.service.error"), e);
             }
             response.setStatus(500);
+            if (response.isCommitted()) {
+                /*
+                 * The client has been sent part of a response. Do not end the stream normally so that it is reset
+                 * when it is closed and the client can see that the response is incomplete. If the response has not
+                 * been committed, the client is sent a complete error response.
+                 */
+                setSwallowResponse();
+            }
             setErrorState(ErrorState.CLOSE_NOW, e);
         }
 
@@ -878,7 +897,7 @@ class StreamProcessor extends AbstractProcessor implements NonPipeliningProcesso
      */
     @Override
     public void timeoutAsync(long now) {
-        if (stream.getInputBuffer().timeoutRead(now)) {
+        if (now != Long.MIN_VALUE && stream.getInputBuffer().timeoutRead(now)) {
             stream.getCoyoteRequest().setAttribute(RequestDispatcher.ERROR_EXCEPTION,
                     new SocketTimeoutException(sm.getString("streamProcessor.streamReadTimeout")));
             processSocketEvent(SocketEvent.ERROR, true);

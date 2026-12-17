@@ -17,6 +17,7 @@
 package org.apache.coyote.http2;
 
 import java.io.IOException;
+import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
 import java.util.Collections;
 import java.util.concurrent.BrokenBarrierException;
@@ -598,6 +599,90 @@ public class TestStream extends Http2TestBase {
     }
 
 
+    @Test
+    public void testBlockingReadAfterStreamError() throws Exception {
+        enableHttp2();
+
+        Tomcat tomcat = getTomcatInstance();
+        Context ctxt = getProgrammaticRootContext();
+        Tomcat.addServlet(ctxt, "simple", new SimpleServlet());
+        ctxt.addServletMapping("/simple", "simple");
+        ReadResult readResult = new ReadResult();
+        Tomcat.addServlet(ctxt, "readResult", readResult);
+        ctxt.addServletMapping("/readResult", "readResult");
+        tomcat.start();
+
+        openClientConnection();
+        doHttpUpgrade();
+        sendClientPreface();
+        validateHttp2InitialResponse();
+
+        byte[] headersFrameHeader = new byte[9];
+        ByteBuffer headersPayload = ByteBuffer.allocate(128);
+        MimeHeaders headers = new MimeHeaders();
+        headers.addValue(":method").setString(Method.POST);
+        headers.addValue(":scheme").setString("http");
+        headers.addValue(":path").setString("/readResult");
+        headers.addValue(":authority").setString("localhost:" + getPort());
+        headers.addValue("content-length").setLong(100);
+        hpackEncoder.encode(headers, headersPayload);
+        headersPayload.flip();
+        ByteUtil.setThreeBytes(headersFrameHeader, 0, headersPayload.limit());
+        headersFrameHeader[3] = FrameType.HEADERS.getIdByte();
+        // Flags. end of headers (0x04)
+        headersFrameHeader[4] = 0x04;
+        ByteUtil.set31Bits(headersFrameHeader, 5, 3);
+        writeFrame(headersFrameHeader, headersPayload);
+
+        // Let the servlet block in read()
+        Assert.assertTrue(readResult.reading.await(10, TimeUnit.SECONDS));
+        Thread.sleep(200);
+
+        // Less data than the declared content length
+        byte[] dataFrameHeader = new byte[9];
+        ByteBuffer dataPayload = ByteBuffer.allocate(60);
+        while (dataPayload.hasRemaining()) {
+            dataPayload.put((byte) 'x');
+        }
+        dataPayload.flip();
+        ByteUtil.setThreeBytes(dataFrameHeader, 0, dataPayload.limit());
+        // Flags. end of stream (0x01)
+        dataFrameHeader[4] = 0x01;
+        ByteUtil.set31Bits(dataFrameHeader, 5, 3);
+        writeFrame(dataFrameHeader, dataPayload);
+
+        Assert.assertTrue(readResult.done.await(10, TimeUnit.SECONDS));
+        Assert.assertEquals("IOException", readResult.result.get());
+    }
+
+
+    private static final class ReadResult extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        private final transient CountDownLatch reading = new CountDownLatch(1);
+        private final transient CountDownLatch done = new CountDownLatch(1);
+        private final transient AtomicReference<String> result = new AtomicReference<>();
+
+        @Override
+        protected void doPost(HttpServletRequest request, HttpServletResponse response)
+                throws ServletException, IOException {
+            reading.countDown();
+            try {
+                long count = 0;
+                while (request.getInputStream().read() != -1) {
+                    count++;
+                }
+                result.set("complete " + count);
+            } catch (IOException ioe) {
+                result.set("IOException");
+            } finally {
+                done.countDown();
+            }
+        }
+    }
+
+
     private static final class ReadBody extends HttpServlet {
 
         private static final long serialVersionUID = 1L;
@@ -641,5 +726,106 @@ public class TestStream extends Http2TestBase {
                 response.getWriter().write("FAIL");
             }
         }
+    }
+
+
+    @Test
+    public void testEmptyDataFrameDuringBlockingRead() throws Exception {
+        doTestEmptyDataFrameDuringBlockingRead(20000);
+    }
+
+
+    @Test
+    public void testEmptyDataFrameDuringBlockingReadNoTimeout() throws Exception {
+        doTestEmptyDataFrameDuringBlockingRead(-1);
+    }
+
+
+    /*
+     * An empty DATA frame must not restart the read timeout. It expires as measured from the start of the read.
+     */
+    @Test
+    public void testEmptyDataFrameDoesNotExtendReadTimeout() throws Exception {
+        int streamReadTimeout = 5000;
+        long streamReadTimeoutNanos = TimeUnit.MILLISECONDS.toNanos(streamReadTimeout);
+
+        http2Connect();
+        http2Protocol.setStreamReadTimeout(streamReadTimeout);
+        s.setSoTimeout(15000);
+
+        byte[] headersFrameHeader = new byte[9];
+        ByteBuffer headersPayload = ByteBuffer.allocate(128);
+        byte[] dataFrameHeader = new byte[9];
+        ByteBuffer dataPayload = ByteBuffer.allocate(128);
+
+        buildPostRequest(headersFrameHeader, headersPayload, false, dataFrameHeader, dataPayload, null, 3);
+        long headersSent = System.nanoTime();
+        writeFrame(headersFrameHeader, headersPayload);
+
+        // Half way to the timeout
+        Thread.sleep(streamReadTimeout / 2);
+        long emptyFrameSent = System.nanoTime();
+        sendData(3, new byte[0]);
+
+        // Frames are processed in order so the response to a ping shows that the empty frame has been processed
+        sendPing();
+        while (!output.getTrace().contains("0-Ping-Ack")) {
+            parser.readFrame();
+        }
+        long pingAckReceived = System.nanoTime();
+        /*
+         * The read started after the headers were sent so it cannot time out any sooner than the read timeout after
+         * that. If the empty frame was processed before then, it was processed while the read was waiting. If it was
+         * not, this test has been delayed to the point where it does not test anything.
+         */
+        Assert.assertTrue("The empty DATA frame was not processed before the read timeout",
+                pingAckReceived - headersSent < streamReadTimeoutNanos);
+
+        while (!output.getTrace().contains("3-EndOfStream") && !output.getTrace().contains("3-RST")) {
+            parser.readFrame();
+        }
+        long resetReceived = System.nanoTime();
+
+        String trace = output.getTrace();
+        Assert.assertTrue(trace, trace.contains("3-RST-[11]"));
+        Assert.assertTrue("Read timed out early", resetReceived - headersSent >= streamReadTimeoutNanos);
+        // Had the empty frame restarted the timeout, it could not have expired before this
+        Assert.assertTrue("Read timeout was restarted by the empty DATA frame",
+                resetReceived - emptyFrameSent < streamReadTimeoutNanos);
+    }
+
+
+    private void doTestEmptyDataFrameDuringBlockingRead(int streamReadTimeout) throws Exception {
+        http2Connect();
+        http2Protocol.setStreamReadTimeout(streamReadTimeout);
+        s.setSoTimeout(5000);
+
+        byte[] headersFrameHeader = new byte[9];
+        ByteBuffer headersPayload = ByteBuffer.allocate(128);
+        byte[] dataFrameHeader = new byte[9];
+        ByteBuffer dataPayload = ByteBuffer.allocate(128);
+
+        buildPostRequest(headersFrameHeader, headersPayload, false, dataFrameHeader, dataPayload, null, 3);
+        writeFrame(headersFrameHeader, headersPayload);
+
+        // Allow the servlet to block in read()
+        Thread.sleep(500);
+        // An empty DATA frame without END_STREAM is valid and must not be treated as a read timeout
+        sendData(3, new byte[0]);
+        Thread.sleep(500);
+        writeFrame(dataFrameHeader, dataPayload);
+
+        try {
+            while (!output.getTrace().contains("3-EndOfStream") && !output.getTrace().contains("3-RST")) {
+                parser.readFrame();
+            }
+        } catch (SocketTimeoutException e) {
+            Assert.fail("No response received: " + output.getTrace());
+        }
+
+        String trace = output.getTrace();
+        Assert.assertFalse(trace, trace.contains("3-RST"));
+        Assert.assertTrue(trace, trace.contains("3-Header-[:status]-[200]"));
+        Assert.assertTrue(trace, trace.contains("3-Body-128"));
     }
 }

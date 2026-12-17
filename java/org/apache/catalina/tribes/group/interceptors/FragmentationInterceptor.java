@@ -20,6 +20,7 @@ import java.util.Arrays;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 import org.apache.catalina.tribes.ChannelException;
 import org.apache.catalina.tribes.ChannelMessage;
@@ -205,25 +206,36 @@ public class FragmentationInterceptor extends ChannelInterceptorBase implements 
         }
         ChannelMessage[] messages = new ChannelMessage[count];
         int remaining = size;
+        byte[] data = msg.getMessage().getBytesDirect();
+        /*
+         * Each fragment is a copy of the message with the payload replaced by a slice of it. Cloning the message
+         * copies the payload so, to avoid a full-size copy per fragment, clone the message once, discard the payload
+         * of that copy and clone the copy for each fragment. Cloning, rather than creating a new message, retains the
+         * type of the message and gives each fragment its own copy of the unique id. The message being fragmented is
+         * not modified.
+         */
+        ChannelMessage template = (ChannelMessage) msg.clone();
+        template.setMessage(new XByteBuffer(0, false));
         for (int i = 0; i < count; i++) {
-            ChannelMessage tmp = (ChannelMessage) msg.clone();
             int offset = (i * maxSize);
             int length = Math.min(remaining, maxSize);
-            tmp.getMessage().clear();
-            tmp.getMessage().append(msg.getMessage().getBytesDirect(), offset, length);
+            // Build the fragment directly. Cloning the full message for every fragment would
+            // retain count full-size copies of the payload (O(count × size) bytes of memory
+            // and the same amount of copying) until the send loop completes. The fragment is
+            // the payload slice plus the message nr, the total number of messages and the
+            // frag flag.
+            XByteBuffer fragment = new XByteBuffer(length + 9, false);
+            fragment.append(data, offset, length);
             // add the msg nr
-            // tmp.getMessage().append(XByteBuffer.toBytes(i),0,4);
-            tmp.getMessage().append(i);
+            fragment.append(i);
             // add the total nr of messages
-            // tmp.getMessage().append(XByteBuffer.toBytes(count),0,4);
-            tmp.getMessage().append(count);
+            fragment.append(count);
             // add true as the frag flag
-            // byte[] flag = XByteBuffer.toBytes(true);
-            // tmp.getMessage().append(flag,0,flag.length);
-            tmp.getMessage().append(true);
+            fragment.append(true);
+            ChannelMessage tmp = (ChannelMessage) template.clone();
+            tmp.setMessage(fragment);
             messages[i] = tmp;
             remaining -= length;
-
         }
         for (ChannelMessage message : messages) {
             super.sendMessage(destination, message, payload);
@@ -279,7 +291,7 @@ public class FragmentationInterceptor extends ChannelInterceptorBase implements 
      * Collection that holds the fragments of a message for reassembly.
      */
     public static class FragCollection {
-        private final long received = System.currentTimeMillis();
+        private final long receivedNanos = System.nanoTime();
         private final ChannelMessage msg;
         private final XByteBuffer[] frags;
         private boolean assembled = false;
@@ -392,7 +404,7 @@ public class FragmentationInterceptor extends ChannelInterceptorBase implements 
          * @return {@code true} if the collection has expired
          */
         public boolean expired(long expire) {
-            return (System.currentTimeMillis() - received) > expire;
+            return (System.nanoTime() - receivedNanos) > TimeUnit.MILLISECONDS.toNanos(expire);
         }
     }
 
@@ -401,7 +413,7 @@ public class FragmentationInterceptor extends ChannelInterceptorBase implements 
      */
     public static class FragKey {
         private final byte[] uniqueId;
-        private final long received = System.currentTimeMillis();
+        private final long receivedNanos = System.nanoTime();
 
         /**
          * Creates a new fragment key with the given unique identifier.
@@ -435,7 +447,7 @@ public class FragmentationInterceptor extends ChannelInterceptorBase implements 
          * @return {@code true} if the key has expired
          */
         public boolean expired(long expire) {
-            return (System.currentTimeMillis() - received) > expire;
+            return (System.nanoTime() - receivedNanos) > TimeUnit.MILLISECONDS.toNanos(expire);
         }
 
     }

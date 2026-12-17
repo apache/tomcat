@@ -270,13 +270,9 @@ public class CompressionResponseStream extends ServletOutputStream {
 
 
 
-    /**
-     * TODO SERVLET 3.1
-     */
     @Override
     public boolean isReady() {
-        // TODO Auto-generated method stub
-        return false;
+        return output.isReady();
     }
 
 

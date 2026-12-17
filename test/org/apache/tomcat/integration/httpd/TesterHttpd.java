@@ -70,23 +70,49 @@ public class TesterHttpd {
 
         p = pb.start();
 
-        redirect(p.inputReader(), System.out, swallowOutput);
-        redirect(p.errorReader(), System.err, swallowOutput);
+        try {
+            redirect(p.inputReader(), System.out, swallowOutput);
+            redirect(p.errorReader(), System.err, swallowOutput);
 
-        Assert.assertTrue(p.isAlive() && isHttpdReady());
+            Assert.assertTrue(p.isAlive() && isHttpdReady());
+
+            /*
+             * The readiness check above may have connected to another process that took the port between its
+             * allocation and httpd binding it. Such a process also keeps httpd from binding the port, which makes
+             * httpd exit, possibly only after the readiness check has connected. Confirm httpd is still alive shortly
+             * after the readiness check, so a lost port is reported here as a start-up failure (with httpd's own
+             * output, for example "Address already in use", in the test log) rather than as an obscure connection
+             * failure in the test.
+             */
+            if (p.waitFor(100, TimeUnit.MILLISECONDS)) {
+                throw new IllegalStateException("Httpd exited during start-up.");
+            }
+        } catch (Throwable t) {
+            // Do not leave httpd running if the start-up failed
+            p.destroyForcibly();
+            p = null;
+            throw t;
+        }
     }
 
     public void stop() {
         if (p == null) {
             throw new IllegalStateException("Not started");
         }
+        // httpd performs a graceful shut down on SIGTERM and waits for open connections to close. A connection that
+        // is only half closed (the peer has closed its side) is not always reaped once the graceful shut down has
+        // started, in which case httpd never exits. The httpd instances started by the tests hold no state that
+        // requires a clean shut down, so kill httpd if it does not exit promptly.
         p.destroy();
-
         try {
             if (!p.waitFor(30, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Failed to stop");
+                p.destroyForcibly();
+                if (!p.waitFor(30, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("Failed to stop");
+                }
             }
         } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
             throw new IllegalStateException("Interrupted while waiting to stop", e);
         }
     }

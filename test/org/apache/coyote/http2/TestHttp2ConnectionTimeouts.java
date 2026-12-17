@@ -120,6 +120,26 @@ public class TestHttp2ConnectionTimeouts extends Http2TestBase {
 
 
     /*
+     * A keep-alive timeout of -1 means that an idle connection does not time out.
+     */
+    @Test
+    public void testNoKeepAliveTimeout() throws Exception {
+        startAndUpgrade(2000, -1);
+
+        sendClientPreface();
+        validateHttp2InitialResponse();
+
+        // Idle for longer than the read timeout and for several runs of the timeout task
+        Thread.sleep(4000);
+
+        // The connection must still be open
+        sendPing();
+        parser.readFrame();
+        Assert.assertEquals("0-Ping-Ack-[0,0,0,0,0,0,0,0]\n", output.getTrace());
+    }
+
+
+    /*
      * A direct HTTP/2 connection (no HTTP upgrade). The client sends the start of the connection preface (which is
      * required to identify the connection as HTTP/2) but not the SETTINGS frame that must follow it.
      */
@@ -194,6 +214,54 @@ public class TestHttp2ConnectionTimeouts extends Http2TestBase {
         // Closing the output side triggers the asynchronous read failure.
         s.shutdownOutput();
 
+        assertServerClosesConnection();
+    }
+
+
+    /*
+     * A client that has opened a stream and then stalls part way through a frame must not be able to hold the
+     * connection open indefinitely. While streams are active the connection level timeout is disabled on the
+     * assumption that the streams have their own timeouts, but a frame that has started and not yet completed
+     * has not been delivered to a stream and so is not covered by them. The protocol read timeout must bound
+     * such a frame read, as the synchronous parser does with its blocking reads.
+     */
+    @Test
+    public void testPartialFrameTimeoutWithActiveStream() throws Exception {
+        // Short read timeout, long keep-alive timeout: only the read timeout should end the connection while the
+        // stream is active. Long stream timeouts so that they do not interfere with the connection level timeout.
+        enableHttp2(200, false, 2000, 2000, 25000, 25000, 25000);
+        configureAndStartWebApplication();
+        openClientConnection(false);
+        doHttpUpgrade();
+        sendClientPreface();
+        validateHttp2InitialResponse();
+        // Long enough that, if the server does not close the connection, the test fails rather than hangs
+        s.setSoTimeout(15000);
+
+        byte[] headersFrameHeader = new byte[9];
+        ByteBuffer headersPayload = ByteBuffer.allocate(128);
+        byte[] dataFrameHeader = new byte[9];
+        ByteBuffer dataPayload = ByteBuffer.allocate(128);
+        // withTrailers=true so the DATA frame does not carry END_STREAM and the stream remains active
+        buildPostRequest(headersFrameHeader, headersPayload, false, null, -1, "/empty", dataFrameHeader,
+                dataPayload, null, true, 3);
+
+        // A complete HEADERS frame to open the stream, followed by only part of the DATA frame
+        byte[] headersFrame = new byte[headersFrameHeader.length + headersPayload.limit()];
+        System.arraycopy(headersFrameHeader, 0, headersFrame, 0, headersFrameHeader.length);
+        System.arraycopy(headersPayload.array(), 0, headersFrame, headersFrameHeader.length, headersPayload.limit());
+        byte[] dataFrame = new byte[dataFrameHeader.length + dataPayload.limit() / 2];
+        System.arraycopy(dataFrameHeader, 0, dataFrame, 0, dataFrameHeader.length);
+        System.arraycopy(dataPayload.array(), 0, dataFrame, dataFrameHeader.length, dataPayload.limit() / 2);
+
+        // Write the HEADERS frame and the partial DATA frame in a single flush so that the server reads them
+        // together and the partial DATA frame read starts while the stream is active.
+        os.write(headersFrame);
+        os.write(dataFrame);
+        os.flush();
+
+        // The client now stalls. The server must close the connection once the read timeout expires even though
+        // the active stream has disabled the connection level timeout.
         assertServerClosesConnection();
     }
 

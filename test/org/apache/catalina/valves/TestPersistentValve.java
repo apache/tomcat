@@ -17,6 +17,8 @@
 package org.apache.catalina.valves;
 
 import java.io.IOException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import jakarta.servlet.ServletException;
@@ -42,6 +44,8 @@ public class TestPersistentValve {
 
         // Configure the test objects
         request.setRequestedSessionId("1234");
+        // The default is not to wait for the semaphore. Wait so the concurrency limit is tested for all the requests.
+        pv.setSemaphoreAcquireTime(-1);
 
         // Plumb the test objects together
         pv.setContainer(request.getContext());
@@ -192,6 +196,153 @@ public class TestPersistentValve {
         Assert.assertFalse(pv.isRequestWithoutSession("/index.html"));
         Assert.assertFalse(pv.isRequestWithoutSession("/api/data"));
     }
+
+    @Test
+    public void testSemaphoreAcquireTimeDefault() {
+        PersistentValve pv = new PersistentValve();
+        Assert.assertEquals(0, pv.getSemaphoreAcquireTime());
+    }
+
+
+    @Test
+    public void testSemaphoreAcquireTimeNegativeMeansNoLimit() {
+        PersistentValve pv = new PersistentValve();
+        pv.setSemaphoreAcquireTime(-5);
+        Assert.assertEquals(-1, pv.getSemaphoreAcquireTime());
+    }
+
+
+    @Test
+    public void testDefaultDoesNotWait() throws Exception {
+        ConcurrentRequests result = doTestConcurrentRequests(null, 1000);
+        Assert.assertEquals(1, result.processed);
+        Assert.assertEquals(1, result.rejected);
+        Assert.assertTrue("Waited " + result.rejectedAfterMillis + "ms", result.rejectedAfterMillis < 500);
+    }
+
+
+    @Test
+    public void testAcquireTimeZeroDoesNotWait() throws Exception {
+        ConcurrentRequests result = doTestConcurrentRequests(Long.valueOf(0), 1000);
+        Assert.assertEquals(1, result.processed);
+        Assert.assertEquals(1, result.rejected);
+        Assert.assertTrue("Waited " + result.rejectedAfterMillis + "ms", result.rejectedAfterMillis < 500);
+    }
+
+
+    @Test
+    public void testAcquireTimeMinusOneWaits() throws Exception {
+        ConcurrentRequests result = doTestConcurrentRequests(Long.valueOf(-1), 500);
+        Assert.assertEquals(2, result.processed);
+        Assert.assertEquals(0, result.rejected);
+    }
+
+
+    @Test
+    public void testAcquireTimeExpires() throws Exception {
+        ConcurrentRequests result = doTestConcurrentRequests(Long.valueOf(250), 1500);
+        Assert.assertEquals(1, result.processed);
+        Assert.assertEquals(1, result.rejected);
+        // Allow for timer granularity but the request must have waited and must not have waited for the holder
+        Assert.assertTrue("Waited " + result.rejectedAfterMillis + "ms", result.rejectedAfterMillis >= 200);
+        Assert.assertTrue("Waited " + result.rejectedAfterMillis + "ms", result.rejectedAfterMillis < 1200);
+    }
+
+
+    @Test
+    public void testAcquireTimeLongEnough() throws Exception {
+        ConcurrentRequests result = doTestConcurrentRequests(Long.valueOf(10000), 500);
+        Assert.assertEquals(2, result.processed);
+        Assert.assertEquals(0, result.rejected);
+    }
+
+
+    /*
+     * Two requests for the same session. The first holds the semaphore for holdMillis. The second starts once the first
+     * is holding the semaphore.
+     */
+    private ConcurrentRequests doTestConcurrentRequests(Long acquireTime, long holdMillis) throws Exception {
+        CountingPersistentValve pv = new CountingPersistentValve();
+        if (acquireTime != null) {
+            pv.setSemaphoreAcquireTime(acquireTime.longValue());
+        }
+        Request request = new TesterRequest();
+        Response response = new TesterResponse();
+        HoldingValve holdingValve = new HoldingValve(holdMillis);
+
+        request.setRequestedSessionId("1234");
+        pv.setContainer(request.getContext());
+        pv.setNext(holdingValve);
+        pv.init();
+
+        Thread first = new Thread(() -> invoke(pv, request, response));
+        first.start();
+        Assert.assertTrue(holdingValve.holding.await(5, TimeUnit.SECONDS));
+
+        long start = System.nanoTime();
+        Thread second = new Thread(() -> invoke(pv, request, response));
+        second.start();
+        second.join();
+        long secondFinished = (System.nanoTime() - start) / 1_000_000;
+        first.join();
+
+        ConcurrentRequests result = new ConcurrentRequests();
+        result.processed = holdingValve.processed.get();
+        result.rejected = pv.rejected.get();
+        result.rejectedAfterMillis = secondFinished;
+        return result;
+    }
+
+
+    private static void invoke(PersistentValve pv, Request request, Response response) {
+        try {
+            pv.invoke(request, response);
+        } catch (IOException | ServletException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+
+    private static class ConcurrentRequests {
+        int processed;
+        int rejected;
+        long rejectedAfterMillis;
+    }
+
+
+    private static class CountingPersistentValve extends PersistentValve {
+
+        private final AtomicInteger rejected = new AtomicInteger();
+
+        @Override
+        protected void onSemaphoreNotAcquired(Request request, Response response) {
+            rejected.incrementAndGet();
+        }
+    }
+
+
+    private static class HoldingValve extends ValveBase {
+
+        private final long holdMillis;
+        private final CountDownLatch holding = new CountDownLatch(1);
+        private final AtomicInteger processed = new AtomicInteger();
+
+        HoldingValve(long holdMillis) {
+            this.holdMillis = holdMillis;
+        }
+
+        @Override
+        public void invoke(Request request, Response response) {
+            processed.incrementAndGet();
+            holding.countDown();
+            try {
+                Thread.sleep(holdMillis);
+            } catch (InterruptedException e) {
+                // Ignore
+            }
+        }
+    }
+
 
     private static class TesterValve extends ValveBase {
 

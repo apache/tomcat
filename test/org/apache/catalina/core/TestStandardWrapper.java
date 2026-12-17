@@ -24,6 +24,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 
 import jakarta.servlet.Servlet;
 import jakarta.servlet.ServletContainerInitializer;
@@ -237,6 +238,77 @@ public class TestStandardWrapper extends TomcatBaseTest {
     @Test
     public void testRoleMappingInContext() throws Exception {
         doTestRoleMapping("context");
+    }
+
+    @Test
+    public void testUnloadWithSmallUnloadDelay() throws Exception {
+        // An unload delay below 20 ms truncates to a zero wait delay in the
+        // unload wait loop. wait(0) waits forever and nothing ever notifies
+        // the wrapper, so unload() must still complete while the servlet
+        // instance is allocated
+        StandardWrapper wrapper = createAllocatedWrapper(5);
+        runUnloadAndVerify(wrapper);
+    }
+
+    @Test
+    public void testUnloadWithNegativeUnloadDelay() throws Exception {
+        // Negative values are rejected by the setter, so set the field
+        // directly to verify unload() copes with them: wait() with a negative
+        // delay throws IllegalArgumentException and the unloading flag would
+        // otherwise be left set
+        StandardWrapper wrapper = createAllocatedWrapper(0);
+        wrapper.unloadDelay = -100;
+        runUnloadAndVerify(wrapper);
+    }
+
+    @Test
+    public void testSetUnloadDelayRejectsNegativeValue() {
+        StandardContext context = new StandardContext();
+        try {
+            context.setUnloadDelay(-1);
+            Assert.fail("Expected IllegalArgumentException for a negative unloadDelay");
+        } catch (IllegalArgumentException e) {
+            // Expected
+        }
+        context.setUnloadDelay(0);
+        Assert.assertEquals(0, context.getUnloadDelay());
+    }
+
+    private StandardWrapper createAllocatedWrapper(long unloadDelay) throws Exception {
+        // Set up a Tomcat instance to provide a started context
+        Tomcat tomcat = getTomcatInstance();
+        StandardContext ctx = (StandardContext) getProgrammaticRootContext();
+        ctx.setUnloadDelay(unloadDelay);
+        tomcat.start();
+
+        StandardWrapper wrapper = new StandardWrapper();
+        wrapper.setName("unload-test");
+        wrapper.setServletClass(TestServlet.class.getName());
+        wrapper.setParent(ctx);
+
+        // Load, initialize and allocate the servlet instance so that the
+        // unload wait loop is entered
+        Servlet servlet = wrapper.allocate();
+        Assert.assertNotNull(servlet);
+        return wrapper;
+    }
+
+    private void runUnloadAndVerify(StandardWrapper wrapper) throws Exception {
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread unloadThread = new Thread(() -> {
+            try {
+                wrapper.unload();
+            } catch (Throwable t) {
+                failure.set(t);
+            }
+        }, "unload-test");
+        unloadThread.setDaemon(true);
+        unloadThread.start();
+        unloadThread.join(10_000);
+        Assert.assertFalse("unload() did not complete while the servlet instance was allocated",
+                unloadThread.isAlive());
+        Assert.assertNull("unload() failed: " + failure.get(), failure.get());
+        Assert.assertFalse("The unloading flag was not reset", wrapper.unloading);
     }
 
     private void doTestRoleMapping(String realmContainer) throws Exception {

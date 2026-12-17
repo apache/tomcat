@@ -60,6 +60,10 @@ public class Cache {
 
     private final ConcurrentMap<String,CachedResource> resourceCache = new ConcurrentHashMap<>();
 
+    // System.nanoTime() value before which no entry has expired, bar one added during the last scan; scans are skipped
+    // until then. Initialised to a value in the past so that nothing is skipped until a scan has recorded a time.
+    private volatile long noEvictionBefore = System.nanoTime();
+
     /**
      * Constructs a cache for the given root.
      *
@@ -125,12 +129,7 @@ public class Cache {
                 }
 
                 if (size.get() > maxSize) {
-                    // Process resources unordered for speed. Trades cache
-                    // efficiency (younger entries may be evicted before older
-                    // ones) for speed since this is on the critical path for
-                    // request processing
-                    long targetSize = maxSize * (100 - TARGET_FREE_PERCENT_GET) / 100;
-                    long newSize = evict(targetSize, resourceCache.values().iterator());
+                    long newSize = evictOnRequest();
                     if (newSize > maxSize) {
                         // Unable to create sufficient space for this resource
                         // Remove it from the cache
@@ -213,12 +212,7 @@ public class Cache {
                 }
 
                 if (size.get() > maxSize) {
-                    // Process resources unordered for speed. Trades cache
-                    // efficiency (younger entries may be evicted before older
-                    // ones) for speed since this is on the critical path for
-                    // request processing
-                    long targetSize = maxSize * (100 - TARGET_FREE_PERCENT_GET) / 100;
-                    long newSize = evict(targetSize, resourceCache.values().iterator());
+                    long newSize = evictOnRequest();
                     if (newSize > maxSize) {
                         // Unable to create sufficient space for this resource
                         // Remove it from the cache
@@ -252,7 +246,9 @@ public class Cache {
     protected void backgroundProcess() {
         // Create an ordered set of all cached resources with the least recently
         // used first. This is a background process so we can afford to take the
-        // time to order the elements first
+        // time to order the elements first. The raw nanoTime based next check
+        // times are only used for ordering here; the eviction decision itself
+        // compares the elapsed time.
         TreeSet<CachedResource> orderedResources = new TreeSet<>(
                 Comparator.comparingLong(CachedResource::getNextCheck).thenComparingLong(CachedResource::getUniqueId));
         orderedResources.addAll(resourceCache.values());
@@ -276,17 +272,37 @@ public class Cache {
                 (path.startsWith("/WEB-INF/lib/") && path.endsWith(".jar"));
     }
 
+    private long evictOnRequest() {
+        if (System.nanoTime() - noEvictionBefore < 0) {
+            // No entry has expired since the last eviction removed every expired entry
+            return size.get();
+        }
+
+        // Process resources unordered for speed. Trades cache efficiency (younger entries may be evicted before older
+        // ones) for speed since this is on the critical path for request processing
+        long targetSize = maxSize * (100 - TARGET_FREE_PERCENT_GET) / 100;
+        return evict(targetSize, resourceCache.values().iterator());
+    }
+
     private long evict(long targetSize, Iterator<CachedResource> iter) {
 
-        long now = System.currentTimeMillis();
+        long now = System.nanoTime();
 
         long newSize = size.get();
+        long earliestNextCheck = 0;
+        boolean entrySkipped = false;
 
         while (newSize > targetSize && iter.hasNext()) {
             CachedResource resource = iter.next();
 
             // Don't expire anything that has been checked within the TTL
-            if (resource.getNextCheck() > now) {
+            long nextCheck = resource.getNextCheck();
+            if (nextCheck - now > 0) {
+                // Compare with a subtraction as nanoTime() values may wrap
+                if (!entrySkipped || nextCheck - earliestNextCheck < 0) {
+                    earliestNextCheck = nextCheck;
+                    entrySkipped = true;
+                }
                 continue;
             }
 
@@ -294,6 +310,11 @@ public class Cache {
             removeCacheEntry(resource.getWebappPath());
 
             newSize = size.get();
+        }
+
+        if (newSize > targetSize && entrySkipped) {
+            // Every expired entry has been removed
+            noEvictionBefore = earliestNextCheck;
         }
 
         return newSize;
@@ -347,6 +368,7 @@ public class Cache {
      */
     public void setTtl(long ttl) {
         this.ttl = ttl;
+        noEvictionBefore = System.nanoTime();
     }
 
     /**

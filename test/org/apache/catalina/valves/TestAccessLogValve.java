@@ -339,4 +339,19 @@ public class TestAccessLogValve extends TomcatBaseTest {
         }
     }
 
+
+    @Test
+    public void testInvalidDateFormat() {
+        AccessLogValve valve = new AccessLogValve();
+        IllegalArgumentException iae = Assert.assertThrows(IllegalArgumentException.class,
+                () -> valve.setPattern("%{beginning}t"));
+        Assert.assertTrue("Exception message does not include the invalid date format: " + iae.getMessage(),
+                iae.getMessage().contains("beginning"));
+        // The rejected pattern must not have changed the valve state
+        Assert.assertNull(valve.getPattern());
+        // A valid pattern must still be accepted afterwards
+        valve.setPattern(Constants.AccessLog.COMBINED_ALIAS);
+        Assert.assertEquals(Constants.AccessLog.COMBINED_PATTERN, valve.getPattern());
+    }
+
 }

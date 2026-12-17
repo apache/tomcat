@@ -25,6 +25,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.Assert;
 import org.junit.Test;
@@ -416,6 +417,81 @@ public class TestThreadPoolExecutor {
             Assert.assertTrue(pool.getSubmittedCount() >= 0);
         } finally {
             pool.shutdownNow();
+        }
+    }
+
+
+    /*
+     * Threads must not be renewed if no context has been stopped.
+     */
+    @Test
+    public void testThreadNotRenewedWhenNoContextStopped() throws Exception {
+        RenewalTrackingPool pool = new RenewalTrackingPool(1);
+        try {
+            pool.setThreadRenewalDelay(0);
+            pool.execute(() -> {
+                // NO-OP
+            });
+            Assert.assertTrue(pool.checked.await(5, TimeUnit.SECONDS));
+            Assert.assertEquals(0, pool.stopped.get());
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+
+    /*
+     * The first thread to be renewed after a context stops must not be delayed as no thread has been renewed before it.
+     * The next one must wait for the renewal delay.
+     */
+    @Test
+    public void testThreadRenewalAfterContextStopped() throws Exception {
+        RenewalTrackingPool pool = new RenewalTrackingPool(2);
+        CountDownLatch started = new CountDownLatch(2);
+        CountDownLatch release = new CountDownLatch(1);
+        try {
+            pool.setThreadRenewalDelay(60000);
+            // Both threads are in use, and therefore were created, before the context is stopped
+            pool.execute(blockingTask("first", started, release));
+            pool.execute(blockingTask("second", started, release));
+            awaitStarted(started);
+
+            pool.contextStopping();
+            release.countDown();
+
+            Assert.assertTrue(pool.checked.await(5, TimeUnit.SECONDS));
+            Assert.assertEquals(1, pool.stopped.get());
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+
+    /*
+     * Records the outcome of the check for thread renewal that follows each task.
+     */
+    private static class RenewalTrackingPool extends ThreadPoolExecutor {
+
+        private final CountDownLatch checked;
+        private final AtomicInteger stopped = new AtomicInteger();
+
+        RenewalTrackingPool(int threads) {
+            super(threads, threads, 60, TimeUnit.SECONDS, new LinkedBlockingQueue<>(),
+                    new TaskThreadFactory("renewal-", true, Thread.NORM_PRIORITY));
+            checked = new CountDownLatch(threads);
+        }
+
+        @Override
+        protected void stopCurrentThreadIfNeeded() {
+            try {
+                super.stopCurrentThreadIfNeeded();
+            } catch (StopPooledThreadException e) {
+                stopped.incrementAndGet();
+                throw e;
+            } finally {
+                checked.countDown();
+            }
         }
     }
 }

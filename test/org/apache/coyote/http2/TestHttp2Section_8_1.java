@@ -16,13 +16,20 @@
  */
 package org.apache.coyote.http2;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+
+import jakarta.servlet.http.HttpServlet;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 
 import org.junit.Assert;
 import org.junit.Test;
 
+import org.apache.catalina.Context;
 import org.apache.catalina.connector.Connector;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.coyote.ContinueResponseTiming;
@@ -266,6 +273,57 @@ public class TestHttp2Section_8_1 extends Http2TestBase {
         parser.readFrame();
 
         Assert.assertEquals("3-RST-[1]\n", output.getTrace());
+    }
+
+
+    @Test
+    public void testTeTrailers() throws Exception {
+        doTestTe("trailers", true);
+    }
+
+
+    @Test
+    public void testTeTrailersMixedCase() throws Exception {
+        doTestTe("Trailers", true);
+    }
+
+
+    @Test
+    public void testTeTrailersUpperCase() throws Exception {
+        doTestTe("TRAILERS", true);
+    }
+
+
+    @Test
+    public void testTeInvalid() throws Exception {
+        doTestTe("gzip", false);
+    }
+
+
+    private void doTestTe(String value, boolean valid) throws Exception {
+        http2Connect();
+
+        List<Header> headers = new ArrayList<>(5);
+        headers.add(new Header(":method", Method.GET));
+        headers.add(new Header(":scheme", "http"));
+        headers.add(new Header(":path", "/simple"));
+        headers.add(new Header(":authority", "localhost:" + getPort()));
+        headers.add(new Header("te", value));
+
+        byte[] headersFrameHeader = new byte[9];
+        ByteBuffer headersPayload = ByteBuffer.allocate(128);
+
+        buildGetRequest(headersFrameHeader, headersPayload, null, headers, 3);
+
+        writeFrame(headersFrameHeader, headersPayload);
+
+        if (valid) {
+            readSimpleGetResponse();
+            Assert.assertEquals(getSimpleResponseTrace(3), output.getTrace());
+        } else {
+            parser.readFrame();
+            Assert.assertEquals("3-RST-[1]\n", output.getTrace());
+        }
     }
 
 
@@ -713,5 +771,77 @@ public class TestHttp2Section_8_1 extends Http2TestBase {
         filterTrace(filteredTrace, 2, "WindowSize", "3-RST");
         actual = filteredTrace.toString();
         Assert.assertEquals(actual, getSimpleResponseTrace(5), actual);
+    }
+
+
+    @Test
+    public void testNoContentWithTrailerFields204() throws Exception {
+        doTestNoContentWithTrailerFields(204, false);
+    }
+
+
+    @Test
+    public void testNoContentWithTrailerFields304() throws Exception {
+        doTestNoContentWithTrailerFields(304, false);
+    }
+
+
+    @Test
+    public void testNoContentWithTrailerFieldsHead() throws Exception {
+        doTestNoContentWithTrailerFields(200, true);
+    }
+
+
+    private void doTestNoContentWithTrailerFields(int status, boolean head) throws Exception {
+        enableHttp2();
+
+        Tomcat tomcat = getTomcatInstance();
+
+        Context ctxt = getProgrammaticRootContext();
+        Tomcat.addServlet(ctxt, "simple", new SimpleServlet());
+        ctxt.addServletMapping("/simple", "simple");
+        Tomcat.addServlet(ctxt, "noContent", new NoContentTrailerServlet(status));
+        ctxt.addServletMapping("/noContent", "noContent");
+
+        tomcat.start();
+
+        openClientConnection();
+        doHttpUpgrade();
+        sendClientPreface();
+        validateHttp2InitialResponse();
+
+        byte[] frameHeader = new byte[9];
+        ByteBuffer headersPayload = ByteBuffer.allocate(128);
+        if (head) {
+            buildHeadRequest(frameHeader, headersPayload, 3, "/noContent");
+        } else {
+            buildGetRequest(frameHeader, headersPayload, null, 3, "/noContent");
+        }
+        writeFrame(frameHeader, headersPayload);
+
+        // The headers frame must end the stream
+        parser.readFrame();
+
+        String trace = output.getTrace();
+        Assert.assertTrue(trace, trace.contains("3-Header-[:status]-[" + status + "]\n"));
+        Assert.assertTrue(trace, trace.endsWith("3-HeadersEnd\n3-EndOfStream\n"));
+    }
+
+
+    private static class NoContentTrailerServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        private final int status;
+
+        NoContentTrailerServlet(int status) {
+            this.status = status;
+        }
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+            resp.setTrailerFields(() -> Map.of("x-trailer", "value"));
+            resp.setStatus(status);
+        }
     }
 }

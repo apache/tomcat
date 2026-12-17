@@ -52,10 +52,19 @@ import org.apache.tomcat.jdbc.pool.util.MessageFactory;
  * Interceptor that caches {@code PreparedStatement} and/or {@code CallableStatement} instances on a connection.
  * <p>
  * A cache hit is answered by this interceptor alone: the rest of the chain is not invoked for it, and a recycled
- * statement is reset to driver defaults. Interceptors listed after this one therefore do not see reused statements, so
- * {@link QueryTimeoutInterceptor} and {@link StatementFinalizer} must be listed before the cache. A tracker such as
- * {@link StatementFinalizer} beneath the cache would close a parked statement at connection return, so the cache then
- * refuses to park at all.
+ * statement is restored to the properties the driver prepared it with. Interceptors listed after this one therefore do
+ * not see reused statements. A {@link StatementFinalizer} beneath the cache would close a parked statement at
+ * connection return, so it must be listed before the cache, and the cache otherwise refuses to park at all.
+ * <p>
+ * The properties a recycled statement is restored to are the ones it reported when it was prepared. A driver that
+ * applies the query timeout to the session rather than to the statement reports, on every statement of the connection,
+ * the timeout last set through any of them. H2 is the only driver known to do this. With such a driver a statement
+ * prepared while a timeout the application set through another statement is in effect is restored to that timeout on
+ * every recycle, which can keep it in effect on the connection after the application has finished with it. A statement
+ * in the cache also takes on a timeout set through another statement, including the one the pool validates the
+ * connection with, so {@link QueryTimeoutInterceptor} must then be listed before the cache. The drivers for Apache
+ * Derby, HSQLDB, MariaDB, Microsoft SQL Server, MySQL, PostgreSQL and SQLite are known to keep the query timeout per
+ * statement and are not affected.
  * <p>
  * With JMX enabled, a cache publishes an MBean below its connection's MBean. It is released when the connection goes
  * out of service (the chain teardown {@code reset(null, null)}), when the pool closes, or when the pool MBean is
@@ -318,7 +327,14 @@ public class StatementCache extends StatementDecoratorInterceptor implements Sta
             }
             synchronized (this) {
                 if (oname == null) {
-                    String keyprop = ",JdbcInterceptor=" + getClass().getSimpleName();
+                    String simpleName = getClass().getSimpleName();
+                    if (simpleName.isEmpty()) {
+                        // An anonymous subclass has no simple name; fall back
+                        // to the base class's name so the JMX key is never
+                        // empty.
+                        simpleName = StatementCache.class.getSimpleName();
+                    }
+                    String keyprop = ",JdbcInterceptor=" + simpleName;
                     oname = JmxUtil.registerJmx(pcon.getObjectName(), keyprop, this);
                 }
             }
@@ -764,6 +780,43 @@ public class StatementCache extends StatementDecoratorInterceptor implements Sta
     }
 
     /**
+     * A getter of one initial statement property.
+     */
+    private interface StatementPropertyReader {
+        int read() throws SQLException;
+    }
+
+
+    /**
+     * Captures one statement property as the driver prepared it. A getter the driver does not support returns
+     * {@code null}, so the recycle leaves that property untouched; a SQLException falls back to the JDBC default, as
+     * before, so an application change is still cleared. Non-fatal throwables follow the module fatal-error policy and
+     * are treated as an unavailable property.
+     *
+     * @param reader   the driver getter
+     * @param fallback the JDBC default for the property
+     *
+     * @return the captured value, the fallback, or {@code null} when the property is unsupported or unavailable
+     */
+    private static Integer readInitialStatementProperty(StatementPropertyReader reader, int fallback) {
+        try {
+            return Integer.valueOf(reader.read());
+        } catch (SQLFeatureNotSupportedException | UnsupportedOperationException | AbstractMethodError x) {
+            // The driver does not support this property getter; leave the
+            // property as the driver initialises it on recycle.
+            return null;
+        } catch (SQLException x) {
+            // A driver that cannot report the property is restored to the JDBC
+            // default, as before, so one failure does not discard the others.
+            return Integer.valueOf(fallback);
+        } catch (Throwable x) {
+            ExceptionUtils.handleThrowable(ExceptionUtils.unwrapInvocationTargetException(x));
+            return null;
+        }
+    }
+
+
+    /**
      * Proxy for a cached prepared statement.
      */
     protected class CachedStatement extends StatementDecoratorInterceptor.StatementProxy<PreparedStatement> {
@@ -799,6 +852,15 @@ public class StatementCache extends StatementDecoratorInterceptor implements Sta
          * the next borrower.
          */
         private volatile boolean outParametersRegistered = false;
+        /**
+         * Statement properties as the driver prepared them. A recycle restores these rather than zero, as a driver
+         * may initialise them from connection properties.
+         */
+        private final Integer initialQueryTimeout;
+        private final Integer initialMaxRows;
+        private final Integer initialFetchSize;
+        private final Integer initialMaxFieldSize;
+        private final Integer initialFetchDirection;
 
         /**
          * Constructs a CachedStatement, recording the physical connection the statement was prepared on as the
@@ -811,6 +873,11 @@ public class StatementCache extends StatementDecoratorInterceptor implements Sta
         public CachedStatement(PreparedStatement parent, String sql) {
             super(parent, sql);
             associatedConnection = associatedConnectionOf(parent);
+            initialQueryTimeout = readInitialStatementProperty(parent::getQueryTimeout, 0);
+            initialMaxRows = readInitialStatementProperty(parent::getMaxRows, 0);
+            initialFetchSize = readInitialStatementProperty(parent::getFetchSize, 0);
+            initialMaxFieldSize = readInitialStatementProperty(parent::getMaxFieldSize, 0);
+            initialFetchDirection = readInitialStatementProperty(parent::getFetchDirection, ResultSet.FETCH_FORWARD);
         }
 
         /**
@@ -821,13 +888,18 @@ public class StatementCache extends StatementDecoratorInterceptor implements Sta
          * the physical session, while the binding made at prepare time names the session the statement was really
          * prepared on and still lets a session replacement between the prepare and the park refuse it.
          *
-         * @param parent               the parent prepared statement
-         * @param sql                  the SQL text
-         * @param associatedConnection the physical connection the statement was prepared on
+         * @param parent   the parent prepared statement
+         * @param sql      the SQL text
+         * @param previous the statement being parked, which supplies the binding and the initial statement properties
          */
-        CachedStatement(PreparedStatement parent, String sql, Connection associatedConnection) {
+        CachedStatement(PreparedStatement parent, String sql, CachedStatement previous) {
             super(parent, sql);
-            this.associatedConnection = associatedConnection;
+            this.associatedConnection = previous.associatedConnection;
+            this.initialQueryTimeout = previous.initialQueryTimeout;
+            this.initialMaxRows = previous.initialMaxRows;
+            this.initialFetchSize = previous.initialFetchSize;
+            this.initialMaxFieldSize = previous.initialMaxFieldSize;
+            this.initialFetchDirection = previous.initialFetchDirection;
         }
 
         /**
@@ -859,7 +931,8 @@ public class StatementCache extends StatementDecoratorInterceptor implements Sta
                     return currentPhysicalConnection();
                 }
                 return reported;
-            } catch (SQLException x) {
+            } catch (Throwable x) {
+                ExceptionUtils.handleThrowable(ExceptionUtils.unwrapInvocationTargetException(x));
                 return currentPhysicalConnection();
             }
         }
@@ -902,7 +975,7 @@ public class StatementCache extends StatementDecoratorInterceptor implements Sta
                 // that second question too, while the prepare-time binding
                 // still names the session the statement was prepared on for
                 // the session check in cacheStatement.
-                CachedStatement proxy = new CachedStatement(delegate, getSql(), associatedConnection);
+                CachedStatement proxy = new CachedStatement(delegate, getSql(), this);
                 proxy.setCacheKey(getCacheKey());
                 try {
                     // Only cache if statement has been marked as poolable and not close on completion
@@ -923,22 +996,31 @@ public class StatementCache extends StatementDecoratorInterceptor implements Sta
                         delegate.clearBatch();
                         // Clear warnings
                         delegate.clearWarnings();
-                        // Reset the timeout
-                        delegate.setQueryTimeout(0);
-                        // Reset fetch direction
-                        delegate.setFetchDirection(ResultSet.FETCH_FORWARD);
-                        // Reset max field size
-                        delegate.setMaxFieldSize(0);
-                        // Reset max rows
-                        delegate.setMaxRows(0);
-                        // Reset the JDBC 4.2 large variants as well. A
-                        // driver that does not implement them has no such
-                        // state to reset; a driver that implements them but
-                        // refuses the reset leaves the recycle to the normal
-                        // close path through the enclosing catch.
-                        resetLargeStatementState(delegate);
-                        // Reset fetchsize
-                        delegate.setFetchSize(0);
+                        // Reset the JDBC 4.2 large variants when the initial max rows are known: they share state
+                        // with the int ones restored below. A driver without them has no such state; a refusal
+                        // leaves the recycle to the close path. When the max-rows getter was unsupported, leave both
+                        // the large and int limits untouched rather than resetting the shared state to zero.
+                        if (initialMaxRows != null) {
+                            resetLargeStatementState(delegate);
+                        }
+                        // Restore the properties the driver reported; a property
+                        // whose getter was unsupported or unavailable is left as
+                        // the driver initialises the statement.
+                        if (initialQueryTimeout != null) {
+                            delegate.setQueryTimeout(initialQueryTimeout.intValue());
+                        }
+                        if (initialFetchDirection != null) {
+                            delegate.setFetchDirection(initialFetchDirection.intValue());
+                        }
+                        if (initialMaxFieldSize != null) {
+                            delegate.setMaxFieldSize(initialMaxFieldSize.intValue());
+                        }
+                        if (initialMaxRows != null) {
+                            delegate.setMaxRows(initialMaxRows.intValue());
+                        }
+                        if (initialFetchSize != null) {
+                            delegate.setFetchSize(initialFetchSize.intValue());
+                        }
                         // Reset the escape processing
                         delegate.setEscapeProcessing(true);
                         // Create a new facade

@@ -17,6 +17,7 @@
 package org.apache.catalina.ha.session;
 
 import java.io.IOException;
+import java.util.concurrent.TimeUnit;
 
 import jakarta.servlet.ServletException;
 
@@ -188,7 +189,7 @@ public class JvmRouteBinderValve extends ValveBase implements ClusterValve {
     protected void handlePossibleTurnover(Request request) {
         String sessionID = request.getRequestedSessionId();
         if (sessionID != null) {
-            long t1 = System.currentTimeMillis();
+            long t1 = System.nanoTime();
             String jvmRoute = getLocalJvmRoute(request);
             if (jvmRoute == null) {
                 if (log.isDebugEnabled()) {
@@ -198,8 +199,8 @@ public class JvmRouteBinderValve extends ValveBase implements ClusterValve {
             }
             handleJvmRoute(request, sessionID, jvmRoute);
             if (log.isTraceEnabled()) {
-                long t2 = System.currentTimeMillis();
-                long time = t2 - t1;
+                long t2 = System.nanoTime();
+                long time = TimeUnit.NANOSECONDS.toMillis(t2 - t1);
                 log.trace(sm.getString("jvmRoute.turnoverInfo", Long.valueOf(time)));
             }
         }
