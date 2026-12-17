@@ -809,6 +809,11 @@
         waited for it timed out and the request failed authentication.
         (abernal)
       </fix>
+      <fix>
+        Accept optional whitespace between the chunk size and the first chunk
+        extension of a chunked request body, as allowed by RFC 9112.
+        (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">
