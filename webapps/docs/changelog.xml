@@ -872,6 +872,12 @@
         connection without a response. With OpenSSL the response still cannot be
         sent. (abernal)
       </fix>
+      <fix>
+        When a servlet starts a blocking read of the request body some time
+        after the request headers were read, measure the read timeout from the
+        start of the read rather than from the time the headers were read.
+        (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
