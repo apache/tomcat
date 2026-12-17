@@ -775,80 +775,6 @@
       </fix>
     </changelog>
   </subsection>
-  <subsection name="Web applications">
-    <changelog>
-      <fix>
-        Manager: Remove unnecessary HTML escaping from the sub-title. As per the
-        documentation, HTML markup is permitted here. (markt)
-      </fix>
-      <fix>
-        Examples: Update the WebSocket examples to only accept a connection if
-        the <code>Origin</code> header, when present, has the same host and port
-        as the <code>Host</code> header of the request. (markt)
-      </fix>
-      <fix>
-        Examples: Update the Cookies example to only create a cookie in
-        response to a <code>POST</code> request and to refuse to create a cookie
-        with the same name as the session cookie. (markt)
-      </fix>
-      <fix>
-        Examples: The source code pages for the servlet examples were out of
-        date. Link to source pages generated from the current code, as is
-        already done for the JSP examples, rather than using hand-written
-        listings. (markt)
-      </fix>
-      <fix>
-        Examples: Fix <code>isReady()</code> in the compression filter example's
-        <code>CompressionResponseStream</code> so that it returns
-        <code>true</code> for blocking IO rather than always returning
-        <code>false</code>. Pull request <pr>1311</pr> provided by hammad-16.
-      </fix>
-    </changelog>
-  </subsection>
-  <subsection name="Tribes">
-    <changelog>
-      <fix>
-        When using secure sends with <code>ParallelNioSender</code>, accept a
-        task for every destination. The executor previously had a maximum pool
-        size based on the number of available processors, so a secure send to
-        more members than that could be rejected with a
-        <code>RejectedExecutionException</code>, escaping as an unchecked
-        exception and leaving some members without the message. Errors during
-        secure sends are now also reported as <code>ChannelException</code>s.
-        (remm)
-      </fix>
-      <fix>
-        When a large message was fragmented, every fragment was built by cloning
-        the whole message and then discarding the copy, so sending a message
-        retained one full-size copy per fragment until the fragments had been
-        sent. A 10 MB message with the default fragment size retained about a
-        gigabyte and could exhaust the heap, stalling or crashing the node.
-        Each fragment is now built directly from its slice of the payload. (remm)
-      </fix>
-    </changelog>
-  </subsection>
-  <subsection name="jdbc-pool">
-    <changelog>
-      <fix>
-        Fix a <code>ClassCastException</code> from
-        <code>ResultSet.getMetaData()</code> when the driver's result set is
-        also its own metadata, as with sqlite-jdbc. Pull request
-        <pr>1297</pr> provided by WebGENWorX. (abernal)
-      </fix>
-      <fix>
-        Improve robustness of the jdbc-pool connection tracking to system
-        clock jumps. (dsoumis)
-      </fix>
-      <fix>
-        Restore the query timeout, maximum rows, fetch size, maximum field size
-        and fetch direction a statement was prepared with when the
-        <code>StatementCache</code> interceptor recycles it, rather than
-        resetting them to the JDBC defaults. The warning about listing
-        <code>StatementCache</code> before <code>QueryTimeoutInterceptor</code>
-        is no longer needed and has been removed. (abernal)
-      </fix>
-    </changelog>
-  </subsection>
   <subsection name="Jasper">
     <changelog>
       <fix>
@@ -1006,6 +932,36 @@
       </fix>
     </changelog>
   </subsection>
+  <subsection name="Web applications">
+    <changelog>
+      <fix>
+        Manager: Remove unnecessary HTML escaping from the sub-title. As per the
+        documentation, HTML markup is permitted here. (markt)
+      </fix>
+      <fix>
+        Examples: Update the WebSocket examples to only accept a connection if
+        the <code>Origin</code> header, when present, has the same host and port
+        as the <code>Host</code> header of the request. (markt)
+      </fix>
+      <fix>
+        Examples: Update the Cookies example to only create a cookie in
+        response to a <code>POST</code> request and to refuse to create a cookie
+        with the same name as the session cookie. (markt)
+      </fix>
+      <fix>
+        Examples: The source code pages for the servlet examples were out of
+        date. Link to source pages generated from the current code, as is
+        already done for the JSP examples, rather than using hand-written
+        listings. (markt)
+      </fix>
+      <fix>
+        Examples: Fix <code>isReady()</code> in the compression filter example's
+        <code>CompressionResponseStream</code> so that it returns
+        <code>true</code> for blocking IO rather than always returning
+        <code>false</code>. Pull request <pr>1311</pr> provided by hammad-16.
+      </fix>
+    </changelog>
+  </subsection>
   <subsection name="Tribes">
     <changelog>
       <fix>
@@ -1055,6 +1011,28 @@
         jumps. The access times in the <code>AbstractReplicatedMap</code>
         <code>mapMembers</code> table are now <code>System.nanoTime()</code>
         values. (dsoumis)
+      </fix>
+    </changelog>
+  </subsection>
+  <subsection name="jdbc-pool">
+    <changelog>
+      <fix>
+        Fix a <code>ClassCastException</code> from
+        <code>ResultSet.getMetaData()</code> when the driver's result set is
+        also its own metadata, as with sqlite-jdbc. Pull request
+        <pr>1297</pr> provided by WebGENWorX. (abernal)
+      </fix>
+      <fix>
+        Improve robustness of the jdbc-pool connection tracking to system
+        clock jumps. (dsoumis)
+      </fix>
+      <fix>
+        Restore the query timeout, maximum rows, fetch size, maximum field size
+        and fetch direction a statement was prepared with when the
+        <code>StatementCache</code> interceptor recycles it, rather than
+        resetting them to the JDBC defaults. The warning about listing
+        <code>StatementCache</code> before <code>QueryTimeoutInterceptor</code>
+        is no longer needed and has been removed. (abernal)
       </fix>
     </changelog>
   </subsection>
