@@ -886,6 +886,13 @@
         <code>onOpen()</code>, for both the WebSocket server and client.
         (abernal)
       </fix>
+      <fix>
+        Support the <code>SHA-512-256</code> and <code>SHA-512-256-sess</code>
+        algorithms in the DIGEST authentication of the WebSocket client by
+        mapping the RFC 7616 algorithm name to the JRE name. Also send the
+        <code>qop</code> parameter as a token rather than a quoted string, as
+        required by RFC 7616 section 3.4. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Tribes">
