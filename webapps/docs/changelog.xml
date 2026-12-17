@@ -1150,6 +1150,13 @@
         than always the first one, as recommended by RFC 7616 section 3.7.
         (abernal)
       </fix>
+      <fix>
+        When the connection for a WebSocket session is closed while the
+        session is waiting for the client to respond to a close frame, for
+        example because the connector has been stopped, complete the close of
+        the session at that point rather than when the session close timeout
+        expires. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">
