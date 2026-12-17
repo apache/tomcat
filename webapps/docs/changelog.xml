@@ -1027,6 +1027,13 @@
         by a character from U+E000 to U+FFFF as malformed rather than encoding
         the two characters as if they were a surrogate pair. (dsoumis)
       </fix>
+      <fix>
+        When a server or proxy sends more than one
+        <code>WWW-Authenticate</code> or <code>Proxy-Authenticate</code>
+        header, have the WebSocket client use the first one it supports rather
+        than always the first one, as recommended by RFC 7616 section 3.7.
+        (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Tribes">
