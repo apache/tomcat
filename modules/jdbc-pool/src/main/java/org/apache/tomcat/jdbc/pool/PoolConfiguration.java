@@ -74,9 +74,11 @@ public interface PoolConfiguration {
     void setFairQueue(boolean fairQueue);
 
     /**
-     * Property not used. Access is always allowed. Access can be achieved by calling unwrap on the pooled connection.
-     * see {@link javax.sql.DataSource} interface or call getConnection through reflection or cast the object as
-     * {@link javax.sql.PooledConnection}
+     * Property not used. Access is always allowed. The driver's own connection can be reached through
+     * {@link java.sql.Wrapper#unwrap(Class)} on the pooled connection, for example {@code connection.unwrap(Connection.class)}.
+     * The returned object is the driver's connection, not a pool proxy; closing it bypasses the pool and does not return
+     * the connection to it. {@link javax.sql.PooledConnection#getConnection()} returns the pooled logical handle, not
+     * the driver connection.
      *
      * @return <code>true</code>
      */
