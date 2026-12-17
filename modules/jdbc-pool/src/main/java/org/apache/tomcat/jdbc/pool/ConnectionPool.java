@@ -3145,9 +3145,9 @@ public class ConnectionPool {
     }
 
     /**
-     * Purges all connections in the pool. For connections currently in use, these connections will be purged when
-     * returned on the pool. This call also purges connections that are idle and in the pool To only purge used/active
-     * connections see {@link #purgeOnReturn()}
+     * Purges all connections in the pool. Connections currently in use are purged when returned to the pool, and idle
+     * connections are purged immediately. To mark connections stale without immediately scanning and purging the idle
+     * ones see {@link #purgeOnReturn()}.
      */
     public void purge() {
         purgeOnReturn();
@@ -3155,8 +3155,10 @@ public class ConnectionPool {
     }
 
     /**
-     * Purges connections when they are returned from the pool. This call does not purge idle connections until they are
-     * used. To purge idle connections see {@link #purge()}
+     * Marks all connections in the pool stale so that they are purged instead of reused. This call does not
+     * synchronously scan or purge idle connections: connections in use are closed when returned, and idle connections
+     * are retired by a later {@link #checkIdle()}, {@link #testAllIdle()} or pool cleaner pass, or when they are next
+     * borrowed and returned. To purge idle connections immediately see {@link #purge()}.
      */
     public void purgeOnReturn() {
         poolVersion.incrementAndGet();

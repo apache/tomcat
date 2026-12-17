@@ -757,9 +757,22 @@ public class DataSourceProxy implements PoolConfiguration {
 
 
     /**
-     * Sets the password used to establish connections with. The pool configuration keeps the matching database
-     * property in step, so a {@code null} password also removes it. Connections that are already established keep the
-     * credential they connected with until they leave the pool.
+     * Sets the password used to establish connections with. The value goes to the pool configuration, which keeps the
+     * matching database property the driver is given in step, so a {@code null} password also removes that property.
+     * <p>
+     * No connection is signed on again by the write itself. When a connection the pool has already established is
+     * borrowed, the borrow compares the identity its session carries with the identity configured now; if they differ,
+     * that same connection is re-established in place under the password set here, which becomes the identity it keeps
+     * from then on. A
+     * connection the pool renews on its own account - an idle one whose {@link PoolConfiguration#getMaxAge() maxAge}
+     * has expired - signs on again with the credential it cached at its first sign-on; where that differs from the
+     * password set here, the database may refuse the renewal and the pool retires the connection, so the next borrow
+     * is served by one established under the new password.
+     * <p>
+     * To expire sessions that still carry the superseded credential, {@link #purge()} closes idle connections at once
+     * and marks busy ones for closure as they come back, while {@link #purgeOnReturn()} marks existing connections
+     * stale without synchronously scanning idle ones; whatever the pool establishes after either uses the password
+     * set here.
      *
      * @param password the password, or {@code null} to take the credential away
      */
@@ -861,8 +874,14 @@ public class DataSourceProxy implements PoolConfiguration {
      * {@link PoolConfiguration#setUsername(String)} promises - keeps the {@code user} entry of the database properties
      * the driver is given in step with it, and takes that entry away as well for a {@code null} user name.
      * <p>
-     * Only connections established from now on, as {@link #setPassword(String)} explains: a pooled connection
-     * reconnects with the credential it first connected with.
+     * What {@link #setPassword(String)} documents about connections the pool had already established applies here in
+     * full, because the identity a session serves under is this user name together with that password: a borrowed
+     * connection compares the pair its session carries with the pair configured now and is re-established in place
+     * under the new pair, which it keeps from then on. A connection the pool renews on its own account signs on again
+     * with the pair it cached at its first sign-on and is retired when the database refuses it. To expire sessions that
+     * still carry the superseded user name, {@link #purge()} closes idle connections at once and marks busy ones for
+     * closure as they come back, while {@link #purgeOnReturn()} marks existing connections stale without synchronously
+     * scanning idle ones; whatever the pool establishes after either uses the new user name and password.
      *
      * @param username the user name, or {@code null} to take the credential away
      */
@@ -1479,7 +1498,14 @@ public class DataSourceProxy implements PoolConfiguration {
     }
 
     /**
-     * @return DOES NOT RETURN THE PASSWORD, IT WOULD SHOW UP IN JMX
+     * Returns a display placeholder in place of the configured password. The bean/JMX surface never exposes the
+     * configured password; use {@link #getPoolProperties()} for the raw value.
+     * <p>
+     * The placeholder is a display value, not a safe value to write back: the ordinary read-modify-write passes it to
+     * {@link #setPassword(String)} as if it were the password and replaces the live credential with the placeholder,
+     * leaving the pool unable to authenticate. Change the password through {@link #setPassword(String)} directly, or
+     * read the raw value from {@link #getPoolProperties()}.
+     * {@inheritDoc}
      */
     @Override
     public String getPassword() {
