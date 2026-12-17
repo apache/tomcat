@@ -327,7 +327,14 @@ public class StatementCache extends StatementDecoratorInterceptor implements Sta
             }
             synchronized (this) {
                 if (oname == null) {
-                    String keyprop = ",JdbcInterceptor=" + getClass().getSimpleName();
+                    String simpleName = getClass().getSimpleName();
+                    if (simpleName.isEmpty()) {
+                        // An anonymous subclass has no simple name; fall back
+                        // to the base class's name so the JMX key is never
+                        // empty.
+                        simpleName = StatementCache.class.getSimpleName();
+                    }
+                    String keyprop = ",JdbcInterceptor=" + simpleName;
                     oname = JmxUtil.registerJmx(pcon.getObjectName(), keyprop, this);
                 }
             }
