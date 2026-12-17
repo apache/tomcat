@@ -1371,11 +1371,10 @@ abstract class SlowQueryJmxNotificationsBase extends JdbcPoolBaseTest {
 
     @Test
     void aNullObjectNamePropertyValueBehavesAsIfAbsent() throws Exception {
-        // The property grammar cannot produce a value-less property, but the
-        // public programmatic API can: InterceptorProperty carries a null
-        // value, and a definition handed through it reaches the chain with
-        // one. A null value names nothing to override - the same reading
-        // every sibling property of this family gives a null value - so the
+        // The public programmatic API can hand through an InterceptorProperty
+        // carrying a null value, though the grammar can also produce an empty
+        // value for objectName=. A null value names nothing to override - the
+        // same reading every sibling property of this family gives a null value - so the
         // default name applies and everything else must hold as if the
         // property were absent. Before the guard the null reached the
         // ObjectName constructor as an NPE that registerJmx does not catch,
@@ -1407,6 +1406,28 @@ abstract class SlowQueryJmxNotificationsBase extends JdbcPoolBaseTest {
                 "with no JMX state left behind for the pool");
     }
 
+
+    @Test
+    void anEmptyObjectNamePropertyValueBehavesAsIfAbsent() throws Exception {
+        String poolName = "JmxEmptyOname-" + System.nanoTime();
+        DataSource ds = reportingPoolNamed(poolName,
+                "org.apache.tomcat.jdbc.pool.interceptor.SlowQueryReportJmx"
+                        + "(notifyPool=false,threshold=0,objectName=)");
+
+        MBeanServer server = ManagementFactory.getPlatformMBeanServer();
+        ObjectName oname = new ObjectName("tomcat.jdbc:type="
+                + SlowQueryReportJmx.class.getName() + ",name=" + poolName);
+        try (@SuppressWarnings("unused") Connection first = ds.getConnection()) {
+            Assertions.assertTrue(server.isRegistered(oname),
+                    "an empty objectName property value must read as absent and use the default pool name");
+        }
+        ConnectionPool pool = ds.getPool();
+        ds.close();
+        Assertions.assertFalse(server.isRegistered(oname),
+                "closing the pool must release the default name again");
+        Assertions.assertNull(SlowQueryReportJmx.jmxStateFor(pool),
+                "with no JMX state left behind for the pool");
+    }
 
     @Test
     void aCloseWhoseOwnDefinitionCannotFormANameStillGivesThePublicationBack() throws Exception {
