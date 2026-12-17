@@ -54,6 +54,11 @@
   Usually the rule is to use 1 thread per node in the cluster for small clusters, and then depending on your message frequency
   and your hardware, you'll find an optimal number of threads peak out at a certain number.
   </p>
+  <p>
+  The blocking receiver is deprecated and does not support TLS. If the <strong>Channel</strong> is configured with
+  <code>secure="true"</code>, the non blocking receiver must be used. A secure channel will fail to start if it is
+  configured with the blocking receiver.
+  </p>
 </section>
 
 <section name="Attributes">
@@ -64,7 +69,7 @@
       <code>org.apache.catalina.tribes.transport.nio.NioReceiver</code> and
       <code>org.apache.catalina.tribes.transport.bio.BioReceiver</code>.<br/>
       The <code>org.apache.catalina.tribes.transport.nio.NioReceiver</code> is the
-      preferred implementation
+      preferred implementation and the only implementation that supports TLS.
     </attribute>
     <attribute name="address" required="false">
       The address (network interface) to listen for incoming traffic.

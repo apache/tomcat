@@ -1024,6 +1024,13 @@
         <code>mapMembers</code> table are now <code>System.nanoTime()</code>
         values. (dsoumis)
       </fix>
+      <fix>
+        The deprecated blocking IO transport does not support TLS. Rather than
+        using clear text, a secure channel now fails to start if it is
+        configured with <code>BioReceiver</code> and
+        <code>PooledMultiSender</code> now fails any attempt to send a message
+        that must be sent securely. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="jdbc-pool">

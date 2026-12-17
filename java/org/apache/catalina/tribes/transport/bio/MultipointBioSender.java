@@ -28,12 +28,16 @@ import org.apache.catalina.tribes.io.ChannelData;
 import org.apache.catalina.tribes.io.XByteBuffer;
 import org.apache.catalina.tribes.transport.AbstractSender;
 import org.apache.catalina.tribes.transport.MultiPointSender;
+import org.apache.catalina.tribes.util.StringManager;
 
 /**
  * @deprecated This will be removed in Tomcat 10
  */
 @Deprecated
 public class MultipointBioSender extends AbstractSender implements MultiPointSender {
+
+    protected static final StringManager sm = StringManager.getManager(MultipointBioSender.class);
+
     public MultipointBioSender() {
         // NO-OP
     }
@@ -42,6 +46,10 @@ public class MultipointBioSender extends AbstractSender implements MultiPointSen
 
     @Override
     public synchronized void sendMessage(Member[] destination, ChannelMessage msg) throws ChannelException {
+        if ((msg.getOptions() & Channel.SEND_OPTIONS_SECURE) != 0) {
+            // TLS is not supported. Fail rather than send a message that must be sent securely in clear text.
+            throw new ChannelException(sm.getString("multipointBioSender.tlsUnsupported"));
+        }
         byte[] data = XByteBuffer.createDataPackage((ChannelData) msg);
         BioSender[] senders = setupForSend(destination);
         ChannelException cx = null;

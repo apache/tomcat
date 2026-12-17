@@ -20,6 +20,7 @@ import java.io.IOException;
 import java.net.ServerSocket;
 import java.net.Socket;
 
+import org.apache.catalina.tribes.group.GroupChannel;
 import org.apache.catalina.tribes.io.ObjectReader;
 import org.apache.catalina.tribes.transport.AbstractRxTask;
 import org.apache.catalina.tribes.transport.ReceiverBase;
@@ -46,6 +47,10 @@ public class BioReceiver extends ReceiverBase implements Runnable {
 
     @Override
     public void start() throws IOException {
+        if (getChannel() instanceof GroupChannel && ((GroupChannel) getChannel()).getSecure()) {
+            // TLS is not supported. Fail rather than accept clear text connections for a secure channel.
+            throw new IOException(sm.getString("bioReceiver.tlsUnsupported"));
+        }
         super.start();
         try {
             setPool(new RxTaskPool(getMaxThreads(), getMinThreads(), this));

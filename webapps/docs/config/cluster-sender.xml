@@ -67,6 +67,11 @@
    <code>org.apache.catalina.tribes.transport.nio.PooledParallelSender</code>.
    Parallel delivery is not available for the blocking implementation due to the fact that it is blocking a thread on sending data.
  </p>
+ <p>
+   The blocking implementation is deprecated and does not support TLS. If the <strong>Channel</strong> is configured
+   with <code>secure="true"</code>, the non-blocking implementation must be used. The blocking implementation will
+   fail any attempt to send a message that must be sent securely.
+ </p>
 </section>
 
 <section name="Attributes">
