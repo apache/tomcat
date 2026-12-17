@@ -69,6 +69,36 @@ public class TestDigestAuthenticator {
                 encode(encode(a1) + ":" + nonce + ":" + nc + ":" + cnonce + ":auth:" + encode(a2)), response);
     }
 
+    @Test
+    public void testAuthorizationQopAndAlgorithmNotQuoted() throws Exception {
+        String authorization = getAuthorization("MD5");
+
+        // RFC 7616, section 3.4: algorithm, qop and nc must not be sent as quoted strings
+        Assert.assertTrue(authorization, authorization.contains("algorithm=MD5,"));
+        Assert.assertTrue(authorization, authorization.contains("qop=auth,"));
+        Assert.assertTrue(authorization, authorization.contains("nc=00000001"));
+    }
+
+    @Test
+    public void testAuthorizationSha512256() throws Exception {
+        doTestAuthorizationAlgorithm("SHA-512-256", "SHA-512/256", false);
+    }
+
+    @Test
+    public void testAuthorizationSha512256Session() throws Exception {
+        doTestAuthorizationAlgorithm("SHA-512-256-sess", "SHA-512/256", true);
+    }
+
+    @Test
+    public void testAuthorizationSha256() throws Exception {
+        doTestAuthorizationAlgorithm("SHA-256", "SHA-256", false);
+    }
+
+    @Test(expected = AuthenticationException.class)
+    public void testAuthorizationUnknownAlgorithm() throws Exception {
+        getAuthorization("UNKNOWN");
+    }
+
     @Test(expected = AuthenticationException.class)
     public void testAuthorizationMissingRealm() throws Exception {
         String authenticateHeader =
@@ -114,6 +144,33 @@ public class TestDigestAuthenticator {
         Assert.assertEquals(expected, response);
     }
 
+    private static String getAuthorization(String algorithm) throws AuthenticationException {
+        String authenticateHeader = "Digest realm=\"realm\", qop=\"auth\", nonce=\"0000f844a605d5c0cb0270f1e2f10ca0\"" +
+                ", algorithm=" + algorithm;
+        return new DigestAuthenticator().getAuthorization("GET", "/ws/echo", authenticateHeader, "user", "password",
+                null);
+    }
+
+    private void doTestAuthorizationAlgorithm(String algorithm, String javaAlgorithm, boolean session)
+            throws Exception {
+        String nonce = "0000f844a605d5c0cb0270f1e2f10ca0";
+        String authorization = getAuthorization(algorithm);
+
+        // The algorithm is sent back as received
+        Assert.assertTrue(authorization, authorization.contains("algorithm=" + algorithm + ","));
+
+        String response = extract(RESPONSE_PATTERN, authorization);
+        String cnonce = extract(CNONCE_PATTERN, authorization);
+        String nc = extract(NC_PATTERN, authorization);
+        String a1 = "user:realm:password";
+        if (session) {
+            a1 = encode(javaAlgorithm, a1) + ":" + nonce + ":" + cnonce;
+        }
+        String a2 = "GET:/ws/echo";
+        Assert.assertEquals(encode(javaAlgorithm, encode(javaAlgorithm, a1) + ":" + nonce + ":" + nc + ":" + cnonce +
+                ":auth:" + encode(javaAlgorithm, a2)), response);
+    }
+
     private static String extract(Pattern pattern, String authorization) {
         Matcher m = pattern.matcher(authorization);
         Assert.assertTrue(m.find());
@@ -121,7 +178,11 @@ public class TestDigestAuthenticator {
     }
 
     private static String encode(String value) throws Exception {
-        MessageDigest md = MessageDigest.getInstance("MD5");
+        return encode("MD5", value);
+    }
+
+    private static String encode(String algorithm, String value) throws Exception {
+        MessageDigest md = MessageDigest.getInstance(algorithm);
         byte[] digest = md.digest(value.getBytes(StandardCharsets.ISO_8859_1));
         return HexUtils.toHexString(digest);
     }

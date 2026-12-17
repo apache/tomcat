@@ -322,6 +322,17 @@ public class TestWebSocketFrameClient extends WebSocketBaseTest {
 
     @Test
     public void testConnectToDigestEndpoint() throws Exception {
+        doTestConnectToDigestEndpoint(null);
+    }
+
+
+    @Test
+    public void testConnectToDigestEndpointSha512256() throws Exception {
+        doTestConnectToDigestEndpoint("SHA-512-256");
+    }
+
+
+    private void doTestConnectToDigestEndpoint(String algorithms) throws Exception {
 
         Tomcat tomcat = getTomcatInstance();
         Context ctx = tomcat.addContext(URI_PROTECTED, null);
@@ -344,7 +355,11 @@ public class TestWebSocketFrameClient extends WebSocketBaseTest {
         lc.setAuthMethod("DIGEST");
         ctx.setLoginConfig(lc);
 
-        AuthenticatorBase digestAuthenticator = new org.apache.catalina.authenticator.DigestAuthenticator();
+        org.apache.catalina.authenticator.DigestAuthenticator digestAuthenticator =
+                new org.apache.catalina.authenticator.DigestAuthenticator();
+        if (algorithms != null) {
+            digestAuthenticator.setAlgorithms(algorithms);
+        }
         ctx.getPipeline().addValve(digestAuthenticator);
 
         tomcat.start();
