@@ -197,6 +197,45 @@ public class TestPersistentManagerDataSourceStore extends TomcatBaseTest {
     }
 
     @Test
+    public void testExpiredKeysLongMaxInactiveInterval() throws Exception {
+        Assume.assumeTrue(JreCompat.isJre16Available());
+
+        StandardManager manager = new StandardManager();
+        TesterContext testerContext = new TesterContext();
+        testerContext.setServletContext(new TesterServletContext());
+        manager.setContext(testerContext);
+
+        DerbyDataSourceStore store = new DerbyDataSourceStore("expiredkeyslong");
+        store.setSessionTable("tomcatsessions");
+        store.setManager(manager);
+        store.start();
+        try {
+            // 30 days, more than Integer.MAX_VALUE milliseconds.
+            StandardSession longLived = (StandardSession) manager.createSession("long-lived");
+            longLived.setManager(manager);
+            longLived.setMaxInactiveInterval(2592000);
+            store.save(longLived);
+
+            StandardSession expiring = (StandardSession) manager.createSession("expiring");
+            expiring.setManager(manager);
+            expiring.setMaxInactiveInterval(1);
+            store.save(expiring);
+
+            String dbUrl = "jdbc:derby:" + getTemporaryDirectory().getAbsolutePath() +
+                    "/store-expiredkeyslong";
+            try (Connection conn = DriverManager.getConnection(dbUrl);
+                    Statement statement = conn.createStatement()) {
+                statement.execute("update tomcatsessions set lastaccess = lastaccess - 60000");
+            }
+
+            Assert.assertArrayEquals(new String[] { "expiring" }, store.expiredKeys());
+        } finally {
+            store.clear();
+            store.stop();
+        }
+    }
+
+    @Test
     public void testUnavailableDatabase() throws Exception {
         StandardManager manager = new StandardManager();
         TesterContext testerContext = new TesterContext();

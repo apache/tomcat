@@ -427,6 +427,12 @@
         replaced with <code>?</code> so different values could result in the
         same digest. (markt)
       </fix>
+      <fix>
+        Fix the session expiry query of <code>DataSourceStore</code> overflowing
+        a 32 bit integer on some databases when a session has a maximum inactive
+        interval longer than about 24.8 days, which stopped expired sessions
+        from being removed from the store. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
