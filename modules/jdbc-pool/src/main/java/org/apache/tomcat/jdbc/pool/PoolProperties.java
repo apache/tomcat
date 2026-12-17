@@ -1942,13 +1942,16 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
      * configuration string, as a best-effort reading of the URL rather than a
      * parse of a driver's dialect, covering the {@code user:password@host}
      * userinfo form of a {@code scheme://} URL and the {@code user/password@host}
-     * form of the legacy Oracle driver URLs. The scan of an authority is
-     * bounded at a line break and at a nested URL, and by the first
-     * path/query/fragment delimiter after a candidate {@code @}. Separators
-     * before that {@code @} are treated as part of the credential, because a
-     * driver can accept them unencoded in a password. The masking is
-     * intentionally conservative: if the text is ambiguous, masking it is
-     * preferred to leaving a possible password tail in cleartext.
+     * form of the legacy Oracle driver URLs. Every {@code scheme://} occurrence
+     * is scanned so a failover or logging URL carried in a value is covered
+     * too. The scan of an authority is bounded at a line break, a nested URL,
+     * and the first path/query/fragment delimiter after a candidate {@code @};
+     * a nested {@code ://} that follows a userinfo colon before any path or
+     * query separator can belong to an unencoded password and is kept in the
+     * scan. Separators before the candidate {@code @} are treated as part of
+     * the credential, because a driver can accept them unencoded in a password.
+     * The masking is intentionally conservative: if the text is ambiguous,
+     * masking it is preferred to leaving a possible password tail in cleartext.
      *
      * @param value the raw configuration string, not {@code null}
      *
@@ -1988,7 +1991,11 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
                     }
                 }
             }
-            from = Math.max(scanEnd, authorityStart + 1);
+            // Advance past this scheme separator, not past the whole scan:
+            // a nested :// kept in an unencoded password may still itself
+            // enclose another credential-bearing URL, and a scan may have
+            // swallowed a nested scheme separator as password text.
+            from = authorityStart;
         }
         // Legacy Oracle form, e.g. jdbc:oracle:thin:user/password@host:1521:sid,
         // wherever it appears in the string - as the URL itself or as the
@@ -2067,12 +2074,45 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
 
 
     /**
+     * Whether a nested {@code ://} at {@code schemeStart} can be part of the
+     * current authority's userinfo password rather than the start of an embedded
+     * URL. It can when the first colon after {@code authorityStart} comes at or
+     * before that separator and no authority delimiter or white space precedes
+     * the colon: that is the shape of a userinfo separator (or a host:port colon
+     * whose later numeric candidate {@link #looksLikePortAndPath} rules out a
+     * password). A colon in a path, query, or nested URL after a separator is
+     * not a userinfo separator and leaves the nested {@code ://} as a URL
+     * boundary.
+     *
+     * @param value          the raw configuration string
+     * @param authorityStart the first character after the outer {@code ://}
+     * @param schemeStart    the index of the nested {@code ://}'s colon
+     *
+     * @return {@code true} when the nested separator may be password text
+     */
+    private static boolean nestedSchemeMayBePassword(String value, int authorityStart, int schemeStart) {
+        int colon = value.indexOf(':', authorityStart);
+        if (colon < 0 || colon > schemeStart) {
+            return false;
+        }
+        int limit = colon < schemeStart ? colon : schemeStart;
+        for (int i = authorityStart; i < limit; i++) {
+            char c = value.charAt(i);
+            if (isAuthorityDelimiter(c) || isWhitespace(c)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+
+    /**
      * Finds the end of one scheme:// URL scan. The scan runs until a line break,
-     * a nested {@code ://}, the end of the string, or a
-     * path/query/fragment delimiter that follows a candidate '@'. Separators
-     * before that '@' are password characters, including white space: a URL
-     * password may carry them unencoded, and ending the authority at one would
-     * leave the password tail unmasked.
+     * a nested {@code ://} that is not part of the current userinfo password,
+     * the end of the string, or a path/query/fragment delimiter that follows a
+     * candidate '@'. Separators before that '@' are password characters,
+     * including white space: a URL password may carry them unencoded, and ending
+     * the authority at one would leave the password tail unmasked.
      *
      * @param value the raw configuration string
      * @param start the first character after the {@code ://}
@@ -2084,8 +2124,18 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
         int i = start;
         while (i < value.length()) {
             char c = value.charAt(i);
-            if (c == '\n' || c == '\r' || (i > start && value.startsWith("://", i))) {
+            if (c == '\n' || c == '\r') {
                 return i;
+            }
+            if (i > start && value.startsWith("://", i)) {
+                if (!nestedSchemeMayBePassword(value, start, i)) {
+                    return i;
+                }
+                // The separator's colon and slashes are password text, not an
+                // authority delimiter: skip them so the slash after an
+                // unencoded '@' inside the password does not end the scan.
+                i += 3;
+                continue;
             }
             if (c == '@') {
                 at = i;
