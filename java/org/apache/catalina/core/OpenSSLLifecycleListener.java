@@ -49,6 +49,12 @@ public class OpenSSLLifecycleListener implements LifecycleListener {
     protected static final Object lock = new Object();
 
     /**
+     * The requested FIPS mode. This is held by the listener, rather than just being passed to the FFM based OpenSSL
+     * support, so that a request for FIPS mode is not lost if the FFM based OpenSSL support is not available.
+     */
+    private String FIPSMode = "off";
+
+    /**
      * Checks if OpenSSL is available.
      *
      * @return true if OpenSSL is available
@@ -57,7 +63,7 @@ public class OpenSSLLifecycleListener implements LifecycleListener {
         // https://bz.apache.org/bugzilla/show_bug.cgi?id=48613
         if (OpenSSLStatus.isInstanceCreated()) {
             synchronized (lock) {
-                if (!JreCompat.isJre22Available()) {
+                if (!JreCompat.isJre25Available()) {
                     OpenSSLStatus.setInitialized(true);
                 } else {
                     try {
@@ -87,7 +93,7 @@ public class OpenSSLLifecycleListener implements LifecycleListener {
             return null;
         }
 
-        if (JreCompat.isJre22Available()) {
+        if (JreCompat.isJre25Available()) {
             try {
                 Class<?> openSSLLibraryClass =
                         Class.forName("org.apache.tomcat.util.net.openssl.panama.OpenSSLLibrary");
@@ -124,8 +130,10 @@ public class OpenSSLLifecycleListener implements LifecycleListener {
             synchronized (lock) {
                 boolean initError = false;
                 try {
-                    if (!JreCompat.isJre22Available()) {
-                        log.info(sm.getString("openssllistener.java22"));
+                    if (!JreCompat.isJre25Available()) {
+                        log.info(sm.getString("openssllistener.java25"));
+                        // FIPS mode cannot be provided without the FFM API. Requesting it is fatal.
+                        checkFIPSMode();
                         OpenSSLStatus.setInitialized(true);
                         return;
                     }
@@ -139,12 +147,9 @@ public class OpenSSLLifecycleListener implements LifecycleListener {
                         log.error(sm.getString("openssllistener.sslInit"), throwable);
                         initError = true;
                     }
-                    // Failure to initialize FIPS mode is fatal
-                    if (!(null == getFIPSMode() || "off".equalsIgnoreCase(getFIPSMode())) && !isFIPSModeActive()) {
-                        String errorMessage = sm.getString("openssllistener.initializeFIPSFailed");
-                        Error e = new Error(errorMessage);
-                        // Log here, because thrown error might be not logged
-                        log.fatal(errorMessage, e);
+                    try {
+                        checkFIPSMode();
+                    } catch (Error e) {
                         initError = true;
                         throw e;
                     }
@@ -157,7 +162,7 @@ public class OpenSSLLifecycleListener implements LifecycleListener {
         }
         if (Lifecycle.AFTER_DESTROY_EVENT.equals(event.getType())) {
             synchronized (lock) {
-                if (!JreCompat.isJre22Available()) {
+                if (!JreCompat.isJre25Available()) {
                     return;
                 }
                 // Note: Without the listener, destroy will never be called (which is not a significant problem)
@@ -165,6 +170,21 @@ public class OpenSSLLifecycleListener implements LifecycleListener {
             }
         }
 
+    }
+
+
+    /*
+     * Failure to initialize FIPS mode is fatal. The check uses the mode requested via this listener so it is effective
+     * even if the FFM based OpenSSL support, which would otherwise hold the requested mode, is not available.
+     */
+    private void checkFIPSMode() {
+        if (!(null == FIPSMode || "off".equalsIgnoreCase(FIPSMode)) && !isFIPSModeActive()) {
+            String errorMessage = sm.getString("openssllistener.initializeFIPSFailed");
+            Error e = new Error(errorMessage);
+            // Log here, because thrown error might be not logged
+            log.fatal(errorMessage, e);
+            throw e;
+        }
     }
 
 
@@ -187,7 +207,7 @@ public class OpenSSLLifecycleListener implements LifecycleListener {
      * @return The SSL engine string, or null if not available
      */
     public String getSSLEngine() {
-        if (JreCompat.isJre22Available()) {
+        if (JreCompat.isJre25Available()) {
             try {
                 Class<?> openSSLLibraryClass =
                         Class.forName("org.apache.tomcat.util.net.openssl.panama.OpenSSLLibrary");
@@ -206,7 +226,7 @@ public class OpenSSLLifecycleListener implements LifecycleListener {
      * @param SSLEngine The SSL engine to use
      */
     public void setSSLEngine(String SSLEngine) {
-        if (JreCompat.isJre22Available()) {
+        if (JreCompat.isJre25Available()) {
             try {
                 Class<?> openSSLLibraryClass =
                         Class.forName("org.apache.tomcat.util.net.openssl.panama.OpenSSLLibrary");
@@ -224,7 +244,7 @@ public class OpenSSLLifecycleListener implements LifecycleListener {
      * @return The SSL random seed, or null if not available
      */
     public String getSSLRandomSeed() {
-        if (JreCompat.isJre22Available()) {
+        if (JreCompat.isJre25Available()) {
             try {
                 Class<?> openSSLLibraryClass =
                         Class.forName("org.apache.tomcat.util.net.openssl.panama.OpenSSLLibrary");
@@ -243,7 +263,7 @@ public class OpenSSLLifecycleListener implements LifecycleListener {
      * @param SSLRandomSeed The SSL random seed
      */
     public void setSSLRandomSeed(String SSLRandomSeed) {
-        if (JreCompat.isJre22Available()) {
+        if (JreCompat.isJre25Available()) {
             try {
                 Class<?> openSSLLibraryClass =
                         Class.forName("org.apache.tomcat.util.net.openssl.panama.OpenSSLLibrary");
@@ -256,22 +276,12 @@ public class OpenSSLLifecycleListener implements LifecycleListener {
     }
 
     /**
-     * Returns the FIPS mode status.
+     * Returns the requested FIPS mode.
      *
-     * @return The FIPS mode, or null if not available
+     * @return The FIPS mode requested for this listener
      */
     public String getFIPSMode() {
-        if (JreCompat.isJre22Available()) {
-            try {
-                Class<?> openSSLLibraryClass =
-                        Class.forName("org.apache.tomcat.util.net.openssl.panama.OpenSSLLibrary");
-                return (String) openSSLLibraryClass.getMethod("getFIPSMode").invoke(null);
-            } catch (Throwable t) {
-                Throwable throwable = ExceptionUtils.unwrapInvocationTargetException(t);
-                ExceptionUtils.handleThrowable(throwable);
-            }
-        }
-        return null;
+        return FIPSMode;
     }
 
     /**
@@ -280,7 +290,9 @@ public class OpenSSLLifecycleListener implements LifecycleListener {
      * @param FIPSMode The FIPS mode setting
      */
     public void setFIPSMode(String FIPSMode) {
-        if (JreCompat.isJre22Available()) {
+        // Always record the requested mode. If it cannot be provided, initialization will fail.
+        this.FIPSMode = FIPSMode;
+        if (JreCompat.isJre25Available()) {
             try {
                 Class<?> openSSLLibraryClass =
                         Class.forName("org.apache.tomcat.util.net.openssl.panama.OpenSSLLibrary");
@@ -298,7 +310,7 @@ public class OpenSSLLifecycleListener implements LifecycleListener {
      * @return true if FIPS mode is active
      */
     public boolean isFIPSModeActive() {
-        if (JreCompat.isJre22Available()) {
+        if (JreCompat.isJre25Available()) {
             try {
                 Class<?> openSSLLibraryClass =
                         Class.forName("org.apache.tomcat.util.net.openssl.panama.OpenSSLLibrary");

@@ -26,7 +26,7 @@
   -->
   <!-- APR connector and OpenSSL support using Tomcat Native -->
   <Listener className="org.apache.catalina.core.AprLifecycleListener" />
-  <!-- OpenSSL support using FFM API from Java 22 -->
+  <!-- OpenSSL support using FFM API from Java 25 -->
   <!-- <Listener className="org.apache.catalina.core.OpenSSLLifecycleListener" /> -->
   <!-- Prevent memory leaks due to use of particular java/javax APIs-->
   <Listener className="org.apache.catalina.core.JreMemoryLeakPreventionListener" />
