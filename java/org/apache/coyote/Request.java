@@ -167,7 +167,8 @@ public final class Request {
     private volatile ActionHook hook;
 
     private long bytesRead = 0;
-    // Time of the request - useful to avoid repeated calls to System.currentTime
+    // Time of the request - useful to avoid repeated calls to System.currentTime. Measured with System.nanoTime().
+    // -1 means that the request has not started.
     private long startTimeNanos = -1;
     private Instant startInstant = null;
     private long threadId = 0;
@@ -1086,7 +1087,8 @@ public final class Request {
     /**
      * Return the request start time in nanoseconds.
      *
-     * @return the start time in nanoseconds
+     * @return the start time in nanoseconds, as returned by {@link System#nanoTime()}, or -1 if the request has not
+     *             started
      */
     public long getStartTimeNanos() {
         return startTimeNanos;
@@ -1120,7 +1122,13 @@ public final class Request {
      * Mark the request start time.
      */
     public void markStartTime() {
-        startTimeNanos = System.nanoTime();
+        long now = System.nanoTime();
+        if (now == -1) {
+            // Valid time but it is also used to indicate that the request has not started. 1ns makes no difference
+            // here.
+            now++;
+        }
+        startTimeNanos = now;
         startInstant = Instant.now();
     }
 

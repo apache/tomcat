@@ -26,14 +26,19 @@ import org.easymock.EasyMock;
 
 public class TestUserDataHelper {
 
+    private static final String CONFIG = "org.apache.juli.logging.UserDataHelper.CONFIG";
     private static final String SUPPRESSION_TIME = "org.apache.juli.logging.UserDataHelper.SUPPRESSION_TIME";
 
+    private String originalConfig;
     private String originalSuppressionTime;
     private Log log;
 
     @Before
     public void setUp() {
+        originalConfig = System.getProperty(CONFIG);
         originalSuppressionTime = System.getProperty(SUPPRESSION_TIME);
+        // The tests are for this mode. Do not depend on the mode the JVM was started with.
+        System.setProperty(CONFIG, "INFO_THEN_DEBUG");
 
         log = EasyMock.createMock(Log.class);
         EasyMock.expect(Boolean.valueOf(log.isInfoEnabled())).andReturn(Boolean.TRUE).anyTimes();
@@ -43,10 +48,15 @@ public class TestUserDataHelper {
 
     @After
     public void tearDown() {
-        if (originalSuppressionTime == null) {
-            System.clearProperty(SUPPRESSION_TIME);
+        restore(CONFIG, originalConfig);
+        restore(SUPPRESSION_TIME, originalSuppressionTime);
+    }
+
+    private static void restore(String name, String value) {
+        if (value == null) {
+            System.clearProperty(name);
         } else {
-            System.setProperty(SUPPRESSION_TIME, originalSuppressionTime);
+            System.setProperty(name, value);
         }
     }
 
