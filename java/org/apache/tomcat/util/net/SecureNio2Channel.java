@@ -866,6 +866,12 @@ public class SecureNio2Channel extends Nio2Channel {
                                     sm.getString("channel.nio.ssl.unwrapFailNoRoom", unwrap.getStatus())));
                         }
                     }
+                } else if (unwrap.getStatus() == Status.CLOSED) {
+                    // Clean TLS close. Return any data read; the EOF is reported once there is none.
+                    if (read == 0) {
+                        return Integer.valueOf(-1);
+                    }
+                    break;
                 } else {
                     // Something else went wrong
                     throw new ExecutionException(
@@ -1082,6 +1088,13 @@ public class SecureNio2Channel extends Nio2Channel {
                                                 sm.getString("channel.nio.ssl.unwrapFailNoRoom", unwrap.getStatus()));
                                     }
                                 }
+                            } else if (unwrap.getStatus() == Status.CLOSED) {
+                                // Clean TLS close. Return any data read; the EOF is reported once there is none.
+                                if (read == 0) {
+                                    failed(new EOFException(), attach);
+                                    return;
+                                }
+                                break;
                             } else {
                                 // Something else went wrong
                                 throw new IOException(sm.getString("channel.nio.ssl.unwrapFail", unwrap.getStatus()));
@@ -1235,6 +1248,12 @@ public class SecureNio2Channel extends Nio2Channel {
                                     overflowState = OverflowState.PROCESSING;
                                 }
                             } else if (unwrap.getStatus() == Status.CLOSED) {
+                                // Clean TLS close. Return any data read; the EOF is reported once there is none.
+                                // Data may have been spilled into the socket read buffer.
+                                if (read == 0 && overflowState == OverflowState.NONE) {
+                                    failed(new EOFException(), attach);
+                                    return;
+                                }
                                 break;
                             } else {
                                 throw new IOException(sm.getString("channel.nio.ssl.unwrapFail", unwrap.getStatus()));
