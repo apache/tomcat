@@ -17,8 +17,10 @@
 package org.apache.catalina.tribes.membership.cloud;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
+import java.nio.file.Path;
 
 import org.junit.Assert;
 import org.junit.Assume;
@@ -107,6 +109,53 @@ public class TestKubernetesMembershipProvider {
             // A clear configuration error rather than a NumberFormatException
         }
         Assert.assertNull(service.getMembershipProvider());
+    }
+
+    /*
+     * Kubernetes mounts the namespace of the pod next to the service account token. Without a namespace in the
+     * environment, the provider must use it rather than the default "tomcat" namespace, where it would usually not be
+     * allowed to list pods and would never find the other members.
+     */
+    @Test
+    public void testNamespaceReadFromServiceAccount() throws Exception {
+        assumeNoNamespaceInEnvironment();
+        Path file = Files.createTempFile("namespace", null);
+        try {
+            // Kubernetes writes the namespace without a line ending, but tolerate one
+            Files.write(file, "shop\n".getBytes(StandardCharsets.US_ASCII));
+            KubernetesMembershipProvider provider = new KubernetesMembershipProvider();
+            provider.serviceAccountNamespacePath = file;
+            Assert.assertEquals("shop", provider.getNamespace());
+        } finally {
+            Files.delete(file);
+        }
+    }
+
+    @Test
+    public void testDefaultNamespaceWithoutServiceAccountNamespace() throws Exception {
+        assumeNoNamespaceInEnvironment();
+        KubernetesMembershipProvider provider = new KubernetesMembershipProvider();
+        provider.serviceAccountNamespacePath =
+                FileSystems.getDefault().getPath("does-not-exist-" + System.nanoTime(), "namespace");
+        Assert.assertEquals("tomcat", provider.getNamespace());
+    }
+
+    @Test
+    public void testDefaultNamespaceWithEmptyServiceAccountNamespace() throws Exception {
+        assumeNoNamespaceInEnvironment();
+        Path file = Files.createTempFile("namespace", null);
+        try {
+            KubernetesMembershipProvider provider = new KubernetesMembershipProvider();
+            provider.serviceAccountNamespacePath = file;
+            Assert.assertEquals("tomcat", provider.getNamespace());
+        } finally {
+            Files.delete(file);
+        }
+    }
+
+    private static void assumeNoNamespaceInEnvironment() {
+        Assume.assumeTrue(System.getenv(CloudMembershipProvider.CUSTOM_ENV_PREFIX + "NAMESPACE") == null);
+        Assume.assumeTrue(System.getenv("KUBERNETES_NAMESPACE") == null);
     }
 
     private static class ListenerCountingChannel extends GroupChannel {
