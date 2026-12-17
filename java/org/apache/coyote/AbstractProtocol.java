@@ -20,6 +20,8 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.SocketException;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
@@ -1089,11 +1091,45 @@ public abstract class AbstractProtocol<S> implements ProtocolHandler, MBeanRegis
         }
         stopAsyncTimeout();
         // Timeout any waiting processor
+        List<Processor> asyncProcessors = new ArrayList<>();
         for (Processor processor : waitingProcessors) {
             processor.timeoutAsync(Long.MIN_VALUE);
+            if (!processor.isUpgrade()) {
+                asyncProcessors.add(processor);
+            }
         }
+        awaitAsyncTimeouts(asyncProcessors);
 
         endpoint.stop();
+    }
+
+
+    /*
+     * The timeouts forced by stop() are dispatched to the executor. Once the endpoint stops, an event that has not
+     * started processing is discarded and the application is never notified. Wait until each processor has left the
+     * waiting processors. Depending on the protocol, that happens when processing of the event starts (HTTP/1.1, AJP)
+     * or when it has finished (HTTP/2 streams). The wait is limited by executorTerminationTimeoutMillis, the time that
+     * stopping the connector allows request processing threads to finish.
+     */
+    private void awaitAsyncTimeouts(List<Processor> processors) {
+        long waitMillis = endpoint.getExecutorTerminationTimeoutMillis();
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(waitMillis);
+        processors.removeIf(processor -> !waitingProcessors.contains(processor));
+        long remainingMillis = waitMillis;
+        while (remainingMillis > 0 && !processors.isEmpty()) {
+            try {
+                Thread.sleep(Math.min(50, remainingMillis));
+            } catch (InterruptedException e) {
+                Thread.interrupted();
+                break;
+            }
+            processors.removeIf(processor -> !waitingProcessors.contains(processor));
+            remainingMillis = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+        }
+        if (!processors.isEmpty() && waitMillis > 0) {
+            getLog().warn(sm.getString("abstractProtocol.stop.asyncTimeoutIncomplete",
+                    Integer.valueOf(processors.size()), Long.valueOf(waitMillis), getName()));
+        }
     }
 
 
