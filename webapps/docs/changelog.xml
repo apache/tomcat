@@ -726,6 +726,13 @@
         and writes to the correct part of the array of a buffer that is a slice
         of a larger buffer. (dsoumis)
       </fix>
+      <fix>
+        When using the FFM based OpenSSL implementation with both certificate
+        revocation lists and OCSP enabled, do not perform the OCSP check for a
+        client certificate that has no CRL until the certificate has been
+        verified. Treat a relative OCSP responder URL in a certificate as
+        invalid. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">
