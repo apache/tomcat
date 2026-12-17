@@ -522,13 +522,6 @@
       </update>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
       <fix>
-        Fix a bug in HTTP/2 where a blocking read of the request body treated
-        any wake-up without data, such as the receipt of an empty
-        <code>DATA</code> frame, as a read timeout and reset the stream. The
-        stream read timeout is now measured from the start of the read.
-        (abernal)
-      </fix>
-      <fix>
         When using HTTP/2, a blocking read of the request body now fails if the
         stream has been reset because of a malformed request, rather than ending
         as if the body was complete. (abernal)
@@ -778,6 +771,13 @@
         Compare the value of the HTTP/2 <code>te</code> request header to
         <code>trailers</code> case-insensitively, rather than resetting the
         stream when the value is not in lower case. (abernal)
+      </fix>
+      <fix>
+        Fix a bug in HTTP/2 where a blocking read of the request body treated
+        any wake-up without data, such as the receipt of an empty
+        <code>DATA</code> frame, as a read timeout and reset the stream. The
+        stream read timeout is now measured from the start of the read.
+        (abernal)
       </fix>
       <fix>
         When using OpenSSL, either via Tomcat Native or via FFM, use a different
