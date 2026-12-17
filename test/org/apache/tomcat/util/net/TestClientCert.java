@@ -16,10 +16,17 @@
  */
 package org.apache.tomcat.util.net;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
+
+import javax.net.ssl.HttpsURLConnection;
 
 import org.junit.Assert;
 import org.junit.Assume;
@@ -156,6 +163,46 @@ public class TestClientCert extends TomcatBaseTest {
         Tomcat tomcat = getTomcatInstance();
         int bodySize = tomcat.getConnector().getMaxSavePostSize() * 2;
         doTestClientCertPost(bodySize, true);
+    }
+
+    @Test
+    public void testClientCertPostExpectContinue() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        tomcat.start();
+
+        Assume.assumeFalse("LibreSSL does not allow renegotiation",
+                TesterSupport.isOpenSSLVariant(sslImplementationName, OpenSSLStatus.Name.LIBRESSL));
+        Assume.assumeFalse("BoringSSL does not allow TLS renegotiation",
+                TesterSupport.isOpenSSLVariant(sslImplementationName, OpenSSLStatus.Name.BORINGSSL));
+
+        try (Socket socket = HttpsURLConnection.getDefaultSSLSocketFactory().createSocket("localhost", getPort())) {
+            socket.setSoTimeout(10000);
+            OutputStream os = socket.getOutputStream();
+            os.write(("POST /protected HTTP/1.1\r\n" + "Host: localhost\r\n" + "Content-Length: 5\r\n" +
+                    "Expect: 100-continue\r\n" + "Connection: close\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1));
+            os.flush();
+
+            BufferedReader reader =
+                    new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.ISO_8859_1));
+            // The body must not be needed to get the 100 response
+            String statusLine = reader.readLine();
+            Assert.assertTrue(statusLine, statusLine.startsWith("HTTP/1.1 100"));
+            Assert.assertEquals("", reader.readLine());
+
+            byte[] body = new byte[5];
+            Arrays.fill(body, TesterSupport.DATA);
+            os.write(body);
+            os.flush();
+
+            statusLine = reader.readLine();
+            Assert.assertTrue(statusLine, statusLine.startsWith("HTTP/1.1 200"));
+            String last = statusLine;
+            String line;
+            while ((line = reader.readLine()) != null) {
+                last = line;
+            }
+            Assert.assertEquals("OK-5", last);
+        }
     }
 
     private void doTestClientCertPost(int bodySize, boolean expectProtectedFail)
