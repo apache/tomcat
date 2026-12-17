@@ -42,6 +42,15 @@ public abstract class WebSocketBaseTest extends TomcatBaseTest {
     }
 
 
+    /*
+     * A container only has a background process while it has sessions, including sessions that are waiting for the
+     * closing handshake to complete.
+     */
+    protected static int getBackgroundProcessCount() {
+        return BackgroundProcessManager.getInstance().getProcessCount();
+    }
+
+
     @After
     public void checkBackgroundProcessHasStopped() throws Exception {
         // Need to stop Tomcat to ensure background processed have been stopped.
