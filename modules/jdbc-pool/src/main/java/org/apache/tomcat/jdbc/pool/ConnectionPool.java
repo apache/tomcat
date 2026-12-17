@@ -3515,10 +3515,45 @@ public class ConnectionPool {
                 done = true;
                 throw x;
             } catch (InterruptedException x) {
-                // The queue waiter deregisters and fails itself when its
-                // caller is interrupted; no setup has claimed a connection
-                // here, so the future is complete from this caller's side.
-                done = true;
+                PooledConnection delivered = null;
+                if (pcFuture.isDone() && !pcFuture.isCancelled()) {
+                    try {
+                        delivered = pcFuture.get();
+                    } catch (InterruptedException y) {
+                        // No item was retrievable; keep the original interruption.
+                    } catch (ExecutionException | CancellationException y) {
+                        // The queue waiter was abandoned or cancelled and produced no item.
+                    }
+                }
+                if (delivered != null && configured.compareAndSet(false, true)) {
+                    // The queue handed a connection to its latch before this
+                    // caller observed the interrupt. Claim it so no other get()
+                    // or cancel() path can also retrieve it, fail the future
+                    // with the interruption and return the connection to the
+                    // pool asynchronously.
+                    done = true;
+                    SQLException interrupted = new SQLException(
+                            MessageFactory.get("connectionPool.poolWaitInterrupted"));
+                    interrupted.initCause(x);
+                    cause = interrupted;
+                    latch.countDown();
+                    final PooledConnection deliveredConnection = delivered;
+                    try {
+                        ConnectionPool.this.cancellator.execute(
+                                () -> discardInterruptedConnection(deliveredConnection));
+                    } catch (RuntimeException y) {
+                        // The executor is unbounded and never shut down, so this
+                        // is defensive. Return the connection inline rather than
+                        // stranding it.
+                        discardInterruptedConnection(deliveredConnection);
+                        log.warn(MessageFactory.get("connectionPool.unableToReturnTimedOutConnection"),
+                                PoolUtilities.maskCredentials(y));
+                    }
+                } else if (delivered == null) {
+                    // The queue waiter deregistered and failed itself when its
+                    // caller was interrupted; no connection was delivered.
+                    done = true;
+                }
                 throw x;
             }
             if (pc != null) {
@@ -3823,7 +3858,23 @@ public class ConnectionPool {
                     }
                 }
             } catch (SQLException x) {
-                log.debug("Unable to discard a timed-out asynchronous connection.",
+                log.debug("Unable to discard an abandoned or interrupted asynchronous connection.",
+                        PoolUtilities.maskCredentials(x));
+            }
+        }
+
+        /**
+         * Returns the connection delivered to an interrupted async waiter to
+         * the pool. The cleanup runs on the cancellation executor, so a driver
+         * operation during the hand-back does not delay the interrupted get().
+         *
+         * @param pooled the connection delivered to the interrupted waiter
+         */
+        private void discardInterruptedConnection(PooledConnection pooled) {
+            try {
+                discardProducedConnection(pooled);
+            } catch (Exception x) {
+                log.warn(MessageFactory.get("connectionPool.unableToReturnTimedOutConnection"),
                         PoolUtilities.maskCredentials(x));
             }
         }
