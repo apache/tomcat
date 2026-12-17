@@ -651,6 +651,78 @@ public class TestWsRemoteEndpointImplBase {
     }
 
     /*
+     * A failure to write the close frame is not reported to the end point's error handling when the session is closed
+     * abnormally. That depends on the value of the close code as an application may use its own CloseCode
+     * implementation.
+     */
+    @Test
+    public void testFailedCloseFrameClosedAbnormally() throws Exception {
+        doTestFailedCloseFrameClosedAbnormally(CloseReason.CloseCodes.CLOSED_ABNORMALLY);
+    }
+
+    @Test
+    public void testFailedCloseFrameCustomClosedAbnormally() throws Exception {
+        doTestFailedCloseFrameClosedAbnormally(() -> 1006);
+    }
+
+    private void doTestFailedCloseFrameClosedAbnormally(CloseReason.CloseCode closeCode) throws Exception {
+        WireEndpoint endpoint = new WireEndpoint();
+        endpoint.setTransformation(new PassthroughTransformation());
+        RecordingLocalEndpoint localEndpoint = new RecordingLocalEndpoint();
+        WsSession session = newRealSession(endpoint, localEndpoint);
+
+        // The write of the close frame fails
+        endpoint.failWriteNumber = 1;
+        session.close(new CloseReason(closeCode, ""));
+
+        assertClosedWithoutError(session, localEndpoint, endpoint);
+    }
+
+    /*
+     * As above, but a write has already failed when the session is closed so there is no attempt to write the close
+     * frame.
+     */
+    @Test
+    public void testCloseAfterFailedWriteClosedAbnormally() throws Exception {
+        doTestCloseAfterFailedWriteClosedAbnormally(CloseReason.CloseCodes.CLOSED_ABNORMALLY);
+    }
+
+    @Test
+    public void testCloseAfterFailedWriteCustomClosedAbnormally() throws Exception {
+        doTestCloseAfterFailedWriteClosedAbnormally(() -> 1006);
+    }
+
+    private void doTestCloseAfterFailedWriteClosedAbnormally(CloseReason.CloseCode closeCode) throws Exception {
+        WireEndpoint endpoint = new WireEndpoint();
+        endpoint.setTransformation(new PassthroughTransformation());
+        RecordingLocalEndpoint localEndpoint = new RecordingLocalEndpoint();
+        WsSession session = newRealSession(endpoint, localEndpoint);
+
+        // The application closes the session when it is told that the write failed
+        endpoint.failWriteNumber = 1;
+        endpoint.failAfterBytes = 6;
+        endpoint.sendBytesByCompletion(ByteBuffer.wrap(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 }), result -> {
+            try {
+                session.close(new CloseReason(closeCode, ""));
+            } catch (IOException ioe) {
+                throw new IllegalStateException(ioe);
+            }
+        });
+
+        assertClosedWithoutError(session, localEndpoint, endpoint);
+        // No close frame after the incomplete frame
+        Assert.assertArrayEquals(new byte[] { (byte) 0x82, 8, 1, 2, 3, 4 }, endpoint.wire.toByteArray());
+    }
+
+    private static void assertClosedWithoutError(WsSession session, RecordingLocalEndpoint local,
+            TestEndpoint endpoint) {
+        Assert.assertFalse(session.isOpen());
+        Assert.assertEquals(0, local.errorCount);
+        Assert.assertEquals(1, local.closeCount);
+        Assert.assertEquals(1, endpoint.closeCount);
+    }
+
+    /*
      * On the server a failed write closes the end point directly while the session is closed, on another thread, when
      * the failure is reported. The encoders must only be destroyed once.
      */
