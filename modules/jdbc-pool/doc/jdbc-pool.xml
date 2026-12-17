@@ -832,6 +832,29 @@
        entries out from under a live cache, and the cache therefore refuses to park
        statements at all in that order.
     </p>
+    <p><strong>Note:</strong> the properties a recycled statement is restored to are the ones
+       it reported when it was prepared. Some drivers apply the query timeout to the session
+       rather than to the statement, so that <code>setQueryTimeout()</code> on one statement
+       changes the timeout of every statement of the connection. H2 is the only driver known
+       to do this. With such a driver:
+    </p>
+    <ul>
+      <li>A statement prepared while a query timeout set through another statement of the
+          connection is in effect records that timeout as its own, and the cache puts it back
+          each time the statement is recycled. The timeout can therefore stay in effect on
+          the connection, including for later borrowers, after the application has reset it
+          or has closed the statement it set it on.</li>
+      <li>A statement in the cache does not keep the timeout it was prepared with when a
+          timeout is set through another statement in the meantime. The pool does this itself
+          when it validates the connection with a <code>validationQuery</code> and a
+          <code>validationQueryTimeout</code>. A
+          <code>QueryTimeoutInterceptor</code> must therefore be listed <em>before</em> the
+          cache, so that it applies its timeout to every statement the cache serves.</li>
+    </ul>
+    <p>Neither applies to a driver that keeps the query timeout per statement. The drivers for
+       Apache Derby, HSQLDB, MariaDB, Microsoft SQL Server, MySQL, PostgreSQL and SQLite are
+       known to do so.
+    </p>
     <attributes>
       <attribute name="prepared" required="false">
         <p>(boolean as String) Enable caching of <code>PreparedStatement</code>
@@ -871,6 +894,18 @@
        pool backed by an <code>XADataSource</code> the first of these is the normal route an application takes to
        its connection, so the pool logs a warning at startup when a positive query timeout is configured on such
        a pool.
+    </p>
+    <p><strong>Note:</strong> when combined with
+       <code>org.apache.tomcat.jdbc.pool.interceptor.StatementCache</code>, a statement served from the cache keeps
+       the query timeout it was prepared with, so the order of the two interceptors in the
+       <code>jdbcInterceptors</code> attribute does not normally matter. The exception is a driver that applies the
+       query timeout to the session rather than to the statement, so that setting it on one statement changes it
+       for every statement of the connection. H2 is the only driver known to do this. With such a driver, and only
+       with such a driver, this interceptor must be listed <em>before</em> the statement cache. The cache serves a
+       hit without invoking the rest of the interceptor chain, so an interceptor listed after the cache does not
+       see cached statements on reuse and those statements execute with whichever timeout was last set on the
+       connection. The drivers for Apache Derby, HSQLDB, MariaDB, Microsoft SQL Server, MySQL, PostgreSQL and
+       SQLite are known to keep the query timeout per statement and work in either order.
     </p>
     <attributes>
       <attribute name="queryTimeout" required="false">
