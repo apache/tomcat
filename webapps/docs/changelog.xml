@@ -1104,6 +1104,11 @@
         released by a graceful pool close, instead of skipping the configured
         transaction termination on those paths. (remm)
       </fix>
+      <fix>
+        Remove a connection from the busy queue when it is returned to a
+        gracefully closed pool, instead of releasing it while leaving it
+        counted as active and retained by the pool. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Other">
