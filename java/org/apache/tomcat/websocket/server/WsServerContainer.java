@@ -441,14 +441,21 @@ public class WsServerContainer extends WsWebSocketContainer implements ServerCon
 
 
     /**
-     * Register the link between the HTTP session and WebSocket session if the HTTP session is authenticated.
-     *
-     * @param key         The key to use to identify the HTTP session (session IDs can change)
-     * @param wsSession   The WebSocket session
-     * @param httpSession The HTTP session
+     * {@inheritDoc} Overridden to make it visible to other classes in this package.
      */
-    protected void registerSession(Object key, WsSession wsSession, Object httpSession) {
+    @Override
+    protected void registerSession(Object key, WsSession wsSession) {
         super.registerSession(key, wsSession);
+    }
+
+
+    /**
+     * Associates a WebSocket session with the authenticated HTTP session it was created from, if any.
+     *
+     * @param wsSession   the WebSocket session
+     * @param httpSession the HTTP session, may be {@code null}
+     */
+    void registerAuthenticatedSession(WsSession wsSession, Object httpSession) {
         if (wsSession.isOpen() && wsSession.getUserPrincipal() != null && httpSession != null) {
             registerAuthenticatedSession(wsSession, (HttpSession) httpSession);
         }

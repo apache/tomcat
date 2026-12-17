@@ -144,6 +144,8 @@ public class WsHttpUpgradeHandler implements InternalHttpUpgradeHandler {
             // WsFrame adds the necessary final transformations. Copy the
             // completed transformation chain to the remote end point.
             wsRemoteEndpointServer.setTransformation(wsFrame.getTransformation());
+            // Register before onOpen so that Session.getOpenSessions() includes this session
+            webSocketContainer.registerSession(serverEndpointConfig.getPath(), wsSession);
             try {
                 ep.onOpen(wsSession, serverEndpointConfig);
             } catch (Throwable t) {
@@ -159,16 +161,16 @@ public class WsHttpUpgradeHandler implements InternalHttpUpgradeHandler {
                 closeSessionAfterError(new CloseReason(CloseCodes.CLOSED_ABNORMALLY, t.getMessage()));
                 throw new IllegalArgumentException(t);
             }
-            webSocketContainer.registerSession(serverEndpointConfig.getPath(), wsSession, session);
+            webSocketContainer.registerAuthenticatedSession(wsSession, session);
         } catch (DeploymentException e) {
             throw new IllegalArgumentException(e);
         } catch (RuntimeException e) {
             /*
-             * Something went wrong after the session was created. The session is not registered with the container, so
-             * the session close timeout processing will never see it and destroy() below does not use it. Close the
-             * session here, so that the instance manager releases the end point instance and the encoders. Note: the
-             * session may already be closing or closed, for example if the end point's onOpen method threw the
-             * exception handled above, in which case this completes that close process rather than starting a new one.
+             * Something went wrong after the session was created. The session may not have been registered with the
+             * container yet and destroy() below does not use it. Close the session here, so that it is unregistered
+             * and the instance manager releases the end point instance and the encoders. Note: the session may
+             * already be closing or closed, for example if the end point's onOpen method threw the exception handled
+             * above, in which case this completes that close process rather than starting a new one.
              */
             closeSessionAfterError(
                     new CloseReason(CloseCodes.CLOSED_ABNORMALLY, sm.getString("wsHttpUpgradeHandler.initFailed")));
