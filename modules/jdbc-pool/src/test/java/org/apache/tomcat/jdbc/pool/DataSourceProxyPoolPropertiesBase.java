@@ -143,6 +143,15 @@ abstract class DataSourceProxyPoolPropertiesBase extends JdbcPoolBaseTest {
     }
 
     @Test
+    void aNullPoolConfigurationIsRejectedWithAClearMessage() {
+        IllegalArgumentException failure = Assertions.assertThrows(IllegalArgumentException.class,
+                () -> new ConnectionPool(null),
+                "a null pool configuration must fail with an explicit null-configuration error");
+        Assertions.assertTrue(failure.getMessage().contains("PoolConfiguration cannot be null"),
+                "the failure must explain the null configuration, was: " + failure.getMessage());
+    }
+
+    @Test
     void replacingTheConfigurationBeforePoolStartIsAccepted() {
         DataSource ds = new DataSource();
         PoolProperties properties = replacementProperties();
