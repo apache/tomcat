@@ -921,6 +921,15 @@
         Previously the renegotiation needed to obtain a client certificate
         failed and the connection was closed. (abernal)
       </fix>
+      <fix>
+        <bug>70416</bug>: When stopping a connector, wait for up to
+        <code>executorTerminationTimeoutMillis</code> for the timeouts of the
+        asynchronous requests that are still in progress to be processed by a
+        container thread before stopping the endpoint. Previously, a timeout
+        whose processing had not started by then was discarded and the
+        <code>AsyncListener</code> was never notified. Patch submitted by
+        Minseok Jang.
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
