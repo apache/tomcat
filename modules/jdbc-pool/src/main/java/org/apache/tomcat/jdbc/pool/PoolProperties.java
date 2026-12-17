@@ -55,8 +55,9 @@ import org.apache.tomcat.jdbc.pool.util.MessageFactory;
  * the monitor, so a copy taken under it is not a consistent snapshot of those fields against a concurrent write.
  * <p>
  * This class is a programmatic configuration surface and returns raw configured values: {@link #getPassword()},
- * {@link #getUrl()}, {@link #getConnectionProperties()}, {@link #getJdbcInterceptors()} and the database-properties
- * entries are not masked here. The bean ({@link DataSourceProxy}) and JMX
+ * {@link #getUrl()}, {@link #getConnectionProperties()}, {@link #getInitSQL()}, {@link #getInitSQLs()},
+ * {@link #getValidationQuery()}, {@link #getJdbcInterceptors()} and the database-properties entries are not masked
+ * here. The bean ({@link DataSourceProxy}) and JMX
  * ({@link org.apache.tomcat.jdbc.pool.jmx.ConnectionPool}) surfaces that publish the same configuration mask
  * credentials for display; code that exposes configuration across a security boundary should use those masked
  * accessors rather than this object.
@@ -68,6 +69,9 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
 
     /** The mask the {@link #toString()} dump prints in place of a password. */
     private static final String PASSWORD_MASK = "********";
+
+    /** The display placeholder printed in place of SQL statement text. */
+    private static final String SQL_MASK = "<sql>";
 
     /**
      * Constructs a PoolProperties with default values and a generated default pool name. The counter makes the names of
@@ -1472,7 +1476,7 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
                             // embed a credential in syntax the credential
                             // masker does not know. The dump reports only the
                             // presence of the statement.
-                            buf.append(value == null ? "null" : "<sql>");
+                            buf.append(value == null ? "null" : SQL_MASK);
                         } else {
                             buf.append(value == null ? "null" : sanitizeForLog(String.valueOf(value)));
                         }
@@ -1489,7 +1493,7 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
             // ALL_PROPERTIES. Report its presence without printing the SQL, as
             // the single initSQL field above does.
             if (initSQLs != null && initSQLs.length > 0) {
-                buf.append("initSQLs=<sql>; ");
+                buf.append("initSQLs=").append(SQL_MASK).append("; ");
             }
         } catch (Exception x) {
             // Shouldn't happen
@@ -1704,6 +1708,41 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
             i++;
         }
         return decoded.toString();
+    }
+
+
+    /**
+     * Returns a display placeholder in place of configured SQL statement text, or {@code null} when no statement is
+     * configured. SQL is application-shaped and can embed credentials in syntax {@link #maskCredentials(String)} does
+     * not recognise, so display surfaces report only whether a statement is configured; use the programmatic
+     * configuration accessors for the raw SQL.
+     *
+     * @param sql the configured SQL statement, may be {@code null}
+     *
+     * @return {@code null} when {@code sql} is {@code null}, otherwise the SQL display placeholder
+     */
+    public static String maskSql(String sql) {
+        return sql == null ? null : SQL_MASK;
+    }
+
+
+    /**
+     * Returns an unmodifiable display view of configured SQL statements with one display placeholder per statement,
+     * preserving the collection shape without exposing statement text.
+     *
+     * @param statements the configured statements, may be {@code null}
+     *
+     * @return an unmodifiable placeholder collection, empty when no statements are configured
+     */
+    public static Collection<String> maskSqlStatements(Collection<String> statements) {
+        if (statements == null || statements.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<String> masked = new ArrayList<>(statements.size());
+        for (int i = 0; i < statements.size(); i++) {
+            masked.add(SQL_MASK);
+        }
+        return Collections.unmodifiableList(masked);
     }
 
 
