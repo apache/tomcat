@@ -203,7 +203,8 @@ public class RequestInfo {
         // Not perfect, but good enough to avoid returning strange values due to
         // concurrent updates.
         long startTime = req.getStartTimeNanos();
-        if (getStage() == Constants.STAGE_ENDED || startTime < 0) {
+        // Any other value, including a negative one, is a valid System.nanoTime() value
+        if (getStage() == Constants.STAGE_ENDED || startTime == -1) {
             return 0;
         } else {
             return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startTime);
