@@ -2042,21 +2042,22 @@ public class PoolProperties implements PoolConfiguration, Cloneable, Serializabl
 
 
     /**
-     * Whether a candidate credential begins with digits followed by a path, fragment or value boundary, the shape a
-     * host:port authority followed by a path or fragment also has. The numeric prefix is what lets this helper leave
-     * {@code host:5432/db?mail=admin@corp.com} and {@code host:80#frag@x} readable instead of masking their host and
-     * path. A password whose own prefix is purely numeric and followed by one of those characters remains ambiguous
-     * and is not masked; no URL-shaped scan can distinguish the two.
+     * Whether a candidate credential begins with digits followed by a path, query, fragment or value boundary, the
+     * shape a host:port authority followed by a path, query or fragment also has. The numeric prefix is what lets this
+     * helper leave {@code host:5432/db?mail=admin@corp.com}, {@code host:5432?mail=admin@corp.com} and
+     * {@code host:80#frag@x} readable instead of masking their host and query or path. A password whose own prefix is
+     * purely numeric and followed by one of those characters remains ambiguous and is not masked; no URL-shaped scan
+     * can distinguish the two.
      *
      * @param candidate the text between the first colon and the last '@'
      *
-     * @return {@code true} when the candidate looks like a host:port followed by a path or fragment
+     * @return {@code true} when the candidate looks like a host:port followed by a path, query or fragment
      */
     private static boolean looksLikePortAndPath(String candidate) {
         int delimiter = -1;
         for (int i = 0; i < candidate.length(); i++) {
             char c = candidate.charAt(i);
-            if (c == '/' || c == '#' || isWhitespace(c)) {
+            if (c == '/' || c == '?' || c == '#' || isWhitespace(c)) {
                 delimiter = i;
                 break;
             }
