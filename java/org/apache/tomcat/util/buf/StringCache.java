@@ -241,10 +241,12 @@ public class StringCache {
         synchronized (bcStats) {
             bcCache = null;
             bcCount = 0;
+            bcStats.clear();
         }
         synchronized (ccStats) {
             ccCache = null;
             ccCount = 0;
+            ccStats.clear();
         }
     }
 
@@ -322,13 +324,9 @@ public class StringCache {
                                 ByteEntry entry = list.get(i);
                                 tempChunk.setBytes(entry.name, 0, entry.name.length);
                                 int insertPos = findClosest(tempChunk, tempbcCache, n);
-                                if (insertPos == n) {
-                                    tempbcCache[n + 1] = entry;
-                                } else {
-                                    System.arraycopy(tempbcCache, insertPos + 1, tempbcCache, insertPos + 2,
-                                            n - insertPos - 1);
-                                    tempbcCache[insertPos + 1] = entry;
-                                }
+                                System.arraycopy(tempbcCache, insertPos + 1, tempbcCache, insertPos + 2,
+                                        n - insertPos - 1);
+                                tempbcCache[insertPos + 1] = entry;
                                 n++;
                             }
                             tempMap.remove(key);
@@ -346,6 +344,9 @@ public class StringCache {
                         // Allocate new ByteEntry for the lookup
                         ByteEntry entry = new ByteEntry();
                         entry.value = value;
+                        // The actions are part of the key so they must be set before the lookup
+                        entry.malformedInputAction = malformedInputAction;
+                        entry.unmappableCharacterAction = unmappableCharacterAction;
                         int[] count = bcStats.get(entry);
                         if (count == null) {
                             int end = bc.getEnd();
@@ -355,8 +356,6 @@ public class StringCache {
                             System.arraycopy(bc.getBuffer(), start, entry.name, 0, end - start);
                             // Set encoding
                             entry.charset = bc.getCharset();
-                            entry.malformedInputAction = malformedInputAction;
-                            entry.unmappableCharacterAction = unmappableCharacterAction;
                             // Initialize occurrence count to one
                             count = new int[1];
                             count[0] = 1;
@@ -437,13 +436,9 @@ public class StringCache {
                                 CharEntry entry = list.get(i);
                                 tempChunk.setChars(entry.name, 0, entry.name.length);
                                 int insertPos = findClosest(tempChunk, tempccCache, n);
-                                if (insertPos == n) {
-                                    tempccCache[n + 1] = entry;
-                                } else {
-                                    System.arraycopy(tempccCache, insertPos + 1, tempccCache, insertPos + 2,
-                                            n - insertPos - 1);
-                                    tempccCache[insertPos + 1] = entry;
-                                }
+                                System.arraycopy(tempccCache, insertPos + 1, tempccCache, insertPos + 2,
+                                        n - insertPos - 1);
+                                tempccCache[insertPos + 1] = entry;
                                 n++;
                             }
                             tempMap.remove(key);

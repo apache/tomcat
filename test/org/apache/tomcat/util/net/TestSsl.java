@@ -23,6 +23,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.Reader;
+import java.nio.charset.StandardCharsets;
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -129,6 +130,56 @@ public class TestSsl extends TomcatBaseTest {
         Assert.assertTrue(res.toString().indexOf("<a href=\"../helloworld.html\">") > 0);
         Assert.assertTrue("Checking no client issuer has been requested",
                 TesterSupport.getLastClientAuthRequestedIssuerCount() == 0);
+    }
+
+
+    /*
+     * With TLS 1.3 a client may send its request followed by close_notify and half-close the connection, RFC 8446
+     * section 6.1. The response must still be sent. With the OpenSSL based engines the response cannot be written
+     * once close_notify has been received so they are not tested.
+     */
+    @Test
+    public void testRequestFollowedByCloseNotify() throws Exception {
+        Assume.assumeFalse(useOpenSSL);
+        Assume.assumeTrue(Arrays.asList(SSLContext.getDefault().getSupportedSSLParameters().getProtocols())
+                .contains("TLSv1.3"));
+
+        ClientSSLSocketFactory clientSSLSocketFactory = TesterSupport.configureClientSsl();
+
+        Tomcat tomcat = getTomcatInstance();
+        Context ctxt = getProgrammaticRootContext();
+        Tomcat.addServlet(ctxt, "TesterServlet", new TesterServlet());
+        ctxt.addServletMapping("/", "TesterServlet");
+
+        TesterSupport.initSsl(tomcat);
+        TesterSupport.configureSSLImplementation(tomcat, sslImplementationName, useOpenSSL);
+        for (SSLHostConfig sslHostConfig : tomcat.getConnector().findSslHostConfigs()) {
+            sslHostConfig.setProtocols("TLSv1.3");
+        }
+
+        tomcat.start();
+
+        // The request and the close_notify may be read separately so repeat
+        for (int i = 0; i < 10; i++) {
+            try (SSLSocket socket = (SSLSocket) clientSSLSocketFactory.createSocket("localhost", getPort())) {
+                socket.setSoTimeout(10000);
+                OutputStream os = socket.getOutputStream();
+                os.write(("GET / HTTP/1.1" + CRLF + "Host: localhost" + CRLF + "Connection: close" + CRLF + CRLF)
+                        .getBytes(StandardCharsets.ISO_8859_1));
+                os.flush();
+                // Sends close_notify and then closes the output
+                socket.shutdownOutput();
+
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                byte[] buf = new byte[1024];
+                int n;
+                while ((n = socket.getInputStream().read(buf)) != -1) {
+                    baos.write(buf, 0, n);
+                }
+                String response = new String(baos.toByteArray(), StandardCharsets.ISO_8859_1);
+                Assert.assertTrue(response, response.startsWith("HTTP/1.1 200"));
+            }
+        }
     }
 
 

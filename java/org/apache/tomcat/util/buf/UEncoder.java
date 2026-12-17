@@ -119,6 +119,12 @@ public final class UEncoder {
                             i++;
                         }
                     }
+                    if (c2b.isUnderflow()) {
+                        // An unpaired high surrogate. Replace it here, as the
+                        // encoder does for an unpaired low surrogate.
+                        c2b.recycle();
+                        bb.append((byte) '?');
+                    }
                 }
 
                 urlEncode(output, bb);

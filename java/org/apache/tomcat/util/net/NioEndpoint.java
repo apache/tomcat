@@ -1286,6 +1286,8 @@ public class NioEndpoint extends AbstractNetworkChannelEndpoint<NioChannel,Socke
                                 if (log.isTraceEnabled()) {
                                     log.trace("Connection is keep alive, registering back for OP_READ");
                                 }
+                                // Wait for the next request from the end of the transfer
+                                socketWrapper.updateLastRead();
                                 reg(sk, socketWrapper, SelectionKey.OP_READ);
                                 break;
                             }
@@ -1753,6 +1755,8 @@ public class NioEndpoint extends AbstractNetworkChannelEndpoint<NioChannel,Socke
                             // Ensure a spurious wake-up doesn't trigger a duplicate registration
                             if (!readBlocking) {
                                 readBlocking = true;
+                                // Time spent before the read started must not count towards the time spent waiting for the client
+                                updateLastRead();
                                 registerReadInterest();
                             }
                             try {

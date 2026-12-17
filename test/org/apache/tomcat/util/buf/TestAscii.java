@@ -61,5 +61,36 @@ public class TestAscii {
         Assert.assertEquals(value, String.valueOf(result));
     }
 
+    @Test
+    public void testParseLongOffset() {
+        byte[] bytes = "x123x".getBytes();
+        Assert.assertEquals(12, Ascii.parseLong(bytes, 1, 2));
+    }
 
+    @Test
+    public void testParseLongInvalid() {
+        byte[] bytes = "1a".getBytes();
+        Assert.assertThrows(NumberFormatException.class, () -> Ascii.parseLong(null, 0, 1));
+        Assert.assertThrows(NumberFormatException.class, () -> Ascii.parseLong(bytes, 0, 0));
+        Assert.assertThrows(NumberFormatException.class, () -> Ascii.parseLong(bytes, 0, -1));
+        // Not a digit at the start, or later
+        Assert.assertThrows(NumberFormatException.class, () -> Ascii.parseLong(bytes, 1, 1));
+        Assert.assertThrows(NumberFormatException.class, () -> Ascii.parseLong(bytes, 0, 2));
+        // A byte that would be a digit if its high bit were ignored
+        Assert.assertThrows(NumberFormatException.class,
+                () -> Ascii.parseLong(new byte[] { (byte) ('1' | 0x80) }, 0, 1));
+    }
+
+    @Test
+    public void testToLower() {
+        Assert.assertEquals('a', Ascii.toLower('A'));
+        Assert.assertEquals('z', Ascii.toLower('Z'));
+        Assert.assertEquals('a', Ascii.toLower('a'));
+        Assert.assertEquals('@', Ascii.toLower('@'));
+        Assert.assertEquals('[', Ascii.toLower('['));
+        // Only ASCII letters change, and only the low byte is used
+        Assert.assertEquals(0xC0, Ascii.toLower(0xC0));
+        Assert.assertEquals('a', Ascii.toLower(0x100 + 'A'));
+        Assert.assertEquals(0xC1, Ascii.toLower((byte) 0xC1));
+    }
 }

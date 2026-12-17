@@ -76,9 +76,31 @@ public class TesterSslEnginePair {
     public byte[] wrapRecord(int size, ByteBuffer netIn) throws Exception {
         byte[] payload = new byte[size];
         Arrays.fill(payload, (byte) 'a');
-        SSLEngineResult result = client.wrap(ByteBuffer.wrap(payload), netIn);
+        // The engine needs a full packet of room, netIn may hold a record already
+        ByteBuffer record = ByteBuffer.allocate(client.getSession().getPacketBufferSize());
+        SSLEngineResult result = client.wrap(ByteBuffer.wrap(payload), record);
         Assert.assertEquals(Status.OK, result.getStatus());
+        record.flip();
+        netIn.put(record);
         return Arrays.copyOf(payload, result.bytesConsumed());
+    }
+
+
+    /**
+     * Encrypts a close_notify alert from the client into {@code netIn}.
+     *
+     * @param netIn  The buffer to write the alert to
+     *
+     * @throws Exception if the alert cannot be encrypted
+     */
+    public void wrapCloseNotify(ByteBuffer netIn) throws Exception {
+        client.closeOutbound();
+        // The engine needs a full packet of room, netIn may hold a record already
+        ByteBuffer alert = ByteBuffer.allocate(client.getSession().getPacketBufferSize());
+        SSLEngineResult result = client.wrap(ByteBuffer.allocate(0), alert);
+        Assert.assertEquals(Status.CLOSED, result.getStatus());
+        alert.flip();
+        netIn.put(alert);
     }
 
 

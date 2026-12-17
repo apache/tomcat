@@ -478,6 +478,43 @@
         pipeline without being destroyed so that it can be added to a pipeline
         again. (markt)
       </add>
+      <fix>
+        When the <code>org.apache.tomcat.util.buf.UriUtil.WAR_SEPARATOR</code>
+        system property is set to a hexadecimal digit, do not mistake the end
+        of an encoded character followed by <code>/</code> for the separator
+        when building JAR URLs, converting WAR URLs to JAR URLs or finding the
+        WAR file that a WAR URL refers to. (dsoumis)
+      </fix>
+      <fix>
+        When a redirect location is converted to an absolute URL, encode an
+        unpaired high surrogate as <code>%3f</code> in its own position, as is
+        already done for an unpaired low surrogate, rather than dropping it or
+        moving it after the characters that follow it. (dsoumis)
+      </fix>
+      <fix>
+        Correct the handling of security constraints defined via the
+        <code>@ServletSecurity</code> annotation or a call to
+        <code>ServletRegistration.Dynamic.setServletSecurity()</code> so that,
+        as required by the Servlet specification, they are replaced by a later
+        call to <code>setServletSecurity()</code>. Previously, such constraints
+        were treated as if they had been defined in <code>web.xml</code> so the
+        later call was ignored for any URL pattern that already had a
+        constraint. (markt)
+      </fix>
+      <fix>
+        When calculating the expected digest for DIGEST authentication from a
+        cleartext password, fail the authentication if the user name, the realm
+        name or the password contains a character that cannot be represented in
+        the character encoding being used. Previously, each such character was
+        replaced with <code>?</code> so different values could result in the
+        same digest. (markt)
+      </fix>
+      <fix>
+        Fix the session expiry query of <code>DataSourceStore</code> overflowing
+        a 32 bit integer on some databases when a session has a maximum inactive
+        interval longer than about 24.8 days, which stopped expired sessions
+        from being removed from the store. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
@@ -508,13 +545,6 @@
         Remove support for HTTP 0.9. (markt)
       </update>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
-      <fix>
-        Fix a bug in HTTP/2 where a blocking read of the request body treated
-        any wake-up without data, such as the receipt of an empty
-        <code>DATA</code> frame, as a read timeout and reset the stream. The
-        stream read timeout is now measured from the start of the read.
-        (abernal)
-      </fix>
       <fix>
         When using HTTP/2, a blocking read of the request body now fails if the
         stream has been reset because of a malformed request, rather than ending
@@ -767,12 +797,106 @@
         stream when the value is not in lower case. (abernal)
       </fix>
       <fix>
+        Fix a bug in HTTP/2 where a blocking read of the request body treated
+        any wake-up without data, such as the receipt of an empty
+        <code>DATA</code> frame, as a read timeout and reset the stream. The
+        stream read timeout is now measured from the start of the read.
+        (abernal)
+      </fix>
+      <fix>
         When using OpenSSL, either via Tomcat Native or via FFM, use a different
         TLS session ID context for each TLS virtual host so that a TLS session
         established with one TLS virtual host can not be resumed with another.
         With Tomcat Native, a TLS virtual host that is configured with
         pre-shared keys continues to use the default TLS session ID context.
         (markt)
+      </fix>
+      <fix>
+        Fix the training of the byte cache of the <code>StringCache</code> so
+        that it counts how often each string is used. Previously every string
+        was counted once, so the cache did not hold the most used strings.
+        (dsoumis)
+      </fix>
+      <fix>
+        Ensure that resetting the <code>StringCache</code> also clears the
+        counts gathered to train the cache, so that training starts again from
+        nothing. (dsoumis)
+      </fix>
+      <fix>
+        Fix appending to a <code>ByteChunk</code> or <code>CharChunk</code>
+        with an output channel after all of its content had been read up to
+        its limit. Appending a single byte or character failed with an
+        <code>ArrayIndexOutOfBoundsException</code> and appending more than the
+        limit to a <code>ByteChunk</code> never returned. (dsoumis)
+      </fix>
+      <fix>
+        When reading a single byte or character from a <code>ByteChunk</code>
+        or <code>CharChunk</code> whose input channel returns without adding
+        any data, throw an <code>IOException</code> rather than reading beyond
+        the end of the chunk. (dsoumis)
+      </fix>
+      <fix>
+        When a <code>MessageBytes</code> copies bytes or characters from
+        another <code>MessageBytes</code>, clear its cached hash code and
+        numeric value so they describe the copied content. (dsoumis)
+      </fix>
+      <fix>
+        Fix <code>Utf8Encoder</code> so that it reads from and writes to the
+        correct part of the array of a buffer that is a slice of a larger
+        buffer. (dsoumis)
+      </fix>
+      <fix>
+        Fix <code>C2BConverter</code> so that, when converting a
+        <code>CharBuffer</code> into a <code>ByteBuffer</code>, it reads from
+        and writes to the correct part of the array of a buffer that is a slice
+        of a larger buffer. (dsoumis)
+      </fix>
+      <fix>
+        Fix <code>C2BConverter</code> so that a character it holds back
+        between conversions, such as the first half of a surrogate pair, is no
+        longer lost when the next conversion has no input, does not have room
+        for the complete character, or starts with a surrogate pair after a
+        held back character that is malformed. (dsoumis)
+      </fix>
+      <fix>
+        Fix <code>B2CConverter</code> so that, when converting a
+        <code>ByteBuffer</code> into a <code>CharBuffer</code>, it reads from
+        and writes to the correct part of the array of a buffer that is a slice
+        of a larger buffer. (dsoumis)
+      </fix>
+      <fix>
+        When using the FFM based OpenSSL implementation with both certificate
+        revocation lists and OCSP enabled, do not perform the OCSP check for a
+        client certificate that has no CRL until the certificate has been
+        verified. Treat a relative OCSP responder URL in a certificate as
+        invalid. (markt)
+      </fix>
+      <fix>
+        When a TLS 1.3 client sends its request and then closes the connection
+        or half-closes it, process the TLS records that were received before
+        the end of the stream rather than discarding them and closing the
+        connection without a response. With OpenSSL the response still cannot be
+        sent. (abernal)
+      </fix>
+      <fix>
+        When a servlet starts a blocking read of the request body some time
+        after the request headers were read, measure the read timeout from the
+        start of the read rather than from the time the headers were read.
+        (abernal)
+      </fix>
+      <fix>
+        When a response sent using sendfile does not complete while the request
+        is being processed, measure the keep-alive timeout from the end of the
+        transfer rather than from the time the request was read, so that the
+        connection is not closed as soon as the transfer completes. (abernal)
+      </fix>
+      <fix>
+        Send the <code>100 (Continue)</code> response before reading the request
+        body when a TLS renegotiation is required to obtain the client
+        certificate for a request that used <code>Expect: 100-continue</code>.
+        Previously the body was read without the 100 response, so a client that
+        waited for it timed out and the request failed authentication.
+        (abernal)
       </fix>
     </changelog>
   </subsection>
@@ -842,6 +966,11 @@
       <fix>
         Improve robustness of the Jasper compile and idle timers to system
         clock jumps. (dsoumis)
+      </fix>
+      <fix>
+        Register the <code>Param</code> tag plugin in the sample
+        <code>tagPlugins.xml</code> so that <code>c:import</code> with a nested
+        <code>c:param</code> works when the sample is used. (abernal)
       </fix>
     </changelog>
   </subsection>
@@ -985,6 +1114,18 @@
         mapping the RFC 7616 algorithm name to the JRE name. Also send the
         <code>qop</code> parameter as a token rather than a quoted string, as
         required by RFC 7616 section 3.4. (abernal)
+      </fix>
+      <fix>
+        When sending a text message, report a high surrogate that is followed
+        by a character from U+E000 to U+FFFF as malformed rather than encoding
+        the two characters as if they were a surrogate pair. (dsoumis)
+      </fix>
+      <fix>
+        When a server or proxy sends more than one
+        <code>WWW-Authenticate</code> or <code>Proxy-Authenticate</code>
+        header, have the WebSocket client use the first one it supports rather
+        than always the first one, as recommended by RFC 7616 section 3.7.
+        (abernal)
       </fix>
     </changelog>
   </subsection>

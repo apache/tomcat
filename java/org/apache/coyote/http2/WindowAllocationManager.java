@@ -151,7 +151,8 @@ class WindowAllocationManager {
 
             waitingFor = waitTarget;
             nonBlockingWait = false;
-            long startNanos = -1;
+            // null until a wait starts, as any long value is a valid System.nanoTime() value
+            Long startNanos = null;
 
             // Loop to handle spurious wake-ups
             do {
@@ -159,11 +160,11 @@ class WindowAllocationManager {
                     stream.windowAllocationAvailable.await();
                 } else {
                     long timeoutRemaining;
-                    if (startNanos == -1) {
-                        startNanos = System.nanoTime();
+                    if (startNanos == null) {
+                        startNanos = Long.valueOf(System.nanoTime());
                         timeoutRemaining = timeout;
                     } else {
-                        long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+                        long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos.longValue());
                         if (elapsedMillis == 0) {
                             elapsedMillis = 1;
                         }

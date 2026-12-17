@@ -89,7 +89,7 @@ public final class MessageBytes implements Cloneable, Serializable {
 
     // String
     /**
-     * The cached string value.
+     * The cached string value. Never {@code null} when the type is {@link #T_STR}.
      */
     private String strValue;
 
@@ -374,11 +374,8 @@ public final class MessageBytes implements Cloneable, Serializable {
         if (type == T_STR) {
             return strValue.length();
         }
-        toString();
-        if (strValue == null) {
-            return 0;
-        }
-        return strValue.length();
+        // T_NULL
+        return 0;
     }
 
     // -------------------- equals --------------------
@@ -392,12 +389,7 @@ public final class MessageBytes implements Cloneable, Serializable {
      */
     public boolean equals(String s) {
         return switch (type) {
-            case T_STR -> {
-                if (strValue == null) {
-                    yield s == null;
-                }
-                yield strValue.equals(s);
-            }
+            case T_STR -> strValue.equals(s);
             case T_CHARS -> charC.equals(s);
             case T_BYTES -> byteC.equals(s);
             default -> false;
@@ -413,12 +405,7 @@ public final class MessageBytes implements Cloneable, Serializable {
      */
     public boolean equalsIgnoreCase(String s) {
         return switch (type) {
-            case T_STR -> {
-                if (strValue == null) {
-                    yield s == null;
-                }
-                yield strValue.equalsIgnoreCase(s);
-            }
+            case T_STR -> strValue.equalsIgnoreCase(s);
             case T_CHARS -> charC.equalsIgnoreCase(s);
             case T_BYTES -> byteC.equalsIgnoreCase(s);
             default -> false;
@@ -486,9 +473,6 @@ public final class MessageBytes implements Cloneable, Serializable {
     public boolean startsWithIgnoreCase(String s, int pos) {
         switch (type) {
             case T_STR:
-                if (strValue == null) {
-                    return false;
-                }
                 if (strValue.length() < pos + s.length()) {
                     return false;
                 }
@@ -587,6 +571,9 @@ public final class MessageBytes implements Cloneable, Serializable {
      * @throws IOException Writing overflow data to the output channel failed
      */
     public void duplicate(MessageBytes src) throws IOException {
+        // The cached values describe the old content
+        hasHashCode = false;
+        hasLongValue = false;
         switch (src.getType()) {
             case T_BYTES:
                 type = T_BYTES;

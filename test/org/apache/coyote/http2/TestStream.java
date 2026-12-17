@@ -741,6 +741,60 @@ public class TestStream extends Http2TestBase {
     }
 
 
+    /*
+     * An empty DATA frame must not restart the read timeout. It expires as measured from the start of the read.
+     */
+    @Test
+    public void testEmptyDataFrameDoesNotExtendReadTimeout() throws Exception {
+        int streamReadTimeout = 5000;
+        long streamReadTimeoutNanos = TimeUnit.MILLISECONDS.toNanos(streamReadTimeout);
+
+        http2Connect();
+        http2Protocol.setStreamReadTimeout(streamReadTimeout);
+        s.setSoTimeout(15000);
+
+        byte[] headersFrameHeader = new byte[9];
+        ByteBuffer headersPayload = ByteBuffer.allocate(128);
+        byte[] dataFrameHeader = new byte[9];
+        ByteBuffer dataPayload = ByteBuffer.allocate(128);
+
+        buildPostRequest(headersFrameHeader, headersPayload, false, dataFrameHeader, dataPayload, null, 3);
+        long headersSent = System.nanoTime();
+        writeFrame(headersFrameHeader, headersPayload);
+
+        // Half way to the timeout
+        Thread.sleep(streamReadTimeout / 2);
+        long emptyFrameSent = System.nanoTime();
+        sendData(3, new byte[0]);
+
+        // Frames are processed in order so the response to a ping shows that the empty frame has been processed
+        sendPing();
+        while (!output.getTrace().contains("0-Ping-Ack")) {
+            parser.readFrame();
+        }
+        long pingAckReceived = System.nanoTime();
+        /*
+         * The read started after the headers were sent so it cannot time out any sooner than the read timeout after
+         * that. If the empty frame was processed before then, it was processed while the read was waiting. If it was
+         * not, this test has been delayed to the point where it does not test anything.
+         */
+        Assert.assertTrue("The empty DATA frame was not processed before the read timeout",
+                pingAckReceived - headersSent < streamReadTimeoutNanos);
+
+        while (!output.getTrace().contains("3-EndOfStream") && !output.getTrace().contains("3-RST")) {
+            parser.readFrame();
+        }
+        long resetReceived = System.nanoTime();
+
+        String trace = output.getTrace();
+        Assert.assertTrue(trace, trace.contains("3-RST-[11]"));
+        Assert.assertTrue("Read timed out early", resetReceived - headersSent >= streamReadTimeoutNanos);
+        // Had the empty frame restarted the timeout, it could not have expired before this
+        Assert.assertTrue("Read timeout was restarted by the empty DATA frame",
+                resetReceived - emptyFrameSent < streamReadTimeoutNanos);
+    }
+
+
     private void doTestEmptyDataFrameDuringBlockingRead(int streamReadTimeout) throws Exception {
         http2Connect();
         http2Protocol.setStreamReadTimeout(streamReadTimeout);
