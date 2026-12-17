@@ -287,4 +287,57 @@ abstract class JdbcInterceptorConfigParsingBase {
         Assertions.assertEquals(TrapException.class.getName(), jiDefs[0].getClassName());
         Assertions.assertEquals("NamedInterceptor", jiDefs[1].getClassName());
     }
+
+    @Test
+    void semicolonsInsideParenthesizedPropertyValuesStayInTheDefinition() {
+        PoolProperties props = new PoolProperties();
+        props.setJdbcInterceptors("StatementCache(password=ab;cd,prepared=true)");
+        InterceptorDefinition[] defs = props.getJdbcInterceptorsAsArray();
+
+        Assertions.assertEquals(2, defs.length,
+                "the semicolon inside the property list must not split the definition");
+        Assertions.assertEquals("StatementCache", defs[1].getClassName());
+        Map<String, InterceptorProperty> properties = defs[1].getProperties();
+        Assertions.assertEquals("ab;cd", properties.get("password").getValue(),
+                "the semicolon inside the property value must be preserved");
+        Assertions.assertEquals("true", properties.get("prepared").getValue(),
+                "the property after the semicolon-bearing value must still parse");
+    }
+
+    @Test
+    void semicolonsInsideNestedParenthesizedValuesDoNotSplitDefinitions() {
+        PoolProperties props = new PoolProperties();
+        props.setJdbcInterceptors(
+                "NestedInterceptor(list=(1;2;3),name=value;still);AfterInterceptor");
+        InterceptorDefinition[] defs = props.getJdbcInterceptorsAsArray();
+
+        Assertions.assertEquals(3, defs.length);
+        Assertions.assertEquals("NestedInterceptor", defs[1].getClassName());
+        Assertions.assertEquals("(1;2;3)",
+                defs[1].getProperties().get("list").getValue(),
+                "a nested parenthesized list must keep its semicolons");
+        Assertions.assertEquals("value;still",
+                defs[1].getProperties().get("name").getValue(),
+                "a semicolon inside the outer property list must stay in the value");
+        Assertions.assertEquals("AfterInterceptor", defs[2].getClassName(),
+                "a semicolon outside the property list must still split definitions");
+    }
+
+    @Test
+    void aMalformedPropertyAfterASemicolonValueIsStillNamedAndMasked() {
+        PoolProperties props = new PoolProperties();
+        props.setJdbcInterceptors("StatementCache(password=ab;cd,bad)");
+
+        IllegalArgumentException thrown = Assertions.assertThrows(IllegalArgumentException.class,
+                props::getJdbcInterceptorsAsArray);
+
+        Assertions.assertFalse(thrown.getMessage().contains("ab;cd"),
+                "the semicolon-bearing credential must stay masked: " + thrown.getMessage());
+        Assertions.assertTrue(thrown.getMessage().contains("password=********"),
+                "the credential must be shown masked: " + thrown.getMessage());
+        Assertions.assertTrue(thrown.getMessage().contains("StatementCache"),
+                "the definition must remain identifiable: " + thrown.getMessage());
+        Assertions.assertTrue(thrown.getMessage().contains("bad"),
+                "the invalid property must remain identifiable: " + thrown.getMessage());
+    }
 }
