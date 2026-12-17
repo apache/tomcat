@@ -447,6 +447,12 @@
         requests, which use <code>:authority</code> rather than a
         <code>host</code> header. (abernal)
       </fix>
+      <fix>
+        Ensure that Tomcat fails to start if FIPS mode is requested via the
+        <code>OpenSSLLifecycleListener</code> but the FFM based OpenSSL support
+        is not available. Previously, when running on a version of Java earlier
+        than Java 25, the request for FIPS mode was ignored. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
