@@ -22,6 +22,7 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import javax.websocket.CloseReason;
 import javax.websocket.CloseReason.CloseCode;
@@ -50,6 +51,8 @@ public class TestClose extends WebSocketBaseTest {
 
     // Unmasked Close frame with an empty payload
     private static final byte[] EMPTY_CLOSE_FRAME = new byte[] { (byte) 0x88, 0 };
+    // Unmasked Close frame with the status code 1000 (normal closure) and no reason
+    private static final byte[] NORMAL_CLOSE_FRAME = new byte[] { (byte) 0x88, 2, 0x03, (byte) 0xE8 };
     // Unmasked Close frame with the status code 1002 (protocol error) and no reason
     private static final byte[] PROTOCOL_ERROR_CLOSE_FRAME = new byte[] { (byte) 0x88, 2, 0x03, (byte) 0xEA };
 
@@ -77,6 +80,15 @@ public class TestClose extends WebSocketBaseTest {
 
         // When set, the @OnMessage closes the session with this reason
         public volatile CloseReason onMessageClose = null;
+
+        // The session passed to the @OnOpen
+        public volatile Session session = null;
+
+        // When set, the @OnClose waits for this latch and then uses the session
+        public volatile CountDownLatch onCloseWait = null;
+        public final CountDownLatch onCloseComplete = new CountDownLatch(1);
+        // Thrown when the @OnClose used the session, or set if the @OnClose stopped waiting before it was triggered
+        public volatile Throwable onCloseThrowable = null;
     }
 
 
@@ -357,6 +369,92 @@ public class TestClose extends WebSocketBaseTest {
     }
 
 
+    /*
+     * A session that has sent a close frame waits for the client's close frame. If the connector closes the connection
+     * first, that frame is never going to arrive. The close has to be completed then rather than when the session close
+     * timeout expires.
+     */
+    @Test
+    public void testConnectorStopCompletesClose() throws Exception {
+        events.onMessageClose = new CloseReason(CloseCodes.NORMAL_CLOSURE, "");
+        events.onMessageWait.countDown();
+
+        startServer(TestEndpointConfig.class);
+
+        TesterWsClient client = new TesterWsClient("localhost", getPort());
+        try {
+            client.httpUpgrade(BaseEndpointConfig.PATH);
+            client.sendTextMessage("Test");
+
+            assertFrameReceived(client, NORMAL_CLOSE_FRAME);
+            awaitOnClose(CloseCodes.NORMAL_CLOSURE);
+            Assert.assertEquals(1, getBackgroundProcessCount());
+
+            // The client has not replied and has not closed the connection
+            getTomcatInstance().stop();
+
+            // Well short of the session close timeout
+            int count = 0;
+            while (getBackgroundProcessCount() > 0 && count < 50) {
+                Thread.sleep(100);
+                count++;
+            }
+            Assert.assertEquals(0, getBackgroundProcessCount());
+        } finally {
+            client.closeSocket();
+        }
+    }
+
+
+    /*
+     * As above, but the connector closes the connection while the end point's close handling is still running. The
+     * session has to remain usable until that returns. Note: the session is closed by an application thread. A
+     * container thread processing the connection would delay the notification that the connection has been closed
+     * until it had finished.
+     */
+    @Test
+    public void testConnectorStopDuringOnClose() throws Exception {
+        events.onMessageWait.countDown();
+        events.onCloseWait = new CountDownLatch(1);
+
+        startServer(TestEndpointConfig.class);
+
+        TesterWsClient client = new TesterWsClient("localhost", getPort());
+        try {
+            client.httpUpgrade(BaseEndpointConfig.PATH);
+            client.sendTextMessage("Test");
+            awaitLatch(events.onMessageCalled, "onMessage not called");
+
+            Thread close = new Thread(() -> {
+                try {
+                    events.session.close();
+                } catch (IOException e) {
+                    log.error("Close failed", e);
+                }
+            });
+            close.start();
+
+            assertFrameReceived(client, NORMAL_CLOSE_FRAME);
+            // The end point's close handling is now waiting
+            awaitOnClose(CloseCodes.NORMAL_CLOSURE);
+
+            getTomcatInstance().stop();
+
+            events.onCloseWait.countDown();
+            awaitLatch(events.onCloseComplete, "onClose did not complete");
+            Assert.assertNull(events.onCloseThrowable);
+
+            // The thread that called the end point's close handling completes the close
+            close.join(10000);
+            Assert.assertFalse(close.isAlive());
+            Assert.assertEquals(0, getBackgroundProcessCount());
+        } finally {
+            events.onCloseWait.countDown();
+            client.closeSocket();
+        }
+    }
+
+
     private static void assertFrameReceived(TesterWsClient client, byte[] expectedFrame) throws IOException {
         byte[] frame = new byte[125];
         int read = readFrame(client, frame, expectedFrame.length);
@@ -385,8 +483,9 @@ public class TestClose extends WebSocketBaseTest {
     public static class TestEndpoint {
 
         @OnOpen
-        public void onOpen() {
+        public void onOpen(Session session) {
             log.info("Session opened");
+            events.session = session;
         }
 
         @OnMessage
@@ -433,10 +532,26 @@ public class TestClose extends WebSocketBaseTest {
         }
 
         @OnClose
-        public void onClose(CloseReason cr) {
+        public void onClose(Session session, CloseReason cr) {
             log.info("onClose: " + cr);
             events.closeReason = cr;
             events.onCloseCalled.countDown();
+
+            CountDownLatch onCloseWait = events.onCloseWait;
+            if (onCloseWait != null) {
+                try {
+                    if (onCloseWait.await(10, TimeUnit.SECONDS)) {
+                        session.getUserProperties();
+                    } else {
+                        // The session must not be used before the test triggers it. That would not be the test intended.
+                        events.onCloseThrowable = new TimeoutException("onCloseWait not triggered");
+                    }
+                } catch (Throwable t) {
+                    // Includes an interrupt while waiting
+                    events.onCloseThrowable = t;
+                }
+                events.onCloseComplete.countDown();
+            }
         }
     }
 
