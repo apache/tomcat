@@ -340,6 +340,22 @@ public class TestCorsFilter {
     }
 
     @Test
+    public void testDoFilterPreflightZeroMaxAge() throws IOException, ServletException {
+        TesterHttpServletRequest request = new TesterHttpServletRequest();
+        request.setHeader(CorsFilter.REQUEST_HEADER_ORIGIN, TesterFilterConfigs.HTTPS_WWW_APACHE_ORG);
+        request.setHeader(CorsFilter.REQUEST_HEADER_ACCESS_CONTROL_REQUEST_METHOD, Method.PUT);
+        request.setHeader(CorsFilter.REQUEST_HEADER_ACCESS_CONTROL_REQUEST_HEADERS, "Content-Type");
+        request.setMethod(Method.OPTIONS);
+        TesterHttpServletResponse response = new TesterHttpServletResponse();
+
+        CorsFilter corsFilter = new CorsFilter();
+        corsFilter.init(TesterFilterConfigs.getSpecificOriginFilterConfigZeroMaxAge());
+        corsFilter.doFilter(request, response, filterChain);
+
+        Assert.assertEquals("0", response.getHeader(CorsFilter.RESPONSE_HEADER_ACCESS_CONTROL_MAX_AGE));
+    }
+
+    @Test
     public void testDoFilterPreflightWithCredentials() throws IOException, ServletException {
         TesterHttpServletRequest request = new TesterHttpServletRequest();
         request.setHeader(CorsFilter.REQUEST_HEADER_ORIGIN, TesterFilterConfigs.HTTPS_WWW_APACHE_ORG);
@@ -1200,7 +1216,7 @@ public class TestCorsFilter {
         Assert.assertTrue(corsFilter.getAllowedOrigins().size() == 0);
         Assert.assertTrue(corsFilter.getExposedHeaders().size() == 0);
         Assert.assertFalse(corsFilter.isSupportsCredentials());
-        Assert.assertTrue(corsFilter.getPreflightMaxAge() == 0);
+        Assert.assertTrue(corsFilter.getPreflightMaxAge() == -1);
     }
 
     /*
