@@ -35,6 +35,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.Assert;
 import org.junit.Test;
 
+import org.apache.catalina.tribes.ChannelException;
 import org.apache.catalina.tribes.ErrorHandler;
 import org.apache.catalina.tribes.Member;
 import org.apache.catalina.tribes.UniqueId;
@@ -53,6 +54,7 @@ public class TestAbstractReplicatedMap {
     private static final class TestChannel extends GroupChannel {
 
         private final AtomicInteger sendCalls = new AtomicInteger();
+        private volatile ChannelException sendFailure;
 
         @Override
         public Member getMember(Member mbr) {
@@ -60,8 +62,12 @@ public class TestAbstractReplicatedMap {
         }
 
         @Override
-        public UniqueId send(Member[] destination, Serializable msg, int options, ErrorHandler handler) {
+        public UniqueId send(Member[] destination, Serializable msg, int options, ErrorHandler handler)
+                throws ChannelException {
             sendCalls.incrementAndGet();
+            if (sendFailure != null) {
+                throw sendFailure;
+            }
             return new UniqueId();
         }
     }
@@ -550,6 +556,66 @@ public class TestAbstractReplicatedMap {
         // The new entry cannot be sent so the old one is removed
         Assert.assertEquals(2, channel.sendCalls.get());
         Assert.assertSame(local, map.get("key"));
+    }
+
+    @Test
+    public void testReplaceWithFaultyMemberSendsNoRemove() throws Exception {
+        TestChannel channel = new TestChannel();
+        ReplicatedMap<String,Object> map = new ReplicatedMap<>((key, value) -> {
+            // Not made primary here
+        }, channel, 1000, "TestAbstractReplicatedMap", null);
+        Member member = new MemberImpl("localhost", 4038, -1);
+        map.memberAlive(member);
+
+        map.put("key", "value");
+        Assert.assertEquals(1, channel.sendCalls.get());
+
+        ChannelException failure = new ChannelException("Send failed");
+        failure.addFaultyMember(member, new IOException("No acknowledgement"));
+        channel.sendFailure = failure;
+        map.put("key", "other");
+
+        // The new entry only, as the member may have applied it before the send failed
+        Assert.assertEquals(2, channel.sendCalls.get());
+        Assert.assertEquals("other", map.get("key"));
+    }
+
+    @Test
+    public void testReplaceWithFailedSendSendsNoRemove() throws Exception {
+        TestChannel channel = new TestChannel();
+        ReplicatedMap<String,Object> map = new ReplicatedMap<>((key, value) -> {
+            // Not made primary here
+        }, channel, 1000, "TestAbstractReplicatedMap", null);
+        map.memberAlive(new MemberImpl("localhost", 4039, -1));
+
+        map.put("key", "value");
+        Assert.assertEquals(1, channel.sendCalls.get());
+
+        // No faulty member, so the map reports the failure to the caller
+        channel.sendFailure = new ChannelException("Send failed");
+        map.put("key", "other");
+
+        Assert.assertEquals(2, channel.sendCalls.get());
+        Assert.assertEquals("other", map.get("key"));
+    }
+
+    @Test
+    public void testReplaceWithFailedBackupSendsNoRemove() throws Exception {
+        TestChannel channel = new TestChannel();
+        LazyReplicatedMap<String,Object> map = new LazyReplicatedMap<>((key, value) -> {
+            // Not made primary here
+        }, channel, 1000, "TestAbstractReplicatedMap", null);
+        map.memberAlive(new MemberImpl("localhost", 4040, -1));
+
+        map.put("key", "value");
+        Assert.assertEquals(1, channel.sendCalls.get());
+
+        channel.sendFailure = new ChannelException("Send failed");
+        map.put("key", "other");
+
+        // The backup only, as the member may have applied it before the send failed
+        Assert.assertEquals(2, channel.sendCalls.get());
+        Assert.assertEquals("other", map.get("key"));
     }
 
     @Test
