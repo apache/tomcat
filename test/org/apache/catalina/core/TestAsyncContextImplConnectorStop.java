@@ -38,6 +38,7 @@ import org.apache.catalina.Wrapper;
 import org.apache.catalina.connector.Connector;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.startup.TomcatBaseTest;
+import org.apache.coyote.AbstractProtocol;
 
 /**
  * Stopping a connector times out the asynchronous requests that are still waiting. Stopping waits, for no longer than
@@ -148,6 +149,51 @@ public class TestAsyncContextImplConnectorStop extends TomcatBaseTest {
             Assert.assertTrue("Stopping took [" + stopMillis + "] ms", stopMillis < STOP_LIMIT_MILLIS);
         } finally {
             busyServlet.release.countDown();
+        }
+    }
+
+
+    @Test
+    public void testConnectorPausedWhileWaitingForTimeouts() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        Connector connector = tomcat.getConnector();
+        Assert.assertTrue(connector.setProperty("maxThreads", "1"));
+        Assert.assertTrue(connector.setProperty("minSpareThreads", "1"));
+        Assert.assertTrue(connector.setProperty("executorTerminationTimeoutMillis", "5000"));
+
+        Context ctx = getProgrammaticRootContext();
+        AsyncServlet asyncServlet = new AsyncServlet(null);
+        BusyServlet busyServlet = new BusyServlet();
+        addServlets(ctx, asyncServlet, busyServlet);
+
+        tomcat.start();
+
+        startRequest("/async");
+        Assert.assertTrue(asyncServlet.started.await(10, TimeUnit.SECONDS));
+        startRequest("/busy");
+        Assert.assertTrue(busyServlet.started.await(10, TimeUnit.SECONDS));
+
+        // Stop the connector directly, as JMX or an embedded application does, so that its service does not pause it
+        AbstractProtocol<?> protocol = (AbstractProtocol<?>) connector.getProtocolHandler();
+        ExecutorService stopper = Executors.newSingleThreadExecutor();
+        try {
+            Future<?> stop = stopper.submit(() -> {
+                connector.stop();
+                return null;
+            });
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (!protocol.isPaused() && System.nanoTime() < deadline) {
+                Thread.sleep(50);
+            }
+            Assert.assertFalse("The connector stopped without waiting", stop.isDone());
+            Assert.assertTrue("The connector accepts new connections while waiting",
+                    protocol.isPaused());
+
+            busyServlet.release.countDown();
+            stop.get(10, TimeUnit.SECONDS);
+        } finally {
+            busyServlet.release.countDown();
+            stopper.shutdownNow();
         }
     }
 
