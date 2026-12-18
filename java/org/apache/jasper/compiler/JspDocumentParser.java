@@ -443,10 +443,11 @@ class JspDocumentParser extends DefaultHandler2 implements TagConstants {
                         // account for the '[$,#]{' that we've already parsed
                         startMark = new Mark(ctxt, path, line, column - 2);
                     }
-                    // following "${" || "#{" to first unquoted "}"
+                    // following "${" || "#{" to the matching unquoted "}"
                     i++;
                     boolean singleQ = false;
                     boolean doubleQ = false;
+                    int nesting = 0;
                     lastCh = 0;
                     for (;; i++) {
                         if (i >= charBuffer.length()) {
@@ -466,17 +467,21 @@ class JspDocumentParser extends DefaultHandler2 implements TagConstants {
                             lastCh = 0;
                             continue;
                         }
-                        if (ch == '}') {
+                        if (ch == '}' && !singleQ && !doubleQ && nesting == 0) {
                             @SuppressWarnings("unused")
                             Node unused = new Node.ELExpression((char) elType, ttext.toString(), startMark, current);
                             ttext.reset();
                             startMark = new Mark(ctxt, path, line, column);
                             break;
                         }
-                        if (ch == '"') {
+                        if (ch == '"' && !singleQ) {
                             doubleQ = !doubleQ;
-                        } else if (ch == '\'') {
+                        } else if (ch == '\'' && !doubleQ) {
                             singleQ = !singleQ;
+                        } else if (ch == '{' && !singleQ && !doubleQ) {
+                            nesting++;
+                        } else if (ch == '}' && !singleQ && !doubleQ) {
+                            nesting--;
                         }
 
                         ttext.write(ch);
