@@ -1487,16 +1487,17 @@ public abstract class AbstractReplicatedMap<K, V>
         entry.setCopy(false);
         entry.setPrimary(channel.getLocalMember(false));
 
-        // Make sure that any old values get removed, even if ours was only a proxy
-        V old = remove(key, notify);
+        Member[] backup = null;
         try {
             if (notify) {
-                Member[] backup = publishEntryInfo(key, value);
+                backup = publishEntryInfo(key, value);
                 entry.setBackupNodes(backup);
             }
         } catch (ChannelException x) {
             log.error(sm.getString("abstractReplicatedMap.unable.put"), x);
         }
+        // A removal sent before the new entry could be applied after it, so it is only sent if nothing was published
+        V old = remove(key, notify && (backup == null || backup.length == 0));
         innerMap.put(key, entry);
         return old;
     }
