@@ -485,6 +485,12 @@
         <code>%26</code> in a query value were turned into <code>&amp;</code>
         and changed the parameters. (abernal)
       </fix>
+      <fix>
+        Send the <code>Access-Control-Max-Age</code> header from the
+        <code>CorsFilter</code> when <code>cors.preflight.maxage</code> is
+        <code>0</code>. Only negative values now suppress the header, as
+        documented. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">

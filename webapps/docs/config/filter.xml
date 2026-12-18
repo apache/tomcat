@@ -170,8 +170,8 @@
         <p>The amount of seconds, browser is allowed to cache the result of the
         pre-flight request. This will be included as part of
         <code>Access-Control-Max-Age</code> header in the pre-flight response.
-        A negative value will prevent CORS Filter from adding this response
-        header to pre-flight response. <strong>Defaults:</strong>
+        A negative or empty value will prevent CORS Filter from adding this
+        response header to pre-flight response. <strong>Defaults:</strong>
         <code>1800</code></p>
       </attribute>
       <attribute name="cors.support.credentials" required="false">
