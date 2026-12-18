@@ -1473,19 +1473,39 @@ public abstract class AbstractReplicatedMap<K, V>
         entry.setCopy(false);
         entry.setPrimary(channel.getLocalMember(false));
 
-        Member[] backup = null;
-        try {
-            if (notify) {
-                backup = publishEntryInfo(key, value);
+        boolean sent = false;
+        if (notify) {
+            try {
+                Member[] backup = publishEntryInfo(key, value);
                 entry.setBackupNodes(backup);
+                sent = (backup != null && backup.length > 0) || isSendable(key, value);
+            } catch (ChannelException x) {
+                log.error(sm.getString("abstractReplicatedMap.unable.put"), x);
+                sent = true;
             }
-        } catch (ChannelException x) {
-            log.error(sm.getString("abstractReplicatedMap.unable.put"), x);
         }
-        // A removal sent before the new entry could be applied after it, so it is only sent if nothing was published
-        V old = remove(key, notify && (backup == null || backup.length == 0));
+        // A removal could be applied after the new entry, so it is only sent if the new entry was not
+        V old = remove(key, notify && !sent);
         innerMap.put(key, entry);
         return old;
+    }
+
+
+    /*
+     * No backup is also the result of a send that failed, which may still have delivered the entry.
+     */
+    private boolean isSendable(Object key, Object value) {
+        if (!(key instanceof Serializable && value instanceof Serializable) || getMapMembers().length == 0) {
+            return false;
+        }
+        try {
+            new MapMessage(mapContextName, MapMessage.MSG_COPY, false, (Serializable) key, (Serializable) value, null,
+                    null, null);
+            return true;
+        } catch (RuntimeException x) {
+            // Already logged when the entry was published
+            return false;
+        }
     }
 
 
