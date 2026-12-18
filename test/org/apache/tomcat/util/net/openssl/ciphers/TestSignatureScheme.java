@@ -17,9 +17,11 @@
 package org.apache.tomcat.util.net.openssl.ciphers;
 
 import java.security.KeyPairGenerator;
+import java.security.NoSuchAlgorithmException;
 import java.security.PublicKey;
 
 import org.junit.Assert;
+import org.junit.Assume;
 import org.junit.Test;
 
 public class TestSignatureScheme {
@@ -33,6 +35,16 @@ public class TestSignatureScheme {
 
     private static PublicKey generate(String algorithm) throws Exception {
         return KeyPairGenerator.getInstance(algorithm).generateKeyPair().getPublic();
+    }
+
+
+    private static boolean isEdDsaAvailable() {
+        try {
+            KeyPairGenerator.getInstance("Ed25519");
+            return true;
+        } catch (NoSuchAlgorithmException e) {
+            return false;
+        }
     }
 
 
@@ -74,12 +86,21 @@ public class TestSignatureScheme {
 
         Assert.assertFalse(SignatureScheme.ecdsa_secp256r1_sha256.isUsableWith(rsa));
         Assert.assertFalse(SignatureScheme.ecdsa_sha1.isUsableWith(rsa));
+    }
+
+
+    @Test
+    public void testEcdsaNotUsableWithEdDsaKey() throws Exception {
+        Assume.assumeTrue("EdDSA keys require Java 15+", isEdDsaAvailable());
+
         Assert.assertFalse(SignatureScheme.ecdsa_secp256r1_sha256.isUsableWith(generate("Ed25519")));
     }
 
 
     @Test
     public void testEdDsaCurve() throws Exception {
+        Assume.assumeTrue("EdDSA keys require Java 15+", isEdDsaAvailable());
+
         PublicKey ed25519 = generate("Ed25519");
         PublicKey ed448 = generate("Ed448");
 
