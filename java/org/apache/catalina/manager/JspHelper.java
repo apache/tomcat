@@ -16,6 +16,7 @@
  */
 package org.apache.catalina.manager;
 
+import java.nio.charset.StandardCharsets;
 import java.text.DateFormat;
 import java.text.NumberFormat;
 import java.text.SimpleDateFormat;
@@ -24,6 +25,7 @@ import java.util.Locale;
 
 import org.apache.catalina.Session;
 import org.apache.catalina.manager.util.SessionUtils;
+import org.apache.catalina.util.URLEncoder;
 import org.apache.tomcat.util.security.Escape;
 
 
@@ -35,11 +37,33 @@ public class JspHelper {
 
     private static final String DATE_TIME_FORMAT = "yyyy-MM-dd HH:mm:ss";
 
+    private static final URLEncoder QUERY_VALUE_ENCODER = new URLEncoder();
+
+    static {
+        // '/' is kept so context paths stay readable
+        QUERY_VALUE_ENCODER.addSafeCharacter('/');
+        QUERY_VALUE_ENCODER.addSafeCharacter('-');
+        QUERY_VALUE_ENCODER.addSafeCharacter('.');
+        QUERY_VALUE_ENCODER.addSafeCharacter('_');
+        QUERY_VALUE_ENCODER.addSafeCharacter('~');
+    }
+
     /**
      * Private constructor, as this is a static utility class.
      */
     private JspHelper() {
         super();
+    }
+
+    /**
+     * Encode a context path or version for use as a query string value.
+     *
+     * @param value The value to encode
+     *
+     * @return the encoded value
+     */
+    public static String encodeQueryValue(String value) {
+        return QUERY_VALUE_ENCODER.encode(value, StandardCharsets.UTF_8);
     }
 
     /**
