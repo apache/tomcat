@@ -472,6 +472,10 @@ public class OutputBuffer extends Writer {
                 // surrogate pair yet to be written from being lost.
                 // See TestOutputBuffer#testUtf8SurrogateBody()
                 flushByteBuffer();
+                // The leftover chars may instead be complete chars that did
+                // not fit in the byte buffer. There is room for them now.
+                // See TestOutputBuffer#testUtf8UnpairedSurrogateBody()
+                conv.convert(from, bb);
             }
         }
 

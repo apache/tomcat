@@ -475,6 +475,12 @@
         <code>0</code>. Only negative values now suppress the header, as
         documented. (abernal)
       </fix>
+      <fix>
+        Do not lose the characters written to the response after an unpaired
+        high surrogate when the output buffer is nearly full. The characters
+        were kept by the converter and, if nothing more was written, they were
+        never sent. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
