@@ -161,6 +161,20 @@ public class TesterFilterConfigs {
                 supportCredentials, preflightMaxAge, decorateRequest);
     }
 
+    public static FilterConfig getSpecificOriginFilterConfigZeroMaxAge() {
+        final String allowedOrigins = HTTPS_WWW_APACHE_ORG + "," + HTTP_TOMCAT_APACHE_ORG;
+
+        final String allowedHttpHeaders = CorsFilter.DEFAULT_ALLOWED_HTTP_HEADERS;
+        final String allowedHttpMethods = CorsFilter.DEFAULT_ALLOWED_HTTP_METHODS + ",PUT";
+        final String exposedHeaders = CorsFilter.DEFAULT_EXPOSED_HEADERS;
+        final String supportCredentials = CorsFilter.DEFAULT_SUPPORTS_CREDENTIALS;
+        final String preflightMaxAge = "0";
+        final String decorateRequest = CorsFilter.DEFAULT_DECORATE_REQUEST;
+
+        return generateFilterConfig(allowedHttpHeaders, allowedHttpMethods, allowedOrigins, exposedHeaders,
+                supportCredentials, preflightMaxAge, decorateRequest);
+    }
+
     public static FilterConfig getFilterConfigInvalidMaxPreflightAge() {
         final String allowedHttpHeaders = CorsFilter.DEFAULT_ALLOWED_HTTP_HEADERS;
         final String allowedHttpMethods = CorsFilter.DEFAULT_ALLOWED_HTTP_METHODS;
