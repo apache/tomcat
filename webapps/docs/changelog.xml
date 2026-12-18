@@ -1003,6 +1003,14 @@
         has been sent, do not send the text written before the failure as if
         it was the complete message when the writer is closed. (markt)
       </fix>
+      <fix>
+        Leave the <code>ByteBuffer</code> passed to a blocking WebSocket send of
+        a binary message, a partial binary message, a ping or a pong with its
+        limit unchanged and its position equal to its limit once the message
+        has been sent, as later versions of the WebSocket API require and as
+        the asynchronous sends do. Previously the buffer was reset so that its
+        position was zero and its limit was its capacity. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">
