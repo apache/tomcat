@@ -1011,6 +1011,11 @@
         literal, rather than failing with a <code>NullPointerException</code>.
         (abernal)
       </fix>
+      <fix>
+        Handle quoted and nested braces when finding the end of an EL expression
+        in template text of JSP documents (XML syntax), as is already done for
+        standard syntax. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Cluster">
