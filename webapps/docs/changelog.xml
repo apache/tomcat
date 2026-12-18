@@ -845,6 +845,11 @@
         member with <code>javax.el.ImportHandler.importStatic()</code>.
         (abernal)
       </fix>
+      <fix>
+        Make static imports declared with the <code>import</code> attribute of
+        the <code>tag</code> directive available to EL in tag files, as they
+        already are for the <code>page</code> directive. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Cluster">

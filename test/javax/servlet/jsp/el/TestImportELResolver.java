@@ -52,4 +52,17 @@ public class TestImportELResolver extends TomcatBaseTest {
         String result = res.toString();
         Assert.assertFalse(result, result.contains("data"));
     }
+
+
+    @Test
+    public void testImportStaticFieldInTagFile() throws Exception {
+        getTomcatInstanceTestWebapp(false, true);
+
+        ByteChunk res = new ByteChunk();
+        int rc = getUrl("http://localhost:" + getPort() + "/test/bug6nnnn/bug-static-import-tag.jsp", res, null);
+
+        Assert.assertEquals(HttpServletResponse.SC_OK, rc);
+        String result = res.toString();
+        Assert.assertTrue(result, result.contains("Tag - Long min value is -9223372036854775808"));
+    }
 }
