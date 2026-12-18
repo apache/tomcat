@@ -302,8 +302,8 @@ public class ImportHandler {
 
     /**
      * Imports a static field or method so it can be referenced by its simple name in EL
-     * expressions. The argument must be a fully qualified name in the form
-     * {@code className.staticMemberName}. The static member must be public.
+     * expressions. The argument must be a fully qualified name in canonical
+     * form, {@code className.staticMemberName}. The static member must be public.
      *
      * @param name the fully qualified name of the static member to import
      *
@@ -320,7 +320,7 @@ public class ImportHandler {
         String className = name.substring(0, lastPeriod);
         String fieldOrMethodName = name.substring(lastPeriod + 1);
 
-        Class<?> clazz = findClass(className, true);
+        Class<?> clazz = findClassOrInnerClass(className);
 
         if (clazz == null) {
             throw new ELException(Util.message(null, "importHandler.invalidClassNameForStatic", className, name));
@@ -445,22 +445,10 @@ public class ImportHandler {
         // Search the class imports
         String className = classNames.get(name);
         if (className != null) {
-            Class<?> clazz = findClass(className, true);
+            Class<?> clazz = findClassOrInnerClass(className);
             if (clazz != null) {
                 clazzes.put(name, clazz);
                 return clazz;
-            }
-            // Might be an inner class
-            StringBuilder sb = new StringBuilder(className);
-            int replacementPosition = sb.lastIndexOf(".");
-            while (replacementPosition > -1) {
-                sb.setCharAt(replacementPosition, '$');
-                clazz = findClass(sb.toString(), true);
-                if (clazz != null) {
-                    clazzes.put(name, clazz);
-                    return clazz;
-                }
-                replacementPosition = sb.lastIndexOf(".", replacementPosition);
             }
         }
 
@@ -509,6 +497,26 @@ public class ImportHandler {
      */
     public Class<?> resolveStatic(String name) {
         return statics.get(name);
+    }
+
+
+    private Class<?> findClassOrInnerClass(String name) {
+        Class<?> clazz = findClass(name, true);
+        if (clazz != null) {
+            return clazz;
+        }
+        // Might be an inner class
+        StringBuilder sb = new StringBuilder(name);
+        int replacementPosition = sb.lastIndexOf(".");
+        while (replacementPosition > -1) {
+            sb.setCharAt(replacementPosition, '$');
+            clazz = findClass(sb.toString(), true);
+            if (clazz != null) {
+                return clazz;
+            }
+            replacementPosition = sb.lastIndexOf(".", replacementPosition);
+        }
+        return null;
     }
 
 
