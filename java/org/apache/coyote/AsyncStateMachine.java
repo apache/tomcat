@@ -221,6 +221,12 @@ class AsyncStateMachine {
         return state == AsyncState.ERROR || state == AsyncState.MUST_ERROR;
     }
 
+    synchronized boolean isAsyncErrorPending() {
+        // The application may have called complete() or dispatch() since the error was reported
+        return state == AsyncState.MUST_ERROR || hasProcessedError &&
+                (state == AsyncState.MUST_COMPLETE || state == AsyncState.MUST_DISPATCH);
+    }
+
     boolean isCompleting() {
         return state.isCompleting();
     }
@@ -319,6 +325,9 @@ class AsyncStateMachine {
             // This can occur if an async listener does a dispatch to an async
             // servlet during onTimeout
             return SocketState.LONG;
+        } else if (state == AsyncState.MUST_ERROR) {
+            // The error was reported after the container last checked for one. The processor handles it.
+            return SocketState.CLOSED;
         } else {
             throw new IllegalStateException(
                     sm.getString("asyncStateMachine.invalidAsyncState", "asyncPostProcess()", state));

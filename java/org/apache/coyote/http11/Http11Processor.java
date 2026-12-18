@@ -465,7 +465,8 @@ public class Http11Processor extends AbstractProcessor {
                 response.setStatus(500);
             }
 
-            if (!isAsync() || getErrorState().isError()) {
+            // A pending async error is counted when it is processed
+            if (!isAsync() || getErrorState().isError() && !isAsyncErrorPending()) {
                 request.updateCounters();
                 if (getErrorState().isIoAllowed()) {
                     inputBuffer.nextRequest();

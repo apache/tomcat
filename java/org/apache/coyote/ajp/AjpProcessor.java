@@ -442,7 +442,7 @@ public class AjpProcessor extends AbstractProcessor {
                 }
             }
 
-            if (isAsync() && !getErrorState().isError()) {
+            if (isAsync() && (!getErrorState().isError() || isAsyncErrorPending())) {
                 break;
             }
 

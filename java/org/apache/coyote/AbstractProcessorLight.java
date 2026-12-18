@@ -85,7 +85,8 @@ public abstract class AbstractProcessorLight implements Processor {
             /*
              * If state is already CLOSED don't call asyncPostProcess() as that will likely change the state to some
              * other value causing processing to continue when it should cease. The AsyncStateMachine will be recycled
-             * as part of the Processor clean-up on CLOSED so it doesn't matter what state it is left in at this point.
+             * as part of the Processor clean-up on CLOSED. An async error that has not been processed yet is handled
+             * below.
              */
             if (isAsync() && state != SocketState.CLOSED) {
                 state = asyncPostProcess();
@@ -93,6 +94,11 @@ public abstract class AbstractProcessorLight implements Processor {
                     getLog().trace(
                             "Socket: [" + socketWrapper + "], State after async post processing: [" + state + "]");
                 }
+            }
+
+            if (state == SocketState.CLOSED && isAsyncErrorPending()) {
+                // The error was reported after the container last checked for one. Handle it before the clean-up.
+                state = dispatch(SocketEvent.ERROR);
             }
 
             if (dispatches == null || !dispatches.hasNext()) {
@@ -224,6 +230,15 @@ public abstract class AbstractProcessorLight implements Processor {
      * @throws IOException If an I/O error occurs during the processing of the request
      */
     protected abstract SocketState asyncPostProcess() throws IOException;
+
+    /**
+     * Is there an async error that has been reported but not yet handled?
+     *
+     * @return {@code true} if there is an async error that has not yet been handled
+     */
+    protected boolean isAsyncErrorPending() {
+        return false;
+    }
 
     /**
      * Returns the logger associated with this processor type.
