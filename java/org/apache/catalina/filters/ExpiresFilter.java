@@ -45,6 +45,7 @@ import org.apache.juli.logging.Log;
 import org.apache.juli.logging.LogFactory;
 import org.apache.tomcat.util.buf.StringUtils;
 import org.apache.tomcat.util.compat.JreCompat;
+import org.apache.tomcat.util.http.FastHttpDateFormat;
 import org.apache.tomcat.util.http.Method;
 
 /**
@@ -633,6 +634,9 @@ public class ExpiresFilter extends FilterBase {
                     cacheControlHeader = StringUtils.join(cacheControlHeader, value);
                 }
             }
+            if (HEADER_LAST_MODIFIED.equalsIgnoreCase(name) && !lastModifiedHeaderSet) {
+                recordLastModified(value, false);
+            }
         }
 
         /**
@@ -712,6 +716,20 @@ public class ExpiresFilter extends FilterBase {
             if (HEADER_CACHE_CONTROL.equalsIgnoreCase(name)) {
                 this.cacheControlHeader = value;
                 this.wrappedCacheControlHeaderRead = true;
+            }
+            if (HEADER_LAST_MODIFIED.equalsIgnoreCase(name)) {
+                recordLastModified(value, true);
+            }
+        }
+
+        private void recordLastModified(String value, boolean replace) {
+            long date = (value == null) ? -1 : FastHttpDateFormat.parseDate(value);
+            if (date != -1) {
+                this.lastModifiedHeader = date;
+                this.lastModifiedHeaderSet = true;
+            } else if (replace) {
+                // The previous value is gone and the new one cannot be used
+                this.lastModifiedHeaderSet = false;
             }
         }
 

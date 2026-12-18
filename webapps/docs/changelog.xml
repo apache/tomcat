@@ -456,6 +456,13 @@
         the rewrite valve. Previously the flag was only honoured for regular
         expression conditions. (abernal)
       </fix>
+      <fix>
+        Make the <code>ExpiresFilter</code> use the <code>Last-Modified</code>
+        header for <code>modification plus</code> rules when the header is set
+        with <code>setHeader()</code> or <code>addHeader()</code>, as the
+        default servlet does, and not only with the date header methods.
+        (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
