@@ -541,9 +541,11 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
             text = nextText;
         }
 
-        if (payload != null) {
-            payload.clear();
-        }
+        /*
+         * The payload is not reset here. The write has consumed it, so a buffer provided by the application is left
+         * with its limit unchanged and its position equal to its limit, as the Jakarta WebSocket API requires. The
+         * internal callers reset their own buffers.
+         */
 
         if (dataPart && last) {
             messageInProgress = false;

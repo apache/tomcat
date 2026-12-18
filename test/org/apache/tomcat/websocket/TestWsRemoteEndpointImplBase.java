@@ -1037,6 +1037,119 @@ public class TestWsRemoteEndpointImplBase {
         Assert.assertEquals(0, endpoint.written.get(1).length);
     }
 
+    /*
+     * The Jakarta WebSocket API requires that, once a send has completed successfully, the limit of the buffer passed
+     * to the send is unchanged and its position is equal to its limit. The blocking sends used to reset the buffer so
+     * that its position was zero and its limit was its capacity.
+     */
+    @Test
+    public void testSendBytesConsumesBuffer() throws Exception {
+        doTestSendBytesConsumesBuffer(newEndpoint());
+    }
+
+    @Test
+    public void testSendBytesWithDeflateConsumesBuffer() throws Exception {
+        doTestSendBytesConsumesBuffer(newDeflateEndpoint());
+    }
+
+    private void doTestSendBytesConsumesBuffer(TestEndpoint endpoint) throws Exception {
+        ByteBuffer data = newPayload();
+        endpoint.sendBytes(data);
+        assertConsumed(data);
+    }
+
+    @Test
+    public void testSendPartialBytesConsumesBuffer() throws Exception {
+        doTestSendPartialBytesConsumesBuffer(newEndpoint());
+    }
+
+    /*
+     * With permessage-deflate, a part that is not the last part of the message may be held by the compressor rather
+     * than written.
+     */
+    @Test
+    public void testSendPartialBytesWithDeflateConsumesBuffer() throws Exception {
+        doTestSendPartialBytesConsumesBuffer(newDeflateEndpoint());
+    }
+
+    private void doTestSendPartialBytesConsumesBuffer(TestEndpoint endpoint) throws Exception {
+        ByteBuffer first = newPayload();
+        endpoint.sendPartialBytes(first, false);
+        assertConsumed(first);
+        ByteBuffer last = newPayload();
+        endpoint.sendPartialBytes(last, true);
+        assertConsumed(last);
+    }
+
+    @Test
+    public void testSendPingConsumesBuffer() throws Exception {
+        ByteBuffer data = newPayload();
+        newEndpoint().sendPing(data);
+        assertConsumed(data);
+    }
+
+    @Test
+    public void testSendPongConsumesBuffer() throws Exception {
+        ByteBuffer data = newPayload();
+        newEndpoint().sendPong(data);
+        assertConsumed(data);
+    }
+
+    /*
+     * Control messages are not compressed.
+     */
+    @Test
+    public void testSendPingWithDeflateConsumesBuffer() throws Exception {
+        ByteBuffer data = newPayload();
+        newDeflateEndpoint().sendPing(data);
+        assertConsumed(data);
+    }
+
+    @Test
+    public void testSendBytesFromOffsetConsumesBuffer() throws Exception {
+        TestEndpoint endpoint = newEndpoint();
+        byte[] bytes = new byte[32];
+        for (int i = 0; i < bytes.length; i++) {
+            bytes[i] = (byte) i;
+        }
+        // A buffer with an array offset of 3, a position of 2 and a limit that is less than the capacity
+        ByteBuffer data = ByteBuffer.wrap(bytes, 3, 20).slice();
+        data.position(2).limit(6);
+        endpoint.sendBytes(data);
+        Assert.assertEquals(6, data.limit());
+        Assert.assertEquals(6, data.position());
+        Assert.assertEquals(20, data.capacity());
+        Assert.assertArrayEquals(new byte[] { 5, 6, 7, 8 }, endpoint.written.get(0));
+    }
+
+    /*
+     * The first send consumes the buffer so sending it again sends an empty message. It used to send every byte up to
+     * the capacity of the buffer, including those after the original limit.
+     */
+    @Test
+    public void testResendBytes() throws Exception {
+        doTestResendBytes(newEndpoint());
+    }
+
+    @Test
+    public void testResendBytesWithDeflate() throws Exception {
+        doTestResendBytes(newDeflateEndpoint());
+    }
+
+    private void doTestResendBytes(TestEndpoint endpoint) throws Exception {
+        ByteBuffer data = newPayload();
+        endpoint.sendBytes(data);
+        endpoint.sendBytes(data);
+        Assert.assertEquals(2, endpoint.written.size());
+        Assert.assertEquals(0, endpoint.written.get(1).length);
+        assertConsumed(data);
+    }
+
+    private static void assertConsumed(ByteBuffer data) {
+        Assert.assertEquals(4, data.limit());
+        Assert.assertEquals(4, data.position());
+    }
+
     private static ByteBuffer newPayload() {
         ByteBuffer data = ByteBuffer.allocate(16);
         data.put(new byte[] { 1, 2, 3, 4 });
@@ -1137,7 +1250,8 @@ public class TestWsRemoteEndpointImplBase {
         protected void doWrite(SendHandler handler, boolean blocking, long writeTimeoutExpiry, ByteBuffer... data) {
             // data[0] is the frame header and data[1] the payload (no masking and no batching)
             this.writeTimeoutExpiry = writeTimeoutExpiry;
-            ByteBuffer payload = data[1].duplicate();
+            // Consume the payload, as the write to the socket does
+            ByteBuffer payload = data[1];
             byte[] bytes = new byte[payload.remaining()];
             payload.get(bytes);
             written.add(bytes);
