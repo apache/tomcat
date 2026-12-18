@@ -799,6 +799,31 @@ public class TestRemoteIpFilter extends TomcatBaseTest {
     }
 
     @Test
+    public void testRequestAttributesDisabled() throws Exception {
+        // PREPARE
+        FilterDef filterDef = new FilterDef();
+        filterDef.addInitParameter("protocolHeader", "x-forwarded-proto");
+        filterDef.addInitParameter("remoteIpHeader", "x-my-forwarded-for");
+        filterDef.addInitParameter("httpServerPort", "8080");
+        filterDef.addInitParameter("requestAttributesEnabled", "false");
+
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setRemoteAddr("192.168.0.10");
+        request.setHeader("x-my-forwarded-for", "140.211.11.130");
+        request.setHeader("x-forwarded-proto", "http");
+
+        // TEST
+        HttpServletRequest actualRequest = testRemoteIpFilter(filterDef, request).getRequest();
+
+        // VERIFY
+        Assert.assertEquals("remoteAddr", "140.211.11.130", actualRequest.getRemoteAddr());
+        Assert.assertNull(actualRequest.getAttribute(AccessLog.REMOTE_ADDR_ATTRIBUTE));
+        Assert.assertNull(actualRequest.getAttribute(AccessLog.REMOTE_HOST_ATTRIBUTE));
+        Assert.assertNull(actualRequest.getAttribute(AccessLog.SERVER_PORT_ATTRIBUTE));
+        Assert.assertNull(actualRequest.getAttribute(Globals.REMOTE_ADDR_ATTRIBUTE));
+    }
+
+    @Test
     public void testRequestForwarded() throws Exception {
         // PREPARE
         FilterDef filterDef = new FilterDef();

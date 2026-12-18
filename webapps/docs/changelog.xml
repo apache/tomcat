@@ -464,6 +464,11 @@
         of a URL. A link such as <code>/download?name=report.png</code> was left
         without a nonce because of the <code>.png</code> suffix. (abernal)
       </fix>
+      <fix>
+        The <code>requestAttributesEnabled</code> initialisation parameter of
+        the <code>RemoteIpFilter</code> was documented but ignored. It is now
+        read when the filter is initialised. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
