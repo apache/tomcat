@@ -362,6 +362,82 @@ public class TestExpiresFilter extends TomcatBaseTest {
         validate(servlet, Integer.valueOf(7 * 60));
     }
 
+    @Test
+    public void testModificationUsesLastModifiedSetWithSetHeader() throws Exception {
+        doTestModificationUsesLastModifiedHeader(false, false);
+    }
+
+    @Test
+    public void testModificationUsesLastModifiedSetWithAddHeader() throws Exception {
+        doTestModificationUsesLastModifiedHeader(true, false);
+    }
+
+    @Test
+    public void testModificationIgnoresReplacedUnparsableLastModified() throws Exception {
+        doTestModificationUsesLastModifiedHeader(false, true);
+    }
+
+    private void doTestModificationUsesLastModifiedHeader(boolean add, boolean replaceWithUnparsable)
+            throws Exception {
+        // HTTP dates have a resolution of one second
+        long lastModified = (System.currentTimeMillis() - 10L * 24 * 60 * 60 * 1000) / 1000 * 1000;
+        String lastModifiedValue = FastHttpDateFormat.formatDate(lastModified);
+
+        HttpServlet servlet = new HttpServlet() {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            protected void service(HttpServletRequest request, HttpServletResponse response)
+                    throws ServletException, IOException {
+                response.setContentType("text/xml; charset=utf-8");
+                if (add) {
+                    response.addHeader("Last-Modified", lastModifiedValue);
+                } else {
+                    response.setHeader("Last-Modified", lastModifiedValue);
+                }
+                if (replaceWithUnparsable) {
+                    response.setHeader("Last-Modified", "not a date");
+                }
+                response.getWriter().print("Hello world");
+            }
+        };
+
+        Tomcat tomcat = getTomcatInstance();
+        Context root = tomcat.addContext("", TEMP_DIR);
+
+        FilterDef filterDef = new FilterDef();
+        filterDef.addInitParameter("ExpiresDefault", "modification plus 1 hours");
+        filterDef.setFilterClass(ExpiresFilter.class.getName());
+        filterDef.setFilterName(ExpiresFilter.class.getName());
+        root.addFilterDef(filterDef);
+
+        FilterMap filterMap = new FilterMap();
+        filterMap.setFilterName(ExpiresFilter.class.getName());
+        filterMap.addURLPattern("*");
+        root.addFilterMap(filterMap);
+
+        Tomcat.addServlet(root, servlet.getClass().getName(), servlet);
+        root.addServletMapping("/test", servlet.getClass().getName());
+
+        tomcat.start();
+
+        ByteChunk bc = new ByteChunk();
+        Map<String,List<String>> responseHeaders = new HashMap<>();
+        int rc = getUrl("http://localhost:" + getPort() + "/test", bc, responseHeaders);
+
+        Assert.assertEquals(HttpServletResponse.SC_OK, rc);
+        if (replaceWithUnparsable) {
+            // The valid value was replaced so the current time is the base
+            Assert.assertNotEquals(FastHttpDateFormat.formatDate(lastModified + 60 * 60 * 1000),
+                    getSingleHeader("Expires", responseHeaders));
+            Assert.assertNotEquals("max-age=0", getSingleHeader("Cache-Control", responseHeaders));
+        } else {
+            Assert.assertEquals(FastHttpDateFormat.formatDate(lastModified + 60 * 60 * 1000),
+                    getSingleHeader("Expires", responseHeaders));
+            Assert.assertEquals("max-age=0", getSingleHeader("Cache-Control", responseHeaders));
+        }
+    }
+
     protected void validate(HttpServlet servlet, Integer expectedMaxAgeInSeconds) throws Exception {
         validate(servlet, expectedMaxAgeInSeconds, null, HttpServletResponse.SC_OK);
     }
