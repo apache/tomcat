@@ -502,6 +502,12 @@
         passwords stored as ISO-8859-1 need <code>encoding="ISO-8859-1"</code>
         to keep working. (abernal)
       </fix>
+      <fix>
+        Send the <code>Access-Control-Max-Age</code> header from the
+        <code>CorsFilter</code> when <code>cors.preflight.maxage</code> is
+        <code>0</code>. Only negative values now suppress the header, as
+        documented. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">

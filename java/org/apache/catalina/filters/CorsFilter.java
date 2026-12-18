@@ -425,7 +425,7 @@ public class CorsFilter extends GenericFilter {
             // Local copy to avoid concurrency issues if getPreflightMaxAge()
             // is overridden.
             long preflightMaxAge = getPreflightMaxAge();
-            if (preflightMaxAge > 0) {
+            if (preflightMaxAge >= 0) {
                 response.addHeader(RESPONSE_HEADER_ACCESS_CONTROL_MAX_AGE, String.valueOf(preflightMaxAge));
             }
 
@@ -655,7 +655,7 @@ public class CorsFilter extends GenericFilter {
             if (!preflightMaxAge.isEmpty()) {
                 this.preflightMaxAge = Long.parseLong(preflightMaxAge);
             } else {
-                this.preflightMaxAge = 0L;
+                this.preflightMaxAge = -1L;
             }
         } catch (NumberFormatException e) {
             throw new ServletException(sm.getString("corsFilter.invalidPreflightMaxAge"), e);
