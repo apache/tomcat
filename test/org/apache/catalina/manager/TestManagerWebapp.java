@@ -16,14 +16,21 @@
  */
 package org.apache.catalina.manager;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileReader;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.net.HttpURLConnection;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 import jakarta.servlet.http.HttpServletResponse;
 
@@ -628,6 +635,84 @@ public class TestManagerWebapp extends TomcatBaseTest {
             tomcat.stop();
         }
     }
+
+    /*
+     * Deploying a tagged WAR after the application has been undeployed must not fail because the deployed WAR no longer
+     * exists.
+     */
+    @Test
+    public void testDeployTagAfterUndeploy() throws Exception {
+        ignoreTearDown = true;
+        Tomcat tomcat = getTomcatInstance();
+        tomcat.setAddDefaultWebXmlToWebapp(false);
+
+        File configFile = new File(getTemporaryDirectory(), "tomcat-users-manager-deploy-tag.xml");
+        try (PrintWriter writer = new PrintWriter(configFile)) {
+            writer.write(CONFIG);
+        }
+        addDeleteOnTearDown(configFile);
+
+        MemoryRealm memoryRealm = new MemoryRealm();
+        memoryRealm.setCredentialHandler(new MessageDigestCredentialHandler());
+        memoryRealm.setPathname(configFile.getAbsolutePath());
+        tomcat.getEngine().setRealm(memoryRealm);
+
+        File webappDir = new File(getBuildDirectory(), "webapps");
+        File appDir = new File(webappDir, "manager");
+        Context ctx = tomcat.addWebapp(null, "/manager", appDir.getAbsolutePath());
+
+        // Add host config otherwise there's no JMX deployer bean
+        ctx.getParent().addLifecycleListener(new HostConfig());
+        ((Host) ctx.getParent()).setAutoDeploy(false);
+
+        tomcat.start();
+
+        ByteArrayOutputStream war = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(war)) {
+            zip.putNextEntry(new ZipEntry("index.html"));
+            zip.write("<html></html>".getBytes(StandardCharsets.UTF_8));
+            zip.closeEntry();
+        }
+
+        String authorization = (new BasicAuthHeader("Basic", "admin", "sekr3t")).getHeader().toString();
+        String base = "http://localhost:" + getPort() + "/manager/text/";
+
+        String result = managerRequest(base + "deploy?path=/tagged&tag=v1", "PUT", authorization, war.toByteArray());
+        Assert.assertTrue(result, result.startsWith("OK - "));
+        result = managerRequest(base + "undeploy?path=/tagged", "GET", authorization, null);
+        Assert.assertTrue(result, result.startsWith("OK - "));
+        result = managerRequest(base + "deploy?path=/tagged&tag=v1", "GET", authorization, null);
+        Assert.assertTrue(result, result.startsWith("OK - "));
+
+        tomcat.stop();
+    }
+
+
+    private static String managerRequest(String url, String method, String authorization, byte[] body)
+            throws IOException {
+        HttpURLConnection connection = (HttpURLConnection) URI.create(url).toURL().openConnection();
+        connection.setRequestMethod(method);
+        connection.setRequestProperty("Authorization", authorization);
+        if (body != null) {
+            connection.setDoOutput(true);
+            try (OutputStream os = connection.getOutputStream()) {
+                os.write(body);
+            }
+        }
+        Assert.assertEquals(HttpServletResponse.SC_OK, connection.getResponseCode());
+        try (InputStream is = connection.getInputStream()) {
+            ByteArrayOutputStream result = new ByteArrayOutputStream();
+            byte[] buffer = new byte[1024];
+            int read;
+            while ((read = is.read(buffer)) != -1) {
+                result.write(buffer, 0, read);
+            }
+            return new String(result.toByteArray(), StandardCharsets.UTF_8);
+        } finally {
+            connection.disconnect();
+        }
+    }
+
 
     /*
      * A session with an unlimited timeout (maxInactiveInterval == -1) must

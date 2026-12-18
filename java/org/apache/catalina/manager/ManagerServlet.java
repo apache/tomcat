@@ -862,7 +862,7 @@ public class ManagerServlet extends HttpServlet implements ContainerServlet {
         try {
             if (tryAddServiced(name)) {
                 try {
-                    if (!deployedWar.delete()) {
+                    if (deployedWar.exists() && !deployedWar.delete()) {
                         writer.println(smClient.getString("managerServlet.deleteFail", deployedWar));
                         return;
                     }
