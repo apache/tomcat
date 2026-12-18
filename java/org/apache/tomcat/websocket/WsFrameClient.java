@@ -139,6 +139,11 @@ public class WsFrameClient extends WsFrameBase {
         }
 
         wsSession.doClose(cr, cr, true);
+        /*
+         * The call above is ignored if the session has already sent a close message. Nothing more is going to be read
+         * from the server so the session must not be left waiting for the server's close message.
+         */
+        wsSession.onConnectionClosed();
     }
 
 

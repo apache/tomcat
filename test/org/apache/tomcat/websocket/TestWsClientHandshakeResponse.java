@@ -52,10 +52,10 @@ public class TestWsClientHandshakeResponse extends LoggingBaseTest {
 
     private static final String WS_ACCEPT_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
-    private static final String UPGRADE = "Upgrade: websocket\r\n";
-    private static final String CONNECTION = "Connection: Upgrade\r\n";
+    static final String UPGRADE = "Upgrade: websocket\r\n";
+    static final String CONNECTION = "Connection: Upgrade\r\n";
 
-    private static final int TIMEOUT_MS = 5000;
+    static final int TIMEOUT_MS = 5000;
 
     private static final Pattern KEY_PATTERN = Pattern.compile("Sec-WebSocket-Key: (.*)\r\n");
 
@@ -189,27 +189,36 @@ public class TestWsClientHandshakeResponse extends LoggingBaseTest {
     private static void respond(ServerSocket serverSocket, String responseHeaders) throws Exception {
         try (Socket socket = serverSocket.accept()) {
             socket.setSoTimeout(TIMEOUT_MS);
-            InputStream is = socket.getInputStream();
-            ByteArrayOutputStream request = new ByteArrayOutputStream();
-            byte[] buffer = new byte[1024];
-            while (!request.toString(StandardCharsets.ISO_8859_1).contains("\r\n\r\n")) {
-                int read = is.read(buffer);
-                if (read == -1) {
-                    throw new IOException("The client closed the connection before it sent the request");
-                }
-                request.write(buffer, 0, read);
-            }
-
-            Matcher matcher = KEY_PATTERN.matcher(request.toString(StandardCharsets.ISO_8859_1));
-            Assert.assertTrue(matcher.find());
-            byte[] digest = MessageDigest.getInstance("SHA-1").digest(
-                    (matcher.group(1).trim() + WS_ACCEPT_GUID).getBytes(StandardCharsets.ISO_8859_1));
-            String accept = "Sec-WebSocket-Accept: " + Base64.getEncoder().encodeToString(digest) + "\r\n";
-
-            String response = "HTTP/1.1 101 Switching Protocols\r\n" + responseHeaders.replace("%ACCEPT%", accept) +
-                    "\r\n";
-            socket.getOutputStream().write(response.getBytes(StandardCharsets.ISO_8859_1));
-            socket.getOutputStream().flush();
+            handshake(socket, responseHeaders);
         }
+    }
+
+
+    /*
+     * Reads the client's handshake request and sends the response. Every %ACCEPT% marker in the response headers is
+     * replaced with the valid Sec-WebSocket-Accept header.
+     */
+    static void handshake(Socket socket, String responseHeaders) throws Exception {
+        InputStream is = socket.getInputStream();
+        ByteArrayOutputStream request = new ByteArrayOutputStream();
+        byte[] buffer = new byte[1024];
+        while (!request.toString(StandardCharsets.ISO_8859_1).contains("\r\n\r\n")) {
+            int read = is.read(buffer);
+            if (read == -1) {
+                throw new IOException("The client closed the connection before it sent the request");
+            }
+            request.write(buffer, 0, read);
+        }
+
+        Matcher matcher = KEY_PATTERN.matcher(request.toString(StandardCharsets.ISO_8859_1));
+        Assert.assertTrue(matcher.find());
+        byte[] digest = MessageDigest.getInstance("SHA-1").digest(
+                (matcher.group(1).trim() + WS_ACCEPT_GUID).getBytes(StandardCharsets.ISO_8859_1));
+        String accept = "Sec-WebSocket-Accept: " + Base64.getEncoder().encodeToString(digest) + "\r\n";
+
+        String response = "HTTP/1.1 101 Switching Protocols\r\n" + responseHeaders.replace("%ACCEPT%", accept) +
+                "\r\n";
+        socket.getOutputStream().write(response.getBytes(StandardCharsets.ISO_8859_1));
+        socket.getOutputStream().flush();
     }
 }

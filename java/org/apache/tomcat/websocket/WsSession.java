@@ -724,11 +724,12 @@ public class WsSession implements Session {
 
 
     /**
-     * Called when the network connection has been closed by something other than this session, for example because
-     * the connector has been stopped. If the session has sent a close message and is waiting for the remote endpoint
-     * to respond, that response is never going to arrive. The close is completed rather than left for the container's
-     * session close timeout processing, which would keep the session, and the resources associated with it, until that
-     * timeout expired. A session for which the close process has not been started is not affected.
+     * Called when nothing more is going to be received from the remote endpoint because the network connection has
+     * been closed by something other than this session, for example because the connector has been stopped, or
+     * because reading from the connection has failed. If the session has sent a close message and is waiting for the
+     * remote endpoint to respond, that response is never going to arrive. The close is completed rather than left for
+     * the container's session close timeout processing, which would keep the session, and the resources associated
+     * with it, until that timeout expired. A session for which the close process has not been started is not affected.
      */
     public void onConnectionClosed() {
         if (state.compareAndSet(State.OUTPUT_CLOSING, State.CLOSING)) {

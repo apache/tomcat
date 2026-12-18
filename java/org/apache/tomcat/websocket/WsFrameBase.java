@@ -351,7 +351,6 @@ public abstract class WsFrameBase {
 
         controlBufferBinary.flip();
         if (opCode == Constants.OPCODE_CLOSE) {
-            open = false;
             String reason = null;
             // RFC 6455, section 7.1.5: a close frame without a status code is reported as 1005 (no status code)
             CloseCode closeCode = CloseCodes.NO_STATUS_CODE;
@@ -379,6 +378,11 @@ public abstract class WsFrameBase {
                     reason = controlBufferText.toString();
                 }
             }
+            /*
+             * Only a valid close message has been received. A close message that is not valid is a protocol error that
+             * has to be handled in the same way as it is for any other message.
+             */
+            open = false;
             wsSession.onClose(new CloseReason(closeCode, reason));
         } else if (opCode == Constants.OPCODE_PING) {
             if (wsSession.isOpen()) {
