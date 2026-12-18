@@ -1074,6 +1074,11 @@
         <code>+</code> or <code>&amp;</code> in the name or version can be
         managed again. (abernal)
       </fix>
+      <fix>
+        Manager: Fix the deployment of a tagged web application after the
+        application has been undeployed. The absence of the WAR file in the
+        appBase was reported as a failure to delete it. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Tribes">
