@@ -17,6 +17,7 @@
 package jakarta.el;
 
 import java.util.ArrayList;
+import java.util.Locale;
 
 import org.junit.Assert;
 import org.junit.Test;
@@ -281,5 +282,20 @@ public class TestImportHandler {
         Class<?> clazz = importHandler.resolveClass("AuthDigest");
 
         Assert.assertEquals(DigestAuthenticator.AuthDigest.class, clazz);
+    }
+
+
+    /**
+     * Static imports from an inner class using the canonical class name.
+     */
+    @Test
+    public void testImportStaticInnerClass() {
+        ImportHandler importHandler = new ImportHandler();
+
+        importHandler.importStatic("java.util.Locale.Category.FORMAT");
+        importHandler.importStatic("java.util.Locale.Category.valueOf");
+
+        Assert.assertEquals(Locale.Category.class, importHandler.resolveStatic("FORMAT"));
+        Assert.assertEquals(Locale.Category.class, importHandler.resolveStatic("valueOf"));
     }
 }
