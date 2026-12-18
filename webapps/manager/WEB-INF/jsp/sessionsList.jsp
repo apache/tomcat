@@ -52,7 +52,8 @@ static {
    ContextName cn = new ContextName(path, version);
    String submitUrl = JspHelper.escapeXml(response.encodeURL(
            ((HttpServletRequest) pageContext.getRequest()).getRequestURI() +
-           "?path=" + path + "&version=" + version));
+           "?path=" + JspHelper.encodeQueryValue(path) + "&version=" +
+           JspHelper.encodeQueryValue(version)));
    Collection<Session> activeSessions = (Collection<Session>) request.getAttribute("activeSessions");
 %>
 <head>

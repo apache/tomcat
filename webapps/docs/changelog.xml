@@ -1254,6 +1254,12 @@
         <code>true</code> for blocking IO rather than always returning
         <code>false</code>. Pull request <pr>1311</pr> provided by hammad-16.
       </fix>
+      <fix>
+        Manager: Encode the context path and version in the query strings of
+        the links and forms of the HTML interface so that applications with a
+        <code>+</code> or <code>&amp;</code> in the name or version can be
+        managed again. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Tribes">

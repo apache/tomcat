@@ -43,7 +43,8 @@
    }
    String submitUrl = JspHelper.escapeXml(response.encodeURL(
            ((HttpServletRequest) pageContext.getRequest()).getRequestURI() +
-           "?path=" + path + "&version=" + version));
+           "?path=" + JspHelper.encodeQueryValue(path) + "&version=" +
+           JspHelper.encodeQueryValue(version)));
 %>
 <head>
     <meta http-equiv="content-type" content="text/html; charset=UTF-8"/>
