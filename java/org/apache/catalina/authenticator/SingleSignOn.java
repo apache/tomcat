@@ -309,12 +309,14 @@ public class SingleSignOn extends ValveBase {
             // not security sensitive, ensure that expectations for secure and
             // httpOnly are met
             cookie.setSecure(request.isSecure());
-            if (request.getServletContext().getSessionCookieConfig().isHttpOnly() ||
-                    request.getContext().getUseHttpOnly()) {
-                cookie.setHttpOnly(true);
+            // No Context if the request did not map to a web application
+            Context context = request.getContext();
+            if (context != null) {
+                if (context.getServletContext().getSessionCookieConfig().isHttpOnly() || context.getUseHttpOnly()) {
+                    cookie.setHttpOnly(true);
+                }
+                response.addCookie(cookie);
             }
-
-            response.addCookie(cookie);
         }
 
         // Invoke the next Valve in our pipeline

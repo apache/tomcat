@@ -428,6 +428,11 @@
         is not available. Previously, when running on a version of Java earlier
         than Java 25, the request for FIPS mode was ignored. (markt)
       </fix>
+      <fix>
+        Fix a <code>NullPointerException</code> in the <code>SingleSignOn</code>
+        valve when the request carries an unknown SSO cookie and does not map to
+        a web application. The request now returns a 404. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
