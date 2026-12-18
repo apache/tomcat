@@ -94,6 +94,13 @@
     This context extends the Tomcat <code><a href="context.html">StandardContext</a></code>
     so all the options from the <a href="context.html">base implementation</a> are valid.
   </p>
+  <p>
+    Context attributes set during web application startup are local to each node.
+    When a node sets a replicated attribute at runtime, it replaces its own
+    startup value for that name. On other nodes, the replicated value takes
+    precedence over any local startup value. When a node receives a replicated
+    removal, any startup value it still holds for that name becomes visible again.
+  </p>
 </section>
 <section name="Nested Components">
   <p><b><a href="cluster-manager.html">Manager</a>:</b> <br/>
