@@ -27,6 +27,7 @@ import java.nio.channels.IllegalSelectorException;
 import java.nio.charset.CodingErrorAction;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -855,7 +856,14 @@ public class TestGenerator extends TomcatBaseTest {
 
     @Test
     public void testXpoweredBy() throws Exception {
-        doTestJsp("x-powered-by.jsp");
+        getTomcatInstanceTestWebapp(false, true);
+
+        ByteChunk body = new ByteChunk();
+        Map<String,List<String>> headers = new HashMap<>();
+        int rc = getUrl("http://localhost:" + getPort() + "/test/jsp/generator/x-powered-by.jsp", body, headers);
+
+        Assert.assertEquals(body.toString(), HttpServletResponse.SC_OK, rc);
+        Assert.assertEquals("JSP/4.1", getSingleHeader("X-Powered-By", headers));
     }
 
     @Test

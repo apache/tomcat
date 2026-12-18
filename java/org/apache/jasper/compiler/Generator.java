@@ -49,6 +49,7 @@ import jakarta.servlet.jsp.tagext.TagInfo;
 import jakarta.servlet.jsp.tagext.TagVariableInfo;
 import jakarta.servlet.jsp.tagext.VariableInfo;
 
+import org.apache.jasper.Constants;
 import org.apache.jasper.JasperException;
 import org.apache.jasper.JspCompilationContext;
 import org.apache.jasper.TrimSpacesOption;
@@ -843,7 +844,7 @@ class Generator {
         out.println(");");
 
         if (ctxt.getOptions().isXpoweredBy()) {
-            out.printil("response.addHeader(\"X-Powered-By\", \"JSP/4.0\");");
+            out.printil("response.addHeader(\"X-Powered-By\", \"JSP/" + Constants.SPEC_VERSION + "\");");
         }
 
         out.printil("pageContext = _jspxFactory.getPageContext(this, request, response,");

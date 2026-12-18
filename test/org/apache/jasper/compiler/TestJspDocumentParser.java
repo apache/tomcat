@@ -258,7 +258,12 @@ public class TestJspDocumentParser extends TomcatBaseTest {
 
     @Test
     public void testDocument_4_1() throws Exception {
-        doTestDocument(false, "4.1");
+        doTestDocument(true, "4.1");
+    }
+
+    @Test
+    public void testDocument_4_2() throws Exception {
+        doTestDocument(false, "4.2");
     }
 
     @Test

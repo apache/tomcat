@@ -26,7 +26,7 @@ public class Constants {
     /**
      * JSP specification version.
      */
-    public static final String SPEC_VERSION = "4.0";
+    public static final String SPEC_VERSION = "4.1";
 
     /**
      * These classes/packages are automatically imported by the generated code.
