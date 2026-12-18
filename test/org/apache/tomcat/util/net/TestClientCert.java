@@ -149,6 +149,8 @@ public class TestClientCert extends TomcatBaseTest {
 
     private void doTestClientCertGetConnectionTimeout(String connectionTimeout) throws Exception {
         Tomcat tomcat = getTomcatInstance();
+        Assume.assumeFalse("APR renegotiation needs a read timeout",
+                tomcat.getConnector().getProtocolHandlerClassName().contains("Apr"));
         Assert.assertTrue(tomcat.getConnector().setProperty("connectionTimeout", connectionTimeout));
         tomcat.start();
 
