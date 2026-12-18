@@ -148,7 +148,7 @@ public class MessageDigestCredentialHandler extends DigestCredentialHandlerBase 
                 // the digest type
                 String base64ServerDigest = storedCredentials.substring(5);
                 byte[] userDigest = ConcurrentMessageDigest.digest(getAlgorithm(),
-                        inputCredentials.getBytes(StandardCharsets.ISO_8859_1));
+                        inputCredentials.getBytes(encoding));
                 String base64UserDigest = Base64.getEncoder().encodeToString(userDigest);
 
                 return ConstantTime.equals(base64UserDigest, base64ServerDigest, false);
@@ -180,7 +180,7 @@ public class MessageDigestCredentialHandler extends DigestCredentialHandlerBase 
                 // Generate the digested form of the user provided password
                 // using the salt
                 byte[] userDigestBytes = ConcurrentMessageDigest.digest(getAlgorithm(),
-                        inputCredentials.getBytes(StandardCharsets.ISO_8859_1), serverSaltBytes);
+                        inputCredentials.getBytes(encoding), serverSaltBytes);
 
                 return ConstantTime.equals(userDigestBytes, serverDigestBytes);
             } else if (storedCredentials.indexOf('$') > -1) {

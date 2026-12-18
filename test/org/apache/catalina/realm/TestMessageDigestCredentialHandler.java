@@ -16,7 +16,11 @@
  */
 package org.apache.catalina.realm;
 
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Base64;
 
 import org.junit.Assert;
 import org.junit.Test;
@@ -68,6 +72,65 @@ public class TestMessageDigestCredentialHandler {
         MessageDigestCredentialHandler verifier = new MessageDigestCredentialHandler();
         verifier.setAlgorithm("SHA-512");
         Assert.assertFalse(verifier.matches(PWD, tamperedCredential));
+    }
+
+
+    @Test
+    public void testPrefixedShaUsesConfiguredEncoding() throws Exception {
+        String password = "p\u00e4ssw\u00f6rd\u20ac";
+        MessageDigestCredentialHandler handler = new MessageDigestCredentialHandler();
+        handler.setAlgorithm("SHA-1");
+
+        String stored = "{SHA}" + Base64.getEncoder().encodeToString(sha1(password, StandardCharsets.UTF_8, null));
+        Assert.assertTrue(handler.matches(password, stored));
+        Assert.assertFalse(handler.matches("p\u00e4ssw\u00f6rd?", stored));
+    }
+
+
+    @Test
+    public void testSaltedShaUsesConfiguredEncoding() throws Exception {
+        String password = "p\u00e4ssw\u00f6rd\u20ac";
+        byte[] salt = new byte[] { 1, 2, 3, 4 };
+        MessageDigestCredentialHandler handler = new MessageDigestCredentialHandler();
+        handler.setAlgorithm("SHA-1");
+
+        Assert.assertTrue(handler.matches(password, ssha(password, StandardCharsets.UTF_8, salt)));
+        Assert.assertFalse(handler.matches("p\u00e4ssw\u00f6rd?", ssha(password, StandardCharsets.UTF_8, salt)));
+    }
+
+
+    @Test
+    public void testPrefixedShaWithLatin1Encoding() throws Exception {
+        String password = "p\u00e4ssw\u00f6rd";
+        byte[] salt = new byte[] { 1, 2, 3, 4 };
+        MessageDigestCredentialHandler handler = new MessageDigestCredentialHandler();
+        handler.setAlgorithm("SHA-1");
+        handler.setEncoding("ISO-8859-1");
+
+        String stored = "{SHA}" + Base64.getEncoder().encodeToString(sha1(password, StandardCharsets.ISO_8859_1, null));
+        Assert.assertTrue(handler.matches(password, stored));
+        Assert.assertTrue(handler.matches(password, ssha(password, StandardCharsets.ISO_8859_1, salt)));
+        Assert.assertFalse(handler.matches(password, "{SHA}" +
+                Base64.getEncoder().encodeToString(sha1(password, StandardCharsets.UTF_8, null))));
+    }
+
+
+    private static byte[] sha1(String password, Charset charset, byte[] salt) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-1");
+        md.update(password.getBytes(charset));
+        if (salt != null) {
+            md.update(salt);
+        }
+        return md.digest();
+    }
+
+
+    private static String ssha(String password, Charset charset, byte[] salt) throws Exception {
+        byte[] digest = sha1(password, charset, salt);
+        byte[] all = new byte[digest.length + salt.length];
+        System.arraycopy(digest, 0, all, 0, digest.length);
+        System.arraycopy(salt, 0, all, digest.length, salt.length);
+        return "{SSHA}" + Base64.getEncoder().encodeToString(all);
     }
 
 
