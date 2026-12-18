@@ -440,6 +440,13 @@ public class TestClose extends WebSocketBaseTest {
 
             getTomcatInstance().stop();
 
+            /*
+             * The connector may close the connection on another thread, after the stop has returned. The session is
+             * told that the connection has been closed before the socket is closed, so that has happened by the time
+             * the client sees the end of the stream.
+             */
+            Assert.assertEquals(-1, client.read(new byte[1]));
+
             events.onCloseWait.countDown();
             awaitLatch(events.onCloseComplete, "onClose did not complete");
             Assert.assertNull(events.onCloseThrowable);
