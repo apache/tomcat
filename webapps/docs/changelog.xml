@@ -1013,6 +1013,12 @@
         that is not valid, as it does for any other frame that is not valid,
         rather than leaving the session as it was. (markt)
       </fix>
+      <fix>
+        When a write to the <code>Writer</code> returned by
+        <code>getSendWriter()</code> fails before any of the WebSocket message
+        has been sent, do not send the text written before the failure as if
+        it was the complete message when the writer is closed. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">

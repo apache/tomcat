@@ -1646,6 +1646,10 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
         private final Object closeLock = new Object();
         private volatile boolean closed = false;
         private volatile boolean used = false;
+        // Set when a write to the endpoint fails. The message can't be completed after that.
+        private volatile boolean failed = false;
+        // Set while a write to the endpoint is in progress
+        private volatile boolean writing = false;
         // null until the first write
         private Long timeoutExpiry = null;
 
@@ -1706,13 +1710,32 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
             if (closed) {
                 throw new IOException(sm.getString("wsRemoteEndpoint.closedWriter"));
             }
+            if (failed) {
+                throw new IOException(sm.getString("wsRemoteEndpoint.failedWriter"));
+            }
         }
 
         private void doWrite(boolean last) throws IOException {
+            if (failed) {
+                /*
+                 * Only reached when the writer is closed after an earlier write failed. Whatever the writer still
+                 * holds must not be sent as if it was the rest of the message. If the earlier failure left the
+                 * endpoint usable, nothing of the message has been sent and the endpoint only needs to be told that
+                 * the writer has finished. If it did not, the session has been closed.
+                 */
+                endpoint.stateMachine.failed(last);
+                return;
+            }
+            if (last && writing) {
+                /*
+                 * The writer is being closed while a write is in progress. A write that fails after part of the
+                 * message has been sent closes the session, and calls the end point's close handling, before it
+                 * returns and the failure is recorded. An end point that closes its writer there must not trigger
+                 * another attempt to send. The write that is in progress is left to complete.
+                 */
+                return;
+            }
             if (used) {
-                if (timeoutExpiry == null) {
-                    timeoutExpiry = Long.valueOf(endpoint.getTimeoutExpiry(endpoint.getBlockingSendTimeout()));
-                }
                 buffer.flip();
                 // A high surrogate at the end of a partial chunk is sent with the low surrogate that follows it
                 char held = 0;
@@ -1724,7 +1747,20 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
                     }
                 }
                 if (buffer.hasRemaining() || last) {
-                    endpoint.sendMessageBlock(buffer, last, timeoutExpiry.longValue());
+                    // The timeout starts with the first write to the endpoint, not with a flush that only held a high
+                    // surrogate back
+                    if (timeoutExpiry == null) {
+                        timeoutExpiry = Long.valueOf(endpoint.getTimeoutExpiry(endpoint.getBlockingSendTimeout()));
+                    }
+                    writing = true;
+                    try {
+                        endpoint.sendMessageBlock(buffer, last, timeoutExpiry.longValue());
+                    } catch (IOException | RuntimeException e) {
+                        failed = true;
+                        throw e;
+                    } finally {
+                        writing = false;
+                    }
                 }
                 buffer.clear();
                 if (held != 0) {
