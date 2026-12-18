@@ -591,8 +591,11 @@
     <attribute name="executorTerminationTimeoutMillis" required="false">
       <p>The time that the private internal executor will wait for request
       processing threads to terminate before continuing with the process of
-      stopping the connector. If not set, the default is  <code>5000</code> (5
-      seconds).</p>
+      stopping the connector. The same limit applies to the time spent waiting
+      for request processing threads to process the timeouts of asynchronous
+      requests that are still in progress when the connector is stopped. If not
+      set, the default is
+      <code>5000</code> (5 seconds).</p>
     </attribute>
 
     <attribute name="keepAliveTimeout" required="false">
