@@ -1106,36 +1106,49 @@ public abstract class AbstractProtocol<S> implements ProtocolHandler, MBeanRegis
 
     /*
      * The timeouts forced by stop() are dispatched to the executor. Once the endpoint stops, an event that has not
-     * started processing is discarded and the application is never notified. Wait until each processor has left the
-     * waiting processors. Depending on the protocol, that happens when processing of the event starts (HTTP/1.1, AJP)
-     * or when it has finished (HTTP/2 streams). The wait is limited by executorTerminationTimeoutMillis, the time that
-     * stopping the connector allows request processing threads to finish.
+     * started processing is discarded and the application is never notified. Wait until processing of each timeout
+     * has started, for no longer than executorTerminationTimeoutMillis, the time that stopping the connector allows
+     * request processing threads to finish.
      */
     private void awaitAsyncTimeouts(List<Processor> processors) {
         long waitMillis = endpoint.getExecutorTerminationTimeoutMillis();
-        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(waitMillis);
-        processors.removeIf(processor -> !waitingProcessors.contains(processor));
+        processors.removeIf(this::isAsyncTimeoutStarted);
         if (processors.isEmpty() || waitMillis <= 0) {
             return;
         }
-        // Stop accepting new connections while waiting. The endpoint is not paused yet if the connector was stopped
-        // directly rather than by its service.
-        endpoint.pause();
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(waitMillis);
         long remainingMillis = waitMillis;
         while (remainingMillis > 0 && !processors.isEmpty()) {
+            // Stop accepting new connections while waiting. The endpoint is not paused yet if the connector was
+            // stopped directly rather than by its service, and it may be resumed by another thread.
+            if (!endpoint.isPaused()) {
+                endpoint.pause();
+            }
             try {
                 Thread.sleep(Math.min(50, remainingMillis));
             } catch (InterruptedException e) {
                 Thread.interrupted();
                 break;
             }
-            processors.removeIf(processor -> !waitingProcessors.contains(processor));
+            processors.removeIf(this::isAsyncTimeoutStarted);
             remainingMillis = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
         }
         if (!processors.isEmpty()) {
             getLog().warn(sm.getString("abstractProtocol.stop.asyncTimeoutIncomplete",
                     Integer.valueOf(processors.size()), Long.valueOf(waitMillis), getName()));
         }
+    }
+
+
+    /*
+     * Processing of the timeout marks it as processed when it reaches the application, after which
+     * checkAsyncTimeoutGeneration() returns false, as it does once the asynchronous request moves to a new generation.
+     * Whether the processor is in the waiting processors says nothing: it leaves them while it processes any event,
+     * e.g. a read for a ReadListener, while the timeout may still be queued. Once the processor is no longer
+     * asynchronous, the request the timeout was for has ended and the timeout would be ignored.
+     */
+    private boolean isAsyncTimeoutStarted(Processor processor) {
+        return !processor.checkAsyncTimeoutGeneration() || !processor.isAsync();
     }
 
 

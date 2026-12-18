@@ -17,15 +17,21 @@
 package org.apache.catalina.core;
 
 import java.io.IOException;
+import java.io.OutputStream;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import jakarta.servlet.AsyncContext;
 import jakarta.servlet.AsyncEvent;
 import jakarta.servlet.AsyncListener;
+import jakarta.servlet.ReadListener;
+import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -39,6 +45,7 @@ import org.apache.catalina.connector.Connector;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.startup.TomcatBaseTest;
 import org.apache.coyote.AbstractProtocol;
+import org.apache.tomcat.util.threads.ThreadPoolExecutor;
 
 /**
  * Stopping a connector times out the asynchronous requests that are still waiting. Stopping waits, for no longer than
@@ -175,25 +182,134 @@ public class TestAsyncContextImplConnectorStop extends TomcatBaseTest {
 
         // Stop the connector directly, as JMX or an embedded application does, so that its service does not pause it
         AbstractProtocol<?> protocol = (AbstractProtocol<?>) connector.getProtocolHandler();
+        AtomicLong stopStart = new AtomicLong();
         ExecutorService stopper = Executors.newSingleThreadExecutor();
         try {
             Future<?> stop = stopper.submit(() -> {
+                stopStart.set(System.nanoTime());
                 connector.stop();
                 return null;
             });
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
             while (!protocol.isPaused() && System.nanoTime() < deadline) {
                 Thread.sleep(50);
             }
-            Assert.assertFalse("The connector stopped without waiting", stop.isDone());
-            Assert.assertTrue("The connector accepts new connections while waiting",
-                    protocol.isPaused());
+            long pauseMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stopStart.get());
+            // Without the pause, the endpoint is only paused once the wait of 5000ms is over
+            Assert.assertTrue("The connector was paused [" + pauseMillis + "] ms after stopping started",
+                    protocol.isPaused() && pauseMillis < 2500);
 
             busyServlet.release.countDown();
             stop.get(10, TimeUnit.SECONDS);
         } finally {
             busyServlet.release.countDown();
             stopper.shutdownNow();
+        }
+    }
+
+
+    @Test
+    public void testConnectorStaysPausedIfResumedWhileWaiting() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        Connector connector = tomcat.getConnector();
+        Assert.assertTrue(connector.setProperty("maxThreads", "1"));
+        Assert.assertTrue(connector.setProperty("minSpareThreads", "1"));
+        Assert.assertTrue(connector.setProperty("executorTerminationTimeoutMillis", "5000"));
+
+        Context ctx = getProgrammaticRootContext();
+        AsyncServlet asyncServlet = new AsyncServlet(null);
+        BusyServlet busyServlet = new BusyServlet();
+        addServlets(ctx, asyncServlet, busyServlet);
+
+        tomcat.start();
+
+        startRequest("/async");
+        Assert.assertTrue(asyncServlet.started.await(10, TimeUnit.SECONDS));
+        startRequest("/busy");
+        Assert.assertTrue(busyServlet.started.await(10, TimeUnit.SECONDS));
+
+        AbstractProtocol<?> protocol = (AbstractProtocol<?>) connector.getProtocolHandler();
+        ExecutorService stopper = Executors.newSingleThreadExecutor();
+        try {
+            Future<?> stop = stopper.submit(() -> {
+                connector.stop();
+                return null;
+            });
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (!protocol.isPaused() && System.nanoTime() < deadline) {
+                Thread.sleep(50);
+            }
+            Assert.assertTrue(protocol.isPaused());
+
+            // Another thread resumes the connector while stopping waits for the timeouts
+            connector.resume();
+            deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (!protocol.isPaused() && System.nanoTime() < deadline) {
+                Thread.sleep(10);
+            }
+            Assert.assertFalse("The connector stopped without waiting", stop.isDone());
+            Assert.assertTrue("The connector accepts new connections while waiting", protocol.isPaused());
+
+            busyServlet.release.countDown();
+            stop.get(10, TimeUnit.SECONDS);
+        } finally {
+            busyServlet.release.countDown();
+            stopper.shutdownNow();
+        }
+    }
+
+
+    @Test
+    public void testTimeoutOnConnectorStopQueuedBehindRead() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        Connector connector = tomcat.getConnector();
+        Assert.assertTrue(connector.setProperty("maxThreads", "1"));
+        Assert.assertTrue(connector.setProperty("minSpareThreads", "1"));
+        Assert.assertTrue(connector.setProperty("executorTerminationTimeoutMillis", "5000"));
+
+        Context ctx = getProgrammaticRootContext();
+        ReadServlet readServlet = new ReadServlet();
+        Wrapper readWrapper = Tomcat.addServlet(ctx, "read", readServlet);
+        readWrapper.setAsyncSupported(true);
+        ctx.addServletMapping("/read", "read");
+        BusyServlet busyServlet = new BusyServlet();
+        addServlets(ctx, new AsyncServlet(null), busyServlet);
+
+        tomcat.start();
+
+        try (Socket socket = new Socket("localhost", getPort())) {
+            OutputStream os = socket.getOutputStream();
+            os.write(("POST /read HTTP/1.1\r\nHost: localhost\r\nContent-Length: 10\r\n\r\n").getBytes(
+                    StandardCharsets.ISO_8859_1));
+            os.flush();
+            Assert.assertTrue(readServlet.started.await(10, TimeUnit.SECONDS));
+
+            startRequest("/busy");
+            Assert.assertTrue(busyServlet.started.await(10, TimeUnit.SECONDS));
+
+            // The read event is queued behind the busy request, and the timeout forced by stopping behind the read
+            ThreadPoolExecutor executor = (ThreadPoolExecutor) connector.getProtocolHandler().getExecutor();
+            os.write("0123456789".getBytes(StandardCharsets.ISO_8859_1));
+            os.flush();
+            awaitQueueSize(executor, 1);
+
+            ExecutorService stopper = Executors.newSingleThreadExecutor();
+            try {
+                Future<?> stop = stopper.submit(() -> {
+                    connector.stop();
+                    return null;
+                });
+                awaitQueueSize(executor, 2);
+                busyServlet.release.countDown();
+
+                Assert.assertTrue("onDataAvailable() was not called",
+                        readServlet.dataAvailable.await(10, TimeUnit.SECONDS));
+                Assert.assertTrue("onTimeout() was not called", readServlet.timeout.await(10, TimeUnit.SECONDS));
+                stop.get(10, TimeUnit.SECONDS);
+            } finally {
+                busyServlet.release.countDown();
+                stopper.shutdownNow();
+            }
         }
     }
 
@@ -249,6 +365,15 @@ public class TestAsyncContextImplConnectorStop extends TomcatBaseTest {
         });
         client.setDaemon(true);
         client.start();
+    }
+
+
+    private static void awaitQueueSize(ThreadPoolExecutor executor, int size) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (executor.getQueue().size() < size && System.nanoTime() < deadline) {
+            Thread.sleep(10);
+        }
+        Assert.assertTrue("Queued tasks [" + executor.getQueue().size() + "]", executor.getQueue().size() >= size);
     }
 
 
@@ -329,6 +454,73 @@ public class TestAsyncContextImplConnectorStop extends TomcatBaseTest {
             awaitIgnoringInterrupts(release);
             resp.setContentType("text/plain");
             resp.getWriter().write("OK");
+        }
+    }
+
+    private static class ReadServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        private final transient CountDownLatch started = new CountDownLatch(1);
+        private final transient CountDownLatch dataAvailable = new CountDownLatch(1);
+        private final transient CountDownLatch timeout = new CountDownLatch(1);
+
+        @Override
+        protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+            AsyncContext asyncContext = req.startAsync();
+            asyncContext.setTimeout(TimeUnit.MINUTES.toMillis(1));
+            asyncContext.addListener(new AsyncListener() {
+
+                @Override
+                public void onTimeout(AsyncEvent event) throws IOException {
+                    timeout.countDown();
+                    event.getAsyncContext().complete();
+                }
+
+                @Override
+                public void onStartAsync(AsyncEvent event) throws IOException {
+                    // NO-OP
+                }
+
+                @Override
+                public void onError(AsyncEvent event) throws IOException {
+                    // NO-OP
+                }
+
+                @Override
+                public void onComplete(AsyncEvent event) throws IOException {
+                    // NO-OP
+                }
+            });
+            ServletInputStream input = req.getInputStream();
+            input.setReadListener(new ReadListener() {
+
+                @Override
+                public void onDataAvailable() throws IOException {
+                    byte[] buffer = new byte[16];
+                    while (input.isReady() && input.read(buffer) > 0) {
+                        // Discard the data
+                    }
+                    dataAvailable.countDown();
+                    try {
+                        // Keep processing the read event while stopping checks whether the timeout has started
+                        Thread.sleep(1000);
+                    } catch (InterruptedException ie) {
+                        // Stopping has given up waiting and shut the executor down
+                    }
+                }
+
+                @Override
+                public void onAllDataRead() throws IOException {
+                    // NO-OP. Wait for the timeout.
+                }
+
+                @Override
+                public void onError(Throwable throwable) {
+                    // NO-OP
+                }
+            });
+            started.countDown();
         }
     }
 }
