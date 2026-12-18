@@ -132,6 +132,24 @@ public class TestJspDocumentParser extends TomcatBaseTest {
     }
 
     @Test
+    public void testElBracesAndQuotesInTemplateText() throws Exception {
+        getTomcatInstanceTestWebapp(false, true);
+
+        ByteChunk bc = new ByteChunk();
+        int rc = getUrl("http://localhost:" + getPort() + "/test/jsp/document/el-braces.jspx", bc, null);
+
+        Assert.assertEquals(bc.toString(), HttpServletResponse.SC_OK, rc);
+        String result = bc.toString();
+        Assert.assertTrue(result, result.contains("q=[a}b]"));
+        Assert.assertTrue(result, result.contains("d=[it's }]"));
+        Assert.assertTrue(result, result.contains("e=[a'}b]"));
+        Assert.assertTrue(result, result.contains("s=[true]"));
+        Assert.assertTrue(result, result.contains("k=[1]"));
+        Assert.assertTrue(result, result.contains("t=[ab]"));
+        Assert.assertTrue(result, result.contains("title=\"a}b\""));
+    }
+
+    @Test
     public void testSchemaValidation() throws Exception {
         getTomcatInstanceTestWebapp(false, true);
 
