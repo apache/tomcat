@@ -281,6 +281,54 @@ public class TestReplicatedContext extends TomcatBaseTest {
     }
 
     /*
+     * A startup attribute is local to the node. A value replicated from another node takes precedence over it but
+     * does not replace it, so the startup value is visible again once the other node removes the replicated value.
+     */
+    @Test
+    public void testReplicatedRemovalRevealsStartupAttribute() throws Exception {
+        CountingChannel channel = new CountingChannel();
+        Context context = startContextWithReplicatedMap(channel, "startup", "old");
+        ServletContext servletContext = context.getServletContext();
+        ReplicatedMap<String,Object> map = getReplicatedMap(context);
+
+        // Changes made by another node arrive in the replicated map without this node sending anything
+        map.put("startup", "fromOtherNode", false);
+        Assert.assertEquals("fromOtherNode", servletContext.getAttribute("startup"));
+        Assert.assertEquals(1, Collections.frequency(Collections.list(servletContext.getAttributeNames()), "startup"));
+
+        map.remove("startup", false);
+        Assert.assertEquals("old", servletContext.getAttribute("startup"));
+        Assert.assertEquals(1, Collections.frequency(Collections.list(servletContext.getAttributeNames()), "startup"));
+        Assert.assertEquals(0, channel.sendCalls.get());
+    }
+
+    /*
+     * The internal attributes are never replicated so they are only ever read from the local store.
+     */
+    @Test
+    public void testInternalAttributeIsOnlyReadLocally() throws Exception {
+        CountingChannel channel = new CountingChannel();
+        Context context = startContextWithReplicatedMap(channel);
+        ServletContext servletContext = context.getServletContext();
+        ReplicatedMap<String,Object> map = getReplicatedMap(context);
+
+        // A node should not replicate an internal attribute but, if one does, it is ignored
+        map.put("org.apache.test.missing", "fromOtherNode", false);
+        Assert.assertNull(servletContext.getAttribute("org.apache.test.missing"));
+
+        servletContext.setAttribute("org.apache.test.present", "local");
+        map.put("org.apache.test.present", "fromOtherNode", false);
+        Assert.assertEquals("local", servletContext.getAttribute("org.apache.test.present"));
+        Assert.assertEquals(0, channel.sendCalls.get());
+    }
+
+    @Test(expected = NullPointerException.class)
+    public void testSetAttributeNullName() throws Exception {
+        Context context = startContextWithReplicatedMap(new CountingChannel());
+        context.getServletContext().setAttribute(null, "value");
+    }
+
+    /*
      * Sets the attribute "shared" to "old" while the context is running, then stops the context. The action is run
      * from contextDestroyed and the value of "shared" is read after it. Nothing may be sent to the other nodes.
      */
@@ -372,6 +420,11 @@ public class TestReplicatedContext extends TomcatBaseTest {
             sendCalls.incrementAndGet();
             return new UniqueId();
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static ReplicatedMap<String,Object> getReplicatedMap(Context context) throws Exception {
+        return (ReplicatedMap<String,Object>) getReplApplContext(context).getAttributeMap();
     }
 
     private static ReplicatedContext.ReplApplContext getReplApplContext(Context context) throws Exception {
