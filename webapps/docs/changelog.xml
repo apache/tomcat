@@ -469,6 +469,12 @@
         the <code>RemoteIpFilter</code> was documented but ignored. It is now
         read when the filter is initialised. (abernal)
       </fix>
+      <fix>
+        Treat a pair of double quotes as the empty string in the operand of the
+        <code>=</code> condition of the rewrite valve, as documented, so that
+        <code>RewriteCond %{QUERY_STRING} =""</code> matches a request without
+        a query string. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
