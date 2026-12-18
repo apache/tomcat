@@ -1069,6 +1069,30 @@ public class TestRewriteValve extends TomcatBaseTest {
 
 
     @Test
+    public void testCondEmptyStringEqualMatches() throws Exception {
+        doTestRewrite("RewriteCond %{QUERY_STRING} =\"\"\nRewriteRule ^/c/b$ /c/x", "/c/b", "/c/x");
+    }
+
+
+    @Test
+    public void testCondEmptyStringEqualDoesNotMatch() throws Exception {
+        doTestRewrite("RewriteCond %{QUERY_STRING} =\"\"\nRewriteRule ^/c/b$ /c/x", "/c/b?y=1", "/c/b", "y=1");
+    }
+
+
+    @Test
+    public void testCondEmptyStringNotEqualMatches() throws Exception {
+        doTestRewrite("RewriteCond %{QUERY_STRING} !=\"\"\nRewriteRule ^/c/b$ /c/x", "/c/b?y=1", "/c/x", "y=1");
+    }
+
+
+    @Test
+    public void testCondEmptyStringNotEqualDoesNotMatch() throws Exception {
+        doTestRewrite("RewriteCond %{QUERY_STRING} !=\"\"\nRewriteRule ^/c/b$ /c/x", "/c/b", "/c/b");
+    }
+
+
+    @Test
     public void testCondMatcherReflectsCurrentRequest() throws Exception {
         // The matcher returned for a condition must reflect the result of the most
         // recent evaluation, including that it is cleared when the pattern does not

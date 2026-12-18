@@ -250,7 +250,8 @@ public class RewriteCond {
         } else if (condPattern.startsWith("=")) {
             LexicalCondition ncondition = new LexicalCondition();
             ncondition.type = 0;
-            ncondition.condition = condPattern.substring(1);
+            // As httpd, "" is the empty string
+            ncondition.condition = condPattern.equals("=\"\"") ? "" : condPattern.substring(1);
             this.condition = ncondition;
         } else if (condPattern.equals("-d")) {
             ResourceCondition ncondition = new ResourceCondition();
