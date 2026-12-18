@@ -29,6 +29,7 @@ import java.util.Map;
 import java.util.Set;
 
 import jakarta.el.ELContext;
+import jakarta.el.ELException;
 import jakarta.el.ELResolver;
 import jakarta.el.EvaluationListener;
 import jakarta.el.FunctionMapper;
@@ -551,7 +552,15 @@ public class JspContextWrapper extends PageContext {
                     Set<String> classImports = ((JspSourceImports) jspTag).getClassImports();
                     if (classImports != null) {
                         for (String classImport : classImports) {
-                            importHandler.importClass(classImport);
+                            if (classImport.startsWith("static ")) {
+                                try {
+                                    importHandler.importStatic(classImport.substring(7));
+                                } catch (ELException e) {
+                                    // Ignore - not all static imports are valid for EL
+                                }
+                            } else {
+                                importHandler.importClass(classImport);
+                            }
                         }
                     }
                 }
