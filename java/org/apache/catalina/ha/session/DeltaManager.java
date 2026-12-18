@@ -865,7 +865,7 @@ public class DeltaManager extends ClusterManagerBase {
                 }
                 // FIXME At sender ack mode this method check only the state
                 // transfer and resend is a problem!
-                waitForSendAllSessions(beforeSendTimeNanos);
+                waitForSendAllSessions(beforeSendTimeNanos, mbr);
             } finally {
                 synchronized (receivedMessageQueue) {
                     for (SessionMessage smsg : receivedMessageQueue) {
@@ -896,6 +896,22 @@ public class DeltaManager extends ClusterManagerBase {
         }
     }
 
+    /*
+     * Whether the given member is currently a member of the cluster. A null member is treated as a member, so that the
+     * wait for the session state does not check the membership.
+     */
+    private boolean isClusterMember(Member member) {
+        if (member == null) {
+            return true;
+        }
+        for (Member current : cluster.getMembers()) {
+            if (member.equals(current)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
      * Find the master of the session state
      *
@@ -918,13 +934,17 @@ public class DeltaManager extends ClusterManagerBase {
 
     /**
      * Wait that cluster session state is transferred or timeout after 60 Sec With stateTransferTimeout == -1 wait that
-     * backup is transferred (forever mode)
+     * backup is transferred (forever mode). The wait also ends when the member the session state was requested from is
+     * no longer a member of the cluster, as no session state will then be received from it.
      *
      * @param beforeSendTime Start instant of the operation, measured with {@link System#nanoTime()}
+     * @param member         The member the session state was requested from, or {@code null} to wait without checking
+     *                           the membership
      */
-    protected void waitForSendAllSessions(long beforeSendTime) {
+    protected void waitForSendAllSessions(long beforeSendTime, Member member) {
         long reqStart = System.nanoTime();
         boolean isTimeout = false;
+        boolean memberLeft = false;
         if (getStateTransferTimeout() > 0) {
             // wait that state is transferred with timeout check
             do {
@@ -934,7 +954,8 @@ public class DeltaManager extends ClusterManagerBase {
                     // Ignore
                 }
                 isTimeout = (System.nanoTime() - reqStart) > TimeUnit.SECONDS.toNanos(getStateTransferTimeout());
-            } while ((!getStateTransferred()) && (!isTimeout) && (!isNoContextManagerReceived()));
+                memberLeft = !getStateTransferred() && !isClusterMember(member);
+            } while ((!getStateTransferred()) && (!isTimeout) && (!isNoContextManagerReceived()) && (!memberLeft));
         } else {
             if (getStateTransferTimeout() == -1) {
                 // wait that state is transferred
@@ -944,7 +965,8 @@ public class DeltaManager extends ClusterManagerBase {
                     } catch (Exception ignore) {
                         // Ignore
                     }
-                } while ((!getStateTransferred()) && (!isNoContextManagerReceived()));
+                    memberLeft = !getStateTransferred() && !isClusterMember(member);
+                } while ((!getStateTransferred()) && (!isNoContextManagerReceived()) && (!memberLeft));
             }
         }
         long duration = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - beforeSendTime);
@@ -956,6 +978,13 @@ public class DeltaManager extends ClusterManagerBase {
                 counterNoStateTransferred.incrementAndGet();
             }
             log.error(sm.getString("deltaManager.noSessionState", getName(), startDate,
+                    Long.valueOf(duration)));
+        } else if (memberLeft && !getStateTransferred()) {
+            // The state may have arrived after the member was found to be gone
+            if (enableStatistics) {
+                counterNoStateTransferred.incrementAndGet();
+            }
+            log.warn(sm.getString("deltaManager.memberLeftBeforeSessionState", getName(), member, startDate,
                     Long.valueOf(duration)));
         } else if (isNoContextManagerReceived()) {
             if (log.isWarnEnabled()) {
