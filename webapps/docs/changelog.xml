@@ -305,6 +305,11 @@
         avoid login timing differences that could reveal whether a user name
         exists. (markt)
       </docs>
+      <docs>
+        Correct the documentation of <code>utilityThreads</code> for the
+        <code>Server</code>. The default is 2 and no fewer than 2 threads are
+        used. Patch submitted by Minseok Jang.
+      </docs>
       <fix>
         When the <code>NonLoginAuthenticator</code> associates an existing
         session with a <code>Principal</code> inherited from single sign-on,
