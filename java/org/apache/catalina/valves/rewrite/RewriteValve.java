@@ -474,18 +474,18 @@ public class RewriteValve extends ValveBase {
                     StringBuilder urlStringEncoded =
                             new StringBuilder(REWRITE_DEFAULT_ENCODER.encode(urlStringRewriteEncoded, uriCharset));
 
+                    // The original query string is already encoded and must not be decoded by NE
+                    String originalQuerySuffix = null;
                     if (!qsd && queryStringOriginalEncoded != null && !queryStringOriginalEncoded.isEmpty()) {
                         if (rewrittenQueryStringRewriteEncoded == null) {
-                            urlStringEncoded.append('?');
-                            urlStringEncoded.append(queryStringOriginalEncoded);
+                            originalQuerySuffix = "?" + queryStringOriginalEncoded;
                         } else {
                             if (qsa) {
                                 // if qsa is specified append the query
                                 urlStringEncoded.append('?');
                                 urlStringEncoded.append(
                                         REWRITE_QUERY_ENCODER.encode(rewrittenQueryStringRewriteEncoded, uriCharset));
-                                urlStringEncoded.append('&');
-                                urlStringEncoded.append(queryStringOriginalEncoded);
+                                originalQuerySuffix = "&" + queryStringOriginalEncoded;
                             } else if (!rewrittenQueryStringRewriteEncoded.isEmpty()) {
                                 urlStringEncoded.append('?');
                                 urlStringEncoded.append(
@@ -510,6 +510,9 @@ public class RewriteValve extends ValveBase {
                         redirectPath = UDecoder.URLDecode(urlStringEncoded.toString(), uriCharset);
                     } else {
                         redirectPath = urlStringEncoded.toString();
+                    }
+                    if (originalQuerySuffix != null) {
+                        redirectPath += originalQuerySuffix;
                     }
                     response.sendRedirect(response.encodeRedirectURL(redirectPath));
                     response.setStatus(rule.getRedirectCode());

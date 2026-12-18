@@ -1138,6 +1138,20 @@ public class TestRewriteValve extends TomcatBaseTest {
 
 
     @Test
+    public void testRedirectNoescapeKeepsOriginalQueryEncoded() throws Exception {
+        doTestRedirect("RewriteRule ^/from/(.*)$ /to/$1 [R,NE]", "/redirect/from/b?q=a%26b%3Dc",
+                "/redirect/to/b?q=a%26b%3Dc", 302);
+    }
+
+
+    @Test
+    public void testRedirectNoescapeQsaKeepsOriginalQueryEncoded() throws Exception {
+        doTestRedirect("RewriteRule ^/from/(.*)$ /to/$1?x=1 [R,NE,QSA]", "/redirect/from/b?q=a%26b%3Dc",
+                "/redirect/to/b?x=1&q=a%26b%3Dc", 302);
+    }
+
+
+    @Test
     public void testCondMatcherReflectsCurrentRequest() throws Exception {
         // The matcher returned for a condition must reflect the result of the most
         // recent evaluation, including that it is cleared when the pattern does not
