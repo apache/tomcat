@@ -1189,9 +1189,11 @@ public abstract class AbstractAccessLogValve extends ValveBase implements Access
         private static final String msecFractionFormat = "msec_frac";
 
         /**
-         * The patterns we use to replace "S" and "SSS" millisecond formatting of SimpleDateFormat by our own handling.
+         * The patterns we use to replace "S", "SS" and "SSS" millisecond formatting of SimpleDateFormat by our own
+         * handling.
          */
         private static final String msecPattern = "{#}";
+        private static final String doubleMsecPattern = msecPattern + msecPattern;
         private static final String tripleMsecPattern = msecPattern + msecPattern + msecPattern;
 
         /* Our format description string, null if CLF */
@@ -1204,6 +1206,9 @@ public abstract class AbstractAccessLogValve extends ValveBase implements Access
         private final FormatType type;
         /* Whether we need to postprocess by adding milliseconds */
         private boolean usesMsecs = false;
+        private boolean usesSingleMsec = false;
+        private boolean usesDoubleMsec = false;
+        private boolean usesTripleMsec = false;
 
         /**
          * Creates a new date and time element using CLF format.
@@ -1225,17 +1230,33 @@ public abstract class AbstractAccessLogValve extends ValveBase implements Access
             boolean escape = false;
             StringBuilder result = new StringBuilder();
             int len = format.length();
-            char x;
             for (int i = 0; i < len; i++) {
-                x = format.charAt(i);
+                char x = format.charAt(i);
                 if (escape || x != 'S') {
                     result.append(x);
+                    if (x == '\'') {
+                        escape = !escape;
+                    }
                 } else {
-                    result.append(msecPattern);
+                    int count = 1;
+                    while (i + 1 < len && format.charAt(i + 1) == 'S') {
+                        count++;
+                        i++;
+                    }
+                    if (count == 1) {
+                        result.append(msecPattern);
+                        usesSingleMsec = true;
+                    } else if (count == 2) {
+                        result.append(doubleMsecPattern);
+                        usesDoubleMsec = true;
+                    } else {
+                        for (int j = 3; j < count; j++) {
+                            result.append('0');
+                        }
+                        result.append(tripleMsecPattern);
+                        usesTripleMsec = true;
+                    }
                     usesMsecs = true;
-                }
-                if (x == '\'') {
-                    escape = !escape;
                 }
             }
             return result.toString();
@@ -1338,16 +1359,28 @@ public abstract class AbstractAccessLogValve extends ValveBase implements Access
                     String temp = localDateCache.get().getFormat(format, locale, timestamp);
                     if (usesMsecs) {
                         frac = timestamp % 1000;
-                        StringBuilder tripleMsec = new StringBuilder(4);
-                        if (frac < 100) {
-                            tripleMsec.append('0');
-                            if (frac < 10) {
+                        if (usesTripleMsec) {
+                            StringBuilder tripleMsec = new StringBuilder(3);
+                            if (frac < 100) {
                                 tripleMsec.append('0');
+                                if (frac < 10) {
+                                    tripleMsec.append('0');
+                                }
                             }
+                            tripleMsec.append(frac);
+                            temp = temp.replace(tripleMsecPattern, tripleMsec);
                         }
-                        tripleMsec.append(frac);
-                        temp = temp.replace(tripleMsecPattern, tripleMsec);
-                        temp = temp.replace(msecPattern, Long.toString(frac));
+                        if (usesDoubleMsec) {
+                            StringBuilder doubleMsec = new StringBuilder(3);
+                            if (frac < 10) {
+                                doubleMsec.append('0');
+                            }
+                            doubleMsec.append(frac);
+                            temp = temp.replace(doubleMsecPattern, doubleMsec);
+                        }
+                        if (usesSingleMsec) {
+                            temp = temp.replace(msecPattern, Long.toString(frac));
+                        }
                     }
                     if (needsEscaping) {
                         escapeAndAppend(temp, buf);
