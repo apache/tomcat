@@ -414,11 +414,11 @@ public class HTMLManagerServlet extends ManagerServlet {
 
                 StringBuilder tmp = new StringBuilder();
                 tmp.append("path=");
-                tmp.append(URLEncoder.DEFAULT.encode(displayPath, StandardCharsets.UTF_8));
+                tmp.append(JspHelper.encodeQueryValue(displayPath));
                 final String webappVersion = ctxt.getWebappVersion();
                 if (webappVersion != null && !webappVersion.isEmpty()) {
                     tmp.append("&version=");
-                    tmp.append(URLEncoder.DEFAULT.encode(webappVersion, StandardCharsets.UTF_8));
+                    tmp.append(JspHelper.encodeQueryValue(webappVersion));
                 }
                 String pathVersion = tmp.toString();
 
