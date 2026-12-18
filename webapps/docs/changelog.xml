@@ -479,6 +479,12 @@
         default servlet does, and not only with the date header methods.
         (abernal)
       </fix>
+      <fix>
+        Do not decode the original query string of a request when a rewrite rule
+        with the <code>NE</code> flag redirects it. Encoded characters such as
+        <code>%26</code> in a query value were turned into <code>&amp;</code>
+        and changed the parameters. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
