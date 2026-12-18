@@ -996,6 +996,12 @@
         member it was requested from leaves the cluster. Pull request
         <pr>1318</pr> provided by Rajendra Alahari. (abernal)
       </fix>
+      <fix>
+        Throw a <code>NullPointerException</code> rather than an
+        <code>IllegalArgumentException</code> when a context attribute is set
+        with a <code>null</code> name on a <code>ReplicatedContext</code>, as
+        required by the Servlet API and as the standard context does. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="WebSocket">
