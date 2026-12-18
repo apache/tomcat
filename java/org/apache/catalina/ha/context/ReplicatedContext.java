@@ -260,16 +260,26 @@ public class ReplicatedContext extends StandardContext implements MapOwner {
             return attributes.remove(name);
         }
 
+        /**
+         * Check if a change to the attribute with the given name must be kept to this node. That is the case for the
+         * internal attributes and for any attribute while this node is not available, for example because it is
+         * starting or stopping, as such a node must not change the attributes of the other nodes.
+         *
+         * @param name The attribute name
+         *
+         * @return {@code true} if a change to the attribute must not be sent to the other nodes
+         */
+        private boolean isLocalChange(String name) {
+            return !getParent().getState().isAvailable() || isNonReplicatedAttribute(name);
+        }
+
         @Override
         public void removeAttribute(String name) {
             if (isReadOnlyAttribute(name)) {
                 return;
             }
             Object localValue = tomcatAttributes.remove(name);
-            // A node that is not available, for example because it is stopping, must not remove the attribute from the
-            // other nodes
-            Object value = (!getParent().getState().isAvailable() || isNonReplicatedAttribute(name)) ?
-                    removeFromAttributeMap(name) : attributes.remove(name);
+            Object value = isLocalChange(name) ? removeFromAttributeMap(name) : attributes.remove(name);
             if (value == null) {
                 value = localValue;
             }
@@ -281,37 +291,33 @@ public class ReplicatedContext extends StandardContext implements MapOwner {
         @Override
         public void setAttribute(String name, Object value) {
             if (name == null) {
-                throw new IllegalArgumentException(sm.getString("applicationContext.setAttribute.namenull"));
+                throw new NullPointerException(sm.getString("applicationContext.setAttribute.namenull"));
             }
             if (value == null) {
                 removeAttribute(name);
                 return;
             }
-            if ((!getParent().getState().isAvailable()) || isNonReplicatedAttribute(name)) {
-                if (isReadOnlyAttribute(name)) {
-                    return;
-                }
-                Object oldValue = tomcatAttributes.put(name, value);
+            if (isReadOnlyAttribute(name)) {
+                return;
+            }
+            Object oldValue;
+            if (isLocalChange(name)) {
+                oldValue = tomcatAttributes.put(name, value);
                 // The local value replaces one set while running. Do not remove it from the other nodes.
                 Object replacedValue = removeFromAttributeMap(name);
                 if (replacedValue != null) {
                     oldValue = replacedValue;
                 }
-                // The attribute is stored locally, so the event has to be fired
-                // here rather than by the attribute map
-                fireContextAttributeAddedOrReplaced(oldValue != null, name, oldValue != null ? oldValue : value);
             } else {
-                if (isReadOnlyAttribute(name)) {
-                    return;
-                }
                 // Store in the attribute map first so a value set during startup is replaced without a gap
-                Object oldValue = attributes.put(name, value);
+                oldValue = attributes.put(name, value);
                 Object localValue = tomcatAttributes.remove(name);
                 if (oldValue == null) {
                     oldValue = localValue;
                 }
-                fireContextAttributeAddedOrReplaced(oldValue != null, name, oldValue != null ? oldValue : value);
             }
+            // Neither store fires the event
+            fireContextAttributeAddedOrReplaced(oldValue != null, name, oldValue != null ? oldValue : value);
         }
 
         @Override
