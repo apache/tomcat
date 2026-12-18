@@ -832,6 +832,11 @@ public class RemoteIpFilter extends GenericFilter {
     protected static final String ENABLE_LOOKUPS_PARAMETER = "enableLookups";
 
     /**
+     * Parameter name for the request attributes enabled configuration.
+     */
+    protected static final String REQUEST_ATTRIBUTES_ENABLED_PARAMETER = "requestAttributesEnabled";
+
+    /**
      * Convert a given comma delimited list of regular expressions into an array of String
      *
      * @param commaDelimitedStrings The string to split
@@ -1318,6 +1323,10 @@ public class RemoteIpFilter extends GenericFilter {
 
         if (getInitParameter(ENABLE_LOOKUPS_PARAMETER) != null) {
             setEnableLookups(Boolean.parseBoolean(getInitParameter(ENABLE_LOOKUPS_PARAMETER)));
+        }
+
+        if (getInitParameter(REQUEST_ATTRIBUTES_ENABLED_PARAMETER) != null) {
+            setRequestAttributesEnabled(Boolean.parseBoolean(getInitParameter(REQUEST_ATTRIBUTES_ENABLED_PARAMETER)));
         }
     }
 
