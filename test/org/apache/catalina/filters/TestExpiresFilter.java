@@ -364,21 +364,26 @@ public class TestExpiresFilter extends TomcatBaseTest {
 
     @Test
     public void testModificationUsesLastModifiedSetWithSetHeader() throws Exception {
-        doTestModificationUsesLastModifiedHeader(false, false);
+        doTestModificationUsesLastModifiedHeader(false, false, false);
     }
 
     @Test
     public void testModificationUsesLastModifiedSetWithAddHeader() throws Exception {
-        doTestModificationUsesLastModifiedHeader(true, false);
+        doTestModificationUsesLastModifiedHeader(true, false, false);
     }
 
     @Test
     public void testModificationIgnoresReplacedUnparsableLastModified() throws Exception {
-        doTestModificationUsesLastModifiedHeader(false, true);
+        doTestModificationUsesLastModifiedHeader(false, true, false);
     }
 
-    private void doTestModificationUsesLastModifiedHeader(boolean add, boolean replaceWithUnparsable)
-            throws Exception {
+    @Test
+    public void testModificationKeepsLastModifiedAfterSetHeaderNull() throws Exception {
+        doTestModificationUsesLastModifiedHeader(false, false, true);
+    }
+
+    private void doTestModificationUsesLastModifiedHeader(boolean add, boolean replaceWithUnparsable,
+            boolean setNull) throws Exception {
         // HTTP dates have a resolution of one second
         long lastModified = (System.currentTimeMillis() - 10L * 24 * 60 * 60 * 1000) / 1000 * 1000;
         String lastModifiedValue = FastHttpDateFormat.formatDate(lastModified);
@@ -397,6 +402,9 @@ public class TestExpiresFilter extends TomcatBaseTest {
                 }
                 if (replaceWithUnparsable) {
                     response.setHeader("Last-Modified", "not a date");
+                }
+                if (setNull) {
+                    response.setHeader("Last-Modified", null);
                 }
                 response.getWriter().print("Hello world");
             }
