@@ -1002,6 +1002,17 @@
         the session at that point rather than when the session close timeout
         expires. (markt)
       </fix>
+      <fix>
+        When the WebSocket client is waiting for the server to respond to a
+        close frame and the server closes the connection, or reading from the
+        connection fails, complete the close of the session at that point
+        rather than when the session close timeout expires. (markt)
+      </fix>
+      <fix>
+        Close the session when the WebSocket client receives a close frame
+        that is not valid, as it does for any other frame that is not valid,
+        rather than leaving the session as it was. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">
