@@ -577,7 +577,15 @@ public class JspContextWrapper extends PageContext implements VariableResolver {
                     Set<String> classImports = ((JspSourceImports) jspTag).getClassImports();
                     if (classImports != null) {
                         for (String classImport : classImports) {
-                            importHandler.importClass(classImport);
+                            if (classImport.startsWith("static ")) {
+                                try {
+                                    importHandler.importStatic(classImport.substring(7));
+                                } catch (jakarta.el.ELException e) {
+                                    // Ignore - not all static imports are valid for EL
+                                }
+                            } else {
+                                importHandler.importClass(classImport);
+                            }
                         }
                     }
                 }
