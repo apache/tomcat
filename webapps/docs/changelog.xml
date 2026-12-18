@@ -567,6 +567,14 @@
         <code>%26</code> in a query value were turned into <code>&amp;</code>
         and changed the parameters. (abernal)
       </fix>
+      <fix>
+        Use the configured <code>encoding</code> of the
+        <code>MessageDigestCredentialHandler</code> to convert the password for
+        stored credentials with a <code>{MD5}</code>, <code>{SHA}</code> or
+        <code>{SSHA}</code> prefix instead of always using ISO-8859-1. Non-ASCII
+        passwords stored as ISO-8859-1 need <code>encoding="ISO-8859-1"</code>
+        to keep working. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
