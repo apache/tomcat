@@ -223,6 +223,12 @@ public abstract class AbstractProcessor extends AbstractProcessorLight implement
 
 
     @Override
+    protected boolean isAsyncErrorPending() {
+        return asyncStateMachine.isAsyncErrorPending();
+    }
+
+
+    @Override
     public SocketState asyncPostProcess() throws IOException {
         return asyncStateMachine.asyncPostProcess();
     }

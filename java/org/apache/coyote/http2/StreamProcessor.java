@@ -776,7 +776,10 @@ class StreamProcessor extends AbstractProcessor implements NonPipeliningProcesso
             return SocketState.LONG;
         } else if (getErrorState().isError()) {
             action(ActionCode.CLOSE, null);
-            request.updateCounters();
+            // A pending async error is counted when it is processed
+            if (!isAsyncErrorPending()) {
+                request.updateCounters();
+            }
             return SocketState.CLOSED;
         } else if (isAsync()) {
             return SocketState.LONG;
