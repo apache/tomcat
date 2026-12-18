@@ -716,7 +716,8 @@ public class ExpiresFilter extends FilterBase {
                 this.cacheControlHeader = value;
                 this.wrappedCacheControlHeaderRead = true;
             }
-            if (HEADER_LAST_MODIFIED.equalsIgnoreCase(name)) {
+            // A null value is ignored by setHeader() so the header is unchanged
+            if (HEADER_LAST_MODIFIED.equalsIgnoreCase(name) && value != null) {
                 recordLastModified(value, true);
             }
         }
