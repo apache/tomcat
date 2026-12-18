@@ -1115,6 +1115,12 @@ public abstract class AbstractProtocol<S> implements ProtocolHandler, MBeanRegis
         long waitMillis = endpoint.getExecutorTerminationTimeoutMillis();
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(waitMillis);
         processors.removeIf(processor -> !waitingProcessors.contains(processor));
+        if (processors.isEmpty() || waitMillis <= 0) {
+            return;
+        }
+        // Stop accepting new connections while waiting. The endpoint is not paused yet if the connector was stopped
+        // directly rather than by its service.
+        endpoint.pause();
         long remainingMillis = waitMillis;
         while (remainingMillis > 0 && !processors.isEmpty()) {
             try {
@@ -1126,7 +1132,7 @@ public abstract class AbstractProtocol<S> implements ProtocolHandler, MBeanRegis
             processors.removeIf(processor -> !waitingProcessors.contains(processor));
             remainingMillis = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
         }
-        if (!processors.isEmpty() && waitMillis > 0) {
+        if (!processors.isEmpty()) {
             getLog().warn(sm.getString("abstractProtocol.stop.asyncTimeoutIncomplete",
                     Integer.valueOf(processors.size()), Long.valueOf(waitMillis), getName()));
         }
