@@ -30,6 +30,7 @@ import java.util.Random;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 
 import jakarta.websocket.ClientEndpointConfig;
@@ -59,6 +60,9 @@ public class TestWsRemoteEndpointImplBase {
      * A lone high surrogate. It cannot be encoded as UTF-8.
      */
     private static final String MALFORMED = "\uD800";
+
+    // The size of the buffer used by the writer. It can be configured with a system property.
+    private static final int WRITER_BUFFER_SIZE = Constants.DEFAULT_BUFFER_SIZE;
 
     @Test
     public void testBlockingSendEncoderErrorRecovers() throws Exception {
@@ -195,13 +199,13 @@ public class TestWsRemoteEndpointImplBase {
     @Test
     public void testWriterSurrogatePairSplitAcrossBuffers() throws Exception {
         TestEndpoint endpoint = newEndpoint();
-        // The 8192 char writer buffer ends between the high and the low surrogate
-        char[] prefix = new char[8191];
+        // The writer's buffer ends between the high and the low surrogate
+        char[] prefix = new char[WRITER_BUFFER_SIZE - 1];
         Arrays.fill(prefix, 'a');
         String message = new String(prefix) + "\uD83D\uDE00" + "end";
         try (Writer writer = endpoint.getSendWriter()) {
-            writer.write(message.substring(0, 8192));
-            writer.write(message.substring(8192));
+            writer.write(message.substring(0, WRITER_BUFFER_SIZE));
+            writer.write(message.substring(WRITER_BUFFER_SIZE));
         }
         Assert.assertEquals(message, writtenText(endpoint));
     }
@@ -221,7 +225,7 @@ public class TestWsRemoteEndpointImplBase {
     public void testWriterUnpairedSurrogateAcrossBuffersFails() throws Exception {
         TestEndpoint endpoint = newEndpoint(newSessionExpectingClose());
         Writer writer = endpoint.getSendWriter();
-        char[] prefix = new char[8191];
+        char[] prefix = new char[WRITER_BUFFER_SIZE - 1];
         Arrays.fill(prefix, 'a');
         Assert.assertThrows(IllegalArgumentException.class, () -> {
             writer.write(new String(prefix) + "\uD83D");
@@ -237,6 +241,134 @@ public class TestWsRemoteEndpointImplBase {
         Writer writer = endpoint.getSendWriter();
         writer.write("a\uD83D");
         Assert.assertThrows(IllegalArgumentException.class, writer::close);
+    }
+
+    /*
+     * Nothing is sent, not even an empty frame, if all that the writer has is a high surrogate that is waiting for its
+     * low surrogate.
+     */
+    @Test
+    public void testWriterLoneHighSurrogateFlushSendsNothing() throws Exception {
+        TestEndpoint endpoint = newEndpoint();
+        try (Writer writer = endpoint.getSendWriter()) {
+            writer.write("\uD83D");
+            writer.flush();
+            writer.flush();
+            Assert.assertEquals(0, endpoint.written.size());
+            writer.write("\uDE00");
+        }
+        Assert.assertEquals(1, endpoint.written.size());
+        Assert.assertEquals("\uD83D\uDE00", writtenText(endpoint));
+    }
+
+    /*
+     * The send timeout applies from the first write to the connection. A flush that only holds a high surrogate back
+     * writes nothing so it must not start the timeout.
+     */
+    @Test
+    public void testWriterLoneHighSurrogateFlushDoesNotStartTimeout() throws Exception {
+        TestEndpoint endpoint = newEndpoint();
+        long earliestSend;
+        try (Writer writer = endpoint.getSendWriter()) {
+            writer.write("\uD83D");
+            writer.flush();
+            // Ensure the clock has moved on
+            Thread.sleep(10);
+            earliestSend = System.nanoTime();
+            writer.write("\uDE00");
+        }
+        Assert.assertEquals(1, endpoint.written.size());
+        long timeout = TimeUnit.MILLISECONDS.toNanos(Constants.DEFAULT_BLOCKING_SEND_TIMEOUT);
+        Assert.assertTrue(endpoint.writeTimeoutExpiry - earliestSend - timeout >= 0);
+    }
+
+    /*
+     * If a write fails before anything has been sent, closing the writer must not send what the writer was able to
+     * encode as if that was the complete message.
+     */
+    @Test
+    public void testWriterCloseAfterFailedFlushSendsNothing() throws Exception {
+        TestEndpoint endpoint = newEndpoint();
+        Writer writer = endpoint.getSendWriter();
+        writer.write("ab" + MALFORMED + "cd");
+        Assert.assertThrows(IllegalArgumentException.class, writer::flush);
+        // The message can't be completed
+        Assert.assertThrows(IOException.class, () -> writer.write("ef"));
+        Assert.assertThrows(IOException.class, writer::flush);
+        writer.close();
+        Assert.assertEquals(0, endpoint.written.size());
+        // The endpoint must be usable again
+        endpoint.sendString("ok");
+        Assert.assertEquals(1, endpoint.written.size());
+    }
+
+    /*
+     * As above, but the write fails when the writer's buffer is full and the writer is closed by try-with-resources.
+     */
+    @Test
+    public void testWriterCloseAfterFailedWriteSendsNothing() throws Exception {
+        TestEndpoint endpoint = newEndpoint();
+        // More than fits in the writer's buffer
+        char[] text = new char[WRITER_BUFFER_SIZE + 1];
+        Arrays.fill(text, 'a');
+        text[10] = MALFORMED.charAt(0);
+        Assert.assertThrows(IllegalArgumentException.class, () -> {
+            try (Writer writer = endpoint.getSendWriter()) {
+                writer.write(text);
+            }
+        });
+        Assert.assertEquals(0, endpoint.written.size());
+        // The endpoint must be usable again
+        endpoint.sendString("ok");
+        Assert.assertEquals(1, endpoint.written.size());
+    }
+
+    /*
+     * If a write fails after part of the message has been sent, the session is closed and the end point's close
+     * handling is called before the write returns. An end point that closes its writer there must not trigger a
+     * further attempt to send.
+     */
+    @Test
+    public void testWriterClosedInOnCloseAfterFailedWrite() throws Exception {
+        WireEndpoint endpoint = new WireEndpoint();
+        endpoint.setTransformation(new PassthroughTransformation());
+        AtomicReference<Writer> writerRef = new AtomicReference<>();
+        AtomicReference<Throwable> writerCloseFailure = new AtomicReference<>();
+        RecordingLocalEndpoint local = new RecordingLocalEndpoint() {
+            @Override
+            public void onClose(Session session, CloseReason closeReason) {
+                super.onClose(session, closeReason);
+                try {
+                    writerRef.get().close();
+                } catch (Throwable t) {
+                    writerCloseFailure.set(t);
+                }
+            }
+        };
+        WsSession session = newRealSession(endpoint, local);
+
+        Writer writer = endpoint.getSendWriter();
+        writerRef.set(writer);
+        char[] prefix = new char[WRITER_BUFFER_SIZE - 1];
+        Arrays.fill(prefix, 'a');
+        // Fills the writer's buffer. The high surrogate is held back when the buffer is flushed by the next write.
+        writer.write(new String(prefix) + "\uD83D");
+        writer.write("b");
+        int sent = endpoint.wire.size();
+        Assert.assertTrue(sent > WRITER_BUFFER_SIZE - 1);
+        // The surrogate is not followed by a low surrogate
+        Assert.assertThrows(IllegalArgumentException.class, writer::flush);
+
+        Assert.assertFalse(session.isOpen());
+        Assert.assertEquals(1, local.closeCount);
+        Assert.assertNull(writerCloseFailure.get());
+        Assert.assertEquals(0, local.errorCount);
+        // Closing the writer again is a NO-OP
+        writer.close();
+        // Only the close frame follows what had been sent of the message
+        byte[] wire = endpoint.wire.toByteArray();
+        Assert.assertEquals((byte) 0x88, wire[sent]);
+        Assert.assertEquals(wire.length - sent - 2, wire[sent + 1]);
     }
 
     @Test
@@ -998,10 +1130,13 @@ public class TestWsRemoteEndpointImplBase {
         volatile int failWriteNumber = -1;
         volatile int closeCount = 0;
         private volatile boolean asyncCompletion = false;
+        // The timeout expiry passed to the last write
+        volatile long writeTimeoutExpiry;
 
         @Override
         protected void doWrite(SendHandler handler, boolean blocking, long writeTimeoutExpiry, ByteBuffer... data) {
             // data[0] is the frame header and data[1] the payload (no masking and no batching)
+            this.writeTimeoutExpiry = writeTimeoutExpiry;
             ByteBuffer payload = data[1].duplicate();
             byte[] bytes = new byte[payload.remaining()];
             payload.get(bytes);
