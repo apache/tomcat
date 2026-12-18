@@ -108,6 +108,8 @@ public class RewriteCond {
          */
         public String condition;
 
+        private boolean nocase;
+
         /**
          * Default constructor.
          */
@@ -116,7 +118,7 @@ public class RewriteCond {
 
         @Override
         public boolean evaluate(String value, Resolver resolver) {
-            int result = value.compareTo(condition);
+            int result = nocase ? value.compareToIgnoreCase(condition) : value.compareTo(condition);
             switch (type) {
                 case -1:
                     return (result < 0);
@@ -241,17 +243,20 @@ public class RewriteCond {
             LexicalCondition ncondition = new LexicalCondition();
             ncondition.type = -1;
             ncondition.condition = condPattern.substring(1);
+            ncondition.nocase = isNocase();
             this.condition = ncondition;
         } else if (condPattern.startsWith(">")) {
             LexicalCondition ncondition = new LexicalCondition();
             ncondition.type = 1;
             ncondition.condition = condPattern.substring(1);
+            ncondition.nocase = isNocase();
             this.condition = ncondition;
         } else if (condPattern.startsWith("=")) {
             LexicalCondition ncondition = new LexicalCondition();
             ncondition.type = 0;
             // As httpd, "" is the empty string
             ncondition.condition = condPattern.equals("=\"\"") ? "" : condPattern.substring(1);
+            ncondition.nocase = isNocase();
             this.condition = ncondition;
         } else if (condPattern.equals("-d")) {
             ResourceCondition ncondition = new ResourceCondition();

@@ -450,6 +450,12 @@
         <code>RewriteCond %{QUERY_STRING} =""</code> matches a request without
         a query string. (abernal)
       </fix>
+      <fix>
+        Apply the <code>NC</code> flag of <code>RewriteCond</code> to the
+        <code>=</code>, <code>&lt;</code> and <code>&gt;</code> conditions of
+        the rewrite valve. Previously the flag was only honoured for regular
+        expression conditions. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
