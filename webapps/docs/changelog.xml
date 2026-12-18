@@ -840,6 +840,11 @@
         <code>tagPlugins.xml</code> so that <code>c:import</code> with a nested
         <code>c:param</code> works when the sample is used. (abernal)
       </fix>
+      <fix>
+        Accept the canonical name of an inner class when importing a static
+        member with <code>javax.el.ImportHandler.importStatic()</code>.
+        (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Cluster">
