@@ -329,7 +329,9 @@
       <attribute name="noNonceURLPatterns" required="false">
         <p>A list of URL patterns that will <i>not</i> have CSRF nonces added
         to them. You may not want to add nonces to certain URLs to avoid
-        creating unique URLs which may defeat resource caching, etc.</p>
+        creating unique URLs which may defeat resource caching, etc. The
+        patterns are matched against the URL path without the query string or
+        fragment.</p>
 
         <p>There are several types of patterns supported:</p>
 
@@ -354,7 +356,7 @@
           but that pattern can of course have as many alternatives as desired
           by using the regular expression <code>|</code> (<code>OR</code>)
           operator. The regular expression will be matched against the entire
-          URL (i.e. <i>match</i> not <i>find</i> semantics), and the regex
+          URL path (i.e. <i>match</i> not <i>find</i> semantics), and the regex
           dialect is Java (<code>java.util.regex.Pattern</code>).
           </li>
         </ul>

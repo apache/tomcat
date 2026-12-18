@@ -166,6 +166,22 @@ public class TestCsrfPreventionFilter extends TomcatBaseTest {
     }
 
     @Test
+    public void testNoNonceMatchIgnoresQueryAndFragment() {
+        Collection<Predicate<String>> chain =
+                Collections.singleton(new CsrfPreventionFilter.SuffixPredicate(".png"));
+        HttpServletResponse response = new CsrfPreventionFilter.CsrfResponseWrapper(new TesterRequest(),
+                new NonEncodingResponse(), Constants.CSRF_NONCE_SESSION_ATTR_NAME, "TESTNONCE", chain);
+
+        Assert.assertEquals("/test/download?name=report.png&" + RESULT_NONCE,
+                response.encodeURL("/test/download?name=report.png"));
+        Assert.assertEquals("/test/download?" + RESULT_NONCE + "#logo.png",
+                response.encodeURL("/test/download#logo.png"));
+        Assert.assertEquals("/test/logo.png?v=1", response.encodeURL("/test/logo.png?v=1"));
+        Assert.assertEquals("/test/logo.png#top", response.encodeURL("/test/logo.png#top"));
+        Assert.assertEquals("/test/logo.png?v=1", response.encodeRedirectURL("/test/logo.png?v=1"));
+    }
+
+    @Test
     public void testNoNonceMimeMatcher() {
         MimeTypeServletContext context = new MimeTypeServletContext();
         Predicate<String> mime =
@@ -194,6 +210,7 @@ public class TestCsrfPreventionFilter extends TomcatBaseTest {
         Assert.assertEquals("/images/home.png", response.encodeURL("/images/home.png"));
         Assert.assertEquals("/images/home.jpg", response.encodeURL("/images/home.jpg"));
         Assert.assertEquals("/home.png", response.encodeURL("/home.png"));
+        Assert.assertEquals("/images/home.png?v=1", response.encodeURL("/images/home.png?v=1"));
         Assert.assertEquals("/foo", response.encodeURL("/foo"));
         Assert.assertEquals("/foo/home.png", response.encodeURL("/foo/home.png"));
         Assert.assertEquals("/foo/images/home.jpg", response.encodeURL("/foo/images/home.jpg"));

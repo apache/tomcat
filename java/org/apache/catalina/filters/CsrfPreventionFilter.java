@@ -653,8 +653,19 @@ public class CsrfPreventionFilter extends CsrfPreventionFilterBase {
 
         private boolean shouldAddNonce(String location) {
             if (null != noNoncePatterns && !noNoncePatterns.isEmpty()) {
+                // The patterns are matched against the path only
+                int end = location.length();
+                int query = location.indexOf('?');
+                if (query >= 0) {
+                    end = query;
+                }
+                int fragment = location.indexOf('#');
+                if (fragment >= 0 && fragment < end) {
+                    end = fragment;
+                }
+                String path = location.substring(0, end);
                 for (Predicate<String> p : noNoncePatterns) {
-                    if (p.test(location)) {
+                    if (p.test(path)) {
                         return false;
                     }
                 }

@@ -433,6 +433,12 @@
         valve when the request carries an unknown SSO cookie and does not map to
         a web application. The request now returns a 404. (abernal)
       </fix>
+      <fix>
+        Do not match the <code>noNonceURLPatterns</code> of the
+        <code>CsrfPreventionFilter</code> against the query string or fragment
+        of a URL. A link such as <code>/download?name=report.png</code> was left
+        without a nonce because of the <code>.png</code> suffix. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
