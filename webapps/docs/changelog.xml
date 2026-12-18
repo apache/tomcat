@@ -886,6 +886,12 @@
         the <code>tag</code> directive available to EL in tag files, as they
         already are for the <code>page</code> directive. (abernal)
       </fix>
+      <fix>
+        Treat <code>#{</code> in template text of JSP documents and tag files in
+        XML syntax as literal text when deferred syntax is allowed as a
+        literal, rather than failing with a <code>NullPointerException</code>.
+        (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Cluster">

@@ -433,7 +433,7 @@ class JspDocumentParser extends DefaultHandler2 implements TagConstants {
                 } else {
                     column++;
                 }
-                if ((lastCh == '$' || lastCh == '#') && ch == '{') {
+                if ((lastCh == '$' || (lastCh == '#' && !pageInfo.isDeferredSyntaxAllowedAsLiteral())) && ch == '{') {
                     elType = lastCh;
                     if (ttext.size() > 0) {
                         @SuppressWarnings("unused")
