@@ -140,6 +140,7 @@ public class WsHttpUpgradeHandler implements InternalHttpUpgradeHandler {
             // completed transformation chain to the remote end point.
             wsRemoteEndpointServer.setTransformation(wsFrame.getTransformation());
             // Register before onOpen so that Session.getOpenSessions() includes this session
+            wsSession.onOpenStart();
             webSocketContainer.registerSession(serverEndpointConfig.getPath(), wsSession);
             try {
                 ep.onOpen(wsSession, serverEndpointConfig);
@@ -155,6 +156,9 @@ public class WsHttpUpgradeHandler implements InternalHttpUpgradeHandler {
                 }
                 closeSessionAfterError(new CloseReason(CloseCodes.CLOSED_ABNORMALLY, t.getMessage()));
                 throw new IllegalArgumentException(t);
+            } finally {
+                // The session may expire, and onClose may be called by another thread, from this point
+                wsSession.onOpenComplete();
             }
             webSocketContainer.registerAuthenticatedSession(wsSession, session);
         } catch (DeploymentException e) {

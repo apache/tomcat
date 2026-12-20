@@ -1277,6 +1277,13 @@
         buffer was reset so that its position was zero and its limit was its
         capacity. (markt)
       </fix>
+      <fix>
+        When the <code>onOpen()</code> method of a WebSocket client end point
+        fails, close the session and its connection at that point rather than
+        once the session close timeout has expired. The session is now also
+        closed if the <code>onError()</code> method of the end point then
+        fails. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">
