@@ -196,6 +196,117 @@ public class TestStringCache {
 
 
     @Test
+    public void testByteCacheKeepsMostUsedCharset() {
+        // The same bytes are a different entry for each charset. The charset that is rarely used is seen first.
+        doTestByteCacheKeepsMostUsedBytes(createByteChunk("abc", StandardCharsets.US_ASCII),
+                createByteChunk("abc", StandardCharsets.UTF_8));
+    }
+
+
+    @Test
+    public void testByteCacheKeepsMostUsedBytes() {
+        // Both are converted to "A\ufffd" as neither 0xFF nor 0xFE is valid in UTF-8
+        ByteChunk rare = createByteChunk(new byte[] { 65, -1 }, StandardCharsets.UTF_8);
+        ByteChunk frequent = createByteChunk(new byte[] { 65, -2 }, StandardCharsets.UTF_8);
+        Assert.assertEquals(StringCache.toString(rare), StringCache.toString(frequent));
+        doTestByteCacheKeepsMostUsedBytes(rare, frequent);
+    }
+
+
+    /*
+     * The two chunks are converted to the same string. Uses of one must not be counted as uses of the other since a
+     * cached entry is only used for the same bytes and the same charset.
+     */
+    private void doTestByteCacheKeepsMostUsedBytes(ByteChunk rare, ByteChunk frequent) {
+        sc.setByteEnabled(true);
+        sc.setTrainThreshold(29);
+        sc.setCacheSize(1);
+        sc.reset();
+
+        String value = StringCache.toString(rare);
+        for (int i = 0; i < 29; i++) {
+            Assert.assertEquals(value, StringCache.toString(frequent));
+        }
+        Assert.assertEquals(2, StringCache.bcStats.size());
+
+        // The training threshold has been passed so this call builds the cache
+        Assert.assertNull(StringCache.bcCache);
+        StringCache.toString(frequent);
+        Assert.assertNotNull(StringCache.bcCache);
+        Assert.assertEquals(1, StringCache.bcCache.length);
+
+        // The most used bytes and charset are kept
+        Assert.assertEquals(value, StringCache.toString(frequent));
+        Assert.assertEquals(1, sc.getAccessCountLong());
+        Assert.assertEquals(1, sc.getHitCountLong());
+        Assert.assertEquals(value, StringCache.toString(rare));
+        Assert.assertEquals(2, sc.getAccessCountLong());
+        Assert.assertEquals(1, sc.getHitCountLong());
+    }
+
+
+    @Test
+    public void testByteCacheLookupSameBytes() throws CharacterCodingException {
+        Charset[] charsets = { StandardCharsets.UTF_8, StandardCharsets.ISO_8859_1 };
+        CodingErrorAction[][] actionPairs = { { CodingErrorAction.REPLACE, CodingErrorAction.REPLACE },
+                { CodingErrorAction.REPORT, CodingErrorAction.REPLACE },
+                { CodingErrorAction.REPLACE, CodingErrorAction.REPORT } };
+
+        sc.setByteEnabled(true);
+        // 1 + 2 + ... + 6 uses of "b", one each of "a" and "c". The next use builds the cache.
+        sc.setTrainThreshold(22);
+        // One entry for each of the six ways "b" is used, one each for "a" and "c"
+        sc.setCacheSize(8);
+        sc.reset();
+
+        /*
+         * The same bytes are cached once for each charset and each combination of actions. Each is used a different
+         * number of times so that the order in which they are added to the cache varies.
+         */
+        int times = 0;
+        for (Charset charset : charsets) {
+            for (CodingErrorAction[] actionPair : actionPairs) {
+                times++;
+                for (int i = 0; i < times; i++) {
+                    Assert.assertEquals("b",
+                            StringCache.toString(createByteChunk("b", charset), actionPair[0], actionPair[1]));
+                }
+            }
+        }
+        trainBytes("a", 1);
+        trainBytes("c", 1);
+        Assert.assertNull(StringCache.bcCache);
+        StringCache.toString(createByteChunk("a"));
+        Assert.assertNotNull(StringCache.bcCache);
+        Assert.assertEquals(8, StringCache.bcCache.length);
+
+        // Every entry is found, wherever it is among the entries for the same bytes
+        int lookups = 0;
+        for (Charset charset : charsets) {
+            for (CodingErrorAction[] actionPair : actionPairs) {
+                Assert.assertEquals("b",
+                        StringCache.toString(createByteChunk("b", charset), actionPair[0], actionPair[1]));
+                lookups++;
+                Assert.assertEquals(lookups, sc.getAccessCountLong());
+                Assert.assertEquals(charset + " " + actionPair[0] + " " + actionPair[1], lookups,
+                        sc.getHitCountLong());
+            }
+        }
+        Assert.assertEquals("a", StringCache.toString(createByteChunk("a")));
+        Assert.assertEquals("c", StringCache.toString(createByteChunk("c")));
+        Assert.assertEquals(8, sc.getAccessCountLong());
+        Assert.assertEquals(8, sc.getHitCountLong());
+
+        // The same bytes with a charset or with actions that are not cached are not found
+        Assert.assertEquals("b", StringCache.toString(createByteChunk("b", StandardCharsets.US_ASCII)));
+        Assert.assertEquals("b",
+                StringCache.toString(createByteChunk("b"), CodingErrorAction.IGNORE, CodingErrorAction.IGNORE));
+        Assert.assertEquals(10, sc.getAccessCountLong());
+        Assert.assertEquals(8, sc.getHitCountLong());
+    }
+
+
+    @Test
     public void testSettings() {
         sc.setByteEnabled(true);
         Assert.assertTrue(sc.getByteEnabled());
@@ -312,14 +423,19 @@ public class TestStringCache {
     @Test
     public void testByteEntry() throws CharacterCodingException {
         sc.setByteEnabled(true);
-        // The same string converted with different actions is counted separately
+        // The same bytes converted with different actions or a different charset are counted separately
         StringCache.toString(createByteChunk("b"), CodingErrorAction.REPLACE, CodingErrorAction.REPLACE);
         StringCache.toString(createByteChunk("b"), CodingErrorAction.REPORT, CodingErrorAction.REPLACE);
         StringCache.toString(createByteChunk("b"), CodingErrorAction.REPLACE, CodingErrorAction.REPORT);
+        StringCache.toString(createByteChunk("b", StandardCharsets.ISO_8859_1), CodingErrorAction.REPLACE,
+                CodingErrorAction.REPLACE);
         StringCache.toString(createByteChunk("a"), CodingErrorAction.REPLACE, CodingErrorAction.REPLACE);
+        // Using the same bytes again does not add an entry
+        StringCache.toString(createByteChunk("b", StandardCharsets.ISO_8859_1), CodingErrorAction.REPLACE,
+                CodingErrorAction.REPLACE);
 
         List<StringCache.ByteEntry> entries = new ArrayList<>(StringCache.bcStats.keySet());
-        Assert.assertEquals(4, entries.size());
+        Assert.assertEquals(5, entries.size());
         for (StringCache.ByteEntry entry : entries) {
             Assert.assertTrue(entry.equals(entry));
             Assert.assertFalse(entry.equals(null));
@@ -496,6 +612,7 @@ public class TestStringCache {
     private void buildByteCache() {
         sc.setByteEnabled(true);
         sc.setTrainThreshold(14);
+        sc.setCacheSize(VALUES.length);
         trainBytes("b", 5);
         trainBytes("d", 4);
         trainBytes("a", 3);
@@ -516,6 +633,7 @@ public class TestStringCache {
     private void buildCharCache() {
         sc.setCharEnabled(true);
         sc.setTrainThreshold(14);
+        sc.setCacheSize(VALUES.length);
         trainChars("b", 5);
         trainChars("d", 4);
         trainChars("a", 3);
@@ -555,7 +673,11 @@ public class TestStringCache {
 
 
     private static ByteChunk createByteChunk(String value, Charset charset) {
-        byte[] bytes = value.getBytes(charset);
+        return createByteChunk(value.getBytes(charset), charset);
+    }
+
+
+    private static ByteChunk createByteChunk(byte[] bytes, Charset charset) {
         ByteChunk bc = new ByteChunk();
         bc.setBytes(bytes, 0, bytes.length);
         bc.setCharset(charset);
