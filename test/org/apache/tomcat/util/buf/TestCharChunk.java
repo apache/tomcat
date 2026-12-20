@@ -129,6 +129,130 @@ public class TestCharChunk {
 
 
     /*
+     * Appending to a chunk that has been partly read writes the unread data and then has the whole buffer available.
+     */
+    @Test
+    public void testAppendCharAfterReadingPart() throws IOException {
+        StringBuilder sink = new StringBuilder();
+        CharChunk cc = createReadChunk(sink, 3);
+
+        cc.append('e');
+
+        Assert.assertEquals("d", sink.toString());
+        Assert.assertEquals("e", cc.toString());
+        Assert.assertEquals(0, cc.getStart());
+        cc.flushBuffer();
+        Assert.assertEquals("de", sink.toString());
+    }
+
+
+    @Test
+    public void testAppendArrayAfterReadingPart() throws IOException {
+        // The data fits in the buffer once the unread data has been written
+        StringBuilder sink = new StringBuilder();
+        CharChunk cc = createReadChunk(sink, 3);
+
+        cc.append("efg".toCharArray(), 0, 3);
+
+        Assert.assertEquals("d", sink.toString());
+        Assert.assertEquals("efg", cc.toString());
+        Assert.assertEquals(0, cc.getStart());
+
+        // The data is larger than the buffer so it is written directly
+        sink = new StringBuilder();
+        cc = createReadChunk(sink, 3);
+
+        cc.append("efghijklm".toCharArray(), 0, 9);
+
+        Assert.assertEquals("defghijklm", sink.toString());
+        Assert.assertEquals("", cc.toString());
+    }
+
+
+    @Test(timeout = 10000)
+    public void testAppendStringAfterReadingPart() throws IOException {
+        StringBuilder sink = new StringBuilder();
+        CharChunk cc = createReadChunk(sink, 3);
+
+        cc.append("efghij");
+
+        Assert.assertEquals("defgh", sink.toString());
+        Assert.assertEquals("ij", cc.toString());
+        cc.flushBuffer();
+        Assert.assertEquals("defghij", sink.toString());
+    }
+
+
+    /*
+     * A chunk without an output channel that has been read to the end is empty, so it has room for data up to its
+     * limit wherever reading left the start of the chunk.
+     */
+    @Test(timeout = 10000)
+    public void testAppendAfterReadingEverythingWithoutOutputChannel() throws IOException {
+        CharChunk cc = createReadChunk(null, 4);
+        cc.append('e');
+        Assert.assertEquals("e", cc.toString());
+        Assert.assertEquals(0, cc.getStart());
+
+        cc = createReadChunk(null, 4);
+        cc.append("efgh".toCharArray(), 0, 4);
+        Assert.assertEquals("efgh", cc.toString());
+        Assert.assertEquals(0, cc.getStart());
+
+        cc = createReadChunk(null, 4);
+        cc.append("efgh");
+        Assert.assertEquals("efgh", cc.toString());
+        Assert.assertEquals(0, cc.getStart());
+
+        // More data than the limit allows is still an overflow
+        CharChunk full = createReadChunk(null, 4);
+        Assert.assertThrows(IOException.class, () -> full.append("efghi".toCharArray(), 0, 5));
+        CharChunk fullString = createReadChunk(null, 4);
+        Assert.assertThrows(IOException.class, () -> fullString.append("efghi"));
+    }
+
+
+    /*
+     * A chunk without an output channel can be filled up to its limit. It is only an overflow if there is more data.
+     */
+    @Test(timeout = 10000)
+    public void testAppendStringToLimitWithoutOutputChannel() throws IOException {
+        CharChunk cc = new CharChunk();
+        cc.allocate(4, 4);
+
+        cc.append("ab");
+        cc.append("xcdx", 1, 2);
+        Assert.assertEquals("abcd", cc.toString());
+
+        // Adding nothing to a full chunk is not an overflow
+        cc.append("");
+        Assert.assertEquals("abcd", cc.toString());
+
+        Assert.assertThrows(IOException.class, () -> cc.append("e"));
+        Assert.assertEquals("abcd", cc.toString());
+    }
+
+
+    /*
+     * The start of an empty chunk is only moved when the data would not otherwise fit.
+     */
+    @Test
+    public void testAppendToEmptyChunkWithSpaceKeepsStart() throws IOException {
+        CharChunk cc = new CharChunk();
+        cc.allocate(8, 8);
+        cc.append("ab".toCharArray(), 0, 2);
+        Assert.assertEquals(2, cc.subtract(new char[2], 0, 2));
+        Assert.assertEquals(2, cc.getStart());
+        Assert.assertEquals(0, cc.getLength());
+
+        cc.append("cd".toCharArray(), 0, 2);
+
+        Assert.assertEquals("cd", cc.toString());
+        Assert.assertEquals(2, cc.getStart());
+    }
+
+
+    /*
      * An input channel may have no data available yet. Reading a single char cannot report that so it must fail
      * rather than read beyond the end of the chunk.
      */
@@ -155,7 +279,7 @@ public class TestCharChunk {
     }
 
 
-    @Test
+    @Test(timeout = 10000)
     public void testAppendStringAfterReadingEverything() throws IOException {
         StringBuilder sink = new StringBuilder();
         CharChunk cc = createReadChunk(sink);
@@ -573,15 +697,26 @@ public class TestCharChunk {
      * end of the chunk are both at the limit.
      */
     private static CharChunk createReadChunk(StringBuilder sink) throws IOException {
+        return createReadChunk(sink, 4);
+    }
+
+
+    /*
+     * Creates a chunk with a limit of 4 chars that has been filled with "abcd" and has then had the given number of
+     * chars read from it. The chunk has no output channel if the sink is null.
+     */
+    private static CharChunk createReadChunk(StringBuilder sink, int read) throws IOException {
         CharChunk cc = new CharChunk();
         cc.allocate(4, 4);
-        cc.setCharOutputChannel((buf, off, len) -> sink.append(buf, off, len));
+        if (sink != null) {
+            cc.setCharOutputChannel((buf, off, len) -> sink.append(buf, off, len));
+        }
         cc.append("ab".toCharArray(), 0, 2);
         cc.append("cd".toCharArray(), 0, 2);
-        char[] dest = new char[4];
-        Assert.assertEquals(4, cc.subtract(dest, 0, 4));
-        Assert.assertEquals("abcd", new String(dest));
-        Assert.assertEquals(4, cc.getStart());
+        char[] dest = new char[read];
+        Assert.assertEquals(read, cc.subtract(dest, 0, read));
+        Assert.assertEquals("abcd".substring(0, read), new String(dest));
+        Assert.assertEquals(read, cc.getStart());
         Assert.assertEquals(4, cc.getEnd());
         return cc;
     }
