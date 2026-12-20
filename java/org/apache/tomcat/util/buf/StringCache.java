@@ -20,6 +20,7 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
 import java.nio.charset.CodingErrorAction;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map.Entry;
 import java.util.Objects;
@@ -379,21 +380,18 @@ public class StringCache {
                         }
                     } else {
                         bcCount++;
-                        // Allocate new ByteEntry for the lookup
+                        /*
+                         * Allocate new ByteEntry for the lookup. The key is the bytes, the charset and the actions,
+                         * as it is when the cache is searched, so they must be set before the lookup.
+                         */
                         ByteEntry entry = new ByteEntry();
-                        entry.value = value;
-                        // The actions are part of the key so they must be set before the lookup
+                        entry.name = Arrays.copyOfRange(bc.getBuffer(), bc.getStart(), bc.getEnd());
+                        entry.charset = bc.getCharset();
                         entry.malformedInputAction = malformedInputAction;
                         entry.unmappableCharacterAction = unmappableCharacterAction;
+                        entry.value = value;
                         int[] count = bcStats.get(entry);
                         if (count == null) {
-                            int end = bc.getEnd();
-                            int start = bc.getStart();
-                            // Create byte array and copy bytes
-                            entry.name = new byte[bc.getLength()];
-                            System.arraycopy(bc.getBuffer(), start, entry.name, 0, end - start);
-                            // Set encoding
-                            entry.charset = bc.getCharset();
                             // Initialize occurrence count to one
                             count = new int[1];
                             count[0] = 1;
@@ -579,14 +577,30 @@ public class StringCache {
      */
     protected static String find(ByteChunk name, CodingErrorAction malformedInputAction,
             CodingErrorAction unmappableCharacterAction) {
-        int pos = findClosest(name, bcCache, bcCache.length);
-        if ((pos < 0) || (compare(name, bcCache[pos].name) != 0) || !(name.getCharset().equals(bcCache[pos].charset)) ||
-                !malformedInputAction.equals(bcCache[pos].malformedInputAction) ||
-                !unmappableCharacterAction.equals(bcCache[pos].unmappableCharacterAction)) {
+        ByteEntry[] cache = bcCache;
+        int pos = findClosest(name, cache, cache.length);
+        if (pos < 0 || compare(name, cache[pos].name) != 0) {
             return null;
-        } else {
-            return bcCache[pos].value;
         }
+        /*
+         * The cache may hold several entries for the same bytes that differ in the charset or in the actions. Those
+         * entries are next to each other and the search may have found any one of them.
+         */
+        Charset charset = name.getCharset();
+        if (cache[pos].matches(charset, malformedInputAction, unmappableCharacterAction)) {
+            return cache[pos].value;
+        }
+        for (int i = pos - 1; i >= 0 && compare(name, cache[i].name) == 0; i--) {
+            if (cache[i].matches(charset, malformedInputAction, unmappableCharacterAction)) {
+                return cache[i].value;
+            }
+        }
+        for (int i = pos + 1; i < cache.length && compare(name, cache[i].name) == 0; i++) {
+            if (cache[i].matches(charset, malformedInputAction, unmappableCharacterAction)) {
+                return cache[i].value;
+            }
+        }
+        return null;
     }
 
 
@@ -770,9 +784,20 @@ public class StringCache {
             return value;
         }
 
+        private boolean matches(Charset charset, CodingErrorAction malformedInputAction,
+                CodingErrorAction unmappableCharacterAction) {
+            return Objects.equals(this.charset, charset) &&
+                    Objects.equals(this.malformedInputAction, malformedInputAction) &&
+                    Objects.equals(this.unmappableCharacterAction, unmappableCharacterAction);
+        }
+
+        /*
+         * The bytes, the charset and the actions identify an entry, as they do when the cache is searched. The value
+         * is the result of converting those bytes so it is not part of the key.
+         */
         @Override
         public int hashCode() {
-            return Objects.hash(malformedInputAction, unmappableCharacterAction, value);
+            return 31 * Arrays.hashCode(name) + Objects.hash(charset, malformedInputAction, unmappableCharacterAction);
         }
 
         @Override
@@ -787,9 +812,8 @@ public class StringCache {
                 return false;
             }
             ByteEntry other = (ByteEntry) obj;
-            return Objects.equals(malformedInputAction, other.malformedInputAction) &&
-                    Objects.equals(unmappableCharacterAction, other.unmappableCharacterAction) &&
-                    Objects.equals(value, other.value);
+            return Arrays.equals(name, other.name) &&
+                    other.matches(charset, malformedInputAction, unmappableCharacterAction);
         }
     }
 
