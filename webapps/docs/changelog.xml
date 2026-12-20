@@ -860,6 +860,14 @@
         <code>StringCache</code> is reset, for example via JMX, while it is in
         use. (markt)
       </fix>
+      <fix>
+        Allow data to be appended, up to the limit, to a <code>ByteChunk</code>
+        or <code>CharChunk</code> without an output channel once all of its
+        content has been read. Previously the append failed with a buffer
+        overflow although the chunk was empty. Also allow a
+        <code>String</code> that fills such a <code>CharChunk</code> exactly to
+        its limit to be appended. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
