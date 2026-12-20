@@ -24,6 +24,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -105,6 +108,56 @@ public class TestStringCache {
         Assert.assertTrue(StringCache.ccStats.isEmpty());
         Assert.assertEquals(0, StringCache.bcCount);
         Assert.assertEquals(0, StringCache.ccCount);
+    }
+
+
+    @Test
+    public void testFindWithoutCache() {
+        // A reset can clear the cache after toString() has found that there is one and before it is searched
+        Assert.assertNull(StringCache.bcCache);
+        Assert.assertNull(StringCache.ccCache);
+        Assert.assertNull(
+                StringCache.find(createByteChunk("a"), CodingErrorAction.REPLACE, CodingErrorAction.REPLACE));
+        Assert.assertNull(StringCache.find(createCharChunk("a")));
+    }
+
+
+    @Test
+    public void testResetDuringLookups() throws Exception {
+        sc.setByteEnabled(true);
+        sc.setCharEnabled(true);
+        // The caches are built again as soon as they have been reset
+        sc.setTrainThreshold(0);
+
+        AtomicBoolean stop = new AtomicBoolean();
+        AtomicInteger lookups = new AtomicInteger();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        Thread thread = new Thread(() -> {
+            ByteChunk bc = createByteChunk("a");
+            CharChunk cc = createCharChunk("a");
+            try {
+                while (!stop.get()) {
+                    Assert.assertEquals("a", StringCache.toString(bc));
+                    Assert.assertEquals("a", StringCache.toString(cc));
+                    lookups.incrementAndGet();
+                }
+            } catch (Throwable t) {
+                failure.set(t);
+            }
+        });
+        thread.start();
+        try {
+            while (lookups.get() < 100000 && failure.get() == null) {
+                sc.reset();
+            }
+        } finally {
+            stop.set(true);
+            thread.join();
+        }
+
+        if (failure.get() != null) {
+            throw new AssertionError("Lookup failed during reset", failure.get());
+        }
     }
 
 
