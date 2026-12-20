@@ -307,6 +307,7 @@ public final class ByteChunk extends AbstractChunk {
             flushBuffer();
         }
         buff[end++] = b;
+        hasHashCode = false;
     }
 
 
@@ -349,6 +350,7 @@ public final class ByteChunk extends AbstractChunk {
         if (len <= limit - end) {
             System.arraycopy(src, off, buff, end, len);
             end += len;
+            hasHashCode = false;
             return;
         }
 
@@ -362,6 +364,7 @@ public final class ByteChunk extends AbstractChunk {
         int avail = limit - end;
         System.arraycopy(src, off, buff, end, avail);
         end += avail;
+        hasHashCode = false;
 
         flushBuffer();
 
@@ -374,6 +377,7 @@ public final class ByteChunk extends AbstractChunk {
 
         System.arraycopy(src, (off + len) - remain, buff, end, remain);
         end += remain;
+        hasHashCode = false;
     }
 
 
@@ -406,6 +410,7 @@ public final class ByteChunk extends AbstractChunk {
             // so we have space
             from.get(buff, end, len);
             end += len;
+            hasHashCode = false;
             return;
         }
 
@@ -420,6 +425,7 @@ public final class ByteChunk extends AbstractChunk {
         int avail = limit - end;
         from.get(buff, end, avail);
         end += avail;
+        hasHashCode = false;
 
         flushBuffer();
 
@@ -436,6 +442,7 @@ public final class ByteChunk extends AbstractChunk {
         from.limit(fromLimit);
         from.get(buff, end, remain);
         end += remain;
+        hasHashCode = false;
     }
 
 
@@ -455,6 +462,7 @@ public final class ByteChunk extends AbstractChunk {
         if (end == start) {
             throw new IOException(sm.getString("chunk.noData"));
         }
+        hasHashCode = false;
         return buff[start++] & 0xFF;
     }
 
@@ -478,6 +486,7 @@ public final class ByteChunk extends AbstractChunk {
         if (end == start) {
             throw new IOException(sm.getString("chunk.noData"));
         }
+        hasHashCode = false;
         return buff[start++];
     }
 
@@ -500,6 +509,7 @@ public final class ByteChunk extends AbstractChunk {
         int n = Math.min(len, getLength());
         System.arraycopy(buff, start, dest, off, n);
         start += n;
+        hasHashCode = false;
         return n;
     }
 
@@ -524,6 +534,7 @@ public final class ByteChunk extends AbstractChunk {
         to.limit(to.position());
         to.position(to.position() - n);
         start += n;
+        hasHashCode = false;
         return n;
     }
 
@@ -555,6 +566,7 @@ public final class ByteChunk extends AbstractChunk {
         // The chunk is now empty so make the whole buffer available again
         start = 0;
         end = 0;
+        hasHashCode = false;
     }
 
 
