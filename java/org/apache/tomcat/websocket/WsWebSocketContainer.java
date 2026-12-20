@@ -525,19 +525,28 @@ public class WsWebSocketContainer implements WebSocketContainer, BackgroundProce
         wsRemoteEndpointClient.setTransformation(wsFrameClient.getTransformation());
 
         // Register before onOpen so that Session.getOpenSessions() includes this session
+        wsSession.onOpenStart();
         registerSession(wsSession.getLocal(), wsSession);
         try {
             wsSession.getLocal().onOpen(wsSession, clientEndpointConfiguration);
         } catch (Throwable t) {
             ExceptionUtils.handleThrowable(t);
-            wsSession.getLocal().onError(wsSession, t);
             try {
-                CloseReason cr = new CloseReason(CloseCodes.CLOSED_ABNORMALLY, t.getMessage());
-                wsSession.close(cr);
-            } catch (IOException ioe) {
-                log.warn(sm.getString("wsWebSocketContainer.closeSessionFail"), ioe);
+                wsSession.getLocal().onError(wsSession, t);
+            } catch (Throwable t2) {
+                ExceptionUtils.handleThrowable(t2);
+                log.warn(sm.getString("wsWebSocketContainer.errorHandlerFail"), t2);
             }
+            /*
+             * Reading from the connection is not started when onOpen fails, so the response of the server to the close
+             * message would never be seen. Close the session without waiting for the closing handshake to complete
+             * rather than leaving the session and its connection for the session close timeout processing.
+             */
+            closeSessionAfterError(wsSession, new CloseReason(CloseCodes.CLOSED_ABNORMALLY, t.getMessage()));
             throw new IllegalArgumentException(t);
+        } finally {
+            // The session may expire, and onClose may be called by another thread, from this point
+            wsSession.onOpenComplete();
         }
 
         /*
