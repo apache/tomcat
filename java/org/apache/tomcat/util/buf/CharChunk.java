@@ -315,7 +315,11 @@ public final class CharChunk extends AbstractChunk implements CharSequence {
             s.getChars(sOff, sOff + d, buff, end);
             sOff += d;
             end += d;
-            if (end >= limit) {
+            /*
+             * The buffer is written out as soon as it is full. Without an output channel a full buffer is only an
+             * overflow if there is more data to add.
+             */
+            if (end >= limit && (out != null || sOff < sEnd)) {
                 flushBuffer();
             }
         }
@@ -402,6 +406,15 @@ public final class CharChunk extends AbstractChunk implements CharSequence {
      */
     public void makeSpace(int count) {
         int limit = getLimitInternal();
+
+        if (start == end && start > 0 && (long) end + count > limit) {
+            /*
+             * The chunk is empty but its start has been moved, typically by reading the data, and there is not
+             * enough room left before the limit. There is no data to keep so make the whole buffer available again.
+             */
+            start = 0;
+            end = 0;
+        }
 
         long newSize;
         long desiredSize = (long) end + count;

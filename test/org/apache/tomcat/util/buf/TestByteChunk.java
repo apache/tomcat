@@ -240,6 +240,120 @@ public class TestByteChunk {
     }
 
 
+    /*
+     * Appending to a chunk that has been partly read writes the unread data and then has the whole buffer available.
+     */
+    @Test(timeout = 10000)
+    public void testAppendByteAfterReadingPart() throws IOException {
+        Sink sink = new Sink();
+        ByteChunk bc = createReadChunk(sink, 3);
+
+        bc.append((byte) 'e');
+
+        Assert.assertEquals("d", sink.toString());
+        Assert.assertEquals("e", bc.toString());
+        Assert.assertEquals(0, bc.getStart());
+        bc.flushBuffer();
+        Assert.assertEquals("de", sink.toString());
+    }
+
+
+    @Test(timeout = 10000)
+    public void testAppendArrayAfterReadingPart() throws IOException {
+        // The data fits in the buffer once the unread data has been written
+        Sink sink = new Sink();
+        ByteChunk bc = createReadChunk(sink, 3);
+
+        bc.append(bytes("efg"), 0, 3);
+
+        Assert.assertEquals("d", sink.toString());
+        Assert.assertEquals("efg", bc.toString());
+        Assert.assertEquals(0, bc.getStart());
+
+        // The data is larger than the buffer
+        sink = new Sink();
+        bc = createReadChunk(sink, 3);
+
+        bc.append(bytes("efghij"), 0, 6);
+
+        Assert.assertEquals("defgh", sink.toString());
+        Assert.assertEquals("ij", bc.toString());
+        bc.flushBuffer();
+        Assert.assertEquals("defghij", sink.toString());
+    }
+
+
+    @Test(timeout = 10000)
+    public void testAppendByteBufferAfterReadingPart() throws IOException {
+        // The data fits in the buffer once the unread data has been written
+        Sink sink = new Sink();
+        ByteChunk bc = createReadChunk(sink, 3);
+
+        bc.append(ByteBuffer.wrap(bytes("efg")));
+
+        Assert.assertEquals("d", sink.toString());
+        Assert.assertEquals("efg", bc.toString());
+        Assert.assertEquals(0, bc.getStart());
+
+        // The data is larger than the buffer
+        sink = new Sink();
+        bc = createReadChunk(sink, 3);
+
+        bc.append(ByteBuffer.wrap(bytes("efghij")));
+
+        Assert.assertEquals("defgh", sink.toString());
+        Assert.assertEquals("ij", bc.toString());
+        bc.flushBuffer();
+        Assert.assertEquals("defghij", sink.toString());
+    }
+
+
+    /*
+     * A chunk without an output channel that has been read to the end is empty, so it has room for data up to its
+     * limit wherever reading left the start of the chunk.
+     */
+    @Test
+    public void testAppendAfterReadingEverythingWithoutOutputChannel() throws IOException {
+        ByteChunk bc = createReadChunk(null, 4);
+        bc.append((byte) 'e');
+        Assert.assertEquals("e", bc.toString());
+        Assert.assertEquals(0, bc.getStart());
+
+        bc = createReadChunk(null, 4);
+        bc.append(bytes("efgh"), 0, 4);
+        Assert.assertEquals("efgh", bc.toString());
+        Assert.assertEquals(0, bc.getStart());
+
+        bc = createReadChunk(null, 4);
+        bc.append(ByteBuffer.wrap(bytes("efgh")));
+        Assert.assertEquals("efgh", bc.toString());
+        Assert.assertEquals(0, bc.getStart());
+
+        // More data than the limit allows is still an overflow
+        ByteChunk full = createReadChunk(null, 4);
+        Assert.assertThrows(ByteChunk.BufferOverflowException.class, () -> full.append(bytes("efghi"), 0, 5));
+    }
+
+
+    /*
+     * The start of an empty chunk is only moved when the data would not otherwise fit.
+     */
+    @Test
+    public void testAppendToEmptyChunkWithSpaceKeepsStart() throws IOException {
+        ByteChunk bc = new ByteChunk();
+        bc.allocate(8, 8);
+        bc.append(bytes("ab"), 0, 2);
+        Assert.assertEquals(2, bc.subtract(new byte[2], 0, 2));
+        Assert.assertEquals(2, bc.getStart());
+        Assert.assertEquals(0, bc.getLength());
+
+        bc.append(bytes("cd"), 0, 2);
+
+        Assert.assertEquals("cd", bc.toString());
+        Assert.assertEquals(2, bc.getStart());
+    }
+
+
     @Test
     public void testCreate() {
         ByteChunk bc = new ByteChunk(16);
@@ -670,15 +784,26 @@ public class TestByteChunk {
      * end of the chunk are both at the limit.
      */
     private static ByteChunk createReadChunk(Sink sink) throws IOException {
+        return createReadChunk(sink, 4);
+    }
+
+
+    /*
+     * Creates a chunk with a limit of 4 bytes that has been filled with "abcd" and has then had the given number of
+     * bytes read from it. The chunk has no output channel if the sink is null.
+     */
+    private static ByteChunk createReadChunk(Sink sink, int read) throws IOException {
         ByteChunk bc = new ByteChunk();
         bc.allocate(4, 4);
-        bc.setByteOutputChannel(sink);
+        if (sink != null) {
+            bc.setByteOutputChannel(sink);
+        }
         bc.append(bytes("ab"), 0, 2);
         bc.append(bytes("cd"), 0, 2);
-        byte[] dest = new byte[4];
-        Assert.assertEquals(4, bc.subtract(dest, 0, 4));
-        Assert.assertEquals("abcd", new String(dest, StandardCharsets.ISO_8859_1));
-        Assert.assertEquals(4, bc.getStart());
+        byte[] dest = new byte[read];
+        Assert.assertEquals(read, bc.subtract(dest, 0, read));
+        Assert.assertEquals("abcd".substring(0, read), new String(dest, StandardCharsets.ISO_8859_1));
+        Assert.assertEquals(read, bc.getStart());
         Assert.assertEquals(4, bc.getEnd());
         return bc;
     }
