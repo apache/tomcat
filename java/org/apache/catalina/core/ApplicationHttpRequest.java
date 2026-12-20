@@ -205,22 +205,6 @@ class ApplicationHttpRequest extends HttpServletRequestWrapper {
      * @param request      The servlet request being wrapped
      * @param context      The target context for the wrapped request
      * @param crossContext {@code true} if the wrapped request will be a cross-context request, otherwise {@code false}
-     *
-     * @deprecated Use {@link #ApplicationHttpRequest(HttpServletRequest, Context, boolean, Wrapper)}. Will be removed
-     *                 in Tomcat 12 onwards.
-     */
-    @Deprecated
-    ApplicationHttpRequest(HttpServletRequest request, Context context, boolean crossContext) {
-        this(request, context, crossContext, null);
-    }
-
-
-    /**
-     * Construct a new wrapped request around the specified servlet request.
-     *
-     * @param request      The servlet request being wrapped
-     * @param context      The target context for the wrapped request
-     * @param crossContext {@code true} if the wrapped request will be a cross-context request, otherwise {@code false}
      * @param wrapper      The target Servlet for the wrapped request
      */
     ApplicationHttpRequest(HttpServletRequest request, Context context, boolean crossContext, Wrapper wrapper) {
