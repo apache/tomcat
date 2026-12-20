@@ -197,6 +197,7 @@ public final class CharChunk extends AbstractChunk implements CharSequence {
             flushBuffer();
         }
         buff[end++] = c;
+        hasHashCode = false;
     }
 
 
@@ -239,6 +240,7 @@ public final class CharChunk extends AbstractChunk implements CharSequence {
         if (len <= limit - end) {
             System.arraycopy(src, off, buff, end, len);
             end += len;
+            hasHashCode = false;
             return;
         }
 
@@ -260,11 +262,13 @@ public final class CharChunk extends AbstractChunk implements CharSequence {
             int avail = limit - end;
             System.arraycopy(src, off, buff, end, avail);
             end += avail;
+            hasHashCode = false;
 
             flushBuffer();
 
             System.arraycopy(src, off + avail, buff, end, len - avail);
             end += len - avail;
+            hasHashCode = false;
 
         } else { // len > buf.length + avail
             // long write - flush the buffer and write the rest
@@ -313,6 +317,7 @@ public final class CharChunk extends AbstractChunk implements CharSequence {
             s.getChars(sOff, sOff + d, buff, end);
             sOff += d;
             end += d;
+            hasHashCode = false;
             /*
              * The buffer is written out as soon as it is full. Without an output channel a full buffer is only an
              * overflow if there is more data to add.
@@ -348,6 +353,7 @@ public final class CharChunk extends AbstractChunk implements CharSequence {
         if (end == start) {
             throw new IOException(sm.getString("chunk.noData"));
         }
+        hasHashCode = false;
         return buff[start++];
     }
 
@@ -378,6 +384,7 @@ public final class CharChunk extends AbstractChunk implements CharSequence {
         int n = Math.min(len, getLength());
         System.arraycopy(buff, start, dest, off, n);
         start += n;
+        hasHashCode = false;
         return n;
     }
 
@@ -409,6 +416,7 @@ public final class CharChunk extends AbstractChunk implements CharSequence {
         // The chunk is now empty so make the whole buffer available again
         start = 0;
         end = 0;
+        hasHashCode = false;
     }
 
 
