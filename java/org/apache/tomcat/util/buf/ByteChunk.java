@@ -459,7 +459,7 @@ public final class ByteChunk extends AbstractChunk {
      *
      * @return the byte value or -1 if end of data
      *
-     * @throws IOException if reading from input channel fails
+     * @throws IOException if reading from input channel fails or the input channel did not add any data
      *
      * @deprecated Use {@link #subtract()} instead. This method cannot distinguish
      *             between EOF (-1) and the legitimate byte value 0xFF because
@@ -470,6 +470,9 @@ public final class ByteChunk extends AbstractChunk {
     public byte subtractB() throws IOException {
         if (checkEof()) {
             return -1;
+        }
+        if (end == start) {
+            throw new IOException(sm.getString("chunk.noData"));
         }
         return buff[start++];
     }
