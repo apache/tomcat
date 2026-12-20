@@ -33,8 +33,11 @@ import org.junit.Before;
 import org.junit.Test;
 
 import org.apache.tomcat.unittest.TesterLogValidationFilter;
+import org.apache.tomcat.util.res.StringManager;
 
 public class TestStringCache {
+
+    private static final StringManager sm = StringManager.getManager(StringCache.class);
 
     private static final String[] VALUES = new String[] { "a", "b", "c", "d", "e" };
 
@@ -88,6 +91,8 @@ public class TestStringCache {
     public void testResetDuringTraining() {
         sc.setByteEnabled(true);
         sc.setCharEnabled(true);
+        // Stay in training
+        sc.setTrainThreshold(10);
         trainBytes("old", 3);
         trainChars("old", 3);
         Assert.assertEquals(1, StringCache.bcStats.size());
@@ -423,6 +428,8 @@ public class TestStringCache {
     @Test
     public void testByteEntry() throws CharacterCodingException {
         sc.setByteEnabled(true);
+        // Stay in training so that the counts can be examined
+        sc.setTrainThreshold(10);
         // The same bytes converted with different actions or a different charset are counted separately
         StringCache.toString(createByteChunk("b"), CodingErrorAction.REPLACE, CodingErrorAction.REPLACE);
         StringCache.toString(createByteChunk("b"), CodingErrorAction.REPORT, CodingErrorAction.REPLACE);
@@ -588,13 +595,15 @@ public class TestStringCache {
             sc.setTrainThreshold(0);
 
             TesterLogValidationFilter byteFilter =
-                    TesterLogValidationFilter.add(Level.FINE, "ByteCache generation time", null, loggerName);
+                    TesterLogValidationFilter.add(Level.FINE, getLogMessagePrefix("stringCache.byteTime"), null,
+                            loggerName);
             trainBytes("a", 2);
             Assert.assertNotNull(StringCache.bcCache);
             Assert.assertEquals(1, byteFilter.getMessageCount());
 
             TesterLogValidationFilter charFilter =
-                    TesterLogValidationFilter.add(Level.FINE, "CharCache generation time", null, loggerName);
+                    TesterLogValidationFilter.add(Level.FINE, getLogMessagePrefix("stringCache.charTime"), null,
+                            loggerName);
             trainChars("a", 2);
             Assert.assertNotNull(StringCache.ccCache);
             Assert.assertEquals(1, charFilter.getMessageCount());
@@ -602,6 +611,18 @@ public class TestStringCache {
             logger.setFilter(null);
             logger.setLevel(level);
         }
+    }
+
+
+    /*
+     * The log messages are localized so take the text that comes before the time from the resource bundle in use.
+     */
+    private static String getLogMessagePrefix(String key) {
+        String marker = "[time]";
+        String message = sm.getString(key, marker);
+        int pos = message.indexOf(marker);
+        Assert.assertTrue(message, pos > 0);
+        return message.substring(0, pos);
     }
 
 
