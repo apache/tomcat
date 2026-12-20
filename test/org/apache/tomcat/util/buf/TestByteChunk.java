@@ -365,7 +365,7 @@ public class TestByteChunk {
 
 
     @Test
-    public void testAllocate() {
+    public void testAllocate() throws IOException {
         ByteChunk bc = new ByteChunk();
         bc.allocate(8, 16);
         byte[] buffer = bc.getBuffer();
@@ -379,6 +379,15 @@ public class TestByteChunk {
         // A buffer that is too small is replaced
         bc.allocate(32, -1);
         Assert.assertEquals(32, bc.getBuffer().length);
+
+        // The content is discarded along with the cached hash code
+        bc.append(bytes("abc"), 0, 3);
+        Assert.assertEquals('a', bc.subtract());
+        Assert.assertNotEquals(0, bc.hashCode());
+        bc.allocate(4, -1);
+        Assert.assertEquals(0, bc.getStart());
+        Assert.assertEquals(0, bc.getEnd());
+        Assert.assertEquals(0, bc.hashCode());
     }
 
 
@@ -389,6 +398,7 @@ public class TestByteChunk {
         ByteChunk bc = new ByteChunk();
         bc.allocate(4, 4);
         bc.setByteOutputChannel(new Sink());
+        bc.setByteInputChannel(new Source(bc, "def"));
         bc.append(bytes("abc"), 0, 3);
 
         ByteChunk clone = bc.clone();
@@ -397,6 +407,8 @@ public class TestByteChunk {
 
         // The clone does not share the channels
         Assert.assertThrows(ByteChunk.BufferOverflowException.class, () -> clone.flushBuffer());
+        Assert.assertEquals(3, clone.subtract(new byte[3], 0, 3));
+        Assert.assertEquals(-1, clone.subtract());
     }
 
 
@@ -864,6 +876,7 @@ public class TestByteChunk {
         Assert.assertTrue(bc.equals("abc"));
         Assert.assertFalse(bc.equals("abd"));
         Assert.assertFalse(bc.equals("ab"));
+        Assert.assertFalse(bc.equals("abcd"));
         Assert.assertFalse(new ByteChunk().equals("abc"));
         // Only works for characters in the range 0-127
         Assert.assertFalse(chunk("\u00e9").equals("\u00e9"));
