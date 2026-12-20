@@ -884,6 +884,13 @@
         <code>String</code> that fills such a <code>CharChunk</code> exactly to
         its limit to be appended. (markt)
       </fix>
+      <fix>
+        Ensure that the hash code of a <code>ByteChunk</code> or
+        <code>CharChunk</code> reflects the current content. Previously a hash
+        code that had been calculated was still returned after data was
+        appended to or read from the chunk, after the chunk was flushed and
+        after the start or the end of the chunk was moved. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">

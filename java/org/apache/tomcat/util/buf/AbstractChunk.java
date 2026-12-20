@@ -48,7 +48,10 @@ public abstract class AbstractChunk implements Cloneable, Serializable {
     private int hashCode = 0;
 
     /**
-     * Indicates whether the hash code has been computed.
+     * Indicates whether the hash code has been computed. Sub-classes must reset this each time they change the start
+     * or the end of the chunk in a way that changes its content, after making the change, so that a hash code
+     * computed by an input or output channel during the operation is not retained. Changes made directly to the array
+     * returned by {@code getBuffer()} are not detected.
      */
     protected boolean hasHashCode = false;
 
@@ -131,6 +134,7 @@ public abstract class AbstractChunk implements Cloneable, Serializable {
      * @param start the new start position
      */
     public void setStart(int start) {
+        hasHashCode = false;
         if (end < start) {
             end = start;
         }
@@ -154,6 +158,7 @@ public abstract class AbstractChunk implements Cloneable, Serializable {
      * @param end the new end position
      */
     public void setEnd(int end) {
+        hasHashCode = false;
         this.end = end;
     }
 

@@ -678,9 +678,162 @@ public class TestCharChunk {
         // The second call uses the cached value
         Assert.assertEquals(hashCode, cc.hashCode());
         Assert.assertEquals(hashCode, chunk("abc", 0).hashCode());
-        // Changing the content clears the cached value
+        // Replacing the content clears the cached value
         cc.setChars("abd".toCharArray(), 0, 3);
-        Assert.assertNotEquals(hashCode, cc.hashCode());
+        assertContentAndHashCode("abd", cc);
+    }
+
+
+    @Test
+    public void testHashCodeAfterAppend() throws IOException {
+        CharChunk cc = new CharChunk();
+        cc.allocate(16, 16);
+        assertContentAndHashCode("", cc);
+
+        cc.append('a');
+        assertContentAndHashCode("a", cc);
+
+        cc.append("bc".toCharArray(), 0, 2);
+        assertContentAndHashCode("abc", cc);
+
+        cc.append("de");
+        assertContentAndHashCode("abcde", cc);
+
+        cc.append(chunk("fg", 0));
+        assertContentAndHashCode("abcdefg", cc);
+    }
+
+
+    @Test
+    public void testHashCodeAfterSubtract() throws IOException {
+        CharChunk cc = chunk("abcdef", 0);
+        assertContentAndHashCode("abcdef", cc);
+
+        Assert.assertEquals('a', cc.subtract());
+        assertContentAndHashCode("bcdef", cc);
+
+        Assert.assertEquals(2, cc.subtract(new char[2], 0, 2));
+        assertContentAndHashCode("def", cc);
+    }
+
+
+    @Test
+    public void testHashCodeAfterSetStartAndEnd() {
+        CharChunk cc = chunk("abcdef", 0);
+        assertContentAndHashCode("abcdef", cc);
+
+        cc.setEnd(4);
+        assertContentAndHashCode("abcd", cc);
+
+        cc.setStart(1);
+        assertContentAndHashCode("bcd", cc);
+    }
+
+
+    @Test
+    public void testHashCodeAfterFlush() throws IOException {
+        StringBuilder sink = new StringBuilder();
+        CharChunk cc = new CharChunk();
+        cc.allocate(4, 4);
+        cc.setCharOutputChannel((buf, off, len) -> sink.append(buf, off, len));
+        cc.append("abc".toCharArray(), 0, 3);
+        assertContentAndHashCode("abc", cc);
+
+        cc.flushBuffer();
+        Assert.assertEquals("abc", sink.toString());
+        assertContentAndHashCode("", cc);
+
+        // The buffer is flushed part of the way through the append
+        cc.append("de".toCharArray(), 0, 2);
+        assertContentAndHashCode("de", cc);
+        cc.append("fgh".toCharArray(), 0, 3);
+        Assert.assertEquals("abcdefg", sink.toString());
+        assertContentAndHashCode("h", cc);
+
+        cc.append("ijkl");
+        Assert.assertEquals("abcdefghijk", sink.toString());
+        assertContentAndHashCode("l", cc);
+    }
+
+
+    @Test
+    public void testHashCodeWhenOutputChannelUsesHashCode() throws IOException {
+        // The output channel calculates the hash code, and so caches it, each time it is called
+        StringBuilder sink = new StringBuilder();
+        CharChunk cc = new CharChunk();
+        cc.allocate(4, 4);
+        cc.setCharOutputChannel((buf, off, len) -> {
+            // The hash code has to be the one for the content of the chunk at the time of the call
+            Assert.assertEquals(cc.hash(), cc.hashCode());
+            sink.append(buf, off, len);
+        });
+
+        cc.append("abc".toCharArray(), 0, 3);
+        cc.flushBuffer();
+        assertContentAndHashCode("", cc);
+
+        // The buffer is full so it is flushed before the char is added
+        cc.append("ab".toCharArray(), 0, 2);
+        cc.append("cd".toCharArray(), 0, 2);
+        cc.append('e');
+        assertContentAndHashCode("e", cc);
+
+        // The buffer is filled, flushed and then the remaining data is added
+        cc.append("fghij".toCharArray(), 0, 5);
+        assertContentAndHashCode("ij", cc);
+
+        cc.append("klmnopq");
+        assertContentAndHashCode("q", cc);
+
+        Assert.assertEquals("abcabcdefghijklmnop", sink.toString());
+    }
+
+
+    @Test
+    public void testHashCodeWhenInputChannelUsesHashCode() throws IOException {
+        // The input channel calculates the hash code, and so caches it, each time it adds data
+        CharChunk cc = new CharChunk();
+        String[] values = new String[] { "ab", "cde" };
+        int[] next = new int[1];
+        cc.setCharInputChannel(() -> {
+            if (next[0] == values.length) {
+                return -1;
+            }
+            char[] chars = values[next[0]++].toCharArray();
+            cc.setChars(chars, 0, chars.length);
+            Assert.assertEquals(cc.hash(), cc.hashCode());
+            return chars.length;
+        });
+
+        Assert.assertEquals('a', cc.subtract());
+        assertContentAndHashCode("b", cc);
+        Assert.assertEquals('b', cc.subtract());
+
+        Assert.assertEquals(2, cc.subtract(new char[2], 0, 2));
+        assertContentAndHashCode("e", cc);
+    }
+
+
+    @Test
+    public void testHashCodeAfterRecycle() {
+        CharChunk cc = chunk("abc", 0);
+        assertContentAndHashCode("abc", cc);
+
+        cc.recycle();
+        Assert.assertEquals(0, cc.hashCode());
+    }
+
+
+    /*
+     * Checks the content of the chunk and that the hash code is the one for that content rather than a value cached
+     * before the content changed. The call leaves the hash code cached.
+     */
+    private static void assertContentAndHashCode(String expected, CharChunk cc) {
+        Assert.assertEquals(expected, cc.toString());
+        Assert.assertEquals(cc.hash(), cc.hashCode());
+        CharChunk other = chunk(expected, 0);
+        Assert.assertTrue(cc.equals(other));
+        Assert.assertEquals(other.hashCode(), cc.hashCode());
     }
 
 
