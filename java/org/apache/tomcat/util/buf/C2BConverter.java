@@ -84,6 +84,8 @@ public final class C2BConverter {
      * Returns whether there are leftover characters pending encoding.
      *
      * @return true if there are leftovers
+     *
+     * @deprecated Unused. Will be removed in Tomcat 12 onwards. Use {@link #isUnderflow()}
      */
     @Deprecated
     public boolean isUndeflow() {
