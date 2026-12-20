@@ -899,6 +899,11 @@
         hold an entry that was rarely used. Also search all the cached entries
         for the same bytes rather than only one of them. (markt)
       </fix>
+      <fix>
+        Avoid a <code>NullPointerException</code> when the
+        <code>StringCache</code> is reset, for example via JMX, while it is in
+        use. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
