@@ -121,6 +121,24 @@ public class WsSession implements Session {
     private volatile long lastActiveWriteNanos = System.nanoTime();
     private final Map<FutureToSendHandler,FutureToSendHandler> futures = new ConcurrentHashMap<>();
     private volatile Long sessionCloseTimeoutExpiry;
+    /*
+     * The end point's onClose method must not be called until the call to its onOpen method has ended. A session is
+     * registered with the container before onOpen is called, so that it is included in getOpenSessions(), which means
+     * that another thread, for example one that is shutting down the container, may close the session while onOpen is
+     * running.
+     */
+    private final Object openLock = new Object();
+    // The thread that is calling the end point's onOpen method, null if that call has not started or has ended
+    private Thread openThread = null;
+    /*
+     * The close reason for a call to the end point's onClose method that has been deferred until onOpen has ended. It
+     * is set, with openLock held, from the point the call is deferred until that call has ended. The close of the
+     * session may be completed in that time, for example because the session close timeout expires, but the session
+     * has to remain usable, as it is for a call to onClose that is not deferred, since the session data must be
+     * preserved until onClose has completed. It is volatile as the check of the session state reads it without the
+     * lock.
+     */
+    private volatile CloseReason deferredOnClose = null;
 
 
     /**
@@ -970,6 +988,18 @@ public class WsSession implements Session {
 
 
     private void fireEndpointOnClose(CloseReason closeReason) {
+        synchronized (openLock) {
+            if (openThread != null && openThread != Thread.currentThread()) {
+                // onOpen is running in another thread. onClose is called once it has ended.
+                deferredOnClose = closeReason;
+                return;
+            }
+        }
+        doFireEndpointOnClose(closeReason);
+    }
+
+
+    private void doFireEndpointOnClose(CloseReason closeReason) {
 
         // Fire the onClose event
         Throwable throwable = null;
@@ -1356,9 +1386,61 @@ public class WsSession implements Session {
 
 
     /**
+     * Called by the container, from the thread that is about to call the end point's onOpen method, before the session
+     * is registered with the container. The session is registered before onOpen is called so that it is included in
+     * {@link #getOpenSessions()}. From this point until {@link #onOpenComplete()} is called, the session is not expired
+     * for being idle and, if another thread closes the session, the call to the end point's onClose method is deferred
+     * since onClose must not be called until onOpen has completed. A session that is closed from onOpen itself is not
+     * affected.
+     */
+    public void onOpenStart() {
+        synchronized (openLock) {
+            openThread = Thread.currentThread();
+        }
+    }
+
+
+    /**
+     * Called by the container, from the thread that called the end point's onOpen method, once that call has ended,
+     * whether it returned or threw an exception. If the session was closed by another thread while onOpen was running,
+     * the end point's onClose method is called now.
+     */
+    public void onOpenComplete() {
+        CloseReason closeReason;
+        synchronized (openLock) {
+            // No call to onClose is deferred from this point so deferredOnClose is not set again
+            openThread = null;
+            closeReason = deferredOnClose;
+        }
+        if (closeReason != null) {
+            try {
+                doFireEndpointOnClose(closeReason);
+            } catch (Throwable t) {
+                /*
+                 * The end point's onClose method failed and its error handling then failed too. When the call to
+                 * onClose is not deferred, that exception is seen by the thread that closed the session. This is the
+                 * thread that called onOpen and it has to be able to complete the opening of the session, or to
+                 * report why onOpen failed, so the exception is logged.
+                 */
+                ExceptionUtils.handleThrowable(t);
+                log.warn(sm.getString("wsSession.deferredOnCloseFail", id), t);
+            } finally {
+                deferredOnClose = null;
+            }
+        }
+    }
+
+
+    /**
      * Checks if this session has expired based on idle timeout settings.
      */
     protected void checkExpiration() {
+        synchronized (openLock) {
+            if (openThread != null) {
+                // Expiring the session closes it. Leave that until onOpen has ended.
+                return;
+            }
+        }
         // Local copies to ensure consistent behaviour during method execution
         long timeout = maxIdleTimeout;
         long timeoutRead = getMaxIdleTimeoutRead();
@@ -1406,7 +1488,8 @@ public class WsSession implements Session {
 
 
     private void checkState() {
-        if (isClosed()) {
+        // A session that has been closed remains usable until a deferred call to the end point's onClose has ended
+        if (isClosed() && deferredOnClose == null) {
             /*
              * As per RFC 6455, a WebSocket connection is considered to be closed once a peer has sent and received a
              * WebSocket close frame.
