@@ -593,7 +593,11 @@ public class StringCache {
      */
     protected static String find(ByteChunk name, CodingErrorAction malformedInputAction,
             CodingErrorAction unmappableCharacterAction) {
+        // Read the cache once as it is cleared if the cache is reset
         ByteEntry[] cache = bcCache;
+        if (cache == null) {
+            return null;
+        }
         int pos = findClosest(name, cache, cache.length);
         if (pos < 0 || compare(name, cache[pos].name) != 0) {
             return null;
@@ -716,11 +720,16 @@ public class StringCache {
      * @return the corresponding value
      */
     protected static String find(CharChunk name) {
-        int pos = findClosest(name, ccCache, ccCache.length);
-        if ((pos < 0) || (compare(name, ccCache[pos].name) != 0)) {
+        // Read the cache once as it is cleared if the cache is reset
+        CharEntry[] cache = ccCache;
+        if (cache == null) {
+            return null;
+        }
+        int pos = findClosest(name, cache, cache.length);
+        if ((pos < 0) || (compare(name, cache[pos].name) != 0)) {
             return null;
         } else {
-            return ccCache[pos].value;
+            return cache[pos].value;
         }
     }
 
