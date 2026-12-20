@@ -560,6 +560,15 @@ public final class ByteChunk extends AbstractChunk {
     public void makeSpace(int count) {
         int limit = getLimitInternal();
 
+        if (start == end && start > 0 && (long) end + count > limit) {
+            /*
+             * The chunk is empty but its start has been moved, typically by reading the data, and there is not
+             * enough room left before the limit. There is no data to keep so make the whole buffer available again.
+             */
+            start = 0;
+            end = 0;
+        }
+
         long newSize;
         long desiredSize = (long) end + count;
 
