@@ -98,7 +98,10 @@ public class TestMessageBytes {
     private void doTestSetLong(long l) {
         MessageBytes mb = MessageBytes.newInstance();
         mb.setLong(l);
-        Assert.assertEquals(mb.toStringType(), Long.toString(l));
+        // The value is cached as well as written to the bytes
+        Assert.assertEquals(l, mb.getLong());
+        Assert.assertEquals(MessageBytes.T_BYTES, mb.getType());
+        Assert.assertEquals(Long.toString(l), mb.toStringType());
     }
 
 
@@ -131,6 +134,70 @@ public class TestMessageBytes {
         Assert.assertEquals(2, mb.getLong());
         Assert.assertEquals(src.hashCode(), mb.hashCode());
         Assert.assertNotEquals(oldHashCode, mb.hashCode());
+    }
+
+
+    @Test
+    public void testSetBytesClearsCachedValues() {
+        MessageBytes mb = createWithCachedValues();
+        mb.setBytes(new byte[] { '2' }, 0, 1);
+        assertNewValues(mb);
+    }
+
+
+    @Test
+    public void testSetCharsClearsCachedValues() {
+        MessageBytes mb = createWithCachedValues();
+        mb.setChars(new char[] { '2' }, 0, 1);
+        assertNewValues(mb);
+    }
+
+
+    @Test
+    public void testSetStringClearsCachedValues() {
+        MessageBytes mb = createWithCachedValues();
+        mb.setString("2");
+        assertNewValues(mb);
+    }
+
+
+    @Test
+    public void testSetLongClearsCachedValues() {
+        MessageBytes mb = createWithCachedValues();
+        mb.setLong(2);
+        assertNewValues(mb);
+    }
+
+
+    @Test
+    public void testRecycleClearsCachedValues() {
+        MessageBytes mb = createWithCachedValues();
+        mb.recycle();
+        Assert.assertEquals(0, mb.hashCode());
+        // There is no value to convert so the conversion fails rather than returning the previous value
+        Assert.assertThrows(NumberFormatException.class, mb::getLong);
+    }
+
+
+    /*
+     * Creates a MessageBytes with the value "1" that has cached both its hash code and its long value.
+     */
+    private static MessageBytes createWithCachedValues() {
+        MessageBytes mb = string("1");
+        Assert.assertEquals(1, mb.getLong());
+        Assert.assertEquals('1', mb.hashCode());
+        return mb;
+    }
+
+
+    /*
+     * Checks that the MessageBytes has the value "2" and that neither the hash code nor the long value is the one
+     * cached for a previous value.
+     */
+    private static void assertNewValues(MessageBytes mb) {
+        Assert.assertEquals("2", mb.toString());
+        Assert.assertEquals(2, mb.getLong());
+        Assert.assertEquals('2', mb.hashCode());
     }
 
 
@@ -369,12 +436,14 @@ public class TestMessageBytes {
     public void testDuplicate() throws Exception {
         for (Function<String,MessageBytes> factory : FACTORIES) {
             MessageBytes src = factory.apply("abc");
-            src.setCharset(StandardCharsets.ISO_8859_1);
+            // Not the default so that the test fails if the charset is not copied
+            src.setCharset(StandardCharsets.UTF_8);
             MessageBytes mb = string("old");
+            Assert.assertNotEquals(StandardCharsets.UTF_8, mb.getCharset());
             mb.duplicate(src);
             Assert.assertEquals(src.getType(), mb.getType());
             Assert.assertEquals("abc", mb.toString());
-            Assert.assertEquals(StandardCharsets.ISO_8859_1, mb.getCharset());
+            Assert.assertEquals(StandardCharsets.UTF_8, mb.getCharset());
         }
 
         MessageBytes mb = string("old");
