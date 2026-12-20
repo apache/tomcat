@@ -976,6 +976,13 @@
         Previously the renegotiation needed to obtain a client certificate
         failed and the connection was closed. (abernal)
       </fix>
+      <fix>
+        Train the byte cache of the <code>StringCache</code> with the same key
+        that is used to search it. Previously the uses of a string were counted
+        together whatever the bytes and the character set, so the cache could
+        hold an entry that was rarely used. Also search all the cached entries
+        for the same bytes rather than only one of them. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
