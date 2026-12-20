@@ -467,7 +467,8 @@ public final class ByteChunk extends AbstractChunk {
      *
      * @deprecated Use {@link #subtract()} instead. This method cannot distinguish
      *             between EOF (-1) and the legitimate byte value 0xFF because
-     *             it returns {@code byte}.
+     *             it returns {@code byte}. This method will be removed in Tomcat 12
+     *             onwards.
      */
     @Deprecated
     public byte subtractB() throws IOException {
