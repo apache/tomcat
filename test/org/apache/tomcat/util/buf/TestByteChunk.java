@@ -636,6 +636,23 @@ public class TestByteChunk {
     }
 
 
+    /*
+     * The deprecated method that reads a single byte fails in the same way.
+     */
+    @SuppressWarnings("deprecation")
+    @Test
+    public void testSubtractBWhenInputChannelHasNoData() throws IOException {
+        ByteChunk bc = new ByteChunk();
+        bc.setByteInputChannel(new Source(bc, "", "a"));
+
+        Assert.assertThrows(IOException.class, () -> bc.subtractB());
+        Assert.assertEquals(0, bc.getLength());
+
+        Assert.assertEquals('a', bc.subtractB());
+        Assert.assertEquals(-1, bc.subtractB());
+    }
+
+
     @Test
     public void testToStringInternal() throws CharacterCodingException {
         ByteChunk bc = chunk("abc");
