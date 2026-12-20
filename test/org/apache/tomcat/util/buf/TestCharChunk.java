@@ -304,7 +304,7 @@ public class TestCharChunk {
 
 
     @Test
-    public void testAllocate() {
+    public void testAllocate() throws IOException {
         CharChunk cc = new CharChunk();
         cc.allocate(8, 16);
         char[] buffer = cc.getBuffer();
@@ -318,6 +318,28 @@ public class TestCharChunk {
         // A buffer that is too small is replaced
         cc.allocate(32, -1);
         Assert.assertEquals(32, cc.getBuffer().length);
+
+        // The content is discarded along with the cached hash code
+        cc.append("abc");
+        Assert.assertEquals('a', cc.subtract());
+        Assert.assertNotEquals(0, cc.hashCode());
+        cc.allocate(4, -1);
+        Assert.assertEquals(0, cc.getStart());
+        Assert.assertEquals(0, cc.getEnd());
+        Assert.assertEquals(0, cc.hashCode());
+    }
+
+
+    @Test
+    public void testSetCharsEmpty() {
+        CharChunk cc = new CharChunk();
+        Assert.assertTrue(cc.isNull());
+        Assert.assertNull(cc.toString());
+
+        // An empty range is a value, unlike a chunk that has not been set
+        cc.setChars(new char[4], 0, 0);
+        Assert.assertFalse(cc.isNull());
+        Assert.assertEquals("", cc.toString());
     }
 
 
@@ -328,6 +350,10 @@ public class TestCharChunk {
         CharChunk cc = new CharChunk();
         cc.allocate(4, 4);
         cc.setCharOutputChannel((buf, off, len) -> Assert.fail());
+        cc.setCharInputChannel(() -> {
+            Assert.fail();
+            return -1;
+        });
         cc.append("abc");
 
         CharChunk clone = cc.clone();
@@ -336,6 +362,8 @@ public class TestCharChunk {
 
         // The clone does not share the channels
         Assert.assertThrows(IOException.class, () -> clone.flushBuffer());
+        Assert.assertEquals(3, clone.subtract(new char[3], 0, 3));
+        Assert.assertEquals(-1, clone.subtract());
     }
 
 
@@ -554,6 +582,7 @@ public class TestCharChunk {
         CharChunk cc = chunk("xabc", 1);
         Assert.assertTrue(cc.equals("abc"));
         Assert.assertFalse(cc.equals("ab"));
+        Assert.assertFalse(cc.equals("abcd"));
         Assert.assertFalse(cc.equals("abd"));
         // Does work outside of 0-127 (unlike ByteChunk)
         Assert.assertTrue(chunk("\u00e9\u0100", 0).equals("\u00e9\u0100"));
@@ -576,6 +605,9 @@ public class TestCharChunk {
         Assert.assertTrue(chunk("a", 0).equalsIgnoreCase("A"));
         Assert.assertFalse(chunk("\u0100", 0).equalsIgnoreCase("\u0102"));
         Assert.assertFalse(chunk("a", 0).equalsIgnoreCase("\u0101"));
+        // A character above 0xFF is not reduced to its low byte: 0x0161 is not 'a' (0x61)
+        Assert.assertFalse(chunk("a", 0).equalsIgnoreCase("\u0161"));
+        Assert.assertFalse(chunk("\u0161", 0).equalsIgnoreCase("a"));
     }
 
 
@@ -617,6 +649,9 @@ public class TestCharChunk {
         Assert.assertFalse(cc.startsWithIgnoreCase("hELP", 0));
         Assert.assertFalse(cc.startsWithIgnoreCase("\u0101", 0));
         Assert.assertFalse(cc.startsWithIgnoreCase("rlds", 8));
+        // A character above 0xFF is not reduced to its low byte: 0x0161 is not 'a' (0x61)
+        Assert.assertFalse(chunk("abc", 0).startsWithIgnoreCase("\u0161", 0));
+        Assert.assertFalse(chunk("\u0161bc", 0).startsWithIgnoreCase("a", 0));
     }
 
 
