@@ -95,6 +95,7 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
     private final Http2OutputBuffer http2OutputBuffer;
     private final AtomicBoolean removedFromActiveCount = new AtomicBoolean(false);
     private volatile boolean noContent = false;
+    private volatile boolean ackSent = false;
 
     // State machine would be too much overhead
     private int headerState = HEADER_STATE_START;
@@ -774,7 +775,11 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
 
 
     final void writeAck() throws IOException {
-        handler.writeHeaders(this, 0, ACK_HEADERS, false, Constants.DEFAULT_HEADERS_ACK_FRAME_SIZE);
+        // The ACK may be requested more than once
+        if (!ackSent) {
+            ackSent = true;
+            handler.writeHeaders(this, 0, ACK_HEADERS, false, Constants.DEFAULT_HEADERS_ACK_FRAME_SIZE);
+        }
     }
 
 

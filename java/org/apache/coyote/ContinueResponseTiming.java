@@ -29,10 +29,11 @@ public enum ContinueResponseTiming {
     IMMEDIATELY("immediately"),
 
     /**
-     * Send the 100 intermediate response only when the servlet attempts to read the request's body by either:
+     * Send the 100 intermediate response only when the servlet attempts to read the request's body by:
      * <ul>
      * <li>calling read on the InputStream returned by HttpServletRequest.getInputStream</li>
      * <li>calling read on the BufferedReader returned by HttpServletRequest.getReader</li>
+     * <li>registering a ReadListener with the ServletInputStream</li>
      * </ul>
      * This allows the servlet to process the request headers and possibly respond before reading the request body.
      */

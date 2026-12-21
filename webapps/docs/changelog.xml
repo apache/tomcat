@@ -1100,6 +1100,14 @@
         Add support for EC private keys in the traditional OpenSSL encrypted PEM
         format (<code>DEK-Info</code>) when using JSSE. (abernal)
       </add>
+      <fix>
+        When <code>continueResponseTiming</code> is set to <code>onRead</code>,
+        send the <code>100</code> response when the application registers a
+        <code>ReadListener</code>. Previously, no <code>100</code> response was
+        sent for non-blocking reads and the client had to time out before
+        sending the request body. HTTP/2 now sends at most one <code>100</code>
+        response per stream. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
