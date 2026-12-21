@@ -22,6 +22,7 @@ import java.util.Set;
 import org.junit.Assert;
 import org.junit.Test;
 
+import org.apache.tomcat.util.net.SSLHostConfig;
 import org.apache.tomcat.util.net.SSLHostConfigPreSharedKey;
 
 /**
@@ -63,6 +64,20 @@ public class TestOpenSSLPreSharedKeySelector {
 
         Assert.assertArrayEquals(new byte[] { 0x00, 0x11, 0x22, 0x33 }, selector.select(0, "client"));
     }
+
+    @Test
+    public void testDetachedSelectorUsesSnapshot() {
+        SSLHostConfig sslHostConfig = new SSLHostConfig();
+        SSLHostConfigPreSharedKey psk = new SSLHostConfigPreSharedKey(sslHostConfig);
+        psk.setIdentity("client");
+        psk.setKey("00112233");
+        OpenSSLPreSharedKeySelector selector = OpenSSLPreSharedKeySelector.createDetached(Set.of(psk));
+
+        psk.setKey("44556677");
+
+        Assert.assertArrayEquals(new byte[] { 0x00, 0x11, 0x22, 0x33 }, selector.select(0, "client"));
+    }
+
 
     private void assertRejected(SSLHostConfigPreSharedKey psk) {
         Set<SSLHostConfigPreSharedKey> psks = new HashSet<>();

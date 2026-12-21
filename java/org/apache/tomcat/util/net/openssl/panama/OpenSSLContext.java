@@ -678,7 +678,7 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
 
             Set<SSLHostConfigPreSharedKey> psks = sslHostConfig.getPreSharedKeys();
             if (!psks.isEmpty()) {
-                OpenSSLPreSharedKeySelector selector = new OpenSSLPreSharedKeySelector(psks);
+                OpenSSLPreSharedKeySelector selector = OpenSSLPreSharedKeySelector.createDetached(psks);
                 for (String protocol : sslHostConfig.getEnabledProtocols()) {
                     if (Constants.SSL_PROTO_TLSv1_2.equals(protocol) && clientMode) {
                         if (openssl_h_Compatibility.LIBRESSL) {
@@ -691,8 +691,7 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                             throw new SSLException(sm.getString("openssl.pskTls13Unsupported"));
                         }
                         SSL_CTX_set_psk_use_session_callback(state.sslCtx, SSL_psk_use_session_cb_func
-                                .allocate(new PskUseSessionCallback(selector, sessionIdContext, contextArena),
-                                        contextArena));
+                                .allocate(new PskUseSessionCallback(selector, sessionIdContext), contextArena));
                     } else if (Constants.SSL_PROTO_TLSv1_2.equals(protocol) && !clientMode) {
                         if (openssl_h_Compatibility.LIBRESSL) {
                             throw new SSLException(sm.getString("openssl.pskTls12Unsupported"));
@@ -1007,13 +1006,12 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
         private final OpenSSLPreSharedKeySelector selector;
         // OpenSSL rejects the session unless it has the session ID context that is configured for the SSL context
         private final byte[] sessionIdContext;
-        private final Arena contextArena;
+        private final Arena identityArena = Arena.ofAuto();
         private final Map<String,ClientIdentity> identities = new ConcurrentHashMap<>();
 
-        PskUseSessionCallback(OpenSSLPreSharedKeySelector selector, byte[] sessionIdContext, Arena contextArena) {
+        PskUseSessionCallback(OpenSSLPreSharedKeySelector selector, byte[] sessionIdContext) {
             this.selector = selector;
             this.sessionIdContext = sessionIdContext;
-            this.contextArena = contextArena;
         }
 
         @Override
@@ -1084,7 +1082,7 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
 
         private ClientIdentity createIdentity(String identity) {
             byte[] bytes = identity.getBytes(StandardCharsets.UTF_8);
-            return new ClientIdentity(contextArena.allocateFrom(identity), bytes.length);
+            return new ClientIdentity(identityArena.allocateFrom(identity), bytes.length);
         }
     }
 
