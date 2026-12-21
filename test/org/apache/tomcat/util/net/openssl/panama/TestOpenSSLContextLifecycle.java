@@ -99,6 +99,13 @@ public class TestOpenSSLContextLifecycle {
     }
 
 
+    private static SSLHostConfig getSslHostConfig(OpenSSLContext context) throws Exception {
+        Field field = OpenSSLContext.class.getDeclaredField("sslHostConfig");
+        field.setAccessible(true);
+        return (SSLHostConfig) field.get(context);
+    }
+
+
     private static void assertVerificationMode(CertificateVerification verification, boolean needClientAuth,
             boolean wantClientAuth, int expectedMode) throws Exception {
         OpenSSLContext context = createInitializedContext(verification);
@@ -131,7 +138,12 @@ public class TestOpenSSLContextLifecycle {
     public void testInitAfterFailureIsRejected() throws Exception {
         OpenSSLContext context = createContext("test/org/apache/tomcat/util/net/missing.pem");
         try {
-            Assert.assertThrows(KeyManagementException.class, () -> context.init(null, null, null));
+            KeyManagementException first = Assert.assertThrows(KeyManagementException.class,
+                    () -> context.init(null, null, null));
+            Assert.assertNotNull(first.getCause());
+            Assert.assertNull(context.getServerSessionContext());
+            Assert.assertEquals(Long.valueOf(0), getSslHostConfig(context).getOpenSslContext());
+
             KeyManagementException exception =
                     Assert.assertThrows(KeyManagementException.class, () -> context.init(null, null, null));
             Assert.assertEquals(DESTROYED_MESSAGE, exception.getMessage());

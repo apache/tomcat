@@ -999,6 +999,10 @@
         the FFM OpenSSL implementation by default, with an insecure-export-ciphers
         system-property override, including OpenSSLConf CipherString. (remm)
       </fix>
+      <fix>
+        Abort FFM OpenSSL initialization immediately when certificate loading
+        fails, preserving the cause and avoiding stale published state. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
