@@ -100,6 +100,29 @@ public class openssl_h_Macros {
 
 
     /**
+     * Set the ALPN protocols on the given context.
+     *
+     * @param sslCtx    the SSL context
+     * @param protos    the protocols in ALPN wire format
+     * @param protosLen the length of the wire-format data
+     *
+     * @return 0 if successful, non-zero on failure
+     */
+    public static int SSL_CTX_set_alpn_protos(MemorySegment sslCtx, MemorySegment protos, int protosLen) {
+        class Holder {
+            static final MethodHandle MH = Linker.nativeLinker().downcallHandle(
+                    openssl_h.findOrThrow("SSL_CTX_set_alpn_protos"),
+                    FunctionDescriptor.of(openssl_h.C_INT, openssl_h.C_POINTER, openssl_h.C_POINTER, openssl_h.C_INT));
+        }
+        try {
+            return (int) Holder.MH.invokeExact(sslCtx, protos, protosLen);
+        } catch (Throwable ex$) {
+            throw new AssertionError("should not reach here", ex$);
+        }
+    }
+
+
+    /**
      * Get the session cache size.
      * {@snippet lang = c : # define SSL_CTX_sess_get_cache_size(sslCtx) \
      *    SSL_CTX_ctrl(sslCtx, SSL_CTRL_GET_SESS_CACHE_SIZE, 0, NULL)
