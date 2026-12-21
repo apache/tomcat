@@ -1235,7 +1235,7 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                     : createMemoryBio(localArena, certificateFileBytes);
             if (!MemorySegment.NULL.equals(certificateBIO)) {
                 try {
-                    if (certificate.getType() == Type.RSA) {
+                    if (certificate.getType() == Type.RSA || certificate.getType() == Type.UNDEFINED) {
                         BIO_reset(certificateBIO);
                         if (!openssl_h_Compatibility.BORINGSSL) {
                             if (!openssl_h_Compatibility.OPENSSL3) {

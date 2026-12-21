@@ -1047,6 +1047,10 @@
         Honor the TLS 1.3 PSK handshake digest so incompatible sessions are
         ignored without breaking fallback. (remm)
       </fix>
+      <fix>
+        Honor configured DH parameters for certificates with undefined type in
+        the FFM OpenSSL implementation. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
