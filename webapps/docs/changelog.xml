@@ -1035,6 +1035,10 @@
         Abort FFM OpenSSL initialization immediately when certificate loading
         fails, preserving the cause and avoiding stale published state. (remm)
       </fix>
+      <fix>
+        Reject empty FFM OpenSSL protocol selections and fail when protocol
+        bounds cannot be configured. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
