@@ -683,6 +683,10 @@
         created with <code>ServletContext.createServlet()</code> and then added
         as an instance. (abernal)
       </fix>
+      <fix>
+        Return the class name of the referenced object rather than that of the
+        reference from <code>Context.list()</code>. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
