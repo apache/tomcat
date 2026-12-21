@@ -116,6 +116,7 @@ public class OpenSSLSessionContext implements SSLSessionContext {
         if (size < 0) {
             throw new IllegalArgumentException();
         }
+        SSL_CTX_set_session_cache_mode(context.getSSLContext(), SSL_SESS_CACHE_SERVER());
         SSL_CTX_sess_set_cache_size(context.getSSLContext(), size);
     }
 
