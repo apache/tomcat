@@ -2650,7 +2650,9 @@ public class WebXml extends XmlEncodingBase implements DocumentProperties.Charse
         if (dest.getMultipartDef() == null) {
             dest.setMultipartDef(src.getMultipartDef());
         } else if (src.getMultipartDef() != null) {
-            return mergeMultipartDef(src.getMultipartDef(), dest.getMultipartDef(), failOnConflict);
+            if (!mergeMultipartDef(src.getMultipartDef(), dest.getMultipartDef(), failOnConflict)) {
+                return false;
+            }
         }
 
         if (dest.getAsyncSupported() == null) {

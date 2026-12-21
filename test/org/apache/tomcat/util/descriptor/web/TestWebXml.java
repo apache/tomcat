@@ -547,6 +547,53 @@ public class TestWebXml {
 
 
     @Test
+    public void testMergeServletMultipartAndAsyncSupported() {
+        WebXml main = new WebXml();
+        WebXml fragment = new WebXml();
+
+        main.addServlet(createMultipartServlet("s", null));
+        fragment.addServlet(createMultipartServlet("s", "true"));
+
+        Set<WebXml> fragments = new HashSet<>();
+        fragments.add(fragment);
+
+        Assert.assertTrue(main.merge(fragments));
+        Assert.assertEquals(Boolean.TRUE, main.getServlets().get("s").getAsyncSupported());
+    }
+
+
+    @Test
+    public void testMergeServletMultipartAndAsyncSupportedConflict() {
+        WebXml main = new WebXml();
+        WebXml fragmentA = new WebXml();
+        WebXml fragmentB = new WebXml();
+
+        fragmentA.addServlet(createMultipartServlet("s", "true"));
+        fragmentB.addServlet(createMultipartServlet("s", "false"));
+
+        Set<WebXml> fragments = new HashSet<>();
+        fragments.add(fragmentA);
+        fragments.add(fragmentB);
+
+        Assert.assertFalse(main.merge(fragments));
+    }
+
+
+    private static ServletDef createMultipartServlet(String name, String asyncSupported) {
+        ServletDef servletDef = new ServletDef();
+        servletDef.setServletName(name);
+        servletDef.setServletClass("org.apache.tomcat.DummyServlet");
+        MultipartDef multipartDef = new MultipartDef();
+        multipartDef.setMaxFileSize("1024");
+        servletDef.setMultipartDef(multipartDef);
+        if (asyncSupported != null) {
+            servletDef.setAsyncSupported(asyncSupported);
+        }
+        return servletDef;
+    }
+
+
+    @Test
     public void testMergeSessionCookieConfig01() {
         WebXml main = new WebXml();
         WebXml fragmentA = new WebXml();
