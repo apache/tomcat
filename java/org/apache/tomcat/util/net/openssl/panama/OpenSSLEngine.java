@@ -60,6 +60,7 @@ import org.apache.juli.logging.LogFactory;
 import org.apache.tomcat.util.buf.Asn1Parser;
 import org.apache.tomcat.util.http.Method;
 import org.apache.tomcat.util.net.Constants;
+import org.apache.tomcat.util.net.SSLHostConfig.CertificateVerification;
 import org.apache.tomcat.util.net.SSLUtil;
 import org.apache.tomcat.util.net.openssl.ciphers.OpenSSLCipherConfigurationParser;
 import org.apache.tomcat.util.openssl.SSL_CTX_set_verify$callback;
@@ -177,17 +178,17 @@ public final class OpenSSLEngine extends SSLEngine implements SSLUtil.ProtocolIn
      * @param alpn                                {@code true} if alpn should be used, {@code false} otherwise
      * @param initialized                         {@code true} if this instance gets its protocol, cipher and client
      *                                                verification from the {@code SSL_CTX} {@code sslCtx}
+     * @param certificateVerification             The configured certificate verification mode
      * @param certificateVerificationDepth        Certificate verification depth
-     * @param certificateVerificationOptionalNoCA Skip CA verification in optional mode
      * @param noOcspCheck                         Enable OCSP if true
      * @param ocspSoftFail                        Allow OCSP checks to pass if the responder can't be contacted
      * @param ocspTimeout                         Timeout in ms to use for OCSP requests
      * @param ocspVerifyFlags                     Verification flags for OCSP
      */
     OpenSSLEngine(Cleaner cleaner, MemorySegment sslCtx, String fallbackApplicationProtocol, boolean clientMode,
-            OpenSSLSessionContext sessionContext, boolean alpn, boolean initialized, int certificateVerificationDepth,
-            boolean certificateVerificationOptionalNoCA, boolean noOcspCheck, boolean ocspSoftFail, int ocspTimeout,
-            int ocspVerifyFlags) {
+            OpenSSLSessionContext sessionContext, boolean alpn, boolean initialized,
+            CertificateVerification certificateVerification, int certificateVerificationDepth, boolean noOcspCheck,
+            boolean ocspSoftFail, int ocspTimeout, int ocspVerifyFlags) {
         if (sslCtx == null || MemorySegment.NULL.equals(sslCtx)) {
             throw new IllegalArgumentException(sm.getString("engine.noSSLContext"));
         }
@@ -223,7 +224,14 @@ public final class OpenSSLEngine extends SSLEngine implements SSLUtil.ProtocolIn
         this.sessionContext = sessionContext;
         this.alpn = alpn;
         this.initialized = initialized;
-        this.certificateVerificationOptionalNoCA = certificateVerificationOptionalNoCA;
+        this.certificateVerificationOptionalNoCA = certificateVerification == CertificateVerification.OPTIONAL_NO_CA;
+        if (!clientMode) {
+            setClientAuth(switch (certificateVerification) {
+                case NONE -> ClientAuthMode.NONE;
+                case OPTIONAL, OPTIONAL_NO_CA -> ClientAuthMode.OPTIONAL;
+                case REQUIRED -> ClientAuthMode.REQUIRE;
+            });
+        }
         cleanable = cleaner.register(this, state);
     }
 
@@ -1112,9 +1120,6 @@ public final class OpenSSLEngine extends SSLEngine implements SSLUtil.ProtocolIn
             return;
         }
         synchronized (this) {
-            if (clientAuth == mode) {
-                return;
-            }
             state.certificateVerifyMode = switch (mode) {
                 case NONE -> SSL_VERIFY_NONE();
                 case REQUIRE -> SSL_VERIFY_FAIL_IF_NO_PEER_CERT();

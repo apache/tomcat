@@ -963,6 +963,10 @@
         or after a failed initialization, avoiding access to freed native
         resources. (remm)
       </fix>
+      <fix>
+        Initialize FFM engine certificate verification from the SSL context so
+        direct engine use cannot bypass the configured client-auth policy. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">

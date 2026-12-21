@@ -16,7 +16,12 @@
  */
 package org.apache.tomcat.util.net.openssl.panama;
 
+import java.io.FileInputStream;
+import java.io.InputStream;
+import java.lang.reflect.Field;
 import java.security.KeyManagementException;
+import java.security.KeyStore;
+import java.util.List;
 
 import javax.net.ssl.SSLEngine;
 
@@ -27,8 +32,11 @@ import org.junit.Test;
 
 import org.apache.catalina.core.OpenSSLLifecycleListener;
 import org.apache.tomcat.util.net.SSLHostConfig;
+import org.apache.tomcat.util.net.SSLHostConfig.CertificateVerification;
 import org.apache.tomcat.util.net.SSLHostConfigCertificate;
 import org.apache.tomcat.util.net.SSLHostConfigCertificate.Type;
+import org.apache.tomcat.util.net.TesterSupport;
+import org.apache.tomcat.util.openssl.openssl_h;
 
 public class TestOpenSSLContextLifecycle {
 
@@ -51,6 +59,71 @@ public class TestOpenSSLContextLifecycle {
             certificate.setCertificateFile(certificateFile);
         }
         return new OpenSSLContext(certificate, null);
+    }
+
+
+    private static OpenSSLContext createInitializedContext(CertificateVerification verification) throws Exception {
+        SSLHostConfig sslHostConfig = new SSLHostConfig();
+        String verificationValue = switch (verification) {
+            case NONE -> "none";
+            case OPTIONAL -> "optional";
+            case OPTIONAL_NO_CA -> "optionalNoCA";
+            case REQUIRED -> "required";
+        };
+        sslHostConfig.setCertificateVerification(verificationValue);
+
+        KeyStore keyStore = KeyStore.getInstance("JKS");
+        try (InputStream input = new FileInputStream(TesterSupport.LOCALHOST_RSA_JKS)) {
+            keyStore.load(input, TesterSupport.JKS_PASS.toCharArray());
+        }
+        SSLHostConfigCertificate certificate = new SSLHostConfigCertificate(sslHostConfig, Type.UNDEFINED);
+        certificate.setCertificateKeystore(keyStore);
+        certificate.setCertificateKeystoreType("JKS");
+        certificate.setCertificateKeystorePassword(TesterSupport.JKS_PASS);
+        sslHostConfig.addCertificate(certificate);
+
+        OpenSSLUtil util = new OpenSSLUtil(certificate);
+        sslHostConfig.setEnabledProtocols(util.getEnabledProtocols());
+        sslHostConfig.setEnabledCiphers(util.getEnabledCiphers());
+        return (OpenSSLContext) util.createSSLContext(List.of());
+    }
+
+
+    private static int getCertificateVerifyMode(OpenSSLEngine engine) throws Exception {
+        Field stateField = OpenSSLEngine.class.getDeclaredField("state");
+        stateField.setAccessible(true);
+        Object state = stateField.get(engine);
+        Field modeField = state.getClass().getDeclaredField("certificateVerifyMode");
+        modeField.setAccessible(true);
+        return modeField.getInt(state);
+    }
+
+
+    private static void assertVerificationMode(CertificateVerification verification, boolean needClientAuth,
+            boolean wantClientAuth, int expectedMode) throws Exception {
+        OpenSSLContext context = createInitializedContext(verification);
+        try {
+            OpenSSLEngine engine = (OpenSSLEngine) context.createSSLEngine();
+            try {
+                Assert.assertEquals(needClientAuth, engine.getNeedClientAuth());
+                Assert.assertEquals(wantClientAuth, engine.getWantClientAuth());
+                Assert.assertEquals(expectedMode, getCertificateVerifyMode(engine));
+            } finally {
+                engine.shutdown();
+            }
+        } finally {
+            context.destroy();
+        }
+    }
+
+
+    @Test
+    public void testDirectEngineUsesConfiguredVerification() throws Exception {
+        assertVerificationMode(CertificateVerification.NONE, false, false, openssl_h.SSL_VERIFY_NONE());
+        assertVerificationMode(CertificateVerification.OPTIONAL, false, true, openssl_h.SSL_VERIFY_PEER());
+        assertVerificationMode(CertificateVerification.OPTIONAL_NO_CA, false, true, OpenSSLContext.OPTIONAL_NO_CA);
+        assertVerificationMode(CertificateVerification.REQUIRED, true, false,
+                openssl_h.SSL_VERIFY_FAIL_IF_NO_PEER_CERT());
     }
 
 

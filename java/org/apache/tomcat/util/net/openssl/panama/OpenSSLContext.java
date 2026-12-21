@@ -1654,8 +1654,7 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
             throw new IllegalStateException(sm.getString("openssl.contextNotInitialized"));
         }
         return new OpenSSLEngine(cleaner, state.sslCtx, defaultProtocol, clientMode, sessionContext, alpn, initialized,
-                sslHostConfig.getCertificateVerificationDepth(),
-                sslHostConfig.getCertificateVerification() == CertificateVerification.OPTIONAL_NO_CA, noOcspCheck,
+                sslHostConfig.getCertificateVerification(), sslHostConfig.getCertificateVerificationDepth(), noOcspCheck,
                 ocspSoftFail, ocspTimeout, ocspVerifyFlags);
     }
 
