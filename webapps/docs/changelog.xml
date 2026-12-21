@@ -3545,6 +3545,11 @@
         Optimize <code>Accept-Language</code> header processing and use of
         resource budles for localization. (remm)
       </update>
+      <fix>
+        Align <code>InputBuffer</code> read contract on
+        <code>InputStream</code> so that a read with 0 length returns 0 bytes
+        read. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
