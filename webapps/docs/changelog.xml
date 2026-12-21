@@ -1059,6 +1059,10 @@
         Guard FFM password callbacks and release native certificate and
         initialization resources on all exception paths. (remm)
       </fix>
+      <fix>
+        Read Java certificate chains from mixed PEM files using the native
+        parser so non-certificate blocks do not hide certificates. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">

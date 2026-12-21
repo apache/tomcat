@@ -49,6 +49,7 @@ import org.apache.tomcat.util.net.SSLHostConfigCertificate;
 import org.apache.tomcat.util.net.openssl.OpenSSLPreSharedKeySelector;
 import org.apache.tomcat.util.openssl.SSL_psk_find_session_cb_func;
 import org.apache.tomcat.util.openssl.openssl_h;
+import org.apache.tomcat.util.openssl.openssl_h_Macros;
 import org.apache.tomcat.util.openssl.pem_password_cb;
 import org.apache.tomcat.util.res.StringManager;
 
@@ -747,6 +748,11 @@ public final class CertificateLoader {
             } else {
                 openssl_h.ERR_clear_error();
             }
+        } catch (RuntimeException | Error e) {
+            for (MemorySegment cert : certs) {
+                openssl_h.X509_free(cert);
+            }
+            throw e;
         } finally {
             openssl_h.BIO_free(bio);
         }
@@ -912,20 +918,63 @@ public final class CertificateLoader {
             return null;
         }
 
-        List<X509Certificate> chain = new ArrayList<>();
-        CertificateFactory factory = CertificateFactory.getInstance("X.509");
-        addX509Certificates(chain, factory, fileBytes);
+        X509Certificate[] fileChain = readJavaCertificateChain(fileBytes);
+        if (fileChain == null) {
+            return null;
+        }
+        List<X509Certificate> chain = new ArrayList<>(Arrays.asList(fileChain));
 
         // Only used if the certificate file holds the leaf certificate alone
         String chainFile = certificate.getCertificateChainFile();
         if (chainFile != null && chain.size() <= 1) {
             byte[] chainBytes = readConfigFileBytes(chainFile);
             if (chainBytes != null) {
-                addX509Certificates(chain, factory, chainBytes);
+                X509Certificate[] additional = readJavaCertificateChain(chainBytes);
+                if (additional == null) {
+                    return null;
+                }
+                chain.addAll(Arrays.asList(additional));
             }
         }
 
         return chain.isEmpty() ? null : chain.toArray(new X509Certificate[0]);
+    }
+
+
+    private static X509Certificate[] readJavaCertificateChain(byte[] bytes) {
+        MemorySegment[] nativeCerts = readX509ChainFromBytes(bytes);
+        try (Arena arena = Arena.ofConfined()) {
+            X509Certificate[] result = new X509Certificate[nativeCerts.length];
+            for (int i = 0; i < nativeCerts.length; i++) {
+                byte[] der = toDer(nativeCerts[i], arena);
+                if (der == null) {
+                    return null;
+                }
+                result[i] = new OpenSSLX509Certificate(der);
+            }
+            return result;
+        } finally {
+            for (MemorySegment cert : nativeCerts) {
+                openssl_h.X509_free(cert);
+            }
+        }
+    }
+
+
+    private static byte[] toDer(MemorySegment cert, Arena arena) {
+        MemorySegment derPointer = arena.allocateFrom(ValueLayout.ADDRESS, MemorySegment.NULL);
+        int length = openssl_h.i2d_X509(cert, derPointer);
+        MemorySegment der = derPointer.get(ValueLayout.ADDRESS, 0);
+        try {
+            if (length <= 0) {
+                return null;
+            }
+            return der.reinterpret(length, arena, null).toArray(ValueLayout.JAVA_BYTE);
+        } finally {
+            if (!MemorySegment.NULL.equals(der)) {
+                openssl_h_Macros.OPENSSL_free(der);
+            }
+        }
     }
 
 

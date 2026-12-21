@@ -77,6 +77,15 @@ public class TestCertificateLoader {
 
 
     @Test
+    public void testPemWithEncryptedKey() throws Exception {
+        X509Certificate[] chain = CertificateLoader.getCertificateChain(
+                createCertificate(TesterSupport.createLocalhostRsaCertAndCaPem(), null));
+
+        assertChainOfLeafAndCa(chain);
+    }
+
+
+    @Test
     public void testPemWithChainAndChainFile() throws Exception {
         X509Certificate[] chain = CertificateLoader.getCertificateChain(
                 createCertificate(TesterSupport.createLocalhostRsaCertAndCaPem(), TesterSupport.CA_CERT_PEM));
