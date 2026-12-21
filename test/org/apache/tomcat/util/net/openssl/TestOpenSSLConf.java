@@ -23,6 +23,7 @@ import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.logging.Level;
 
 import org.hamcrest.CoreMatchers;
 import org.hamcrest.MatcherAssert;
@@ -211,6 +212,20 @@ public class TestOpenSSLConf extends TomcatBaseTest {
         sslHostConfig.setOpenSslConf(conf);
         getTomcatInstance().start();
         Assert.assertTrue(Arrays.asList(sslHostConfig.getEnabledCiphers()).contains("TLS_AES_256_GCM_SHA384"));
+    }
+
+
+    @Test
+    public void testInvalidOpenSSLConfCommandIsNonFatal() throws Exception {
+        initOpenSSL();
+        OpenSSLConf conf = new OpenSSLConf();
+        conf.addCmd(new OpenSSLConfCmd("UnknownCommand", "value"));
+        getTomcatInstance().getConnector().findSslHostConfigs()[0].setOpenSslConf(conf);
+        try (TomcatBaseTest.LogCapture log = attachLogCapture(Level.SEVERE,
+                "org.apache.tomcat.util.net.openssl.panama.OpenSSLContext")) {
+            getTomcatInstance().start();
+            Assert.assertTrue(log.containsText("UnknownCommand"));
+        }
     }
 
 
