@@ -42,6 +42,12 @@ public class TestPEMFile {
     private static final String KEY_PASSWORD_FILE = "key-password";
 
     private static final String KEY_PKCS1 = "key-pkcs1.pem";
+    private static final String KEY_EC = "key-ec.pem";
+    private static final String KEY_ENCRYPTED_EC_DES_CBC = "key-encrypted-ec-des-cbc.pem";
+    private static final String KEY_ENCRYPTED_EC_DES_EDE3_CBC = "key-encrypted-ec-des-ede3-cbc.pem";
+    private static final String KEY_ENCRYPTED_EC_AES128 = "key-encrypted-ec-aes128.pem";
+    private static final String KEY_ENCRYPTED_EC_AES192 = "key-encrypted-ec-aes192.pem";
+    private static final String KEY_ENCRYPTED_EC_AES256 = "key-encrypted-ec-aes256.pem";
     private static final String KEY_ENCRYPTED_PKCS1_DES_CBC = "key-encrypted-pkcs1-des-cbc.pem";
     private static final String KEY_ENCRYPTED_PKCS1_DES_EDE3_CBC = "key-encrypted-pkcs1-des-ede3-cbc.pem";
     private static final String KEY_ENCRYPTED_PKCS1_AES128 = "key-encrypted-pkcs1-aes128.pem";
@@ -91,6 +97,48 @@ public class TestPEMFile {
     @Test
     public void testKeyPkcs1WithUnnecessaryPassword() throws Exception {
         testKey(KEY_PKCS1, "ignore-me", null);
+    }
+
+
+    @Test
+    public void testKeyEc() throws Exception {
+        Assert.assertEquals("EC", testKey(KEY_EC, null, null).getAlgorithm());
+    }
+
+
+    @Test
+    public void testKeyEcWithUnnecessaryPassword() throws Exception {
+        Assert.assertEquals("EC", testKey(KEY_EC, "ignore-me", null).getAlgorithm());
+    }
+
+
+    @Test
+    public void testKeyEncryptedEcDesCbc() throws Exception {
+        Assert.assertEquals("EC", testKeyEncrypted(KEY_ENCRYPTED_EC_DES_CBC).getAlgorithm());
+    }
+
+
+    @Test
+    public void testKeyEncryptedEcDesEde3Cbc() throws Exception {
+        Assert.assertEquals("EC", testKeyEncrypted(KEY_ENCRYPTED_EC_DES_EDE3_CBC).getAlgorithm());
+    }
+
+
+    @Test
+    public void testKeyEncryptedEcAes128() throws Exception {
+        Assert.assertEquals("EC", testKeyEncrypted(KEY_ENCRYPTED_EC_AES128).getAlgorithm());
+    }
+
+
+    @Test
+    public void testKeyEncryptedEcAes192() throws Exception {
+        Assert.assertEquals("EC", testKeyEncrypted(KEY_ENCRYPTED_EC_AES192).getAlgorithm());
+    }
+
+
+    @Test
+    public void testKeyEncryptedEcAes256() throws Exception {
+        Assert.assertEquals("EC", testKeyEncrypted(KEY_ENCRYPTED_EC_AES256).getAlgorithm());
     }
 
 
@@ -322,15 +370,16 @@ public class TestPEMFile {
     }
 
 
-    private void testKeyEncrypted(String file) throws Exception {
-        testKey(file, password, passwordFile);
+    private PrivateKey testKeyEncrypted(String file) throws Exception {
+        return testKey(file, password, passwordFile);
     }
 
 
-    private void testKey(String file, String password, String passwordFile) throws Exception {
+    private PrivateKey testKey(String file, String password, String passwordFile) throws Exception {
         PEMFile pemFile = new PEMFile(getPath(file), password, getPath(passwordFile), null);
         PrivateKey pk = pemFile.getPrivateKey();
         Assert.assertNotNull(pk);
+        return pk;
     }
 
 

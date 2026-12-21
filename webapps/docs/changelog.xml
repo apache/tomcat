@@ -1091,6 +1091,10 @@
         Previously, the default <code>SSLHostConfig</code> was always used for
         these clients. (dsoumis)
       </fix>
+      <add>
+        Add support for EC private keys in the traditional OpenSSL encrypted PEM
+        format (<code>DEK-Info</code>) when using JSSE. (abernal)
+      </add>
     </changelog>
   </subsection>
   <subsection name="Jasper">
