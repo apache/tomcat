@@ -61,6 +61,12 @@ public class JsonErrorReportValve extends ErrorReportValve {
             return;
         }
 
+        // Discard any writer, output stream or content length state left by the application
+        if (!response.isCommitted()) {
+            response.resetBuffer(true);
+            response.setContentLength(-1);
+        }
+
         StringBuilder sb = new StringBuilder();
         sb.append("{\n");
         sb.append("  \"status\": ").append(statusCode);
