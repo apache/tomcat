@@ -772,27 +772,32 @@ public final class CertificateLoader {
             return openssl_h.PEM_read_bio_PrivateKey(bio, MemorySegment.NULL,
                     pem_password_cb.allocate(
                             (buf, size, rwflag, user) -> {
-                                if (keyPassToUse == null || keyPassToUse.isEmpty()) {
-                                    return 0;
-                                }
-                                try (Arena localArena = Arena.ofConfined()) {
-                                    MemorySegment passwordNative =
-                                            localArena.allocateFrom(keyPassToUse);
-                                    if (passwordNative.byteSize() > size) {
-                                        // The password is too long
+                                try {
+                                    if (keyPassToUse == null || keyPassToUse.isEmpty()) {
                                         return 0;
                                     }
-                                    MemorySegment bufSegment = buf.reinterpret(size,
-                                            localArena, null);
-                                    bufSegment.copyFrom(passwordNative);
-                                    // OpenSSL's contract (PEM_def_callback) is to
-                                    // return the password length excluding the NUL
-                                    // terminator: PEM_do_header() feeds the returned
-                                    // length straight into EVP_BytesToKey, so
-                                    // reporting the terminator as a password byte
-                                    // derives a different (wrong) key. The NUL
-                                    // itself is copied and can stay in buf.
-                                    return (int) passwordNative.byteSize() - 1;
+                                    try (Arena localArena = Arena.ofConfined()) {
+                                        MemorySegment passwordNative =
+                                                localArena.allocateFrom(keyPassToUse);
+                                        if (passwordNative.byteSize() > size) {
+                                            // The password is too long
+                                            return 0;
+                                        }
+                                        MemorySegment bufSegment = buf.reinterpret(size,
+                                                localArena, null);
+                                        bufSegment.copyFrom(passwordNative);
+                                        // OpenSSL's contract (PEM_def_callback) is to
+                                        // return the password length excluding the NUL
+                                        // terminator: PEM_do_header() feeds the returned
+                                        // length straight into EVP_BytesToKey, so
+                                        // reporting the terminator as a password byte
+                                        // derives a different (wrong) key. The NUL
+                                        // itself is copied and can stay in buf.
+                                        return (int) passwordNative.byteSize() - 1;
+                                    }
+                                } catch (Throwable t) {
+                                    log.error(sm.getString("openssl.callbackError"), t);
+                                    return 0;
                                 }
                             }, arena),
                     MemorySegment.NULL);

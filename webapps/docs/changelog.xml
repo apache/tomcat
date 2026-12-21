@@ -1055,6 +1055,10 @@
         Enable the FFM OpenSSL session cache when a nonnegative cache size is
         configured, matching Tomcat Native. (remm)
       </fix>
+      <fix>
+        Guard FFM password callbacks and release native certificate and
+        initialization resources on all exception paths. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">

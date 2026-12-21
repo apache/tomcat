@@ -540,7 +540,7 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
             return;
         }
         boolean success = true;
-        Exception cause = null;
+        Throwable cause = null;
         long sslCtxAddress = state.sslCtx.address();
         try (var localArena = Arena.ofConfined()) {
             if (sslHostConfig.getInsecureRenegotiation()) {
@@ -803,8 +803,8 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
             sessionContext.setSessionIdContext(sessionIdContext);
             sslHostConfig.setOpenSslContext(Long.valueOf(state.sslCtx.address()));
             initialized = true;
-        } catch (Exception e) {
-            cause = e;
+        } catch (Throwable t) {
+            cause = t;
             success = false;
         }
         if (!success) {
@@ -814,6 +814,9 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
             sessionContext = null;
             initialized = false;
             destroy();
+            if (cause instanceof Error error) {
+                throw error;
+            }
             throw new KeyManagementException(sm.getString("openssl.errorSSLCtxInit"), cause);
         }
     }
@@ -1379,31 +1382,41 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
      */
     private boolean applyCertEntry(CertificateLoader.CertificateEntry entry) {
         boolean ok = true;
-        if (SSL_CTX_use_certificate(state.sslCtx, entry.leaf) <= 0) {
-            logLastError("openssl.errorLoadingCertificate");
-            ok = false;
-        }
-        if (ok && SSL_CTX_use_PrivateKey(state.sslCtx, entry.key) <= 0) {
-            logLastError("openssl.errorLoadingPrivateKey");
-            ok = false;
-        }
-        if (ok && SSL_CTX_check_private_key(state.sslCtx) <= 0) {
-            logLastError("openssl.errorPrivateKeyCheck");
-            ok = false;
-        }
-        X509_free(entry.leaf);
-        EVP_PKEY_free(entry.key);
-        for (MemorySegment chainCert : entry.chain) {
-            if (ok && SSL_CTX_add0_chain_cert(state.sslCtx, chainCert) > 0) {
-                continue;
-            }
-            if (ok) {
-                logLastError("openssl.errorAddingCertificate");
+        boolean[] chainTransferred = new boolean[entry.chain.length];
+        try {
+            if (SSL_CTX_use_certificate(state.sslCtx, entry.leaf) <= 0) {
+                logLastError("openssl.errorLoadingCertificate");
                 ok = false;
             }
-            X509_free(chainCert);
+            if (ok && SSL_CTX_use_PrivateKey(state.sslCtx, entry.key) <= 0) {
+                logLastError("openssl.errorLoadingPrivateKey");
+                ok = false;
+            }
+            if (ok && SSL_CTX_check_private_key(state.sslCtx) <= 0) {
+                logLastError("openssl.errorPrivateKeyCheck");
+                ok = false;
+            }
+            for (int i = 0; i < entry.chain.length; i++) {
+                MemorySegment chainCert = entry.chain[i];
+                if (ok && SSL_CTX_add0_chain_cert(state.sslCtx, chainCert) > 0) {
+                    chainTransferred[i] = true;
+                    continue;
+                }
+                if (ok) {
+                    logLastError("openssl.errorAddingCertificate");
+                    ok = false;
+                }
+            }
+            return ok;
+        } finally {
+            X509_free(entry.leaf);
+            EVP_PKEY_free(entry.key);
+            for (int i = 0; i < entry.chain.length; i++) {
+                if (!chainTransferred[i]) {
+                    X509_free(entry.chain[i]);
+                }
+            }
         }
-        return ok;
     }
 
 
