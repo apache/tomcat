@@ -30,6 +30,9 @@ import static org.apache.tomcat.util.openssl.openssl_h.*;
 @SuppressWarnings("javadoc")
 public class openssl_h_Macros {
 
+    private static final int SSL_CTRL_GET_MIN_PROTO_VERSION = 130;
+    private static final int SSL_CTRL_GET_MAX_PROTO_VERSION = 131;
+
 
     /**
      * Set maximum protocol version on the given context.
@@ -95,6 +98,56 @@ public class openssl_h_Macros {
             }
         } else {
             return SSL_CTX_ctrl(sslCtx, SSL_CTRL_SET_MIN_PROTO_VERSION(), version, MemorySegment.NULL);
+        }
+    }
+
+
+    /**
+     * Get the minimum protocol version on the given context.
+     *
+     * @param sslCtx the SSL context
+     *
+     * @return the minimum protocol version, or zero if automatic
+     */
+    public static long SSL_CTX_get_min_proto_version(MemorySegment sslCtx) {
+        if (openssl_h_Compatibility.BORINGSSL) {
+            class Holder {
+                static final MethodHandle MH = Linker.nativeLinker().downcallHandle(
+                        openssl_h.findOrThrow("SSL_CTX_get_min_proto_version"),
+                        FunctionDescriptor.of(openssl_h.C_SHORT, openssl_h.C_POINTER));
+            }
+            try {
+                return (short) Holder.MH.invokeExact(sslCtx);
+            } catch (Throwable ex$) {
+                throw new AssertionError("should not reach here", ex$);
+            }
+        } else {
+            return SSL_CTX_ctrl(sslCtx, SSL_CTRL_GET_MIN_PROTO_VERSION, 0, MemorySegment.NULL);
+        }
+    }
+
+
+    /**
+     * Get the maximum protocol version on the given context.
+     *
+     * @param sslCtx the SSL context
+     *
+     * @return the maximum protocol version, or zero if automatic
+     */
+    public static long SSL_CTX_get_max_proto_version(MemorySegment sslCtx) {
+        if (openssl_h_Compatibility.BORINGSSL) {
+            class Holder {
+                static final MethodHandle MH = Linker.nativeLinker().downcallHandle(
+                        openssl_h.findOrThrow("SSL_CTX_get_max_proto_version"),
+                        FunctionDescriptor.of(openssl_h.C_SHORT, openssl_h.C_POINTER));
+            }
+            try {
+                return (short) Holder.MH.invokeExact(sslCtx);
+            } catch (Throwable ex$) {
+                throw new AssertionError("should not reach here", ex$);
+            }
+        } else {
+            return SSL_CTX_ctrl(sslCtx, SSL_CTRL_GET_MAX_PROTO_VERSION, 0, MemorySegment.NULL);
         }
     }
 
