@@ -988,6 +988,10 @@
         Correct client-mode ALPN setup and certificate trust direction in the
         FFM and JNI OpenSSL implementations. (remm)
       </fix>
+      <fix>
+        Honor the TLS 1.3 PSK handshake digest so incompatible sessions are
+        ignored without breaking fallback. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
