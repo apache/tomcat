@@ -176,6 +176,18 @@ public class TestOpenSSLContextLifecycle {
 
 
     @Test
+    public void testUnsupportedSocketApis() throws Exception {
+        OpenSSLContext context = createContext(null);
+        try {
+            Assert.assertThrows(UnsupportedOperationException.class, context::getServerSocketFactory);
+            Assert.assertThrows(UnsupportedOperationException.class, context::getSupportedSSLParameters);
+        } finally {
+            context.destroy();
+        }
+    }
+
+
+    @Test
     public void testSessionCacheSizeEnablesCache() throws Exception {
         OpenSSLContext context = createContext(null);
         try {
