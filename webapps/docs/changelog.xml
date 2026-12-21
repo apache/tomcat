@@ -992,6 +992,10 @@
         Honor the TLS 1.3 PSK handshake digest so incompatible sessions are
         ignored without breaking fallback. (remm)
       </fix>
+      <fix>
+        Enable the FFM OpenSSL session cache when a nonnegative cache size is
+        configured, matching Tomcat Native. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
