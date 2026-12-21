@@ -29,6 +29,7 @@ import javax.el.StandardELContext;
 import javax.servlet.jsp.JspContext;
 import javax.servlet.jsp.PageContext;
 import javax.servlet.jsp.TesterPageContext;
+import javax.servlet.jsp.TesterPageContextWithAttributes;
 
 import org.junit.Assert;
 import org.junit.Before;
@@ -124,6 +125,28 @@ public class TestImplicitObjectELResolver {
     public void testEntrySetHashCollidingKeysBothPresent() {
         Set<Map.Entry<String,Object>> set = new HashSet<>(getPageScopeEntries());
         Assert.assertEquals(3, set.size());
+    }
+
+
+    @Test
+    public void testPageScopeRemoveOnlyAffectsPageScope() {
+        PageContext page = new TesterPageContextWithAttributes();
+        page.setAttribute("x", "page", PageContext.PAGE_SCOPE);
+        page.setAttribute("x", "request", PageContext.REQUEST_SCOPE);
+        page.setAttribute("x", "session", PageContext.SESSION_SCOPE);
+        page.setAttribute("x", "application", PageContext.APPLICATION_SCOPE);
+
+        ELContext elContext = new StandardELContext(ExpressionFactory.newInstance());
+        elContext.putContext(JspContext.class, page);
+        Object pageScope = new ImplicitObjectELResolver().getValue(elContext, null, "pageScope");
+        Assert.assertTrue(pageScope instanceof Map);
+
+        ((Map<?,?>) pageScope).remove("x");
+
+        Assert.assertNull(page.getAttribute("x", PageContext.PAGE_SCOPE));
+        Assert.assertEquals("request", page.getAttribute("x", PageContext.REQUEST_SCOPE));
+        Assert.assertEquals("session", page.getAttribute("x", PageContext.SESSION_SCOPE));
+        Assert.assertEquals("application", page.getAttribute("x", PageContext.APPLICATION_SCOPE));
     }
 
 
