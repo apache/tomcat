@@ -24,6 +24,7 @@ import java.security.KeyStore;
 import java.util.List;
 
 import javax.net.ssl.SSLEngine;
+import javax.net.ssl.SSLException;
 
 import org.junit.Assert;
 import org.junit.Assume;
@@ -131,6 +132,21 @@ public class TestOpenSSLContextLifecycle {
         assertVerificationMode(CertificateVerification.OPTIONAL_NO_CA, false, true, OpenSSLContext.OPTIONAL_NO_CA);
         assertVerificationMode(CertificateVerification.REQUIRED, true, false,
                 openssl_h.SSL_VERIFY_FAIL_IF_NO_PEER_CERT());
+    }
+
+
+    private static void assertProtocolSelectionRejected(String... protocols) {
+        SSLHostConfig sslHostConfig = new SSLHostConfig();
+        sslHostConfig.setEnabledProtocols(protocols);
+        SSLHostConfigCertificate certificate = new SSLHostConfigCertificate(sslHostConfig, Type.RSA);
+        Assert.assertThrows(SSLException.class, () -> new OpenSSLContext(certificate, null));
+    }
+
+
+    @Test
+    public void testEmptyProtocolSelectionIsRejected() {
+        assertProtocolSelectionRejected();
+        assertProtocolSelectionRejected("SSLv2Hello");
     }
 
 
