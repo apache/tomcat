@@ -1175,7 +1175,8 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                     } else {
                         MemorySegment bufSegment = buf.reinterpret(bufsiz, localArena, null);
                         bufSegment.copyFrom(callbackPasswordNative);
-                        return (int) callbackPasswordNative.byteSize();
+                        // OpenSSL expects the password length excluding the NUL terminator.
+                        return (int) callbackPasswordNative.byteSize() - 1;
                     }
                 }
             }
