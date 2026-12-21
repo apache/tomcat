@@ -19,15 +19,22 @@ package org.apache.catalina.core;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import jakarta.servlet.AsyncContext;
+import jakarta.servlet.DispatcherType;
+import jakarta.servlet.Filter;
+import jakarta.servlet.FilterChain;
 import jakarta.servlet.RequestDispatcher;
 import jakarta.servlet.ServletException;
+import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletRequestEvent;
 import jakarta.servlet.ServletRequestListener;
+import jakarta.servlet.ServletResponse;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -44,6 +51,8 @@ import org.apache.catalina.startup.TomcatBaseTest;
 import org.apache.catalina.valves.ValveBase;
 import org.apache.tomcat.util.buf.ByteChunk;
 import org.apache.tomcat.util.descriptor.web.ErrorPage;
+import org.apache.tomcat.util.descriptor.web.FilterDef;
+import org.apache.tomcat.util.descriptor.web.FilterMap;
 
 public class TestStandardHostValve extends TomcatBaseTest {
 
@@ -399,6 +408,94 @@ public class TestStandardHostValve extends TomcatBaseTest {
                 }
             }
         }
+    }
+
+
+    @Test
+    public void testErrorPageFilterMatchWithQueryString() throws Exception {
+        doTestErrorPageFilter("/error?code=404", "code=404");
+    }
+
+
+    @Test
+    public void testErrorPageFilterMatchWithoutQueryString() throws Exception {
+        doTestErrorPageFilter("/error", "code=null");
+    }
+
+
+    @Test
+    public void testErrorPageFilterMatchExceptionWithQueryString() throws Exception {
+        doTestErrorPageFilter("/error?code=ex", "code=ex", true);
+    }
+
+
+    private void doTestErrorPageFilter(String location, String expectedBody) throws Exception {
+        doTestErrorPageFilter(location, expectedBody, false);
+    }
+
+
+    private void doTestErrorPageFilter(String location, String expectedBody, boolean exception) throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        Context ctx = getProgrammaticRootContext();
+
+        Tomcat.addServlet(ctx, "exception", new HttpServlet() {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException {
+                throw new ServletException();
+            }
+        });
+        ctx.addServletMapping("/exception", "exception");
+
+        Tomcat.addServlet(ctx, "error", new HttpServlet() {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+                resp.getWriter().print("code=" + req.getParameter("code"));
+            }
+        });
+        ctx.addServletMapping("/error", "error");
+
+        FilterDef filterDef = new FilterDef();
+        filterDef.setFilterName("errorFilter");
+        filterDef.setFilter(new Filter() {
+            @Override
+            public void doFilter(ServletRequest request, ServletResponse response, FilterChain chain)
+                    throws IOException, ServletException {
+                ((HttpServletResponse) response).setHeader("X-Filter", "applied");
+                chain.doFilter(request, response);
+            }
+        });
+        ctx.addFilterDef(filterDef);
+        FilterMap filterMap = new FilterMap();
+        filterMap.setFilterName("errorFilter");
+        filterMap.addURLPattern("/error");
+        filterMap.setDispatcher(DispatcherType.ERROR.name());
+        ctx.addFilterMap(filterMap);
+
+        ErrorPage errorPage = new ErrorPage();
+        if (exception) {
+            errorPage.setExceptionType(Exception.class.getName());
+        } else {
+            errorPage.setErrorCode(HttpServletResponse.SC_NOT_FOUND);
+        }
+        errorPage.setLocation(location);
+        ctx.addErrorPage(errorPage);
+
+        tomcat.start();
+
+        ByteChunk res = new ByteChunk();
+        Map<String,List<String>> resHead = new HashMap<>();
+        int rc = getUrl("http://localhost:" + getPort() + (exception ? "/exception" : "/missing"), res, resHead);
+
+        Assert.assertEquals(exception ? HttpServletResponse.SC_INTERNAL_SERVER_ERROR : HttpServletResponse.SC_NOT_FOUND,
+                rc);
+        Assert.assertEquals(expectedBody, res.toString());
+        Assert.assertNotNull("Filter not applied", resHead.get("X-Filter"));
+        Assert.assertEquals("applied", resHead.get("X-Filter").get(0));
     }
 
 

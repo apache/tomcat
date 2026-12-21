@@ -207,7 +207,7 @@ final class StandardHostValve extends ValveBase {
         }
         if (errorPage != null && response.isErrorReportRequired()) {
             response.setAppCommitted(false);
-            setRequestErrorAttributes(request, statusCode, null, response.getMessage(), null, errorPage.getLocation());
+            setRequestErrorAttributes(request, statusCode, null, response.getMessage(), null);
 
             if (custom(request, response, errorPage)) {
                 response.setErrorReported();
@@ -265,7 +265,7 @@ final class StandardHostValve extends ValveBase {
             if (response.setErrorReported()) {
                 response.setAppCommitted(false);
                 setRequestErrorAttributes(request, HttpServletResponse.SC_INTERNAL_SERVER_ERROR, realError.getClass(),
-                        throwable.getMessage(), realError, errorPage.getLocation());
+                        throwable.getMessage(), realError);
 
                 if (custom(request, response, errorPage)) {
                     try {
@@ -293,7 +293,7 @@ final class StandardHostValve extends ValveBase {
 
 
     private void setRequestErrorAttributes(Request request, int statusCode, Class<?> exceptionType, String message,
-            Throwable exception, String location) {
+            Throwable exception) {
         /*
          * Generally, don't set attributes to null as that will trigger an unnecessary (in this case) call to
          * removeAttribute().
@@ -324,7 +324,6 @@ final class StandardHostValve extends ValveBase {
             request.setAttribute(RequestDispatcher.ERROR_SERVLET_NAME, wrapper.getName());
         }
 
-        request.setAttribute(Globals.DISPATCHER_REQUEST_PATH_ATTR, location);
         request.setAttribute(Globals.DISPATCHER_TYPE_ATTR, DispatcherType.ERROR);
     }
 

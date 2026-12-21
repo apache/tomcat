@@ -388,13 +388,12 @@ final class ApplicationDispatcher implements AsyncDispatcher, RequestDispatcher 
         DispatcherType disInt = (DispatcherType) request.getAttribute(Globals.DISPATCHER_TYPE_ATTR);
         if (disInt != null) {
             if (!context.getFireRequestListenersOnForwards() || context.fireRequestInitEvent(request)) {
+                // The path of an error page location may include a query string
+                state.outerRequest.setAttribute(Globals.DISPATCHER_REQUEST_PATH_ATTR, getCombinedPath());
                 if (disInt != DispatcherType.ERROR) {
-                    state.outerRequest.setAttribute(Globals.DISPATCHER_REQUEST_PATH_ATTR, getCombinedPath());
                     state.outerRequest.setAttribute(Globals.DISPATCHER_TYPE_ATTR, DispatcherType.FORWARD);
-                    invoke(state.outerRequest, response, state);
-                } else {
-                    invoke(state.outerRequest, response, state);
                 }
+                invoke(state.outerRequest, response, state);
 
                 if (context.getFireRequestListenersOnForwards()) {
                     context.fireRequestDestroyEvent(request);
