@@ -363,6 +363,7 @@ public class AsyncContextImpl implements AsyncContext, AsyncContextCallback {
                 request.setAttribute(ASYNC_SERVLET_PATH, request.getServletPath());
                 request.setAttribute(ASYNC_PATH_INFO, request.getPathInfo());
                 request.setAttribute(ASYNC_QUERY_STRING, request.getQueryString());
+                request.setAttribute(ASYNC_MAPPING, request.getHttpServletMapping());
             }
             final ServletRequest servletRequest = getRequest();
             final ServletResponse servletResponse = getResponse();

@@ -271,6 +271,56 @@ public class TestApplicationMapping extends TomcatBaseTest {
     }
 
 
+    @Test
+    public void testMappingAsyncAfterForward() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        // No file system docBase required
+        Context ctx = tomcat.addContext("", null);
+
+        Wrapper w = Tomcat.addServlet(ctx, "Forward", new AsyncForwardServlet());
+        w.setAsyncSupported(true);
+        ctx.addServletMapping("/forward", "Forward");
+        w = Tomcat.addServlet(ctx, "Async", new AsyncWrappedRequestServlet());
+        w.setAsyncSupported(true);
+        ctx.addServletMapping("/async", "Async");
+        Tomcat.addServlet(ctx, "Mapping", new MappingServlet());
+        ctx.addServletMapping("/mapping", "Mapping");
+
+        tomcat.start();
+
+        ByteChunk bc = getUrl("http://localhost:" + getPort() + "/forward");
+        String body = bc.toString();
+
+        // The async attributes describe the original request
+        Assert.assertTrue(body, body.contains("AsyncMatchValue=[forward]"));
+        Assert.assertTrue(body, body.contains("AsyncPattern=[/forward]"));
+        Assert.assertTrue(body, body.contains("AsyncServletName=[Forward]"));
+    }
+
+
+    private static class AsyncWrappedRequestServlet extends HttpServlet {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+            // Use the request as seen by this servlet, which is a wrapper after a forward
+            AsyncContext ac = req.startAsync(req, resp);
+            ac.dispatch("/mapping");
+        }
+    }
+
+
+    private static class AsyncForwardServlet extends HttpServlet {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+            req.getRequestDispatcher("/async").forward(req, resp);
+        }
+    }
+
+
     private static class IncludeServlet extends HttpServlet {
         private static final long serialVersionUID = 1L;
 
