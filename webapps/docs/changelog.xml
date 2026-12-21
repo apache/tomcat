@@ -122,6 +122,13 @@
   <subsection name="Catalina">
     <changelog>
       <fix>
+        <bug>70401</bug>: Make <code>NamingContext.close()</code> a no-op on
+        a read-only context instead of throwing
+        <code>OperationNotSupportedException</code>. The Jakarta EE TCK calls
+        <code>close()</code> on <code>java:comp/env</code> and expects it to
+        succeed. (remm)
+      </fix>
+      <fix>
         Treat a filter as not supporting asynchronous processing unless
         async supported is explicitly set to <code>"true"</code>.
         Previously, a filter registered via
