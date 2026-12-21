@@ -1072,6 +1072,8 @@ public class StandardSession implements HttpSession, Session, Serializable {
         }
         // Construct an event with the new value
         HttpSessionBindingEvent event = null;
+        // Constructed on demand when an existing value is replaced
+        HttpSessionBindingEvent replacedEvent = null;
 
         // Call the valueBound() method if necessary
         boolean valueBoundHasBeenCalled = false;
@@ -1141,10 +1143,10 @@ public class StandardSession implements HttpSession, Session, Serializable {
                 if (unbound != null) {
                     if (unbound != value || manager.getNotifyAttributeListenerOnUnchangedValue()) {
                         context.fireContainerEvent("beforeSessionAttributeReplaced", listener);
-                        if (event == null) {
-                            event = new HttpSessionBindingEvent(getSession(), name, unbound);
+                        if (replacedEvent == null) {
+                            replacedEvent = new HttpSessionBindingEvent(getSession(), name, unbound);
                         }
-                        listener.attributeReplaced(event);
+                        listener.attributeReplaced(replacedEvent);
                         context.fireContainerEvent("afterSessionAttributeReplaced", listener);
                     }
                 } else {
@@ -1176,7 +1178,7 @@ public class StandardSession implements HttpSession, Session, Serializable {
 
     private void notifyAttributeUnbound(String name, Object value) {
         try {
-            ((HttpSessionBindingListener) value).valueUnbound(new HttpSessionBindingEvent(getSession(), name));
+            ((HttpSessionBindingListener) value).valueUnbound(new HttpSessionBindingEvent(getSession(), name, value));
         } catch (Throwable t) {
             ExceptionUtils.handleThrowable(t);
             manager.getContext().getLogger().error(sm.getString("standardSession.bindingEvent"), t);

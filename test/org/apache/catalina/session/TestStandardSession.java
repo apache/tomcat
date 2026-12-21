@@ -21,14 +21,17 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
+import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import javax.servlet.http.HttpSessionAttributeListener;
 import javax.servlet.http.HttpSessionBindingEvent;
 import javax.servlet.http.HttpSessionBindingListener;
 
@@ -122,6 +125,61 @@ public class TestStandardSession {
         Assert.assertNull(s2.getAttribute(nestedNonSerializableKey));
         Assert.assertNull(s2.getAttribute(nonSerializableKey));
         Assert.assertEquals(serializableValue, s2.getAttribute(serializableKey));
+    }
+
+
+    @Test
+    public void testBindingListenerReplacedEventValues() throws Exception {
+        List<String> events = new ArrayList<>();
+        StandardContext context = new StandardContext();
+        context.setApplicationEventListeners(new Object[] { new HttpSessionAttributeListener() {
+            @Override
+            public void attributeAdded(HttpSessionBindingEvent event) {
+                events.add("added " + event.getValue());
+            }
+
+            @Override
+            public void attributeReplaced(HttpSessionBindingEvent event) {
+                events.add("replaced " + event.getValue());
+            }
+        } });
+        Manager manager = new StandardManager();
+        manager.setContext(context);
+
+        StandardSession session = new StandardSession(manager);
+        session.setValid(true);
+
+        session.setAttribute("attr", new RecordingBindingListener("A", events));
+        session.setAttribute("attr", new RecordingBindingListener("B", events));
+
+        Assert.assertEquals("[bound A, added A, bound B, unbound A, replaced A]", events.toString());
+    }
+
+
+    private static class RecordingBindingListener implements HttpSessionBindingListener {
+
+        private final String name;
+        private final List<String> events;
+
+        RecordingBindingListener(String name, List<String> events) {
+            this.name = name;
+            this.events = events;
+        }
+
+        @Override
+        public void valueBound(HttpSessionBindingEvent event) {
+            events.add("bound " + ((RecordingBindingListener) event.getValue()).name);
+        }
+
+        @Override
+        public void valueUnbound(HttpSessionBindingEvent event) {
+            events.add("unbound " + ((RecordingBindingListener) event.getValue()).name);
+        }
+
+        @Override
+        public String toString() {
+            return name;
+        }
     }
 
 

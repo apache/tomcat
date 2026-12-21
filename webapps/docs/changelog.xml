@@ -487,6 +487,12 @@
         report. Previously a custom error page could be lost or the report
         truncated. (abernal)
       </fix>
+      <fix>
+        Provide the old value to <code>attributeReplaced()</code> and the
+        unbound value to <code>valueUnbound()</code> when a session attribute is
+        replaced and the values implement
+        <code>HttpSessionBindingListener</code>. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
