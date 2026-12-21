@@ -1137,20 +1137,34 @@ public final class OpenSSLEngine extends SSLEngine implements SSLUtil.ProtocolIn
     static class InfoCallback implements SSL_set_info_callback$cb.Function {
         @Override
         public void apply(MemorySegment ssl, int where, int ret) {
-            EngineState state = getState(ssl);
-            if (state == null) {
-                log.warn(sm.getString("engine.noSSLState", Long.valueOf(ssl.address())));
-                return;
-            }
-            if (0 != (where & SSL_CB_HANDSHAKE_DONE())) {
-                state.handshakeCount++;
+            try {
+                EngineState state = getState(ssl);
+                if (state == null) {
+                    log.warn(sm.getString("engine.noSSLState", Long.valueOf(ssl.address())));
+                    return;
+                }
+                if (0 != (where & SSL_CB_HANDSHAKE_DONE())) {
+                    state.handshakeCount++;
+                }
+            } catch (Throwable t) {
+                log.error(sm.getString("openssl.callbackError"), t);
             }
         }
     }
 
     static class VerifyCallback implements SSL_set_verify$callback.Function, SSL_CTX_set_verify$callback.Function {
         @Override
-        public int apply(int preverify_ok, MemorySegment /* X509_STORE_CTX */ x509ctx) {
+        public int apply(int preverify_ok, MemorySegment x509ctx) {
+            try {
+                return verify(preverify_ok, x509ctx);
+            } catch (Throwable t) {
+                log.error(sm.getString("openssl.callbackError"), t);
+                return 0;
+            }
+        }
+
+
+        private int verify(int preverify_ok, MemorySegment x509ctx) {
             MemorySegment ssl = X509_STORE_CTX_get_ex_data(x509ctx, SSL_get_ex_data_X509_STORE_CTX_idx());
             EngineState state = getState(ssl);
             if (state == null) {

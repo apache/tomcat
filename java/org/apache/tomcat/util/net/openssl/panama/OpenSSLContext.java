@@ -55,7 +55,6 @@ import static org.apache.tomcat.util.openssl.openssl_h_Compatibility.*;
 import static org.apache.tomcat.util.openssl.openssl_h_Macros.*;
 import org.apache.juli.logging.Log;
 import org.apache.juli.logging.LogFactory;
-import org.apache.tomcat.util.ExceptionUtils;
 import org.apache.tomcat.util.file.ConfigFileLoader;
 import org.apache.tomcat.util.file.ConfigurationSource.Resource;
 import org.apache.tomcat.util.net.Constants;
@@ -789,26 +788,31 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
     private static class TmpDHCallback implements SSL_CTX_set_tmp_dh_callback$dh.Function {
         @Override
         public MemorySegment apply(MemorySegment ssl, int isExport, int keylength) {
-            var pkey = SSL_get_privatekey(ssl);
-            int type = (MemorySegment.NULL.equals(pkey)) ? EVP_PKEY_NONE() : EVP_PKEY_base_id(pkey);
-            /*
-             * OpenSSL will call us with either keylen == 512 or keylen == 1024 (see the definition of
-             * SSL_EXPORT_PKEYLENGTH in ssl_locl.h). Adjust the DH parameter length according to the size of the RSA/DSA
-             * private key used for the current connection, and always use at least 1024-bit parameters. Note: This may
-             * cause interoperability issues with implementations which limit their DH support to 1024 bit - e.g. Java 7
-             * and earlier. In this case, SSLCertificateFile can be used to specify fixed 1024-bit DH parameters (with
-             * the effect that OpenSSL skips this callback).
-             */
-            int keylen = 0;
-            if (type == EVP_PKEY_RSA() || type == EVP_PKEY_DSA()) {
-                keylen = EVP_PKEY_bits(pkey);
-            }
-            for (int i = 0; i < OpenSSLLibrary.dhParameters.length; i++) {
-                if (OpenSSLLibrary.dhParameters[i] != null && keylen >= OpenSSLLibrary.dhParameters[i].min) {
-                    return OpenSSLLibrary.dhParameters[i].dh;
+            try {
+                var pkey = SSL_get_privatekey(ssl);
+                int type = (MemorySegment.NULL.equals(pkey)) ? EVP_PKEY_NONE() : EVP_PKEY_base_id(pkey);
+                /*
+                 * OpenSSL will call us with either keylen == 512 or keylen == 1024 (see the definition of
+                 * SSL_EXPORT_PKEYLENGTH in ssl_locl.h). Adjust the DH parameter length according to the size of the RSA/DSA
+                 * private key used for the current connection, and always use at least 1024-bit parameters. Note: This may
+                 * cause interoperability issues with implementations which limit their DH support to 1024 bit - e.g. Java 7
+                 * and earlier. In this case, SSLCertificateFile can be used to specify fixed 1024-bit DH parameters (with
+                 * the effect that OpenSSL skips this callback).
+                 */
+                int keylen = 0;
+                if (type == EVP_PKEY_RSA() || type == EVP_PKEY_DSA()) {
+                    keylen = EVP_PKEY_bits(pkey);
                 }
+                for (int i = 0; i < OpenSSLLibrary.dhParameters.length; i++) {
+                    if (OpenSSLLibrary.dhParameters[i] != null && keylen >= OpenSSLLibrary.dhParameters[i].min) {
+                        return OpenSSLLibrary.dhParameters[i].dh;
+                    }
+                }
+                return MemorySegment.NULL;
+            } catch (Throwable t) {
+                log.error(sm.getString("openssl.callbackError"), t);
+                return MemorySegment.NULL;
             }
-            return MemorySegment.NULL;
         }
     }
 
@@ -848,6 +852,8 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                         protocolStart += protocolLength;
                     }
                 }
+            } catch (Throwable t) {
+                log.error(sm.getString("openssl.callbackError"), t);
             }
             return SSL_TLSEXT_ERR_NOACK();
         }
@@ -863,17 +869,22 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
 
         @Override
         public int apply(MemorySegment ssl, MemorySegment identity, MemorySegment psk, int maxPskLength) {
-            if (MemorySegment.NULL.equals(identity)) {
+            try {
+                if (MemorySegment.NULL.equals(identity)) {
+                    return 0;
+                }
+                byte[] key = selector.select(ssl.address(), identity.getString(0));
+                if (key == null || key.length == 0 || key.length > maxPskLength) {
+                    return 0;
+                }
+                try (var localArena = Arena.ofConfined()) {
+                    psk.reinterpret(key.length, localArena, null).copyFrom(MemorySegment.ofArray(key));
+                }
+                return key.length;
+            } catch (Throwable t) {
+                log.error(sm.getString("openssl.callbackError"), t);
                 return 0;
             }
-            byte[] key = selector.select(ssl.address(), identity.getString(0));
-            if (key == null || key.length == 0 || key.length > maxPskLength) {
-                return 0;
-            }
-            try (var localArena = Arena.ofConfined()) {
-                psk.reinterpret(key.length, localArena, null).copyFrom(MemorySegment.ofArray(key));
-            }
-            return key.length;
         }
     }
 
@@ -904,7 +915,8 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                     psk.reinterpret(key.length, localArena, null).copyFrom(MemorySegment.ofArray(key));
                 }
                 return key.length;
-            } catch (RuntimeException e) {
+            } catch (Throwable t) {
+                log.error(sm.getString("openssl.callbackError"), t);
                 return 0;
             }
         }
@@ -1055,6 +1067,9 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                         SSL_SESSION_free(session);
                     }
                 }
+            } catch (Throwable t) {
+                log.error(sm.getString("openssl.callbackError"), t);
+                return 0;
             }
         }
 
@@ -1076,7 +1091,17 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
         }
 
         @Override
-        public int apply(MemorySegment /* X509_STORE_CTX */ x509_ctx, MemorySegment param) {
+        public int apply(MemorySegment x509_ctx, MemorySegment param) {
+            try {
+                return verify(x509_ctx, param);
+            } catch (Throwable t) {
+                log.error(sm.getString("openssl.callbackError"), t);
+                return 0;
+            }
+        }
+
+
+        private int verify(MemorySegment x509_ctx, MemorySegment param) {
             if (log.isTraceEnabled()) {
                 log.trace("Certificate verification");
             }
@@ -1102,10 +1127,7 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                 OpenSSLEngine.markPostHandshakeAuthComplete(ssl);
                 return 1;
             } catch (Throwable t) {
-                ExceptionUtils.handleThrowable(t);
-                if (log.isDebugEnabled()) {
-                    log.debug(sm.getString("openssl.certificateVerificationFailed"), t);
-                }
+                log.error(sm.getString("openssl.certificateVerificationFailed"), t);
             }
             return 0;
         }
@@ -1163,22 +1185,26 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
 
         @Override
         public int apply(MemorySegment /* char **/ buf, int bufsiz, int verify, MemorySegment /* void **/ cb) {
-            if (log.isTraceEnabled()) {
-                log.trace("Return password for certificate");
-            }
-            if (callbackPassword != null && !callbackPassword.isEmpty()) {
-                try (var localArena = Arena.ofConfined()) {
-                    MemorySegment callbackPasswordNative = localArena.allocateFrom(callbackPassword);
-                    if (callbackPasswordNative.byteSize() > bufsiz) {
-                        // The password is too long
-                        log.error(sm.getString("openssl.passwordTooLong"));
-                    } else {
-                        MemorySegment bufSegment = buf.reinterpret(bufsiz, localArena, null);
-                        bufSegment.copyFrom(callbackPasswordNative);
-                        // OpenSSL expects the password length excluding the NUL terminator.
-                        return (int) callbackPasswordNative.byteSize() - 1;
+            try {
+                if (log.isTraceEnabled()) {
+                    log.trace("Return password for certificate");
+                }
+                if (callbackPassword != null && !callbackPassword.isEmpty()) {
+                    try (var localArena = Arena.ofConfined()) {
+                        MemorySegment callbackPasswordNative = localArena.allocateFrom(callbackPassword);
+                        if (callbackPasswordNative.byteSize() > bufsiz) {
+                            // The password is too long
+                            log.error(sm.getString("openssl.passwordTooLong"));
+                        } else {
+                            MemorySegment bufSegment = buf.reinterpret(bufsiz, localArena, null);
+                            bufSegment.copyFrom(callbackPasswordNative);
+                            // OpenSSL expects the password length excluding the NUL terminator.
+                            return (int) callbackPasswordNative.byteSize() - 1;
+                        }
                     }
                 }
+            } catch (Throwable t) {
+                log.error(sm.getString("openssl.callbackError"), t);
             }
             return 0;
         }
