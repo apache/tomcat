@@ -154,6 +154,27 @@ public class TestNamingContext extends TomcatBaseTest {
 
 
     @Test
+    public void testCloseOnReadOnlyContextDoesNotThrow() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        tomcat.enableNaming();
+
+        org.apache.catalina.Context ctx = getProgrammaticRootContext();
+        tomcat.start();
+
+        // After startup, the webapp's naming context is read-only
+        Context webappInitial = ContextBindings.getContext(ctx);
+
+        // close() on a read-only context should be a no-op, not throw
+        // This is what the Jakarta EE TCK expects (com.sun.ts.tests.ejb30.lite.naming.context Client#close)
+        webappInitial.close();
+
+        // Verify the context is still usable after close()
+        Object obj = doLookup(webappInitial, COMP_ENV + "/" + LOCAL_NAME);
+        Assert.assertNull(obj);
+    }
+
+
+    @Test
     public void testModuleEquivalentToComp() throws Exception {
         Tomcat tomcat = getTomcatInstance();
         tomcat.enableNaming();
