@@ -1013,7 +1013,9 @@ public abstract class WebappClassLoaderBase extends URLClassLoader
                 return null;
             }
 
-            if (resource.exists()) {
+            // A directory exists but has no stream
+            boolean found = resource.exists();
+            if (found) {
                 stream = resource.getInputStream();
                 // Filter out .class resources through the ClassFileTranformer
                 if (name.endsWith(CLASS_FILE_SUFFIX) && !transformers.isEmpty()) {
@@ -1056,6 +1058,7 @@ public abstract class WebappClassLoaderBase extends URLClassLoader
                 if (hasExternalRepositories && stream == null) {
                     URL url = super.findResource(name);
                     if (url != null) {
+                        found = true;
                         stream = url.openStream();
                     }
                 }
@@ -1069,7 +1072,9 @@ public abstract class WebappClassLoaderBase extends URLClassLoader
                 return stream;
             }
 
-            notFoundClassResources.add(path);
+            if (!found) {
+                notFoundClassResources.add(path);
+            }
         }
 
         // (3) Delegate to parent unconditionally
