@@ -196,6 +196,12 @@ public class ErrorReportValve extends ValveBase {
             return;
         }
 
+        // Discard any writer, output stream or content length state left by the application
+        if (!response.isCommitted()) {
+            response.resetBuffer(true);
+            response.setContentLength(-1);
+        }
+
         ErrorPage errorPage = findErrorPage(statusCode, throwable);
 
         if (errorPage != null) {

@@ -118,6 +118,79 @@ public class TestProxyErrorReportValve extends TomcatBaseTest {
 
 
     @Test
+    public void testProxyModeAfterWriterUsed() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        StandardHost host = (StandardHost) tomcat.getHost();
+        host.setErrorReportValveClass(PROXY_VALVE);
+
+        Context ctx = getProgrammaticRootContext();
+
+        Tomcat.addServlet(ctx, "error", new WriteThenErrorServlet());
+        ctx.addServletMapping("/", "error");
+
+        Tomcat.addServlet(ctx, "errorPage", new ErrorPageServlet());
+        ctx.addServletMapping("/error-page", "errorPage");
+
+        tomcat.start();
+
+        ProxyErrorReportValve valve = null;
+        Valve[] valves = host.getPipeline().getValves();
+        for (Valve valveCandidate : valves) {
+            if (PROXY_VALVE.equals(valveCandidate.getClass().getName())) {
+                valve = (ProxyErrorReportValve) valveCandidate;
+                break;
+            }
+        }
+        Assert.assertNotNull(valve);
+        valve.setUseRedirect(false);
+        valve.setProperty("errorCode." + HttpServletResponse.SC_NOT_FOUND,
+                "http://localhost:" + getPort() + "/error-page");
+
+        ByteChunk res = new ByteChunk();
+        int rc = getUrl("http://localhost:" + getPort(), res, null);
+
+        Assert.assertEquals(HttpServletResponse.SC_NOT_FOUND, rc);
+        Assert.assertTrue(res.toString().contains("ERROR_PAGE_OK"));
+    }
+
+
+    @Test
+    public void testRedirectModeAfterContentLengthSet() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        StandardHost host = (StandardHost) tomcat.getHost();
+        host.setErrorReportValveClass(PROXY_VALVE);
+
+        Context ctx = getProgrammaticRootContext();
+
+        Tomcat.addServlet(ctx, "error", new ContentLengthThenErrorServlet());
+        ctx.addServletMapping("/", "error");
+
+        tomcat.start();
+
+        ProxyErrorReportValve valve = null;
+        for (Valve valveCandidate : host.getPipeline().getValves()) {
+            if (valveCandidate instanceof ProxyErrorReportValve) {
+                valve = (ProxyErrorReportValve) valveCandidate;
+                break;
+            }
+        }
+        Assert.assertNotNull(valve);
+        valve.setUseRedirect(true);
+        valve.setProperty("errorCode." + HttpServletResponse.SC_NOT_FOUND,
+                "http://localhost:" + getPort() + "/error-page");
+
+        ByteChunk res = new ByteChunk();
+        Map<String, List<String>> resHead = new HashMap<>();
+        int rc = methodUrl("http://localhost:" + getPort(), res,
+                DEFAULT_CLIENT_TIMEOUT_MS, null, resHead, "GET", false);
+
+        Assert.assertEquals(HttpServletResponse.SC_FOUND, rc);
+        List<String> contentLength = resHead.get("Content-Length");
+        Assert.assertTrue(contentLength == null || !contentLength.contains("10"));
+    }
+
+
+    @Test
     public void testNoErrorPageFallsBackToSuper() throws Exception {
         Tomcat tomcat = getTomcatInstance();
         ((StandardHost) tomcat.getHost()).setErrorReportValveClass(PROXY_VALVE);
@@ -569,6 +642,28 @@ public class TestProxyErrorReportValve extends TomcatBaseTest {
         protected void doGet(HttpServletRequest req, HttpServletResponse resp)
                 throws IOException {
             resp.sendError(statusCode, message);
+        }
+    }
+
+    private static final class WriteThenErrorServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+            resp.getWriter().write("Partial");
+            resp.sendError(HttpServletResponse.SC_NOT_FOUND);
+        }
+    }
+
+    private static final class ContentLengthThenErrorServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+            resp.setContentLengthLong(10);
+            resp.sendError(HttpServletResponse.SC_NOT_FOUND);
         }
     }
 

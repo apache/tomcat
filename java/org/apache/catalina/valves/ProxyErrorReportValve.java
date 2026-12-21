@@ -205,6 +205,12 @@ public class ProxyErrorReportValve extends ErrorReportValve {
             return;
         }
 
+        // Discard any writer, output stream or content length state left by the application
+        if (!response.isCommitted()) {
+            response.resetBuffer(true);
+            response.setContentLength(-1);
+        }
+
         StringBuilder stringBuilder = new StringBuilder(urlString);
         if (urlString.contains("?")) {
             stringBuilder.append('&');
