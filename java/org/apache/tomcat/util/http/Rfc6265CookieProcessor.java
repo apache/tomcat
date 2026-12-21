@@ -20,8 +20,11 @@ import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.text.FieldPosition;
 import java.util.BitSet;
+import java.util.Collections;
 import java.util.Date;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 
 import jakarta.servlet.http.HttpServletRequest;
 
@@ -47,9 +50,23 @@ public class Rfc6265CookieProcessor extends CookieProcessorBase {
 
     private static final String EMPTY_STRING = "";
 
+    // Cookie attribute names are case insensitive
+    private static final Set<String> HANDLED_ATTRIBUTES;
+
     private static final BitSet domainValid = new BitSet(128);
 
     static {
+        Set<String> handled = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        handled.add(Constants.COOKIE_COMMENT_ATTR);
+        handled.add(Constants.COOKIE_DOMAIN_ATTR);
+        handled.add(Constants.COOKIE_MAX_AGE_ATTR);
+        handled.add(Constants.COOKIE_PATH_ATTR);
+        handled.add(Constants.COOKIE_SECURE_ATTR);
+        handled.add(Constants.COOKIE_HTTP_ONLY_ATTR);
+        handled.add(Constants.COOKIE_SAME_SITE_ATTR);
+        handled.add(Constants.COOKIE_PARTITIONED_ATTR);
+        HANDLED_ATTRIBUTES = Collections.unmodifiableSet(handled);
+
         for (char c = '0'; c <= '9'; c++) {
             domainValid.set(c);
         }
@@ -203,25 +220,14 @@ public class Rfc6265CookieProcessor extends CookieProcessorBase {
 
         // Add the remaining attributes
         for (Map.Entry<String,String> entry : cookie.getAttributes().entrySet()) {
-            switch (entry.getKey()) {
-                case Constants.COOKIE_COMMENT_ATTR:
-                case Constants.COOKIE_DOMAIN_ATTR:
-                case Constants.COOKIE_MAX_AGE_ATTR:
-                case Constants.COOKIE_PATH_ATTR:
-                case Constants.COOKIE_SECURE_ATTR:
-                case Constants.COOKIE_HTTP_ONLY_ATTR:
-                case Constants.COOKIE_SAME_SITE_ATTR:
-                case Constants.COOKIE_PARTITIONED_ATTR:
-                    // Handled above so NO-OP
-                    break;
-                default: {
-                    validateAttribute(entry.getKey(), entry.getValue());
-                    header.append("; ");
-                    header.append(entry.getKey());
-                    if (!EMPTY_STRING.equals(entry.getValue())) {
-                        header.append('=');
-                        header.append(entry.getValue());
-                    }
+            // Handled above so ignore
+            if (!HANDLED_ATTRIBUTES.contains(entry.getKey())) {
+                validateAttribute(entry.getKey(), entry.getValue());
+                header.append("; ");
+                header.append(entry.getKey());
+                if (!EMPTY_STRING.equals(entry.getValue())) {
+                    header.append('=');
+                    header.append(entry.getValue());
                 }
             }
         }
