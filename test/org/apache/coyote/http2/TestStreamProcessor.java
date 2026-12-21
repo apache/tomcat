@@ -787,6 +787,92 @@ public class TestStreamProcessor extends Http2TestBase {
     }
 
 
+    @Test
+    public void testCompressionNoContent() throws Exception {
+        doTestCompressionNoBody(204);
+    }
+
+
+    @Test
+    public void testCompressionNotModified() throws Exception {
+        doTestCompressionNoBody(304);
+    }
+
+
+    private void doTestCompressionNoBody(int status) throws Exception {
+        enableHttp2();
+
+        Tomcat tomcat = getTomcatInstance();
+
+        Context ctxt = getProgrammaticRootContext();
+        Tomcat.addServlet(ctxt, "simple", new SimpleServlet());
+        ctxt.addServletMapping("/simple", "simple");
+        Tomcat.addServlet(ctxt, "noBody", new NoBodyServlet(status));
+        ctxt.addServletMapping("/noBody", "noBody");
+
+        Connector connector = tomcat.getConnector();
+        Assert.assertTrue(connector.setProperty("compression", "on"));
+
+        tomcat.start();
+
+        openClientConnection();
+        doHttpUpgrade();
+        sendClientPreface();
+        validateHttp2InitialResponse();
+
+        byte[] frameHeader = new byte[9];
+        ByteBuffer headersPayload = ByteBuffer.allocate(128);
+
+        List<Header> headers = new ArrayList<>(5);
+        headers.add(new Header(":method", Method.GET));
+        headers.add(new Header(":scheme", "http"));
+        headers.add(new Header(":path", "/noBody"));
+        headers.add(new Header(":authority", "localhost:" + getPort()));
+        headers.add(new Header("accept-encoding", "gzip"));
+
+        buildGetRequest(frameHeader, headersPayload, null, headers, 3);
+        writeFrame(frameHeader, headersPayload);
+
+        int frames = 0;
+        while (!output.getTrace().contains("3-EndOfStream") && frames++ < 10) {
+            parser.readFrame();
+        }
+        String trace = output.getTrace();
+        Assert.assertTrue(trace, trace.contains("3-Header-[:status]-[" + status + "]"));
+        Assert.assertFalse(trace, trace.contains("content-encoding"));
+        Assert.assertTrue(trace, trace.contains("3-HeadersEnd\n3-EndOfStream\n"));
+        output.clearTrace();
+
+        // The connection must still work
+        sendSimpleGetRequest(5);
+        frames = 0;
+        while (!output.getTrace().contains("5-EndOfStream") && frames++ < 10) {
+            parser.readFrame();
+        }
+        Assert.assertEquals(getSimpleResponseTrace(5), output.getTrace());
+    }
+
+
+    private static class NoBodyServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        private final int status;
+
+        NoBodyServlet(int status) {
+            this.status = status;
+        }
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+            // Compressible content type
+            resp.setContentType("text/html");
+            resp.setStatus(status);
+            resp.flushBuffer();
+        }
+    }
+
+
     private static class CompressionServlet extends HttpServlet {
 
         private static final long serialVersionUID = 1L;
