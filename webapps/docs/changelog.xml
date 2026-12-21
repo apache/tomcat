@@ -1116,6 +1116,14 @@
         closed if the <code>onError()</code> method of the end point then
         fails. (markt)
       </fix>
+      <fix>
+        Close a WebSocket server session that is still open when the connector
+        closes its idle connection, for example because the connector is
+        stopping. The session remained open without a connection, and the
+        <code>onClose()</code> method of the end point was not called, until
+        the web application was stopped, or not at all if the session was
+        opened while the web application was stopping. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">
