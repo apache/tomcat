@@ -19,6 +19,9 @@ package org.apache.tomcat.util.net.openssl.panama;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.util.List;
+
+import javax.net.ssl.SSLException;
 
 import org.junit.Assert;
 import org.junit.Assume;
@@ -26,6 +29,9 @@ import org.junit.BeforeClass;
 import org.junit.Test;
 
 import org.apache.catalina.core.OpenSSLLifecycleListener;
+import org.apache.tomcat.util.net.SSLHostConfig;
+import org.apache.tomcat.util.net.SSLHostConfigCertificate;
+import org.apache.tomcat.util.net.SSLHostConfigCertificate.Type;
 import org.apache.tomcat.util.openssl.openssl_h;
 import org.apache.tomcat.util.openssl.openssl_h_Macros;
 
@@ -49,5 +55,14 @@ public class TestOpenSSLContextAlpn {
         } finally {
             openssl_h.SSL_CTX_free(sslCtx);
         }
+    }
+
+
+    @Test
+    public void testEmptyAlpnProtocolRejected() {
+        SSLHostConfig sslHostConfig = new SSLHostConfig();
+        sslHostConfig.setEnabledProtocols(new String[] { "TLSv1.2", "TLSv1.3" });
+        SSLHostConfigCertificate certificate = new SSLHostConfigCertificate(sslHostConfig, Type.RSA);
+        Assert.assertThrows(SSLException.class, () -> new OpenSSLContext(certificate, List.of("")));
     }
 }

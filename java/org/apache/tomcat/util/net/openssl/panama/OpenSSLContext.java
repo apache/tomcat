@@ -328,6 +328,9 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                 negotiableProtocolsBytes = new ArrayList<>(negotiableProtocols.size() + 1);
                 for (String negotiableProtocol : negotiableProtocols) {
                     byte[] negotiableProtocolBytes = negotiableProtocol.getBytes(StandardCharsets.UTF_8);
+                    if (negotiableProtocolBytes.length == 0) {
+                        throw new IllegalArgumentException(sm.getString("openssl.alpn.empty"));
+                    }
                     if (negotiableProtocolBytes.length > 255) {
                         throw new IllegalArgumentException(sm.getString("openssl.alpn.tooLong", negotiableProtocol));
                     }
