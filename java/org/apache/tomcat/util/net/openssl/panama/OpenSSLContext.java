@@ -1057,6 +1057,10 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                 MemorySegment sessionPointerSegment =
                         sessionPointer.reinterpret(ValueLayout.ADDRESS.byteSize(), localArena, null);
                 sessionPointerSegment.set(ValueLayout.ADDRESS, 0, MemorySegment.NULL);
+                identity.reinterpret(ValueLayout.ADDRESS.byteSize(), localArena, null)
+                        .set(ValueLayout.ADDRESS, 0, MemorySegment.NULL);
+                identityLength.reinterpret(ValueLayout.JAVA_LONG.byteSize(), localArena, null)
+                        .set(ValueLayout.JAVA_LONG, 0, 0L);
 
                 String[] selectedIdentity = new String[1];
                 int[] cipherSuite = new int[1];
@@ -1074,6 +1078,10 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                 if (MemorySegment.NULL.equals(cipher)
                         || !Constants.SSL_PROTO_TLSv1_3.equals(SSL_CIPHER_get_version(cipher).getString(0))) {
                     return 0;
+                }
+                if (!isPskDigestCompatible(cipher, md)) {
+                    // Ignore an incompatible PSK so OpenSSL can try another PSK or a full handshake.
+                    return 1;
                 }
 
                 MemorySegment session = SSL_SESSION_new();
@@ -1195,6 +1203,12 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
     private static final String SSL_TXT_DSS = "DSS";
     private static final String SSL_TXT_ECDH = "ECDH";
     private static final String SSL_TXT_ECDSA = "ECDSA";
+
+    static boolean isPskDigestCompatible(MemorySegment cipher, MemorySegment md) {
+        return MemorySegment.NULL.equals(md) ||
+                SSL_CIPHER_get_handshake_digest(cipher).address() == md.address();
+    }
+
 
     static void checkTrusted(X509TrustManager trustManager, boolean clientMode, X509Certificate[] chain,
             String authMethod) throws CertificateException {
