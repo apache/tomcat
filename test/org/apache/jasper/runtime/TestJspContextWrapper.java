@@ -82,4 +82,20 @@ public class TestJspContextWrapper extends TomcatBaseTest {
         Assert.assertTrue(result, result.contains("JSP count: 1"));
         Assert.assertTrue(result, result.contains("Tag count: 1"));
     }
+
+    @Test
+    public void testRemoveAttributeAfterSessionInvalidated() throws Exception {
+        getTomcatInstanceTestWebapp(false, true);
+
+        ByteChunk out = new ByteChunk();
+
+        int rc = getUrl("http://localhost:" + getPort() + "/test/jsp/jspcontext/remove-after-invalidate.jsp", out,
+                null);
+
+        Assert.assertEquals(HttpServletResponse.SC_OK, rc);
+
+        String result = out.toString();
+
+        Assert.assertTrue(result, result.contains("application=null"));
+    }
 }
