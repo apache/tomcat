@@ -534,6 +534,7 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
         }
         boolean success = true;
         Exception cause = null;
+        long sslCtxAddress = state.sslCtx.address();
         try (var localArena = Arena.ofConfined()) {
             if (sslHostConfig.getInsecureRenegotiation()) {
                 openssl_h_Compatibility.SSL_CTX_set_options(state.sslCtx, SSL_OP_ALLOW_UNSAFE_LEGACY_RENEGOTIATION());
@@ -603,7 +604,11 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                 certificate.setCertificateKeyManager(
                         OpenSSLUtil.chooseKeyManager(kms, certificate.getCertificateFile() == null));
 
-                success = addCertificate(certificate, localArena);
+                if (!addCertificate(certificate, localArena)) {
+                    String certificateName = certificate.getCertificateFile() == null ?
+                            certificate.getCertificateKeyAliasOrDefault() : certificate.getCertificateFile();
+                    throw new SSLException(sm.getString("openssl.errorLoadingCertificate", certificateName));
+                }
             }
 
             // Client certificate verification
@@ -792,6 +797,11 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
             success = false;
         }
         if (!success) {
+            if (Long.valueOf(sslCtxAddress).equals(sslHostConfig.getOpenSslContext())) {
+                sslHostConfig.setOpenSslContext(null);
+            }
+            sessionContext = null;
+            initialized = false;
             destroy();
             throw new KeyManagementException(sm.getString("openssl.errorSSLCtxInit"), cause);
         }
