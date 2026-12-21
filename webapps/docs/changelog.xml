@@ -549,6 +549,13 @@
         such as <code>secure=false</code> replaced the <code>Secure</code>
         attribute set for a secure request. (abernal)
       </fix>
+      <fix>
+        <bug>70401</bug>: Make <code>NamingContext.close()</code> a no-op on
+        a read-only context instead of throwing
+        <code>OperationNotSupportedException</code>. The Jakarta EE TCK calls
+        <code>close()</code> on <code>java:comp/env</code> and expects it to
+        succeed. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">

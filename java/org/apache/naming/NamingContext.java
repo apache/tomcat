@@ -462,7 +462,7 @@ public class NamingContext implements Context {
 
     @Override
     public void close() throws NamingException {
-        if (!checkWritable()) {
+        if (!isWritable()) {
             return;
         }
         env.clear();
