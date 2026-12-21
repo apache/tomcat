@@ -791,12 +791,7 @@ public final class CertificateLoader {
                                     // length straight into EVP_BytesToKey, so
                                     // reporting the terminator as a password byte
                                     // derives a different (wrong) key. The NUL
-                                    // itself is copied and can stay in buf. Note:
-                                    // the upstream-derived PasswordCallback in
-                                    // OpenSSLContext still reports the terminator
-                                    // as a password byte (byteSize(), including the
-                                    // NUL) - a known upstream inconsistency with
-                                    // this, correct, contract; not replicated here.
+                                    // itself is copied and can stay in buf.
                                     return (int) passwordNative.byteSize() - 1;
                                 }
                             }, arena),
