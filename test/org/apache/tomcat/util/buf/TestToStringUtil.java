@@ -22,6 +22,7 @@ import java.net.URL;
 import java.net.URLClassLoader;
 
 import org.junit.Assert;
+import org.junit.Assume;
 import org.junit.Test;
 
 import org.apache.tomcat.util.res.StringManager;
@@ -82,6 +83,9 @@ public class TestToStringUtil {
     private void doTestSystemClassLoader(String classPath, String expectedEntries) {
         ClassLoader system = ClassLoader.getSystemClassLoader();
         ClassLoader platform = ClassLoader.getPlatformClassLoader();
+        // A system class loader configured with java.system.class.loader has a different type or different parents
+        Assume.assumeTrue("The system class loader is not the default one",
+                !(system instanceof URLClassLoader) && system.getParent() == platform);
         String original = System.getProperty("java.class.path");
         try {
             if (classPath == null) {
@@ -93,7 +97,11 @@ public class TestToStringUtil {
             Assert.assertEquals(HEADER + loader(system) + expectedEntries + loader(platform) +
                     entry(sm.getString("toStringUtil.classpath.platform")), result);
         } finally {
-            System.setProperty("java.class.path", original);
+            if (original == null) {
+                System.clearProperty("java.class.path");
+            } else {
+                System.setProperty("java.class.path", original);
+            }
         }
     }
 
