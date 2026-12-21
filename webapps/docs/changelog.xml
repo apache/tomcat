@@ -1057,6 +1057,11 @@
         after the start or the end of the chunk was moved. (markt)
       </fix>
       <fix>
+        Do not enable compression for HTTP/2 responses that cannot have a body
+        (204, 205 and 304). Previously this caused the connection to be closed.
+        (abernal)
+      </fix>
+      <fix>
         Treat cookie attribute names as case insensitive in the
         <code>Rfc6265CookieProcessor</code> when generating the
         <code>Set-Cookie</code> header so that an attribute such as
