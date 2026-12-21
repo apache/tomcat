@@ -150,7 +150,7 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
 
     private boolean noOcspCheck = false;
     private boolean ocspSoftFail = true;
-    // 15s default - same as JSSE
+    // 15 seconds, matching JSSE
     private int ocspTimeout = 15000;
     private int ocspVerifyFlags = 0;
     private X509TrustManager x509TrustManager;
@@ -197,7 +197,6 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
 
     public OpenSSLContext(SSLHostConfigCertificate certificate, List<String> negotiableProtocols, boolean clientMode)
             throws SSLException {
-        // Check that OpenSSL was initialized
         if (!OpenSSLStatus.isInitialized()) {
             try {
                 OpenSSLLibrary.init();
@@ -217,7 +216,6 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
         List<byte[]> negotiableProtocolsBytes = null;
         boolean success = false;
         try {
-            // Create OpenSSLConfCmd context if used
             OpenSSLConf openSslConf = sslHostConfig.getOpenSslConf();
             if (openSslConf != null) {
                 if (log.isTraceEnabled()) {
@@ -325,10 +323,7 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
             // Set ssl_info_callback
             SSL_CTX_set_info_callback(sslCtx, SSL_set_info_callback$cb.allocate(new OpenSSLEngine.InfoCallback(), contextArena));
 
-            // Set server groups
-            // Note: It is also possible to override setSSLParameters in OpenSSLEngine to set the final
-            // list of groups per connection, but this is less efficient than setting the configured
-            // group list on the SSL context and letting OpenSSL figure it out.
+            // Set server groups; per-connection overrides are less efficient than using the context list
             if (sslHostConfig.getGroupList() != null) {
                 StringBuilder sb = new StringBuilder();
                 boolean first = true;
@@ -343,7 +338,6 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                 try (var localArena = Arena.ofConfined()) {
                     if (SSL_CTX_set1_groups_list(sslCtx, localArena.allocateFrom(sb.toString())) <= 0) {
                         logLastError("openssl.errorSettingGroups");
-                        // Consider this is not fatal
                     }
                 }
             }
@@ -373,12 +367,10 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
             this.negotiableProtocols = negotiableProtocolsBytes;
             state = new ContextState(sslCtx, confCtx);
             /*
-             * When an SSLHostConfig is replaced at runtime, it is not possible to call destroy() on the associated
-             * OpenSSLContext since it is likely that there will be in-progress connections using the OpenSSLContext. A
-             * reference chain has been deliberately established (see OpenSSLSessionContext) to ensure that the
-             * OpenSSLContext remains ineligible for GC while those connections are alive. Once those connections
-             * complete, the OpenSSLContext will become eligible for GC and the memory session will ensure that the
-             * associated native resources are cleaned up.
+             * When an SSLHostConfig is replaced at runtime, the old OpenSSLContext is deliberately not destroyed
+             * because in-progress connections may still be using it. A reference chain (see OpenSSLSessionContext)
+             * keeps the context reachable while those connections are alive. Once they complete, the context becomes
+             * eligible for GC and the native state/arena cleanup releases the associated native resources.
              */
             cleanable = cleaner.register(this, state);
 
@@ -389,11 +381,21 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
     }
 
 
+    /**
+     * Returns the fallback application protocol used for new engines.
+     *
+     * @return the fallback application protocol
+     */
     public String getEnabledProtocol() {
         return enabledProtocol;
     }
 
 
+    /**
+     * Sets the fallback application protocol used for new engines.
+     *
+     * @param protocol the protocol, or {@code null} to restore the default
+     */
     public void setEnabledProtocol(String protocol) {
         enabledProtocol = (protocol == null) ? defaultProtocol : protocol;
     }
@@ -449,7 +451,6 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                         ok = false;
                     }
                     if (code == SSL_CONF_TYPE_FILE()) {
-                        // Check file
                         File file = new File(value);
                         if (!file.isFile() || !file.canRead()) {
                             log.error(sm.getString("opensslconf.badFile", name, value));
@@ -457,7 +458,6 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                         }
                     }
                     if (code == SSL_CONF_TYPE_DIR()) {
-                        // Check dir
                         File file = new File(value);
                         if (!file.isDirectory()) {
                             log.error(sm.getString("opensslconf.badDirectory", name, value));
@@ -503,17 +503,14 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                 log.trace(sm.getString("opensslconf.applyCommand", name, value));
             }
             try (var localArena = Arena.ofConfined()) {
+                // Tomcat internal settings are applied directly rather than through OpenSSLConf.
                 if (name.equals(OpenSSLConfCmd.NO_OCSP_CHECK)) {
-                    // Ignore - Tomcat internal - set directly
                     rc = 1;
                 } else if (name.equals(OpenSSLConfCmd.OCSP_SOFT_FAIL)) {
-                    // Ignore - Tomcat internal - set directly
                     rc = 1;
                 } else if (name.equals(OpenSSLConfCmd.OCSP_TIMEOUT)) {
-                    // Ignore - Tomcat internal - set directly
                     rc = 1;
                 } else if (name.equals(OpenSSLConfCmd.OCSP_VERIFY_FLAGS)) {
-                    // Ignore - Tomcat internal - set directly
                     rc = 1;
                 } else {
                     openssl_h.ERR_clear_error();
@@ -537,7 +534,6 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                 log.trace(sm.getString("opensslconf.resultCommand", name, value, Integer.toString(rc)));
             }
         }
-        // rc = SSLConf.finish(confCtx);
         rc = SSL_CONF_CTX_finish(state.confCtx);
         if (rc <= 0) {
             log.error(sm.getString("opensslconf.finishFailed", Integer.toString(rc)));
@@ -552,7 +548,7 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
     /**
      * Set up the SSL_CTX.
      *
-     * @param kms Must contain a KeyManager of the type {@code OpenSSLKeyManager}
+     * @param kms The key managers, which must include a {@code JSSEKeyManager} or another {@code X509KeyManager}
      * @param tms Must contain a TrustManager of the type {@code X509TrustManager}
      * @param sr  Is not used for this implementation.
      *
@@ -577,8 +573,7 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                 openssl_h_Compatibility.SSL_CTX_clear_options(state.sslCtx, SSL_OP_ALLOW_UNSAFE_LEGACY_RENEGOTIATION());
             }
 
-            // Use server's preference order for ciphers (rather than
-            // client's)
+            // Use the server's cipher preference order
             if (sslHostConfig.getHonorCipherOrder()) {
                 openssl_h_Compatibility.SSL_CTX_set_options(state.sslCtx, SSL_OP_CIPHER_SERVER_PREFERENCE());
             } else {
@@ -602,7 +597,6 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
             boolean ciphersSet = false;
             String tls12Warning = null;
             String tls13Warning = null;
-            // List the ciphers that the client is permitted to negotiate
             if (minTlsVersion <= TLS1_2_VERSION()) {
                 if (SSL_CTX_set_cipher_list(state.sslCtx,
                         localArena.allocateFrom(applyCipherPolicy(sslHostConfig.getCiphers()))) <= 0) {
@@ -771,10 +765,8 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                 errMessage = OpenSSLLibrary.getLastError();
             }
 
-            // Apply OpenSSLConfCmd if used
             OpenSSLConf openSslConf = sslHostConfig.getOpenSslConf();
             if (openSslConf != null && !MemorySegment.NULL.equals(state.confCtx)) {
-                // Check OpenSSLConfCmd if used
                 if (log.isTraceEnabled()) {
                     log.trace(sm.getString("openssl.checkConf"));
                 }
@@ -836,7 +828,6 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                         log.warn(sm.getString("engine.failedCipherSuite", sslHostConfig.getCipherSuites()));
                     }
                 }
-                // Reconfigure the enabled ciphers
                 sslHostConfig.setEnabledCiphers(getCiphers(state.sslCtx));
             }
 
@@ -863,6 +854,11 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
     }
 
 
+    /**
+     * Returns the native SSL context.
+     *
+     * @return the native SSL context segment, owned by this context and not to be freed by the caller
+     */
     public MemorySegment getSSLContext() {
         return state.sslCtx;
     }
@@ -1268,12 +1264,7 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
 
 
     private static String getCipherAuthenticationMethod(int auth, int kx) {
-        // Mirrors the computation Tomcat Native performs for the JNI based
-        // implementation: a switch on the key exchange NID of the current
-        // cipher, using the authentication NID to disambiguate where
-        // required. Combinations without a JSSE authentication type,
-        // including the TLS 1.3 "any" values, result in "UNKNOWN" there and
-        // do so here.
+        // Match the JNI authentication-method mapping, including UNKNOWN for unsupported combinations.
         return switch (kx) {
             case NID_kx_rsa -> SSL_TXT_RSA;
             case NID_kx_dhe -> switch (auth) {
@@ -1309,7 +1300,6 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                     try (var localArena = Arena.ofConfined()) {
                         MemorySegment callbackPasswordNative = localArena.allocateFrom(callbackPassword);
                         if (callbackPasswordNative.byteSize() > bufsiz) {
-                            // The password is too long
                             log.error(sm.getString("openssl.passwordTooLong"));
                         } else {
                             MemorySegment bufSegment = buf.reinterpret(bufsiz, localArena, null);
@@ -1327,8 +1317,17 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
     }
 
 
+    /**
+     * Loads and applies a certificate and its private key to the SSL context.
+     *
+     * @param certificate the certificate configuration
+     * @param localArena the arena used for temporary native allocations
+     *
+     * @return {@code true} if loading and applying succeeded, {@code false} otherwise
+     *
+     * @throws Exception if an error occurs
+     */
     public boolean addCertificate(SSLHostConfigCertificate certificate, Arena localArena) throws Exception {
-        // Load Server key and certificate
         if (certificate.getCertificateFile() != null) {
             // Pick right key password
             String keyPassToUse;
@@ -1645,7 +1644,6 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                     return false;
                 }
                 if (!openssl_h_Compatibility.OPENSSL3) {
-                    // Set callback for DH parameters
                     SSL_CTX_set_tmp_dh_callback(state.sslCtx,
                             SSL_CTX_set_tmp_dh_callback$dh.allocate(new TmpDHCallback(), contextArena));
                 } else {
@@ -1687,7 +1685,6 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                 BIO_free(keyBIO);
             }
         }
-        // Set revocation
         boolean crlPresent = false;
         MemorySegment certificateStore = SSL_CTX_get_cert_store(state.sslCtx);
         if (sslHostConfig.getCertificateRevocationListFile() != null) {
