@@ -1008,6 +1008,11 @@
         implementation for required and optional-without-CA client certificate
         authentication. (remm)
       </fix>
+      <fix>
+        Prevent exceptions from escaping FFM callbacks in the OpenSSL
+        implementation, which could terminate the JVM during a TLS handshake.
+        (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
