@@ -643,7 +643,7 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                 // Client certificate verification based on custom trust managers
                 x509TrustManager = chooseTrustManager(tms);
                 SSL_CTX_set_cert_verify_callback(state.sslCtx, SSL_CTX_set_cert_verify_callback$cb
-                        .allocate(new CertVerifyCallback(x509TrustManager), contextArena), state.sslCtx);
+                        .allocate(new CertVerifyCallback(x509TrustManager, clientMode), contextArena), state.sslCtx);
 
                 // Pass along the DER encoded certificates of the accepted client
                 // certificate issuers, so that their subjects can be presented
@@ -731,8 +731,12 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
             }
 
             if (negotiableProtocols != null && !negotiableProtocols.isEmpty()) {
-                SSL_CTX_set_alpn_select_cb(state.sslCtx, SSL_CTX_set_alpn_select_cb$cb
-                        .allocate(new ALPNSelectCallback(negotiableProtocols), contextArena), state.sslCtx);
+                if (clientMode) {
+                    setAlpnProtocols(negotiableProtocols);
+                } else {
+                    SSL_CTX_set_alpn_select_cb(state.sslCtx, SSL_CTX_set_alpn_select_cb$cb
+                            .allocate(new ALPNSelectCallback(negotiableProtocols), contextArena), state.sslCtx);
+                }
             }
 
             // Log any non fatal init errors
@@ -1048,9 +1052,11 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
 
     private static class CertVerifyCallback implements SSL_CTX_set_cert_verify_callback$cb.Function {
         private final X509TrustManager x509TrustManager;
+        private final boolean clientMode;
 
-        CertVerifyCallback(X509TrustManager x509TrustManager) {
+        CertVerifyCallback(X509TrustManager x509TrustManager, boolean clientMode) {
             this.x509TrustManager = x509TrustManager;
+            this.clientMode = clientMode;
         }
 
         @Override
@@ -1086,7 +1092,7 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                 String authMethod = (MemorySegment.NULL.equals(cipher)) ? "UNKNOWN" :
                         getCipherAuthenticationMethod(SSL_CIPHER_get_auth_nid(cipher), SSL_CIPHER_get_kx_nid(cipher));
                 X509Certificate[] peerCerts = certificates(certificateChain);
-                x509TrustManager.checkClientTrusted(peerCerts, authMethod);
+                checkTrusted(x509TrustManager, clientMode, peerCerts, authMethod);
                 OpenSSLEngine.markPostHandshakeAuthComplete(ssl);
                 return 1;
             } catch (Throwable t) {
@@ -1113,6 +1119,16 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
     private static final String SSL_TXT_DSS = "DSS";
     private static final String SSL_TXT_ECDH = "ECDH";
     private static final String SSL_TXT_ECDSA = "ECDSA";
+
+    static void checkTrusted(X509TrustManager trustManager, boolean clientMode, X509Certificate[] chain,
+            String authMethod) throws CertificateException {
+        if (clientMode) {
+            trustManager.checkServerTrusted(chain, authMethod);
+        } else {
+            trustManager.checkClientTrusted(chain, authMethod);
+        }
+    }
+
 
     private static String getCipherAuthenticationMethod(int auth, int kx) {
         // Mirrors the computation Tomcat Native performs for the JNI based
@@ -1374,6 +1390,31 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
             X509_free(chainCert);
         }
         return ok;
+    }
+
+
+    private void setAlpnProtocols(List<byte[]> protocols) throws SSLException {
+        int length = 0;
+        for (byte[] protocol : protocols) {
+            length += protocol.length + 1;
+        }
+        try (var localArena = Arena.ofConfined()) {
+            MemorySegment alpnProtos = localArena.allocate(length);
+            int offset = 0;
+            for (byte[] protocol : protocols) {
+                alpnProtos.set(ValueLayout.JAVA_BYTE, offset, (byte) protocol.length);
+                offset++;
+                alpnProtos.asSlice(offset, protocol.length).copyFrom(MemorySegment.ofArray(protocol));
+                offset += protocol.length;
+            }
+            try {
+                if (SSL_CTX_set_alpn_protos(state.sslCtx, alpnProtos, length) != 0) {
+                    throw new SSLException(sm.getString("openssl.errorSettingAlpn"));
+                }
+            } catch (NoClassDefFoundError | UnsatisfiedLinkError e) {
+                throw new SSLException(sm.getString("openssl.errorSettingAlpn"), e);
+            }
+        }
     }
 
 
