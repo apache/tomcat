@@ -1453,12 +1453,15 @@ public class Request implements HttpServletRequest {
 
         // Convert a request-relative path to a context-relative one
         String servletPath = (String) getAttribute(RequestDispatcher.INCLUDE_SERVLET_PATH);
+        String pathInfo;
         if (servletPath == null) {
             servletPath = getServletPath();
+            pathInfo = getPathInfo();
+        } else {
+            pathInfo = (String) getAttribute(RequestDispatcher.INCLUDE_PATH_INFO);
         }
 
         // Add the path info, if there is any
-        String pathInfo = getPathInfo();
         String requestPath;
 
         if (pathInfo == null) {
