@@ -226,6 +226,8 @@ public final class Request {
 
         this.listener = listener;
 
+        ackOnBodyRead();
+
         // The container is responsible for the first call to
         // listener.onDataAvailable(). If isReady() returns true, the container
         // needs to call listener.onDataAvailable() from a new thread. If
@@ -980,15 +982,23 @@ public final class Request {
      * @throws IOException If an I/O error occurs during the copy
      */
     public int doRead(ApplicationBufferHandler handler) throws IOException {
-        if (getBytesRead() == 0 && !response.isCommitted()) {
-            action(ActionCode.ACK, ContinueResponseTiming.ON_REQUEST_BODY_READ);
-        }
+        ackOnBodyRead();
 
         int n = inputBuffer.doRead(handler);
         if (n > 0) {
             bytesRead += n;
         }
         return n;
+    }
+
+
+    /*
+     * Send the 100 response, if required, before the application first reads the request body.
+     */
+    private void ackOnBodyRead() {
+        if (getBytesRead() == 0 && !response.isCommitted()) {
+            action(ActionCode.ACK, ContinueResponseTiming.ON_REQUEST_BODY_READ);
+        }
     }
 
 
