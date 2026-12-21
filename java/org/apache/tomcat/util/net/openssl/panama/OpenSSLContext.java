@@ -388,6 +388,7 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                 } else if (name.equals(OpenSSLConfCmd.OCSP_VERIFY_FLAGS)) {
                     ok = true;
                 } else {
+                    openssl_h.ERR_clear_error();
                     int code = SSL_CONF_cmd_value_type(state.confCtx, localArena.allocateFrom(name));
                     ok = true;
                     String errorMessage = OpenSSLLibrary.getLastError();
@@ -467,6 +468,7 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                     // Ignore - Tomcat internal - set directly
                     rc = 1;
                 } else {
+                    openssl_h.ERR_clear_error();
                     rc = SSL_CONF_cmd(state.confCtx, localArena.allocateFrom(name), localArena.allocateFrom(value));
                     String errorMessage = OpenSSLLibrary.getLastError();
                     if (rc <= 0 || errorMessage != null) {
