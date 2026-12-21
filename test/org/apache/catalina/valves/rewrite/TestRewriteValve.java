@@ -1138,6 +1138,58 @@ public class TestRewriteValve extends TomcatBaseTest {
 
 
     @Test
+    public void testHostValveNoContextFileCondition() throws Exception {
+        doTestHostValveNoContext("%{REQUEST_URI} !-f");
+    }
+
+
+    @Test
+    public void testHostValveNoContextDirectoryCondition() throws Exception {
+        doTestHostValveNoContext("%{REQUEST_URI} -d");
+    }
+
+
+    @Test
+    public void testHostValveNoContextSizeCondition() throws Exception {
+        doTestHostValveNoContext("%{REQUEST_URI} -s");
+    }
+
+
+    @Test
+    public void testHostValveNoContextDocumentRoot() throws Exception {
+        doTestHostValveNoContext("%{DOCUMENT_ROOT} ^$");
+    }
+
+
+    @Test
+    public void testHostValveNoContextContextPath() throws Exception {
+        doTestHostValveNoContext("%{CONTEXT_PATH} ^$");
+    }
+
+
+    @Test
+    public void testHostValveNoContextScriptFilename() throws Exception {
+        doTestHostValveNoContext("%{SCRIPT_FILENAME} ^$");
+    }
+
+
+    private void doTestHostValveNoContext(String condition) throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        RewriteValve rewriteValve = new RewriteValve();
+        tomcat.getHost().getPipeline().addValve(rewriteValve);
+        rewriteValve.setConfiguration("RewriteCond " + condition + "\nRewriteRule ^/favicon.ico$ /other [L]");
+
+        tomcat.start();
+
+        // There is no web application to map the request to
+        int rc = getUrl("http://localhost:" + getPort() + "/favicon.ico", new ByteChunk(), null);
+
+        Assert.assertEquals(HttpServletResponse.SC_NOT_FOUND, rc);
+    }
+
+
+    @Test
     public void testRedirectNoescapeKeepsOriginalQueryEncoded() throws Exception {
         doTestRedirect("RewriteRule ^/from/(.*)$ /to/$1 [R,NE]", "/redirect/from/b?q=a%26b%3Dc",
                 "/redirect/to/b?q=a%26b%3Dc", 302);
