@@ -1051,6 +1051,10 @@
         Honor configured DH parameters for certificates with undefined type in
         the FFM OpenSSL implementation. (remm)
       </fix>
+      <fix>
+        Enable the FFM OpenSSL session cache when a nonnegative cache size is
+        configured, matching Tomcat Native. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
