@@ -246,6 +246,9 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                     throw new Exception(sm.getString("openssl.invalidSslProtocol", enabledProtocol));
                 }
             }
+            if (protocol == SSL_PROTOCOL_NONE) {
+                throw new SSLException(sm.getString("openssl.noProtocol"));
+            }
             // Set maximum and minimum protocol versions
             int prot = SSL2_VERSION();
             if ((protocol & SSL_PROTOCOL_TLSV1_3) > 0) {
@@ -260,7 +263,9 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                 prot = SSL3_VERSION();
             }
             maxTlsVersion = prot;
-            SSL_CTX_set_max_proto_version(sslCtx, prot);
+            if (SSL_CTX_set_max_proto_version(sslCtx, prot) <= 0) {
+                throw new SSLException(sm.getString("openssl.errorSettingProtocol", Integer.toHexString(prot)));
+            }
             if (prot == TLS1_3_VERSION() && (protocol & SSL_PROTOCOL_TLSV1_2) > 0) {
                 prot = TLS1_2_VERSION();
             }
@@ -274,7 +279,9 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                 prot = SSL3_VERSION();
             }
             minTlsVersion = prot;
-            SSL_CTX_set_min_proto_version(sslCtx, prot);
+            if (SSL_CTX_set_min_proto_version(sslCtx, prot) <= 0) {
+                throw new SSLException(sm.getString("openssl.errorSettingProtocol", Integer.toHexString(prot)));
+            }
 
             // Disable compression, usually unsafe
             openssl_h_Compatibility.SSL_CTX_set_options(sslCtx, SSL_OP_NO_COMPRESSION());
