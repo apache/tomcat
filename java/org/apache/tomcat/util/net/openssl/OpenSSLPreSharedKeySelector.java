@@ -46,6 +46,11 @@ public class OpenSSLPreSharedKeySelector implements PreSharedKeySelector {
      *             multiple pre-shared keys share the same identity
      */
     public OpenSSLPreSharedKeySelector(Set<SSLHostConfigPreSharedKey> psks) {
+        this(psks, false);
+    }
+
+
+    private OpenSSLPreSharedKeySelector(Set<SSLHostConfigPreSharedKey> psks, boolean detached) {
         for (SSLHostConfigPreSharedKey psk : psks) {
             if (psk.getIdentity() == null) {
                 throw new IllegalArgumentException(sm.getString("opensslPreSharedKeySelector.identity.missing"));
@@ -54,12 +59,36 @@ public class OpenSSLPreSharedKeySelector implements PreSharedKeySelector {
             if (key == null || key.length == 0) {
                 throw new IllegalArgumentException(sm.getString("opensslPreSharedKeySelector.key.missing"));
             }
-            SSLHostConfigPreSharedKey old = identityToKeyMap.put(psk.getIdentity(), psk);
+            SSLHostConfigPreSharedKey old = identityToKeyMap.put(psk.getIdentity(), detached ? detach(psk) : psk);
             if (old != null) {
                 throw new IllegalArgumentException(sm.getString("opensslPreSharedKeySelector.identity.duplicate",
-                        psk.getIdentity(), psk.getSSLHostConfig().getHostName()));
+                        psk.getIdentity(), psk.getSSLHostConfig() == null ? null : psk.getSSLHostConfig().getHostName()));
             }
         }
+    }
+
+
+    /**
+     * Creates a selector containing a detached snapshot of the supplied pre-shared keys. The selector does not
+     * retain the supplied host configuration, allowing it to be used by native callbacks without forming a
+     * retention cycle back to the SSL context.
+     *
+     * @param psks The pre-shared keys to select from
+     * @return A selector backed by detached key material
+     * @throws IllegalArgumentException if a pre-shared key is missing its identity or key, or if
+     *             multiple pre-shared keys share the same identity
+     */
+    public static OpenSSLPreSharedKeySelector createDetached(Set<SSLHostConfigPreSharedKey> psks) {
+        return new OpenSSLPreSharedKeySelector(psks, true);
+    }
+
+
+    private static SSLHostConfigPreSharedKey detach(SSLHostConfigPreSharedKey psk) {
+        SSLHostConfigPreSharedKey result = new SSLHostConfigPreSharedKey(null);
+        result.setIdentity(psk.getIdentity());
+        result.setKey(psk.getKey());
+        result.setDigest(psk.getDigest());
+        return result;
     }
 
     @Override
