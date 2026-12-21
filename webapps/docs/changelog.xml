@@ -510,6 +510,11 @@
         <code>LoadBalancerDrainingValve</code> removes the session cookie,
         otherwise the client retains the cookie. (abernal)
       </fix>
+      <fix>
+        Resolve redirect locations that consist only of a query string and/or
+        fragment, or are empty, against the full request URI rather than its
+        parent path when generating an absolute URL. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">

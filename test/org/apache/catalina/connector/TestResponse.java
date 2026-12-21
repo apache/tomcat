@@ -41,6 +41,7 @@ import org.apache.tomcat.unittest.TesterRequest;
 import org.apache.tomcat.util.buf.ByteChunk;
 import org.apache.tomcat.util.collections.CaseInsensitiveKeyMap;
 import org.apache.tomcat.util.descriptor.web.ErrorPage;
+import org.apache.tomcat.util.http.Method;
 
 /**
  * Test case for {@link Request}.
@@ -595,6 +596,23 @@ public class TestResponse extends TomcatBaseTest {
 
 
     @Test
+    public void testEncodeURLEmpty() throws Exception {
+        Request req = new TesterRequest(true, "/level1/level2/foo.html") {
+            @Override
+            public String getQueryString() {
+                return "t=q";
+            }
+        };
+        req.setRequestedSessionId("1234");
+        req.setRequestedSessionURL(true);
+        Response resp = new Response();
+        resp.setRequest(req);
+
+        Assert.assertEquals("http://localhost:8080/level1/level2/foo.html;jsessionid=1234?t=q", resp.encodeURL(""));
+    }
+
+
+    @Test
     public void testSendRedirect01() throws Exception {
         doTestSendRedirect("../foo", "../foo");
     }
@@ -629,6 +647,56 @@ public class TestResponse extends TomcatBaseTest {
         response.sendRedirect(input);
         String location = response.getHeader("Location");
         Assert.assertEquals(expectedLocation, location);
+    }
+
+
+    @Test
+    public void testSendRedirectQueryOnly() throws Exception {
+        doTestAbsoluteRedirect("?step=2", "/dir/page?step=2");
+    }
+
+
+    @Test
+    public void testSendRedirectEmpty() throws Exception {
+        doTestAbsoluteRedirect("", "/dir/page?t=q");
+    }
+
+
+    @Test
+    public void testSendRedirectFragmentOnly() throws Exception {
+        doTestAbsoluteRedirect("#frag", "/dir/page?t=q#frag");
+    }
+
+
+    @Test
+    public void testSendRedirectRelativePath() throws Exception {
+        doTestAbsoluteRedirect("other", "/dir/other");
+    }
+
+
+    private void doTestAbsoluteRedirect(String location, String expectedLocation) throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        Context ctx = getProgrammaticRootContext();
+        ctx.setUseRelativeRedirects(false);
+        Tomcat.addServlet(ctx, "redirect", new HttpServlet() {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+                resp.sendRedirect(location);
+            }
+        });
+        ctx.addServletMapping("/dir/page", "redirect");
+
+        tomcat.start();
+
+        Map<String,List<String>> resHead = new CaseInsensitiveKeyMap<>();
+        int rc = methodUrl("http://localhost:" + getPort() + "/dir/page?t=q", new ByteChunk(),
+                DEFAULT_CLIENT_TIMEOUT_MS, null, resHead, Method.GET, false);
+
+        Assert.assertEquals(HttpServletResponse.SC_FOUND, rc);
+        Assert.assertEquals("http://localhost:" + getPort() + expectedLocation, resHead.get("Location").get(0));
     }
 
 
