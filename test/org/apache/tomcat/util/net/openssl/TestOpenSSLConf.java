@@ -178,6 +178,31 @@ public class TestOpenSSLConf extends TomcatBaseTest {
 
 
     @Test
+    public void testProtocolBoundsAffectEnabledProtocols() throws Exception {
+        initOpenSSL();
+        SSLHostConfig sslHostConfig = initOpenSSLConfCmd("MinProtocol", "TLSv1.2", "MaxProtocol", "TLSv1.2");
+        List<String> protocols = Arrays.asList(sslHostConfig.getEnabledProtocols());
+        Assert.assertTrue(protocols.contains("TLSv1.2"));
+        Assert.assertFalse(protocols.contains("TLSv1.3"));
+        Assert.assertFalse(protocols.contains("TLSv1.1"));
+    }
+
+
+    @Test
+    public void testProtocolRangeChangeConfiguresTls13Ciphers() throws Exception {
+        initOpenSSL();
+        Assume.assumeTrue(hasTLS13());
+        SSLHostConfig sslHostConfig = getTomcatInstance().getConnector().findSslHostConfigs()[0];
+        sslHostConfig.setProtocols("TLSv1.2");
+        OpenSSLConf conf = new OpenSSLConf();
+        conf.addCmd(new OpenSSLConfCmd("MaxProtocol", "TLSv1.3"));
+        sslHostConfig.setOpenSslConf(conf);
+        getTomcatInstance().start();
+        Assert.assertTrue(Arrays.asList(sslHostConfig.getEnabledCiphers()).contains("TLS_AES_256_GCM_SHA384"));
+    }
+
+
+    @Test
     public void testOpenSSLConfCmdProtocol() throws Exception {
         initOpenSSL();
         Set<String> disabledProtocols = new HashSet<>(Arrays.asList(DISABLED_PROTOCOLS));
