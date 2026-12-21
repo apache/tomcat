@@ -18,6 +18,8 @@ package org.apache.tomcat.util.net.openssl.panama;
 
 import java.security.KeyManagementException;
 
+import javax.net.ssl.SSLEngine;
+
 import org.junit.Assert;
 import org.junit.Assume;
 import org.junit.BeforeClass;
@@ -31,6 +33,7 @@ import org.apache.tomcat.util.net.SSLHostConfigCertificate.Type;
 public class TestOpenSSLContextLifecycle {
 
     private static final String DESTROYED_MESSAGE = "SSL context has been destroyed";
+    private static final String NOT_INITIALIZED_MESSAGE = "SSL context is not initialized";
 
 
     @BeforeClass
@@ -60,6 +63,24 @@ public class TestOpenSSLContextLifecycle {
                     Assert.assertThrows(KeyManagementException.class, () -> context.init(null, null, null));
             Assert.assertEquals(DESTROYED_MESSAGE, exception.getMessage());
         } finally {
+            context.destroy();
+        }
+    }
+
+
+    @Test
+    public void testCreateEngineBeforeInitializationIsRejected() throws Exception {
+        OpenSSLContext context = createContext(null);
+        SSLEngine engine = null;
+        try {
+            engine = context.createSSLEngine();
+            Assert.fail("Engine creation must require initialization");
+        } catch (IllegalStateException e) {
+            Assert.assertEquals(NOT_INITIALIZED_MESSAGE, e.getMessage());
+        } finally {
+            if (engine != null) {
+                ((OpenSSLEngine) engine).shutdown();
+            }
             context.destroy();
         }
     }
