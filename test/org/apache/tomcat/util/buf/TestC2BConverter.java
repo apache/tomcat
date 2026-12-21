@@ -483,6 +483,76 @@ public class TestC2BConverter {
 
 
     @Test
+    public void testReusedInputArrayBuffer() throws Exception {
+        C2BConverter conv = new C2BConverter(StandardCharsets.UTF_8);
+        ByteBuffer out = emptyOutput(16);
+        char[] array = "abcdef".toCharArray();
+        conv.convert(CharBuffer.wrap(array, 2, 2), out);
+        Assert.assertEquals("6364", hex(out));
+        // The same array, starting before and ending after the previous input
+        CharBuffer in = CharBuffer.wrap(array);
+        conv.convert(in, out);
+        Assert.assertEquals("6364" + "616263646566", hex(out));
+        Assert.assertEquals(0, in.remaining());
+        // The same array, starting and ending before the end of the previous input
+        in = CharBuffer.wrap(array, 1, 2);
+        conv.convert(in, out);
+        Assert.assertEquals("6364" + "616263646566" + "6263", hex(out));
+        Assert.assertEquals(0, in.remaining());
+        Assert.assertFalse(conv.isUnderflow());
+    }
+
+
+    @Test
+    public void testReusedInputArrayChunk() throws Exception {
+        C2BConverter conv = new C2BConverter(StandardCharsets.UTF_8);
+        ByteChunk out = new ByteChunk(16);
+        char[] array = "abcdef".toCharArray();
+        CharChunk in = new CharChunk();
+        in.setChars(array, 2, 2);
+        conv.convert(in, out);
+        Assert.assertEquals("6364", hex(out));
+        // The same array, starting before and ending after the previous input
+        in.setChars(array, 0, 6);
+        conv.convert(in, out);
+        Assert.assertEquals("6364" + "616263646566", hex(out));
+        Assert.assertEquals(0, in.getLength());
+        // The same array, starting and ending before the end of the previous input
+        in.setChars(array, 1, 2);
+        conv.convert(in, out);
+        Assert.assertEquals("6364" + "616263646566" + "6263", hex(out));
+        Assert.assertEquals(0, in.getLength());
+        Assert.assertFalse(conv.isUnderflow());
+    }
+
+
+    @Test
+    public void testUnmappableReplacedBuffer() throws Exception {
+        C2BConverter conv = new C2BConverter(StandardCharsets.ISO_8859_1);
+        ByteBuffer out = emptyOutput(8);
+        // Neither the euro sign nor U+1F600 can be encoded and each is replaced with one question mark
+        CharBuffer in = CharBuffer.wrap(new char[] { 'a', '\u20ac', 'b', HIGH, LOW, 'c' });
+        conv.convert(in, out);
+        Assert.assertEquals("613f623f63", hex(out));
+        Assert.assertEquals(0, in.remaining());
+        Assert.assertFalse(conv.isUnderflow());
+    }
+
+
+    @Test
+    public void testUnmappableReplacedChunk() throws Exception {
+        C2BConverter conv = new C2BConverter(StandardCharsets.ISO_8859_1);
+        ByteChunk out = new ByteChunk(8);
+        // Neither the euro sign nor U+1F600 can be encoded and each is replaced with one question mark
+        CharChunk in = chars('a', '\u20ac', 'b', HIGH, LOW, 'c');
+        conv.convert(in, out);
+        Assert.assertEquals("613f623f63", hex(out));
+        Assert.assertEquals(0, in.getLength());
+        Assert.assertFalse(conv.isUnderflow());
+    }
+
+
+    @Test
     public void testRecycleDropsHeldBackCharacter() throws Exception {
         C2BConverter conv = new C2BConverter(StandardCharsets.UTF_8);
         ByteBuffer out = emptyOutput(8);
@@ -507,8 +577,8 @@ public class TestC2BConverter {
         String loggerName = C2BConverter.class.getName();
         Logger logger = Logger.getLogger(loggerName);
         try {
-            TesterLogValidationFilter filter = TesterLogValidationFilter.add(Level.WARNING,
-                    "Failed to reset instance of encoder for character set [x-test-reset-fails]",
+            // The log message is localized so only look for the name of the character set in it
+            TesterLogValidationFilter filter = TesterLogValidationFilter.add(Level.WARNING, "x-test-reset-fails",
                     "IllegalStateException", loggerName);
             conv.recycle();
             Assert.assertEquals(1, filter.getMessageCount());
