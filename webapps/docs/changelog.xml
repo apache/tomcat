@@ -493,6 +493,13 @@
         replaced and the values implement
         <code>HttpSessionBindingListener</code>. (abernal)
       </fix>
+      <fix>
+        Merge <code>async-supported</code> from web fragments for a servlet when
+        both the main web.xml and the fragment define a
+        <code>multipart-config</code>. A conflicting
+        <code>async-supported</code> value in such fragments is now reported as
+        an error. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
