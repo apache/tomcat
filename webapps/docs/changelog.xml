@@ -599,6 +599,12 @@
         Set <code>jakarta.servlet.async.mapping</code> from the original
         request, consistent with the other async request attributes. (abernal)
       </fix>
+      <fix>
+        Do not add a directory to the web application class loader cache of
+        resources that were not found when <code>getResourceAsStream()</code> is
+        called for it. Later calls to <code>getResource()</code> for that
+        directory returned <code>null</code>. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
