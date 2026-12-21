@@ -16,9 +16,11 @@
  */
 package org.apache.catalina.valves;
 
+import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -38,6 +40,7 @@ import org.junit.Assert;
 import org.junit.Test;
 
 import org.apache.catalina.Context;
+import org.apache.catalina.Valve;
 import org.apache.catalina.Wrapper;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.startup.TomcatBaseTest;
@@ -266,6 +269,82 @@ public class TestErrorReportValve extends TomcatBaseTest {
 
         Assert.assertEquals(res.toString(), "OK");
         Assert.assertEquals(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, rc);
+    }
+
+
+    @Test
+    public void testErrorPageFileAfterWriterUsed() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        Context ctx = getProgrammaticRootContext();
+        Tomcat.addServlet(ctx, "writeThenError", new WriteThenErrorServlet());
+        ctx.addServletMapping("/", "writeThenError");
+
+        tomcat.start();
+
+        File errorPage = new File(getTemporaryDirectory(), "custom404.html");
+        addDeleteOnTearDown(errorPage);
+        Files.write(errorPage.toPath(), "<html>CUSTOM_404</html>".getBytes(StandardCharsets.UTF_8));
+
+        ErrorReportValve valve = null;
+        for (Valve candidate : tomcat.getHost().getPipeline().getValves()) {
+            if (candidate instanceof ErrorReportValve) {
+                valve = (ErrorReportValve) candidate;
+            }
+        }
+        Assert.assertNotNull(valve);
+        valve.setProperty("errorCode." + HttpServletResponse.SC_NOT_FOUND, errorPage.getAbsolutePath());
+
+        ByteChunk res = new ByteChunk();
+        int rc = getUrl("http://localhost:" + getPort(), res, null);
+
+        Assert.assertEquals(HttpServletResponse.SC_NOT_FOUND, rc);
+        Assert.assertEquals("<html>CUSTOM_404</html>", res.toString());
+    }
+
+
+    @Test
+    public void testContentLengthSetByApplication() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        Context ctx = getProgrammaticRootContext();
+        Tomcat.addServlet(ctx, "lengthThenError", new LengthThenErrorServlet());
+        ctx.addServletMapping("/", "lengthThenError");
+
+        tomcat.start();
+
+        ByteChunk res = new ByteChunk();
+        Map<String,List<String>> resHead = new HashMap<>();
+        int rc = getUrl("http://localhost:" + getPort(), res, resHead);
+
+        Assert.assertEquals(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, rc);
+        String body = res.toString();
+        Assert.assertTrue(body, body.endsWith("</html>"));
+        Assert.assertEquals(Long.toString(res.getLength()), resHead.get("Content-Length").get(0));
+    }
+
+
+    private static final class WriteThenErrorServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+            resp.getWriter().write("Partial");
+            resp.sendError(HttpServletResponse.SC_NOT_FOUND);
+        }
+    }
+
+
+    private static final class LengthThenErrorServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+            resp.setContentLengthLong(10);
+            resp.sendError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+        }
     }
 
 

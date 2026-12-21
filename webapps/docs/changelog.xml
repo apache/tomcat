@@ -514,6 +514,12 @@
         were kept by the converter and, if nothing more was written, they were
         never sent. (dsoumis)
       </fix>
+      <fix>
+        Ensure the error report valves reset the writer/output stream state and
+        any content length set by the application before writing the error
+        report. Previously a custom error page could be lost or the report
+        truncated. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
