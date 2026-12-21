@@ -588,6 +588,47 @@
         <code>0</code>. Only negative values now suppress the header, as
         documented. (abernal)
       </fix>
+      <fix>
+        Do not lose the characters written to the response after an unpaired
+        high surrogate when the output buffer is nearly full. The characters
+        were kept by the converter and, if nothing more was written, they were
+        never sent. (dsoumis)
+      </fix>
+      <fix>
+        Ensure the error report valves reset the writer/output stream state and
+        any content length set by the application before writing the error
+        report. Previously a custom error page could be lost or the report
+        truncated. (abernal)
+      </fix>
+      <fix>
+        Provide the old value to <code>attributeReplaced()</code> and the
+        unbound value to <code>valueUnbound()</code> when a session attribute is
+        replaced and the values implement
+        <code>HttpSessionBindingListener</code>. (abernal)
+      </fix>
+      <fix>
+        Merge <code>async-supported</code> from web fragments for a servlet when
+        both the main web.xml and the fragment define a
+        <code>multipart-config</code>. A conflicting
+        <code>async-supported</code> value in such fragments is now reported as
+        an error. (abernal)
+      </fix>
+      <fix>
+        Avoid a <code>NullPointerException</code> in the rewrite valve when it
+        is configured on a Host and the request is not mapped to a web
+        application. (abernal)
+      </fix>
+      <fix>
+        Include the configured session cookie domain when the
+        <code>LoadBalancerDrainingValve</code> removes the session cookie,
+        otherwise the client retains the cookie. (abernal)
+      </fix>
+      <fix>
+        Treat the attribute names of the session cookie configuration as case
+        insensitive when creating the session cookie. Previously an attribute
+        such as <code>secure=false</code> replaced the <code>Secure</code>
+        attribute set for a secure request. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
@@ -1011,6 +1052,12 @@
         after the start or the end of the chunk was moved. (markt)
       </fix>
       <fix>
+        Treat cookie attribute names as case insensitive in the
+        <code>Rfc6265CookieProcessor</code> when generating the
+        <code>Set-Cookie</code> header so that an attribute such as
+        <code>samesite</code> is not written twice. (abernal)
+      </fix>
+      <fix>
         Correct the OpenSSL verify-mode flags used by the FFM OpenSSL
         implementation for required and optional-without-CA client certificate
         authentication. (remm)
@@ -1389,6 +1436,14 @@
         once the session close timeout has expired. The session is now also
         closed if the <code>onError()</code> method of the end point then
         fails. (markt)
+      </fix>
+      <fix>
+        Close a WebSocket server session that is still open when the connector
+        closes its idle connection, for example because the connector is
+        stopping. The session remained open without a connection, and the
+        <code>onClose()</code> method of the end point was not called, until
+        the web application was stopped, or not at all if the session was
+        opened while the web application was stopping. (dsoumis)
       </fix>
     </changelog>
   </subsection>

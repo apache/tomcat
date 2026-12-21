@@ -284,8 +284,9 @@ public class WsHttpUpgradeHandler implements InternalHttpUpgradeHandler {
         }
         /*
          * The connection has been closed. If the session has sent a close frame, the client's close frame can no
-         * longer be received so there is nothing left for the session to wait for. Note: the session will not have
-         * been created if init() failed early.
+         * longer be received so there is nothing left for the session to wait for. If the session is still open, for
+         * example because the connector closed an idle connection when it stopped, nothing else is going to close it.
+         * Note: the session will not have been created if init() failed early.
          */
         WsSession wsSession = this.wsSession;
         if (wsSession != null) {

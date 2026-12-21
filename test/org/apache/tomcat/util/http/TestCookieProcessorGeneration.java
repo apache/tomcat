@@ -106,6 +106,32 @@ public class TestCookieProcessorGeneration {
     }
 
     @Test
+    public void testAttributeNamesCaseInsensitive() {
+        Cookie cookie = new Cookie("foo", "bar");
+        cookie.setAttribute("samesite", "Strict");
+        doTest(cookie, "foo=bar; SameSite=Strict");
+
+        cookie = new Cookie("foo", "bar");
+        cookie.setAttribute("secure", "false");
+        cookie.setAttribute("httponly", "false");
+        doTest(cookie, "foo=bar");
+
+        cookie = new Cookie("foo", "bar");
+        cookie.setAttribute("secure", "");
+        cookie.setAttribute("httponly", "");
+        doTest(cookie, "foo=bar; Secure; HttpOnly");
+
+        cookie = new Cookie("foo", "bar");
+        cookie.setAttribute("partitioned", "");
+        doTest(cookie, "foo=bar; Partitioned");
+
+        cookie = new Cookie("foo", "bar");
+        cookie.setAttribute("path", "/example");
+        cookie.setAttribute("domain", "example.com");
+        doTest(cookie, "foo=bar; Domain=example.com; Path=/example");
+    }
+
+    @Test
     public void testMaxAgePositive() {
         doTestMaxAge(100, "foo=bar; Max-Age=100");
     }

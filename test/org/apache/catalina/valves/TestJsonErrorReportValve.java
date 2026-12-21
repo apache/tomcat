@@ -85,6 +85,30 @@ public class TestJsonErrorReportValve extends TomcatBaseTest {
 
 
     @Test
+    public void testJsonErrorContentLengthSetByApplication() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        ((StandardHost) tomcat.getHost()).setErrorReportValveClass(JSON_VALVE);
+
+        Context ctx = getProgrammaticRootContext();
+
+        Tomcat.addServlet(ctx, "lengthThenError", new LengthThenErrorServlet());
+        ctx.addServletMapping("/", "lengthThenError");
+
+        tomcat.start();
+
+        ByteChunk res = new ByteChunk();
+        Map<String, List<String>> resHead = new HashMap<>();
+        int rc = getUrl("http://localhost:" + getPort(), res, resHead);
+
+        Assert.assertEquals(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, rc);
+
+        String body = res.toString();
+        Assert.assertTrue(body, body.endsWith("}"));
+        Assert.assertEquals(Long.toString(res.getLength()), resHead.get("Content-Length").get(0));
+    }
+
+
+    @Test
     public void testJsonErrorWithThrowable() throws Exception {
         Tomcat tomcat = getTomcatInstance();
         ((StandardHost) tomcat.getHost()).setErrorReportValveClass(JSON_VALVE);
@@ -432,6 +456,19 @@ public class TestJsonErrorReportValve extends TomcatBaseTest {
 
         String body = res.toString();
         Assert.assertTrue(body == null || body.isEmpty());
+    }
+
+
+    private static final class LengthThenErrorServlet extends HttpServlet {
+
+        @Serial
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+            resp.setContentLengthLong(10);
+            resp.sendError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+        }
     }
 
 
