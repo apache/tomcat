@@ -986,8 +986,7 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                 sessionPointerSegment.set(ValueLayout.ADDRESS, 0, MemorySegment.NULL);
                 identity.reinterpret(ValueLayout.ADDRESS.byteSize(), localArena, null)
                         .set(ValueLayout.ADDRESS, 0, MemorySegment.NULL);
-                identityLength.reinterpret(ValueLayout.JAVA_LONG.byteSize(), localArena, null)
-                        .set(ValueLayout.JAVA_LONG, 0, 0L);
+                setIdentityLength(identityLength.reinterpret(ValueLayout.ADDRESS.byteSize(), localArena, null), 0);
 
                 String[] selectedIdentity = new String[1];
                 int[] cipherSuite = new int[1];
@@ -1035,8 +1034,8 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                             identities.computeIfAbsent(selectedIdentity[0], this::createIdentity);
                     identity.reinterpret(ValueLayout.ADDRESS.byteSize(), localArena, null)
                             .set(ValueLayout.ADDRESS, 0, clientIdentity.value());
-                    identityLength.reinterpret(ValueLayout.JAVA_LONG.byteSize(), localArena, null)
-                            .set(ValueLayout.JAVA_LONG, 0, clientIdentity.length());
+                    setIdentityLength(identityLength.reinterpret(ValueLayout.ADDRESS.byteSize(), localArena, null),
+                            clientIdentity.length());
                     sessionPointerSegment.set(ValueLayout.ADDRESS, 0, session);
                     success = true;
                     return 1;
@@ -1130,6 +1129,15 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
     private static final String SSL_TXT_DSS = "DSS";
     private static final String SSL_TXT_ECDH = "ECDH";
     private static final String SSL_TXT_ECDSA = "ECDSA";
+
+    private static void setIdentityLength(MemorySegment segment, long length) {
+        if (ValueLayout.ADDRESS.byteSize() == ValueLayout.JAVA_LONG.byteSize()) {
+            segment.set(ValueLayout.JAVA_LONG, 0, length);
+        } else {
+            segment.set(ValueLayout.JAVA_INT, 0, (int) length);
+        }
+    }
+
 
     static boolean isPskDigestCompatible(MemorySegment cipher, MemorySegment md) {
         return MemorySegment.NULL.equals(md) ||
