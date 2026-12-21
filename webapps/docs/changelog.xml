@@ -556,6 +556,11 @@
         <code>close()</code> on <code>java:comp/env</code> and expects it to
         succeed. (remm)
       </fix>
+      <fix>
+        Resolve redirect locations that consist only of a query string and/or
+        fragment, or are empty, against the full request URI rather than its
+        parent path when generating an absolute URL. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">

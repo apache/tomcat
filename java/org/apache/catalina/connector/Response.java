@@ -1475,11 +1475,22 @@ public class Response implements HttpServletResponse {
                 }
                 if (!leadingSlash) {
                     String relativePath = request.getDecodedRequestURI();
-                    int pos = relativePath.lastIndexOf('/');
+                    // RFC 3986 5.2.2: an empty path is resolved against the whole request URI, not its parent
+                    boolean queryReplaced = location.startsWith("?");
+                    boolean sameDocument = queryReplaced || location.isEmpty() || location.startsWith("#");
+                    int pos = sameDocument ? relativePath.length() : relativePath.lastIndexOf('/');
                     CharChunk encodedURI = urlEncoder.encodeURL(relativePath, 0, pos);
                     redirectURLCC.append(encodedURI);
                     encodedURI.recycle();
-                    redirectURLCC.append('/');
+                    if (!sameDocument) {
+                        redirectURLCC.append('/');
+                    } else if (!queryReplaced) {
+                        String queryString = request.getQueryString();
+                        if (queryString != null) {
+                            redirectURLCC.append('?');
+                            redirectURLCC.append(queryString, 0, queryString.length());
+                        }
+                    }
                 }
                 redirectURLCC.append(location, 0, location.length());
 
