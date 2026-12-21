@@ -303,7 +303,7 @@ public class ImplicitObjectELResolver extends ELResolver {
 
                     @Override
                     protected void removeAttribute(String name) {
-                        page.removeAttribute(name);
+                        page.removeAttribute(name, PageContext.PAGE_SCOPE);
                     }
 
                     @Override
