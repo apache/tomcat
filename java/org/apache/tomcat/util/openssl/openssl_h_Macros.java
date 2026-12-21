@@ -123,6 +123,27 @@ public class openssl_h_Macros {
 
 
     /**
+     * Get the handshake digest for a cipher.
+     *
+     * @param cipher the cipher
+     *
+     * @return the handshake digest, or {@code MemorySegment.NULL} if unavailable
+     */
+    public static MemorySegment SSL_CIPHER_get_handshake_digest(MemorySegment cipher) {
+        class Holder {
+            static final MethodHandle MH = Linker.nativeLinker().downcallHandle(
+                    openssl_h.findOrThrow("SSL_CIPHER_get_handshake_digest"),
+                    FunctionDescriptor.of(openssl_h.C_POINTER, openssl_h.C_POINTER));
+        }
+        try {
+            return (MemorySegment) Holder.MH.invokeExact(cipher);
+        } catch (Throwable ex$) {
+            throw new AssertionError("should not reach here", ex$);
+        }
+    }
+
+
+    /**
      * Get the session cache size.
      * {@snippet lang = c : # define SSL_CTX_sess_get_cache_size(sslCtx) \
      *    SSL_CTX_ctrl(sslCtx, SSL_CTRL_GET_SESS_CACHE_SIZE, 0, NULL)
