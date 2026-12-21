@@ -1063,6 +1063,10 @@
         Read Java certificate chains from mixed PEM files using the native
         parser so non-certificate blocks do not hide certificates. (remm)
       </fix>
+      <fix>
+        Correct BoringSSL protocol-version bindings and avoid unsupported DH
+        callbacks in the FFM OpenSSL implementation. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">

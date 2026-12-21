@@ -1328,14 +1328,16 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
             if (!applyCertEntry(entry)) {
                 return false;
             }
-            if (!openssl_h_Compatibility.OPENSSL3) {
-                // Set callback for DH parameters
-                SSL_CTX_set_tmp_dh_callback(state.sslCtx,
-                        SSL_CTX_set_tmp_dh_callback$dh.allocate(new TmpDHCallback(), contextArena));
-            } else {
-                // The key material is in memory only: no parameters can be
-                // read from a file, generate DH parameters automatically
-                SSL_CTX_set_dh_auto(state.sslCtx, 1);
+            if (!openssl_h_Compatibility.BORINGSSL) {
+                if (!openssl_h_Compatibility.OPENSSL3) {
+                    // Set callback for DH parameters
+                    SSL_CTX_set_tmp_dh_callback(state.sslCtx,
+                            SSL_CTX_set_tmp_dh_callback$dh.allocate(new TmpDHCallback(), contextArena));
+                } else {
+                    // The key material is in memory only: no parameters can be
+                    // read from a file, generate DH parameters automatically
+                    SSL_CTX_set_dh_auto(state.sslCtx, 1);
+                }
             }
         }
         // Set revocation

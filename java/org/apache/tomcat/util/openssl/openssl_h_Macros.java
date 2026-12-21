@@ -47,7 +47,7 @@ public class openssl_h_Macros {
             class Holder {
                 static final String NAME = "SSL_CTX_set_max_proto_version";
                 static final FunctionDescriptor DESC =
-                        FunctionDescriptor.of(openssl_h.C_LONG, openssl_h.C_POINTER, openssl_h.C_LONG);
+                        FunctionDescriptor.of(openssl_h.C_INT, openssl_h.C_POINTER, openssl_h.C_SHORT);
                 static final MethodHandle MH = Linker.nativeLinker().downcallHandle(openssl_h.findOrThrow(NAME), DESC);
             }
             var mh$ = Holder.MH;
@@ -55,7 +55,7 @@ public class openssl_h_Macros {
                 if (openssl_h.TRACE_DOWNCALLS) {
                     openssl_h.traceDowncall(Holder.NAME, sslCtx, Long.valueOf(version));
                 }
-                return (long) mh$.invokeExact(sslCtx, version);
+                return (int) mh$.invokeExact(sslCtx, (short) version);
             } catch (Throwable ex$) {
                 throw new AssertionError("should not reach here", ex$);
             }
@@ -81,7 +81,7 @@ public class openssl_h_Macros {
             class Holder {
                 static final String NAME = "SSL_CTX_set_min_proto_version";
                 static final FunctionDescriptor DESC =
-                        FunctionDescriptor.of(openssl_h.C_LONG, openssl_h.C_POINTER, openssl_h.C_LONG);
+                        FunctionDescriptor.of(openssl_h.C_INT, openssl_h.C_POINTER, openssl_h.C_SHORT);
                 static final MethodHandle MH = Linker.nativeLinker().downcallHandle(openssl_h.findOrThrow(NAME), DESC);
             }
             var mh$ = Holder.MH;
@@ -89,7 +89,7 @@ public class openssl_h_Macros {
                 if (openssl_h.TRACE_DOWNCALLS) {
                     openssl_h.traceDowncall(Holder.NAME, sslCtx, Long.valueOf(version));
                 }
-                return (long) mh$.invokeExact(sslCtx, version);
+                return (int) mh$.invokeExact(sslCtx, (short) version);
             } catch (Throwable ex$) {
                 throw new AssertionError("should not reach here", ex$);
             }
