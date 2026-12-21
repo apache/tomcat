@@ -20,6 +20,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.TreeMap;
 
 import jakarta.servlet.ServletContext;
@@ -45,7 +46,7 @@ import org.easymock.IMocksControl;
 public class TestLoadBalancerDrainingValve {
 
     @Parameters(name = "{index}: activation[{0}], validSessionID[{1}], expectInvokeNext[{2}], enableIgnore[{3}], " +
-            "leadingSlashes[{4}], queryString[{5}], sessionState[{8}]]")
+            "leadingSlashes[{4}], queryString[{5}], sessionState[{8}], contextDomain[{9}]]")
     public static Collection<Object[]> parameters() {
 
         String[] jkActivations = new String[] { "ACT", "DIS" };
@@ -56,6 +57,8 @@ public class TestLoadBalancerDrainingValve {
         // are only meaningful for the draining of a request with an invalid
         // session
         String[] sessionStates = new String[] { "idPresent", "idAbsent", "contextAbsent" };
+        // The context session cookie domain takes precedence over the one in the session cookie configuration
+        String[] contextDomains = new String[] { null, "context.example.com" };
 
         List<Object[]> parameterSets = new ArrayList<>();
         for (String jkActivation : jkActivations) {
@@ -70,9 +73,12 @@ public class TestLoadBalancerDrainingValve {
                                     for (String sessionState : "DIS".equals(jkActivation) &&
                                             !validSessionId.booleanValue() ? sessionStates : new String[] {
                                                     "idPresent" }) {
-                                        parameterSets.add(new Object[] { jkActivation, validSessionId,
-                                                expectInvokeNext, enableIgnore, leadingSlashes, queryString,
-                                                secureRequest, secureSessionConfig, sessionState });
+                                        for (String contextDomain : contextDomains) {
+                                            parameterSets.add(new Object[] { jkActivation, validSessionId,
+                                                    expectInvokeNext, enableIgnore, leadingSlashes, queryString,
+                                                    secureRequest, secureSessionConfig, sessionState,
+                                                    contextDomain });
+                                        }
                                     }
                                 }
                             }
@@ -111,6 +117,9 @@ public class TestLoadBalancerDrainingValve {
 
     @Parameter(8)
     public String sessionState;
+
+    @Parameter(9)
+    public String contextDomain;
 
 
     @Test
@@ -167,6 +176,7 @@ public class TestLoadBalancerDrainingValve {
             EasyMock.expect(servletContext.getSessionCookieConfig()).andStubReturn(cookieConfig);
             EasyMock.expect(request.getQueryString()).andStubReturn(queryString);
             EasyMock.expect(ctx.getSessionCookiePath()).andStubReturn("/");
+            EasyMock.expect(ctx.getSessionCookieDomain()).andStubReturn(contextDomain);
 
             if (!enableIgnore) {
                 String expectedRequestURI = requestURI;
@@ -180,6 +190,7 @@ public class TestLoadBalancerDrainingValve {
                     // Response will have cookie deleted
                     MyCookie expectedCookie = new MyCookie(cookieConfig.getName(), "");
                     expectedCookie.setPath(cookieConfig.getPath());
+                    expectedCookie.setDomain(contextDomain != null ? contextDomain : cookieConfig.getDomain());
                     expectedCookie.setMaxAge(0);
 
                     EasyMock.expect(Boolean.valueOf(request.isSecure())).andReturn(secureRequest);
@@ -340,7 +351,8 @@ public class TestLoadBalancerDrainingValve {
 
             MyCookie mc = (MyCookie) o;
             return mc.getName().equals(this.getName()) && mc.getPath().equals(this.getPath()) &&
-                    mc.getValue().equals(this.getValue()) && mc.getMaxAge() == this.getMaxAge();
+                    Objects.equals(mc.getDomain(), this.getDomain()) && mc.getValue().equals(this.getValue()) &&
+                    mc.getMaxAge() == this.getMaxAge();
         }
 
         @Override
@@ -350,6 +362,7 @@ public class TestLoadBalancerDrainingValve {
             result = prime * result + getMaxAge();
             result = prime * result + ((getName() == null) ? 0 : getName().hashCode());
             result = prime * result + ((getPath() == null) ? 0 : getPath().hashCode());
+            result = prime * result + Objects.hashCode(getDomain());
             result = prime * result + ((getValue() == null) ? 0 : getValue().hashCode());
             return result;
         }
@@ -357,8 +370,8 @@ public class TestLoadBalancerDrainingValve {
 
         @Override
         public String toString() {
-            return "Cookie { name=" + getName() + ", value=" + getValue() + ", path=" + getPath() + ", maxAge=" +
-                    getMaxAge() + " }";
+            return "Cookie { name=" + getName() + ", value=" + getValue() + ", path=" + getPath() +
+                    ", domain=" + getDomain() + ", maxAge=" + getMaxAge() + " }";
         }
     }
 }
