@@ -97,6 +97,19 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
 
     static final int OPTIONAL_NO_CA = 3;
 
+    static final String CIPHERS_ALWAYS_DISABLED = "!aNULL:!eNULL:!EXP:";
+
+    // Mirror Tomcat Native's --enable-insecure-export-ciphers option.
+    static final String INSECURE_EXPORT_CIPHERS_PROPERTY =
+            "org.apache.tomcat.util.net.openssl.panama.OpenSSLContext.INSECURE_EXPORT_CIPHERS";
+
+    static String applyCipherPolicy(String cipherList) {
+        if (cipherList == null || Boolean.getBoolean(INSECURE_EXPORT_CIPHERS_PROPERTY)) {
+            return cipherList;
+        }
+        return CIPHERS_ALWAYS_DISABLED + cipherList;
+    }
+
     private static final byte[] HTTP_11_PROTOCOL = new byte[] { 'h', 't', 't', 'p', '/', '1', '.', '1' };
 
 
@@ -469,7 +482,9 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                     rc = 1;
                 } else {
                     openssl_h.ERR_clear_error();
-                    rc = SSL_CONF_cmd(state.confCtx, localArena.allocateFrom(name), localArena.allocateFrom(value));
+                    String commandValue = "CipherString".equals(name) ? applyCipherPolicy(value) : value;
+                    rc = SSL_CONF_cmd(state.confCtx, localArena.allocateFrom(name),
+                            localArena.allocateFrom(commandValue));
                     String errorMessage = OpenSSLLibrary.getLastError();
                     if (rc <= 0 || errorMessage != null) {
                         log.error(sm.getString("opensslconf.commandError", name, value, errorMessage));
@@ -553,7 +568,8 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
             String tls13Warning = null;
             // List the ciphers that the client is permitted to negotiate
             if (minTlsVersion <= TLS1_2_VERSION()) {
-                if (SSL_CTX_set_cipher_list(state.sslCtx, localArena.allocateFrom(sslHostConfig.getCiphers())) <= 0) {
+                if (SSL_CTX_set_cipher_list(state.sslCtx,
+                        localArena.allocateFrom(applyCipherPolicy(sslHostConfig.getCiphers()))) <= 0) {
                     tls12Warning = sm.getString("engine.failedCipherList", sslHostConfig.getCiphers());
                 } else {
                     ciphersSet = true;
