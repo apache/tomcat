@@ -144,6 +144,20 @@ public class TestOpenSSLContextLifecycle {
 
 
     @Test
+    public void testSessionCacheSizeEnablesCache() throws Exception {
+        OpenSSLContext context = createContext(null);
+        try {
+            OpenSSLSessionContext sessionContext = new OpenSSLSessionContext(context);
+            sessionContext.setSessionCacheSize(10);
+            Assert.assertTrue(sessionContext.isSessionCacheEnabled());
+            Assert.assertEquals(10, sessionContext.getSessionCacheSize());
+        } finally {
+            context.destroy();
+        }
+    }
+
+
+    @Test
     public void testEmptyProtocolSelectionIsRejected() {
         assertProtocolSelectionRejected();
         assertProtocolSelectionRejected("SSLv2Hello");
