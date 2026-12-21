@@ -36,6 +36,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import javax.naming.NamingException;
 import javax.servlet.Filter;
 import javax.servlet.FilterRegistration;
+import javax.servlet.MultipartConfigElement;
 import javax.servlet.RequestDispatcher;
 import javax.servlet.Servlet;
 import javax.servlet.ServletContext;
@@ -50,6 +51,7 @@ import javax.servlet.ServletRequestListener;
 import javax.servlet.ServletSecurityElement;
 import javax.servlet.SessionCookieConfig;
 import javax.servlet.SessionTrackingMode;
+import javax.servlet.annotation.MultipartConfig;
 import javax.servlet.annotation.ServletSecurity;
 import javax.servlet.descriptor.JspConfigDescriptor;
 import javax.servlet.http.HttpServletMapping;
@@ -907,6 +909,10 @@ public class ApplicationContext implements ServletContext {
             wrapper.setServlet(servlet);
             if (context.wasCreatedDynamicServlet(servlet)) {
                 annotation = servlet.getClass().getAnnotation(ServletSecurity.class);
+                MultipartConfig multipartConfig = servlet.getClass().getAnnotation(MultipartConfig.class);
+                if (multipartConfig != null && wrapper.getMultipartConfigElement() == null) {
+                    wrapper.setMultipartConfigElement(new MultipartConfigElement(multipartConfig));
+                }
             }
         }
 

@@ -566,6 +566,11 @@
         called for it. Later calls to <code>getResource()</code> for that
         directory returned <code>null</code>. (abernal)
       </fix>
+      <fix>
+        Process the <code>@MultipartConfig</code> annotation for servlets
+        created with <code>ServletContext.createServlet()</code> and then added
+        as an instance. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">

@@ -18,6 +18,7 @@ package org.apache.catalina.core;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.security.Principal;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -29,6 +30,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import javax.servlet.MultipartConfigElement;
 import javax.servlet.Servlet;
 import javax.servlet.ServletConfig;
 import javax.servlet.ServletContainerInitializer;
@@ -37,6 +39,7 @@ import javax.servlet.ServletException;
 import javax.servlet.ServletRegistration;
 import javax.servlet.annotation.HttpConstraint;
 import javax.servlet.annotation.HttpMethodConstraint;
+import javax.servlet.annotation.MultipartConfig;
 import javax.servlet.annotation.ServletSecurity;
 import javax.servlet.annotation.ServletSecurity.EmptyRoleSemantic;
 import javax.servlet.http.HttpServlet;
@@ -184,6 +187,68 @@ public class TestStandardWrapper extends TomcatBaseTest {
     @Test
     public void testSecurityAnnotationsAddServlet2() throws Exception {
         doTestSecurityAnnotationsAddServlet(true);
+    }
+
+    @Test
+    public void testMultipartConfigAddServletCreateServlet() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        Context ctx = getProgrammaticRootContext();
+
+        ctx.addServletContainerInitializer(new SCI(new MultipartServlet(), true), null);
+
+        tomcat.start();
+
+        Wrapper wrapper = (Wrapper) ctx.findChild("servlet");
+        Assert.assertEquals(1024, wrapper.getMultipartConfigElement().getMaxFileSize());
+        Assert.assertEquals("parts=1", postMultipart());
+    }
+
+    @Test
+    public void testMultipartConfigAddServletInstance() throws Exception {
+        // Annotations are only processed for a servlet obtained from createServlet()
+        Tomcat tomcat = getTomcatInstance();
+        Context ctx = getProgrammaticRootContext();
+
+        ctx.addServletContainerInitializer(new SCI(new MultipartServlet(), false), null);
+
+        tomcat.start();
+
+        Wrapper wrapper = (Wrapper) ctx.findChild("servlet");
+        Assert.assertNull(wrapper.getMultipartConfigElement());
+    }
+
+    @Test
+    public void testMultipartConfigAddServletCreateServletExistingConfig() throws Exception {
+        // A multipart configuration that is already set is not replaced by the annotation
+        Tomcat tomcat = getTomcatInstance();
+        Context ctx = getProgrammaticRootContext();
+
+        Wrapper existing = ctx.createWrapper();
+        existing.setName("servlet");
+        existing.setMultipartConfigElement(new MultipartConfigElement("", 2048, -1, 0));
+        ctx.addChild(existing);
+
+        ctx.addServletContainerInitializer(new SCI(new MultipartServlet(), true), null);
+
+        tomcat.start();
+
+        Wrapper wrapper = (Wrapper) ctx.findChild("servlet");
+        Assert.assertEquals(2048, wrapper.getMultipartConfigElement().getMaxFileSize());
+        Assert.assertEquals("parts=1", postMultipart());
+    }
+
+    private String postMultipart() throws IOException {
+        byte[] body = "--b\r\nContent-Disposition: form-data; name=\"f\"\r\n\r\nv\r\n--b--\r\n".getBytes(
+                StandardCharsets.ISO_8859_1);
+        Map<String,List<String>> reqHeaders = new HashMap<>();
+        List<String> contentType = new ArrayList<>();
+        contentType.add("multipart/form-data; boundary=b");
+        reqHeaders.put("Content-Type", contentType);
+
+        ByteChunk bc = new ByteChunk();
+        int rc = postUrl(body, "http://localhost:" + getPort() + "/", bc, reqHeaders, null);
+        Assert.assertEquals(bc.toString(), 200, rc);
+        return bc.toString();
     }
 
     @Test
@@ -413,6 +478,17 @@ public class TestStandardWrapper extends TomcatBaseTest {
     @ServletSecurity(@HttpConstraint(EmptyRoleSemantic.DENY))
     public static class DenyAllServlet extends TestServlet {
         private static final long serialVersionUID = 1L;
+    }
+
+    @MultipartConfig(maxFileSize = 1024)
+    public static class MultipartServlet extends HttpServlet {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+            resp.setContentType("text/plain");
+            resp.getWriter().print("parts=" + req.getParts().size());
+        }
     }
 
     public static class SubclassDenyAllServlet extends DenyAllServlet {
