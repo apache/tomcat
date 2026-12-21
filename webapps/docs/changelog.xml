@@ -551,6 +551,11 @@
         during an include, resolve the path using the path info of the included
         resource rather than that of the including request. (abernal)
       </fix>
+      <fix>
+        Match filters for the ERROR dispatcher type against the path of the
+        error page rather than the configured location which may include a query
+        string. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
