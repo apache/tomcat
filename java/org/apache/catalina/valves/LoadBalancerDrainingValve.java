@@ -218,9 +218,17 @@ public class LoadBalancerDrainingValve extends ValveBase {
                 sessionCookie.setPath(SessionConfig.getSessionCookiePath(context));
                 sessionCookie.setMaxAge(0); // Delete
                 sessionCookie.setValue(""); // Purge the cookie's value
-                // Replicate logic used to set secure attribute for session cookies
                 SessionCookieConfig sessionCookieConfig =
                         context.getServletContext().getSessionCookieConfig();
+                // The domain must match that of the cookie being removed. Same precedence as when it was created.
+                String sessionCookieDomain = context.getSessionCookieDomain();
+                if (sessionCookieDomain == null) {
+                    sessionCookieDomain = sessionCookieConfig.getDomain();
+                }
+                if (sessionCookieDomain != null) {
+                    sessionCookie.setDomain(sessionCookieDomain);
+                }
+                // Replicate logic used to set secure attribute for session cookies
                 sessionCookie.setSecure(request.isSecure() || sessionCookieConfig.isSecure());
                 response.addCookie(sessionCookie);
             }
