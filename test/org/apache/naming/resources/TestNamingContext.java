@@ -272,7 +272,7 @@ public class TestNamingContext extends TomcatBaseTest {
                 out.print(env1.getEnvironment().get("TestName"));
 
                 try {
-                    env1.close();
+                    env1.createSubcontext("foo");
                 } catch (NamingException ne) {
                     out.print(ERROR_MESSAGE);
                 }
