@@ -55,6 +55,7 @@ public class TestToStringUtil {
     @Test
     public void testUnknownClassLoaderWithPlatformParent() {
         Assume.assumeTrue("Before Java 9 these class loaders extend URLClassLoader", JreCompat.isJre9Available());
+        assumeDefaultSystemClassLoader();
 
         ClassLoader platform = ClassLoader.getSystemClassLoader().getParent();
         ClassLoader cl = new ClassLoader(platform) {
@@ -85,6 +86,7 @@ public class TestToStringUtil {
 
     private void doTestSystemClassLoader(String classPath, String expectedEntries) {
         Assume.assumeTrue("Before Java 9 these class loaders extend URLClassLoader", JreCompat.isJre9Available());
+        assumeDefaultSystemClassLoader();
 
         ClassLoader system = ClassLoader.getSystemClassLoader();
         ClassLoader platform = system.getParent();
@@ -99,8 +101,23 @@ public class TestToStringUtil {
             Assert.assertEquals(HEADER + loader(system) + expectedEntries + loader(platform) +
                     entry(sm.getString("toStringUtil.classpath.platform")), result);
         } finally {
-            System.setProperty("java.class.path", original);
+            if (original == null) {
+                System.clearProperty("java.class.path");
+            } else {
+                System.setProperty("java.class.path", original);
+            }
         }
+    }
+
+
+    /*
+     * ToStringUtil takes the parent of the system class loader to be the platform class loader. A system class loader
+     * configured with java.system.class.loader has a different type or different parents.
+     */
+    private static void assumeDefaultSystemClassLoader() {
+        ClassLoader system = ClassLoader.getSystemClassLoader();
+        Assume.assumeTrue("The system class loader is not the default one", !(system instanceof URLClassLoader) &&
+                system.getParent() != null && system.getParent().getParent() == null);
     }
 
 
