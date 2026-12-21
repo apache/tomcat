@@ -747,7 +747,8 @@ public class WsSession implements Session {
      * because reading from the connection has failed. If the session has sent a close message and is waiting for the
      * remote endpoint to respond, that response is never going to arrive. The close is completed rather than left for
      * the container's session close timeout processing, which would keep the session, and the resources associated
-     * with it, until that timeout expired. A session for which the close process has not been started is not affected.
+     * with it, until that timeout expired. If the close process has not been started, the session is closed without a
+     * close message being sent since there is no longer a connection to send it on.
      */
     public void onConnectionClosed() {
         if (state.compareAndSet(State.OUTPUT_CLOSING, State.CLOSING)) {
@@ -762,8 +763,22 @@ public class WsSession implements Session {
                 log.trace(sm.getString("wsSession.closeImmediately", id));
             }
             closeConnection();
+        } else if (state.compareAndSet(State.OPEN, State.OUTPUT_CLOSING)) {
+            /*
+             * Nothing else is going to close this session. A session that is reading from the connection is closed
+             * when the read fails but an idle session is not reading. Without this, the session remains open and
+             * registered with the container, along with the container's background process, although it no longer
+             * has a connection. This is the close process started by doClose() without the close message. No close
+             * message was received either, which is an abnormal closure for the local endpoint (RFC 6455, section
+             * 7.1.5).
+             */
+            if (log.isTraceEnabled()) {
+                log.trace(sm.getString("wsSession.closeImmediately", id));
+            }
+            completeClose(new CloseReason(CloseCodes.CLOSED_ABNORMALLY, sm.getString("wsSession.connectionClosed")),
+                    true);
         }
-        // The other states are NO-OPs
+        // CLOSING and CLOSED are NO-OPs
     }
 
 

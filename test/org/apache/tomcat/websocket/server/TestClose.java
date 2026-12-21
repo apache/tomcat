@@ -38,6 +38,8 @@ import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 
+import org.apache.catalina.startup.Tomcat;
+import org.apache.coyote.AbstractProtocol;
 import org.apache.juli.logging.Log;
 import org.apache.juli.logging.LogFactory;
 import org.apache.tomcat.websocket.WebSocketBaseTest;
@@ -457,6 +459,50 @@ public class TestClose extends WebSocketBaseTest {
             Assert.assertEquals(0, getBackgroundProcessCount());
         } finally {
             events.onCloseWait.countDown();
+            client.closeSocket();
+        }
+    }
+
+
+    /*
+     * A session that is open and idle is not processing anything when the connector closes its connection, so there is
+     * no failed read to tell it that the connection has gone. The session has to be closed at that point rather than
+     * remaining open, without a connection, until the web application is stopped.
+     */
+    @Test
+    public void testConnectorStopClosesOpenSession() throws Exception {
+        Tomcat tomcat = startServer(TestEndpointConfig.class);
+        AbstractProtocol<?> protocol = (AbstractProtocol<?>) tomcat.getConnector().getProtocolHandler();
+
+        TesterWsClient client = new TesterWsClient("localhost", getPort());
+        try {
+            client.httpUpgrade(BaseEndpointConfig.PATH);
+
+            // The connection is idle once the end point has been opened and no thread is processing the connection
+            int count = 0;
+            while (protocol.getWaitingProcessorCount() == 0 && count < 50) {
+                Thread.sleep(100);
+                count++;
+            }
+            Assert.assertEquals(1, protocol.getWaitingProcessorCount());
+            Session session = events.session;
+            Assert.assertTrue(session.isOpen());
+            Assert.assertEquals(1, getBackgroundProcessCount());
+
+            // Only the connector is stopped. Stopping the web application closes the sessions that are open.
+            tomcat.getConnector().stop();
+
+            // No close frame was received and none could be sent
+            awaitOnClose(CloseCodes.CLOSED_ABNORMALLY);
+            Assert.assertFalse(session.isOpen());
+
+            count = 0;
+            while (getBackgroundProcessCount() > 0 && count < 50) {
+                Thread.sleep(100);
+                count++;
+            }
+            Assert.assertEquals(0, getBackgroundProcessCount());
+        } finally {
             client.closeSocket();
         }
     }
