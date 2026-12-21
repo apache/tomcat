@@ -586,11 +586,12 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
             int value = switch (sslHostConfig.getCertificateVerification()) {
                 case NONE -> SSL_VERIFY_NONE();
                 case OPTIONAL -> SSL_VERIFY_PEER();
-                case OPTIONAL_NO_CA -> OPTIONAL_NO_CA;
-                case REQUIRED -> SSL_VERIFY_FAIL_IF_NO_PEER_CERT();
+                case OPTIONAL_NO_CA -> SSL_VERIFY_PEER();
+                case REQUIRED -> SSL_VERIFY_PEER() | SSL_VERIFY_FAIL_IF_NO_PEER_CERT();
             };
 
-            if (value == OPTIONAL_NO_CA || !sslHostConfig.getOcspEnabled()) {
+            if (sslHostConfig.getCertificateVerification() == CertificateVerification.OPTIONAL_NO_CA ||
+                    !sslHostConfig.getOcspEnabled()) {
                 noOcspCheck = true;
             }
             ocspSoftFail = sslHostConfig.getOcspSoftFail();
