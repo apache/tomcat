@@ -578,6 +578,10 @@
         error page rather than the configured location which may include a query
         string. (abernal)
       </fix>
+      <fix>
+        Set <code>jakarta.servlet.async.mapping</code> from the original
+        request, consistent with the other async request attributes. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
