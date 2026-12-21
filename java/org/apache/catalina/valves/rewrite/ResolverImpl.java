@@ -113,14 +113,15 @@ public class ResolverImpl extends Resolver {
             // user, as that would silently turn ident-based rules into
             // authentication checks.
             case "REQUEST_METHOD" -> request.getMethod();
-            case "SCRIPT_FILENAME" -> request.getServletContext().getRealPath(request.getServletPath());
+            case "SCRIPT_FILENAME" -> request.getContext() == null ? null :
+                    request.getServletContext().getRealPath(request.getServletPath());
             case "REQUEST_PATH" -> request.getRequestPathMB().toString();
-            case "CONTEXT_PATH" -> request.getContext().getPath();
+            case "CONTEXT_PATH" -> request.getContext() == null ? "" : request.getContext().getPath();
             case "SERVLET_PATH" -> emptyStringIfNull(request.getServletPath());
             case "PATH_INFO" -> emptyStringIfNull(request.getPathInfo());
             case "QUERY_STRING" -> emptyStringIfNull(request.getQueryString());
             case "AUTH_TYPE" -> request.getAuthType();
-            case "DOCUMENT_ROOT" -> request.getServletContext().getRealPath("/");
+            case "DOCUMENT_ROOT" -> request.getContext() == null ? null : request.getServletContext().getRealPath("/");
             case "SERVER_NAME" -> request.getLocalName();
             case "SERVER_ADDR" -> request.getLocalAddr();
             case "SERVER_PORT" -> String.valueOf(request.getLocalPort());
@@ -398,6 +399,10 @@ public class ResolverImpl extends Resolver {
             return false;
         }
         if (RequestUtil.normalize(name, File.separatorChar == '\\') == null) {
+            return false;
+        }
+        // The request may not be mapped to a web application, such as when the valve is configured on a Host
+        if (request.getContext() == null) {
             return false;
         }
         WebResourceRoot resources = request.getContext().getResources();
