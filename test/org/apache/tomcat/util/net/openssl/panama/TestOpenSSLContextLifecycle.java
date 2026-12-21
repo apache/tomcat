@@ -65,12 +65,16 @@ public class TestOpenSSLContextLifecycle {
 
     private static OpenSSLContext createInitializedContext(CertificateVerification verification) throws Exception {
         SSLHostConfig sslHostConfig = new SSLHostConfig();
-        String verificationValue = switch (verification) {
-            case NONE -> "none";
-            case OPTIONAL -> "optional";
-            case OPTIONAL_NO_CA -> "optionalNoCA";
-            case REQUIRED -> "required";
-        };
+        String verificationValue = null;
+        if (verification.equals(CertificateVerification.NONE)) {
+            verificationValue = "none";
+        } else if (verification.equals(CertificateVerification.OPTIONAL)) {
+            verificationValue = "optional";
+        } else if (verification.equals(CertificateVerification.OPTIONAL_NO_CA)) {
+            verificationValue = "optionalNoCA";
+        } else if (verification.equals(CertificateVerification.REQUIRED)) {
+            verificationValue = "required";
+        }
         sslHostConfig.setCertificateVerification(verificationValue);
 
         KeyStore keyStore = KeyStore.getInstance("JKS");
