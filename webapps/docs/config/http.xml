@@ -532,9 +532,10 @@
       <li><code>immediately</code> - an intermediate 100 status response
       will be returned as soon as practical</li>
       <li><code>onRead</code> - an intermediate 100 status
-      response will be returned only when the Servlet reads the request body,
-      allowing the servlet to inspect the headers and possibly respond
-      before the user agent sends a possibly large request body.</li>
+      response will be returned only when the Servlet reads the request body or
+      registers a <code>ReadListener</code>, allowing the servlet to inspect the
+      headers and possibly respond before the user agent sends a possibly large
+      request body.</li>
       </ul>
       </p>
     </attribute>

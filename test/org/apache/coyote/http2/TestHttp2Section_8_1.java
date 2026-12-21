@@ -22,6 +22,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+import jakarta.servlet.AsyncContext;
+import jakarta.servlet.ReadListener;
+import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -30,6 +33,7 @@ import org.junit.Assert;
 import org.junit.Test;
 
 import org.apache.catalina.Context;
+import org.apache.catalina.Wrapper;
 import org.apache.catalina.connector.Connector;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.coyote.ContinueResponseTiming;
@@ -153,7 +157,7 @@ public class TestHttp2Section_8_1 extends Http2TestBase {
         final Tomcat tomcat = getTomcatInstance();
 
         final Connector connector = tomcat.getConnector();
-        connector.setProperty("continueHandlingResponsePolicy", policy.toString());
+        Assert.assertTrue(connector.setProperty("continueResponseTiming", policy.toString()));
     }
 
 
@@ -208,6 +212,60 @@ public class TestHttp2Section_8_1 extends Http2TestBase {
         Assert.assertEquals("0-WindowSize-[256]\n" + "3-WindowSize-[256]\n" + "3-HeadersStart\n" +
                 "3-Header-[:status]-[200]\n" + "3-Header-[content-length]-[256]\n" + "3-Header-[date]-[" +
                 DEFAULT_DATE + "]\n" + "3-HeadersEnd\n" + "3-Body-256\n" + "3-EndOfStream\n", output.getTrace());
+    }
+
+
+    @Test
+    public void testSendAckAsyncReadWithOnRequestBodyReadPolicy() throws Exception {
+        enableHttp2();
+
+        Tomcat tomcat = getTomcatInstance();
+        setContinueHandlingResponsePolicy(ContinueResponseTiming.ON_REQUEST_BODY_READ);
+
+        Context ctxt = getProgrammaticRootContext();
+        Tomcat.addServlet(ctxt, "simple", new SimpleServlet());
+        ctxt.addServletMapping("/simple", "simple");
+        Wrapper asyncRead = Tomcat.addServlet(ctxt, "asyncRead", new AsyncReadServlet());
+        asyncRead.setAsyncSupported(true);
+        ctxt.addServletMapping("/asyncRead", "asyncRead");
+
+        tomcat.start();
+
+        openClientConnection();
+        doHttpUpgrade();
+        sendClientPreface();
+        validateHttp2InitialResponse();
+
+        // Disable overhead protection for window update as it breaks some tests
+        http2Protocol.setOverheadWindowUpdateThreshold(0);
+
+        byte[] headersFrameHeader = new byte[9];
+        ByteBuffer headersPayload = ByteBuffer.allocate(128);
+        byte[] dataFrameHeader = new byte[9];
+        ByteBuffer dataPayload = ByteBuffer.allocate(256);
+
+        buildPostRequest(headersFrameHeader, headersPayload, "100-continue", null, -1, "/asyncRead", dataFrameHeader,
+                dataPayload, null, false, 3);
+
+        writeFrame(headersFrameHeader, headersPayload);
+
+        // The 100 response must be sent when the servlet registers the ReadListener
+        parser.readFrame();
+
+        Assert.assertEquals("3-HeadersStart\n" + "3-Header-[:status]-[100]\n" + "3-HeadersEnd\n", output.getTrace());
+        output.clearTrace();
+
+        writeFrame(dataFrameHeader, dataPayload);
+
+        while (!output.getTrace().contains("3-EndOfStream\n")) {
+            parser.readFrame();
+        }
+
+        // Only one 100 response is expected
+        String trace = output.getTrace();
+        Assert.assertFalse(trace, trace.contains("[100]"));
+        Assert.assertTrue(trace, trace.contains("3-Header-[:status]-[200]\n"));
+        Assert.assertTrue(trace, trace.contains("3-Body-8\n"));
     }
 
 
@@ -842,6 +900,45 @@ public class TestHttp2Section_8_1 extends Http2TestBase {
         protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
             resp.setTrailerFields(() -> Map.of("x-trailer", "value"));
             resp.setStatus(status);
+        }
+    }
+
+
+    private static class AsyncReadServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+            AsyncContext async = req.startAsync();
+            ServletInputStream is = req.getInputStream();
+            is.setReadListener(new ReadListener() {
+
+                private long count;
+
+                @Override
+                public void onDataAvailable() throws IOException {
+                    byte[] buffer = new byte[1024];
+                    while (is.isReady() && !is.isFinished()) {
+                        int read = is.read(buffer);
+                        if (read > 0) {
+                            count += read;
+                        }
+                    }
+                }
+
+                @Override
+                public void onAllDataRead() throws IOException {
+                    async.getResponse().setContentType("text/plain");
+                    async.getResponse().getWriter().print("read=" + count);
+                    async.complete();
+                }
+
+                @Override
+                public void onError(Throwable t) {
+                    async.complete();
+                }
+            });
         }
     }
 }

@@ -2160,6 +2160,104 @@ public class TestHttp11Processor extends TomcatBaseTest {
 
 
     @Test
+    public void test100ContinueWithAsyncRead() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        Assert.assertTrue(tomcat.getConnector().setProperty("continueResponseTiming", "onRead"));
+
+        Context ctx = getProgrammaticRootContext();
+        Wrapper w = Tomcat.addServlet(ctx, "AsyncReadServlet", new AsyncReadServlet());
+        w.setAsyncSupported(true);
+        ctx.addServletMapping("/foo", "AsyncReadServlet");
+
+        tomcat.start();
+
+        // @formatter:off
+        String headers =
+                "POST /foo HTTP/1.1" + CRLF +
+                "Host: localhost:" + getPort() + CRLF +
+                "Expect: 100-continue" + CRLF +
+                "Content-Length: 10" + CRLF +
+                "Connection: close" + CRLF +
+                CRLF;
+        // @formatter:on
+
+        try (Socket socket = new Socket("localhost", getPort())) {
+            socket.setSoTimeout(5000);
+            OutputStream os = socket.getOutputStream();
+            InputStream is = socket.getInputStream();
+
+            os.write(headers.getBytes(StandardCharsets.ISO_8859_1));
+            os.flush();
+
+            // The client must not have to wait for the 100 response to time out
+            String interim = readUntil(is, CRLF + CRLF);
+            Assert.assertEquals("HTTP/1.1 100 " + CRLF + CRLF, interim);
+
+            os.write("0123456789".getBytes(StandardCharsets.ISO_8859_1));
+            os.flush();
+
+            String response = readUntil(is, null);
+            Assert.assertTrue(response, response.startsWith("HTTP/1.1 200 "));
+            Assert.assertTrue(response, response.endsWith("read=10"));
+            Assert.assertFalse(response, response.contains(" 100 "));
+        }
+    }
+
+
+    private static String readUntil(InputStream is, String end) throws IOException {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        int b;
+        while ((b = is.read()) != -1) {
+            baos.write(b);
+            if (end != null && new String(baos.toByteArray(), StandardCharsets.ISO_8859_1).endsWith(end)) {
+                break;
+            }
+        }
+        return new String(baos.toByteArray(), StandardCharsets.ISO_8859_1);
+    }
+
+
+    private static class AsyncReadServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+            AsyncContext async = req.startAsync();
+            ServletInputStream is = req.getInputStream();
+            is.setReadListener(new ReadListener() {
+
+                private long count;
+
+                @Override
+                public void onDataAvailable() throws IOException {
+                    byte[] buffer = new byte[1024];
+                    while (is.isReady() && !is.isFinished()) {
+                        int read = is.read(buffer);
+                        if (read > 0) {
+                            count += read;
+                        }
+                    }
+                }
+
+                @Override
+                public void onAllDataRead() throws IOException {
+                    async.getResponse().setContentType("text/plain");
+                    async.getResponse().getWriter().print("read=" + count);
+                    async.complete();
+                }
+
+                @Override
+                public void onError(Throwable t) {
+                    async.complete();
+                }
+            });
+        }
+    }
+
+
+    @Test
     public void testConnect() throws Exception {
         getTomcatInstanceTestWebapp(false, true);
 
