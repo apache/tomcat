@@ -962,6 +962,10 @@
         Reject empty FFM OpenSSL protocol selections and fail when protocol
         bounds cannot be configured. (remm)
       </fix>
+      <fix>
+        Correct client-mode ALPN setup and certificate trust direction in the
+        FFM and JNI OpenSSL implementations. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">

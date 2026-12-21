@@ -35,6 +35,7 @@ public class OpenSSLCertificateVerifier implements CertificateVerifier {
     private static final StringManager sm = StringManager.getManager(OpenSSLCertificateVerifier.class);
 
     private final X509TrustManager x509TrustManager;
+    private final boolean clientMode;
 
     /**
      * Constructs a new OpenSSLCertificateVerifier with the given trust manager.
@@ -42,14 +43,29 @@ public class OpenSSLCertificateVerifier implements CertificateVerifier {
      * @param x509TrustManager The X509 trust manager to use for verification
      */
     public OpenSSLCertificateVerifier(X509TrustManager x509TrustManager) {
+        this(x509TrustManager, false);
+    }
+
+    /**
+     * Constructs a new OpenSSLCertificateVerifier with the given trust manager and connection mode.
+     *
+     * @param x509TrustManager The X509 trust manager to use for verification
+     * @param clientMode       whether the context verifies a server certificate
+     */
+    public OpenSSLCertificateVerifier(X509TrustManager x509TrustManager, boolean clientMode) {
         this.x509TrustManager = x509TrustManager;
+        this.clientMode = clientMode;
     }
 
     @Override
     public boolean verify(long ssl, byte[][] chain, String auth) {
         X509Certificate[] peerCerts = certificates(chain);
         try {
-            x509TrustManager.checkClientTrusted(peerCerts, auth);
+            if (clientMode) {
+                x509TrustManager.checkServerTrusted(peerCerts, auth);
+            } else {
+                x509TrustManager.checkClientTrusted(peerCerts, auth);
+            }
             SSL.markPostHandshakeAuthComplete(ssl);
             return true;
         } catch (Exception e) {
