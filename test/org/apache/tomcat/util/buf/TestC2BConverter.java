@@ -327,6 +327,97 @@ public class TestC2BConverter {
 
 
 
+    /*
+     * A held back high surrogate is followed by another high surrogate. The first is not part of a pair so it is
+     * replaced, and the second is held back in turn. The byte written for the first one has to be kept.
+     */
+    @Test
+    public void testOutputKeptWhenLeftoverReplacedBuffer() throws Exception {
+        C2BConverter conv = new C2BConverter(StandardCharsets.UTF_8);
+        ByteBuffer out = emptyOutput(8);
+        conv.convert(CharBuffer.wrap(new char[] { 'a', LONE_HIGH }), out);
+        CharBuffer in = CharBuffer.wrap(new char[] { HIGH });
+        conv.convert(in, out);
+        Assert.assertEquals("613f", hex(out));
+        Assert.assertEquals(0, in.remaining());
+        Assert.assertTrue(conv.isUnderflow());
+
+        conv.convert(CharBuffer.wrap(new char[] { LOW }), out);
+        Assert.assertEquals("613f" + PAIR_UTF8, hex(out));
+        Assert.assertFalse(conv.isUnderflow());
+    }
+
+
+    @Test
+    public void testOutputKeptWhenLeftoverReplacedChunk() throws Exception {
+        C2BConverter conv = new C2BConverter(StandardCharsets.UTF_8);
+        ByteChunk out = new ByteChunk(8);
+        conv.convert(chars('a', LONE_HIGH), out);
+        CharChunk in = chars(HIGH);
+        conv.convert(in, out);
+        Assert.assertEquals("613f", hex(out));
+        Assert.assertEquals(0, in.getLength());
+        Assert.assertTrue(conv.isUnderflow());
+
+        conv.convert(chars(LOW), out);
+        Assert.assertEquals("613f" + PAIR_UTF8, hex(out));
+        Assert.assertFalse(conv.isUnderflow());
+    }
+
+
+    /*
+     * A held back high surrogate is followed by a two byte character when the output has one byte of room. The high
+     * surrogate is replaced, which fills the output, and the character is held back. The byte written for the high
+     * surrogate has to be kept.
+     */
+    @Test
+    public void testOutputKeptWhenLeftoverReplacedAndOutputFullBuffer() throws Exception {
+        C2BConverter conv = new C2BConverter(StandardCharsets.UTF_8);
+        ByteBuffer out = emptyOutput(2);
+        conv.convert(CharBuffer.wrap(new char[] { 'a', LONE_HIGH }), out);
+        CharBuffer in = CharBuffer.wrap(new char[] { '\u00e9', 'b' });
+        conv.convert(in, out);
+        Assert.assertEquals("613f", hex(out));
+        Assert.assertEquals(1, in.remaining());
+        Assert.assertTrue(conv.isUnderflow());
+
+        out.clear().limit(0);
+        conv.convert(in, out);
+        Assert.assertEquals("c3a9", hex(out));
+        Assert.assertEquals(1, in.remaining());
+        Assert.assertFalse(conv.isUnderflow());
+
+        out.clear().limit(0);
+        conv.convert(in, out);
+        Assert.assertEquals("62", hex(out));
+        Assert.assertEquals(0, in.remaining());
+    }
+
+
+    @Test
+    public void testOutputKeptWhenLeftoverReplacedAndOutputFullChunk() throws Exception {
+        C2BConverter conv = new C2BConverter(StandardCharsets.UTF_8);
+        ByteChunk out = new ByteChunk(2);
+        conv.convert(chars('a', LONE_HIGH), out);
+        CharChunk in = chars('\u00e9', 'b');
+        conv.convert(in, out);
+        Assert.assertEquals("613f", hex(out));
+        Assert.assertEquals(1, in.getLength());
+        Assert.assertTrue(conv.isUnderflow());
+
+        out.recycle();
+        conv.convert(in, out);
+        Assert.assertEquals("c3a9", hex(out));
+        Assert.assertEquals(1, in.getLength());
+        Assert.assertFalse(conv.isUnderflow());
+
+        out.recycle();
+        conv.convert(in, out);
+        Assert.assertEquals("62", hex(out));
+        Assert.assertEquals(0, in.getLength());
+    }
+
+
     @Test
     public void testGetCharset() {
         Assert.assertEquals(StandardCharsets.ISO_8859_1, new C2BConverter(StandardCharsets.ISO_8859_1).getCharset());
