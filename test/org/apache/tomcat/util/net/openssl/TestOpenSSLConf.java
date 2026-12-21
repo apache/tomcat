@@ -174,6 +174,22 @@ public class TestOpenSSLConf extends TomcatBaseTest {
     }
 
     @Test
+    public void testCipherStringAlwaysDisablesWeakCiphers() throws Exception {
+        initOpenSSL();
+        SSLHostConfig sslHostConfig = initOpenSSLConfCmd("CipherString", "ALL:eNULL");
+        String[] ciphers = sslHostConfig.getEnabledCiphers();
+        Assert.assertNotNull(ciphers);
+        Assert.assertTrue(ciphers.length > 0);
+        for (String cipher : ciphers) {
+            Assert.assertFalse("NULL cipher was enabled: " + cipher, cipher.contains("NULL"));
+            Assert.assertFalse("Anonymous cipher was enabled: " + cipher, cipher.startsWith("ADH-"));
+            Assert.assertFalse("Export cipher was enabled: " + cipher, cipher.contains("EXP-") ||
+                    cipher.contains("EXP1024-"));
+        }
+    }
+
+
+    @Test
     public void testOpenSSLConfCmdProtocol() throws Exception {
         initOpenSSL();
         Set<String> disabledProtocols = new HashSet<>(Arrays.asList(DISABLED_PROTOCOLS));
