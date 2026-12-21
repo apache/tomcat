@@ -16,9 +16,13 @@
  */
 package org.apache.naming;
 
+import java.util.HashMap;
 import java.util.Hashtable;
+import java.util.Map;
 
 import javax.naming.Context;
+import javax.naming.NameClassPair;
+import javax.naming.NamingEnumeration;
 import javax.naming.NamingException;
 
 import org.junit.After;
@@ -95,6 +99,27 @@ public class TestNamingContext extends TomcatBaseTest {
         // Shortcut should fail too
         obj = factory.getObjectInstance(rlr, null, null, null);
         Assert.assertNull(obj);
+    }
+
+
+    @Test
+    public void testListReportsReferencedClassName() throws Exception {
+        Context context = new NamingContext(new Hashtable<>(), "test");
+        context.bind("resource", new ResourceRef("javax.sql.DataSource", null, null, null, false));
+        context.bind("text", "value");
+        context.bind("untyped", new ResourceRef(null, null, null, null, false));
+
+        Map<String,String> classNames = new HashMap<>();
+        NamingEnumeration<NameClassPair> names = context.list("");
+        while (names.hasMore()) {
+            NameClassPair pair = names.next();
+            classNames.put(pair.getName(), pair.getClassName());
+        }
+
+        Assert.assertEquals("javax.sql.DataSource", classNames.get("resource"));
+        Assert.assertEquals("java.lang.String", classNames.get("text"));
+        // No type, so the class of the reference is the best that can be reported
+        Assert.assertEquals(ResourceRef.class.getName(), classNames.get("untyped"));
     }
 
 
