@@ -1188,7 +1188,9 @@ public abstract class WebappClassLoaderBase extends URLClassLoader
                 return null;
             }
 
-            if (resource.exists()) {
+            // A directory exists but has no stream
+            boolean found = resource.exists();
+            if (found) {
                 stream = resource.getInputStream();
                 trackLastModified(path, resource);
             }
@@ -1196,6 +1198,7 @@ public abstract class WebappClassLoaderBase extends URLClassLoader
                 if (hasExternalRepositories && stream == null) {
                     URL url = super.findResource(name);
                     if (url != null) {
+                        found = true;
                         stream = url.openStream();
                     }
                 }
@@ -1209,7 +1212,7 @@ public abstract class WebappClassLoaderBase extends URLClassLoader
                 return stream;
             }
             // Skip caching results for invalid names (it might mask lookups for valid ones)
-            if (!name.isEmpty() && name.charAt(0) != '/') {
+            if (!found && !name.isEmpty() && name.charAt(0) != '/') {
                 notFoundClassResources.add(path);
             }
         }
