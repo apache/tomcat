@@ -16,11 +16,16 @@
  */
 package org.apache.catalina.core;
 
+import jakarta.servlet.ServletContext;
+import jakarta.servlet.http.Cookie;
+
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 
 import org.apache.catalina.LifecycleState;
+import org.apache.tomcat.util.http.Rfc6265CookieProcessor;
+import org.easymock.EasyMock;
 
 public class TestApplicationSessionCookieConfig {
     private ApplicationSessionCookieConfig applicationSessionCookieConfig;
@@ -122,8 +127,55 @@ public class TestApplicationSessionCookieConfig {
         applicationSessionCookieConfig.setSecure(true);
     }
 
+    @Test
+    public void testSecureAttributeNameCaseInsensitive() {
+        context.setState(LifecycleState.STARTING_PREP);
+        applicationSessionCookieConfig.setAttribute("secure", "false");
+        context.setPath("/test");
+        context.setServletContext(createServletContext());
+
+        Cookie cookie = ApplicationSessionCookieConfig.createSessionCookie(context, "id", true);
+
+        Assert.assertTrue(cookie.getSecure());
+        String header = new Rfc6265CookieProcessor().generateHeader(cookie, null);
+        Assert.assertTrue(header, header.contains("; Secure"));
+        Assert.assertFalse(header, header.toLowerCase().contains("secure=false"));
+    }
+
+
+    @Test
+    public void testSameSiteAttributeNameCaseInsensitive() {
+        context.setState(LifecycleState.STARTING_PREP);
+        applicationSessionCookieConfig.setAttribute("samesite", "Strict");
+        context.setPath("/test");
+        context.setServletContext(createServletContext());
+
+        Cookie cookie = ApplicationSessionCookieConfig.createSessionCookie(context, "id", false);
+
+        String header = new Rfc6265CookieProcessor().generateHeader(cookie, null);
+        Assert.assertEquals(header, 1, header.toLowerCase().split("samesite=", -1).length - 1);
+    }
+
+
+    private ServletContext createServletContext() {
+        ServletContext servletContext = EasyMock.createMock(ServletContext.class);
+        EasyMock.expect(servletContext.getSessionCookieConfig()).andStubReturn(applicationSessionCookieConfig);
+        EasyMock.replay(servletContext);
+        return servletContext;
+    }
+
     private static class CustomContext extends StandardContext {
         private volatile LifecycleState state;
+        private volatile ServletContext servletContext;
+
+        void setServletContext(ServletContext servletContext) {
+            this.servletContext = servletContext;
+        }
+
+        @Override
+        public ServletContext getServletContext() {
+            return servletContext != null ? servletContext : super.getServletContext();
+        }
 
         @Override
         public LifecycleState getState() {

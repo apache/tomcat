@@ -526,6 +526,12 @@
         <code>LoadBalancerDrainingValve</code> removes the session cookie,
         otherwise the client retains the cookie. (abernal)
       </fix>
+      <fix>
+        Treat the attribute names of the session cookie configuration as case
+        insensitive when creating the session cookie. Previously an attribute
+        such as <code>secure=false</code> replaced the <code>Secure</code>
+        attribute set for a secure request. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
@@ -930,6 +936,12 @@
         Do not enable compression for HTTP/2 responses that cannot have a body
         (204, 205 and 304). Previously this caused the connection to be closed.
         (abernal)
+      </fix>
+      <fix>
+        Treat cookie attribute names as case insensitive in the
+        <code>Rfc6265CookieProcessor</code> when generating the
+        <code>Set-Cookie</code> header so that an attribute such as
+        <code>samesite</code> is not written twice. (abernal)
       </fix>
     </changelog>
   </subsection>

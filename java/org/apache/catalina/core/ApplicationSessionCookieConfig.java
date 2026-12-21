@@ -18,7 +18,9 @@ package org.apache.catalina.core;
 
 import java.util.Collections;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 
 import jakarta.servlet.SessionCookieConfig;
 import jakarta.servlet.http.Cookie;
@@ -42,6 +44,20 @@ public class ApplicationSessionCookieConfig implements SessionCookieConfig {
     private static final int DEFAULT_MAX_AGE = -1;
     private static final boolean DEFAULT_HTTP_ONLY = false;
     private static final boolean DEFAULT_SECURE = false;
+
+    // Attribute names are case insensitive
+    private static final Set<String> HANDLED_ATTRIBUTES;
+
+    static {
+        Set<String> handled = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        handled.add(Constants.COOKIE_COMMENT_ATTR);
+        handled.add(Constants.COOKIE_DOMAIN_ATTR);
+        handled.add(Constants.COOKIE_MAX_AGE_ATTR);
+        handled.add(Constants.COOKIE_PATH_ATTR);
+        handled.add(Constants.COOKIE_SECURE_ATTR);
+        handled.add(Constants.COOKIE_HTTP_ONLY_ATTR);
+        HANDLED_ATTRIBUTES = Collections.unmodifiableSet(handled);
+    }
 
     private final Map<String,String> attributes = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
 
@@ -235,20 +251,10 @@ public class ApplicationSessionCookieConfig implements SessionCookieConfig {
 
         // Other attributes
         for (Map.Entry<String,String> attribute : scc.getAttributes().entrySet()) {
-            switch (attribute.getKey()) {
-                case Constants.COOKIE_COMMENT_ATTR:
-                    // Intentionally not applied. Since Servlet 6.0 the cookie comment is not supported (RFC 6265) so
-                    // setComment()/getComment() are no-ops.
-                case Constants.COOKIE_DOMAIN_ATTR:
-                case Constants.COOKIE_MAX_AGE_ATTR:
-                case Constants.COOKIE_PATH_ATTR:
-                case Constants.COOKIE_SECURE_ATTR:
-                case Constants.COOKIE_HTTP_ONLY_ATTR:
-                    // Handled above so NO-OP
-                    break;
-                default: {
-                    cookie.setAttribute(attribute.getKey(), attribute.getValue());
-                }
+            // Handled above so ignore. The comment is intentionally not applied since Servlet 6.0 as the cookie
+            // comment is not supported (RFC 6265) so setComment()/getComment() are no-ops.
+            if (!HANDLED_ATTRIBUTES.contains(attribute.getKey())) {
+                cookie.setAttribute(attribute.getKey(), attribute.getValue());
             }
         }
 
