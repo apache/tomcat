@@ -21,7 +21,7 @@ import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.security.KeyManagementException;
 import java.security.KeyStore;
-import java.util.List;
+import java.util.ArrayList;
 
 import javax.net.ssl.SSLEngine;
 import javax.net.ssl.SSLException;
@@ -90,7 +90,7 @@ public class TestOpenSSLContextLifecycle {
         OpenSSLUtil util = new OpenSSLUtil(certificate);
         sslHostConfig.setEnabledProtocols(util.getEnabledProtocols());
         sslHostConfig.setEnabledCiphers(util.getEnabledCiphers());
-        return (OpenSSLContext) util.createSSLContext(List.of());
+        return (OpenSSLContext) util.createSSLContext(new ArrayList<>());
     }
 
 

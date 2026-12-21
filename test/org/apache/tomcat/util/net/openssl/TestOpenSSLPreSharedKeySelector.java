@@ -71,7 +71,9 @@ public class TestOpenSSLPreSharedKeySelector {
         SSLHostConfigPreSharedKey psk = new SSLHostConfigPreSharedKey(sslHostConfig);
         psk.setIdentity("client");
         psk.setKey("00112233");
-        OpenSSLPreSharedKeySelector selector = OpenSSLPreSharedKeySelector.createDetached(Set.of(psk));
+        Set<SSLHostConfigPreSharedKey> psks = new HashSet<>();
+        psks.add(psk);
+        OpenSSLPreSharedKeySelector selector = OpenSSLPreSharedKeySelector.createDetached(psks);
 
         psk.setKey("44556677");
 
