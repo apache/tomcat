@@ -1022,6 +1022,10 @@
         Initialize FFM engine certificate verification from the SSL context so
         direct engine use cannot bypass the configured client-auth policy. (remm)
       </fix>
+      <fix>
+        Break FFM PSK callback retention cycles by using detached key snapshots
+        and independent identity storage. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
