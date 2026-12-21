@@ -734,7 +734,7 @@ public final class OpenSSLEngine extends SSLEngine implements SSLUtil.ProtocolIn
 
         final String cipherSuiteSpec = buf.toString();
         try (var localArena = Arena.ofConfined()) {
-            SSL_set_cipher_list(state.ssl, localArena.allocateFrom(cipherSuiteSpec));
+            SSL_set_cipher_list(state.ssl, localArena.allocateFrom(OpenSSLContext.applyCipherPolicy(cipherSuiteSpec)));
         } catch (Exception e) {
             throw new IllegalStateException(sm.getString("engine.failedCipherSuite", cipherSuiteSpec), e);
         }

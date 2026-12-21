@@ -994,6 +994,11 @@
         Break FFM PSK callback retention cycles by using detached key snapshots
         and independent identity storage. (remm)
       </fix>
+      <fix>
+        Apply the standard NULL, anonymous, and export cipher exclusions in
+        the FFM OpenSSL implementation by default, with an insecure-export-ciphers
+        system-property override, including OpenSSLConf CipherString. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
