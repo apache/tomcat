@@ -1354,6 +1354,10 @@
         Align <code>removeAttribute(String)</code> in tag files with JSP pages
         and ignore a session that has been invalidated. (abernal)
       </fix>
+      <fix>
+        <code>getAttributesScope()</code> in a tag file no longer reports
+        attributes from the page scope of the calling page. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Cluster">
