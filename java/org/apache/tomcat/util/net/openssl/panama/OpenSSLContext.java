@@ -134,6 +134,7 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
     private OpenSSLSessionContext sessionContext;
     private String enabledProtocol;
     private boolean initialized = false;
+    private volatile boolean destroyed = false;
 
     private boolean noOcspCheck = false;
     private boolean ocspSoftFail = true;
@@ -361,7 +362,10 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
 
     @Override
     public void destroy() {
-        cleanable.clean();
+        if (!destroyed) {
+            destroyed = true;
+            cleanable.clean();
+        }
     }
 
 
@@ -513,6 +517,9 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
      */
     @Override
     public void init(KeyManager[] kms, TrustManager[] tms, SecureRandom sr) throws KeyManagementException {
+        if (destroyed) {
+            throw new KeyManagementException(sm.getString("openssl.contextDestroyed"));
+        }
         if (initialized) {
             log.warn(sm.getString("openssl.doubleInit"));
             return;
@@ -1638,6 +1645,9 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
 
     @Override
     public SSLEngine createSSLEngine() {
+        if (destroyed) {
+            throw new IllegalStateException(sm.getString("openssl.contextDestroyed"));
+        }
         return new OpenSSLEngine(cleaner, state.sslCtx, defaultProtocol, clientMode, sessionContext, alpn, initialized,
                 sslHostConfig.getCertificateVerificationDepth(),
                 sslHostConfig.getCertificateVerification() == CertificateVerification.OPTIONAL_NO_CA, noOcspCheck,
