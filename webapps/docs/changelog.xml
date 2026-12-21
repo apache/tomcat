@@ -1009,6 +1009,11 @@
         appended to or read from the chunk, after the chunk was flushed and
         after the start or the end of the chunk was moved. (markt)
       </fix>
+      <fix>
+        Do not enable compression for HTTP/2 responses that cannot have a body
+        (204, 205 and 304). Previously this caused the connection to be closed.
+        (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
