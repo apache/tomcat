@@ -85,12 +85,14 @@ public class TestUtf8Encoder {
 
     /*
      * Compare the results with the JDK's UTF-8 encoder for every input of up to three characters made of one, two,
-     * three and four byte characters and malformed surrogates, for every output size, with and without arrays.
+     * three and four byte characters and malformed surrogates, for every output size, with and without arrays. The
+     * characters include the first and the last character of each encoded length, the first and the last high and low
+     * surrogate and the characters either side of the surrogates.
      */
     @Test
     public void testSameAsJdk() {
-        char[] pool = new char[] { 'a', '\u00e9', '\u0800', '\uffff', '\ud800', '\udbff', '\udc00', '\udfff',
-                '\ue000' };
+        char[] pool = new char[] { '\u0000', 'a', '\u007f', '\u0080', '\u00e9', '\u07ff', '\u0800', '\ud7ff',
+                '\ud800', '\udbff', '\udc00', '\udfff', '\ue000', '\uffff' };
         List<String> inputs = new ArrayList<>();
         inputs.add("");
         for (int length = 1; length <= 3; length++) {
@@ -111,11 +113,13 @@ public class TestUtf8Encoder {
                     for (boolean outArray : new boolean[] { true, false }) {
                         String tomcat = encode(new Utf8Encoder(), input, outSize, inArray, outArray);
                         String jdk = encode(StandardCharsets.UTF_8.newEncoder(), input, outSize, inArray, outArray);
-                        if (tomcat.startsWith("OVERFLOW") && jdk.startsWith("MALFORMED[1]")) {
+                        if (tomcat.startsWith("OVERFLOW") && jdk.startsWith("MALFORMED[1]") &&
+                                freeBytes(tomcat, outSize) < 4) {
                             /*
-                             * When the output is full and the next input is malformed, Tomcat reports the overflow
-                             * first and the JDK the malformed input. Both stop at the same place and a caller that
-                             * makes space in the output then sees the malformed input.
+                             * When the output does not have space for a surrogate pair and the next input is
+                             * malformed, Tomcat reports the overflow first and the JDK the malformed input. Both stop
+                             * at the same place and a caller that makes space in the output then sees the malformed
+                             * input. With space for a surrogate pair, the malformed input has to be reported.
                              */
                             jdk = "OVERFLOW" + jdk.substring("MALFORMED[1]".length());
                         }
@@ -173,6 +177,15 @@ public class TestUtf8Encoder {
         ByteBuffer out = outArray ? ByteBuffer.allocate(outSize) : ByteBuffer.allocateDirect(outSize);
         CoderResult result = encoder.encode(in, out, true);
         return result + " " + in.position() + " " + bytes(out);
+    }
+
+
+    /*
+     * The space left in the output, given a result that ends with the bytes written in hex.
+     */
+    private static int freeBytes(String result, int outSize) {
+        String hex = result.substring(result.lastIndexOf(' ') + 1);
+        return outSize - hex.length() / 2;
     }
 
 
