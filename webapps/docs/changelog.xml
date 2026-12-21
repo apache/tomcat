@@ -516,6 +516,11 @@
         <code>async-supported</code> value in such fragments is now reported as
         an error. (abernal)
       </fix>
+      <fix>
+        Avoid a <code>NullPointerException</code> in the rewrite valve when it
+        is configured on a Host and the request is not mapped to a web
+        application. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">

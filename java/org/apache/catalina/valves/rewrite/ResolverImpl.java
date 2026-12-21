@@ -133,11 +133,12 @@ public class ResolverImpl extends Resolver {
         } else if (key.equals("REQUEST_METHOD")) {
             return request.getMethod();
         } else if (key.equals("SCRIPT_FILENAME")) {
-            return request.getServletContext().getRealPath(request.getServletPath());
+            return request.getContext() == null ? null :
+                    request.getServletContext().getRealPath(request.getServletPath());
         } else if (key.equals("REQUEST_PATH")) {
             return request.getRequestPathMB().toString();
         } else if (key.equals("CONTEXT_PATH")) {
-            return request.getServletContext().getContextPath();
+            return request.getContext() == null ? "" : request.getServletContext().getContextPath();
         } else if (key.equals("SERVLET_PATH")) {
             return emptyStringIfNull(request.getServletPath());
         } else if (key.equals("PATH_INFO")) {
@@ -147,7 +148,7 @@ public class ResolverImpl extends Resolver {
         } else if (key.equals("AUTH_TYPE")) {
             return request.getAuthType();
         } else if (key.equals("DOCUMENT_ROOT")) {
-            return request.getServletContext().getRealPath("/");
+            return request.getContext() == null ? null : request.getServletContext().getRealPath("/");
         } else if (key.equals("SERVER_NAME")) {
             return request.getLocalName();
         } else if (key.equals("SERVER_ADDR")) {
@@ -443,6 +444,10 @@ public class ResolverImpl extends Resolver {
             return false;
         }
         if (RequestUtil.normalize(name, File.separatorChar == '\\') == null) {
+            return false;
+        }
+        // The request may not be mapped to a web application, such as when the valve is configured on a Host
+        if (request.getContext() == null) {
             return false;
         }
         WebResourceRoot resources = request.getContext().getResources();
