@@ -166,6 +166,23 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
         return ciphers.toArray(new String[0]);
     }
 
+    private static boolean isProtocolEnabled(long version, long minVersion, long maxVersion, long options,
+            long disableOption) {
+        return (minVersion == 0 || version >= minVersion) && (maxVersion == 0 || version <= maxVersion) &&
+                (options & disableOption) == 0;
+    }
+
+
+    private static boolean hasCommand(OpenSSLConf conf, String name) {
+        for (OpenSSLConfCmd command : conf.getCommands()) {
+            if (name.equalsIgnoreCase(command.getName())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+
     public OpenSSLContext(SSLHostConfigCertificate certificate, List<String> negotiableProtocols) throws SSLException {
         this(certificate, negotiableProtocols, false);
     }
@@ -773,28 +790,47 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                 } catch (Exception e) {
                     log.error(sm.getString("openssl.errApplyConf"), e);
                 }
-                // Reconfigure the enabled protocols
+                // Reconfigure the enabled protocols using both the version bounds and option bits
+                long minProto = SSL_CTX_get_min_proto_version(state.sslCtx);
+                long maxProto = SSL_CTX_get_max_proto_version(state.sslCtx);
                 long opts = openssl_h_Compatibility.SSL_CTX_get_options(state.sslCtx);
                 List<String> enabled = new ArrayList<>();
                 // Seems like there is no way to explicitly disable SSLv2Hello
                 // in OpenSSL so it is always enabled
                 enabled.add(Constants.SSL_PROTO_SSLv2Hello);
-                if ((opts & SSL_OP_NO_TLSv1()) == 0) {
+                if (isProtocolEnabled(TLS1_VERSION(), minProto, maxProto, opts, SSL_OP_NO_TLSv1())) {
                     enabled.add(Constants.SSL_PROTO_TLSv1);
                 }
-                if ((opts & SSL_OP_NO_TLSv1_1()) == 0) {
+                if (isProtocolEnabled(TLS1_1_VERSION(), minProto, maxProto, opts, SSL_OP_NO_TLSv1_1())) {
                     enabled.add(Constants.SSL_PROTO_TLSv1_1);
                 }
-                if ((opts & SSL_OP_NO_TLSv1_2()) == 0) {
+                if (isProtocolEnabled(TLS1_2_VERSION(), minProto, maxProto, opts, SSL_OP_NO_TLSv1_2())) {
                     enabled.add(Constants.SSL_PROTO_TLSv1_2);
                 }
-                if ((opts & SSL_OP_NO_TLSv1_3()) == 0) {
+                if (isProtocolEnabled(TLS1_3_VERSION(), minProto, maxProto, opts, SSL_OP_NO_TLSv1_3())) {
                     enabled.add(Constants.SSL_PROTO_TLSv1_3);
                 }
-                if ((opts & SSL_OP_NO_SSLv3()) == 0) {
+                if (isProtocolEnabled(SSL3_VERSION(), minProto, maxProto, opts, SSL_OP_NO_SSLv3())) {
                     enabled.add(Constants.SSL_PROTO_SSLv3);
                 }
                 sslHostConfig.setEnabledProtocols(enabled.toArray(new String[0]));
+
+                // Configure any cipher generation required by the final range, unless explicitly configured
+                if (!hasCommand(openSslConf, "CipherString") && minProto <= TLS1_2_VERSION() &&
+                        SSL_CTX_set_cipher_list(state.sslCtx,
+                                localArena.allocateFrom(applyCipherPolicy(sslHostConfig.getCiphers()))) <= 0) {
+                    log.warn(sm.getString("engine.failedCipherList", sslHostConfig.getCiphers()));
+                }
+                if (!hasCommand(openSslConf, "Ciphersuites") && maxProto >= TLS1_3_VERSION()) {
+                    try {
+                        if (SSL_CTX_set_ciphersuites(state.sslCtx,
+                                localArena.allocateFrom(sslHostConfig.getCipherSuites())) <= 0) {
+                            log.warn(sm.getString("engine.failedCipherSuite", sslHostConfig.getCipherSuites()));
+                        }
+                    } catch (NoClassDefFoundError | UnsatisfiedLinkError e) {
+                        log.warn(sm.getString("engine.failedCipherSuite", sslHostConfig.getCipherSuites()));
+                    }
+                }
                 // Reconfigure the enabled ciphers
                 sslHostConfig.setEnabledCiphers(getCiphers(state.sslCtx));
             }

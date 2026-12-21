@@ -1071,6 +1071,10 @@
         Use pointer-sized writes for TLS 1.3 PSK identity lengths so 32-bit
         platforms do not overwrite adjacent native memory. (remm)
       </fix>
+      <fix>
+        Honor OpenSSLConf protocol bounds when reporting enabled protocols and
+        configuring cipher suites in the FFM OpenSSL implementation. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
