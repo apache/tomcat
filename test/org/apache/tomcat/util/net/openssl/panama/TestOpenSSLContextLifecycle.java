@@ -107,6 +107,13 @@ public class TestOpenSSLContextLifecycle {
     }
 
 
+    private static String getFallbackApplicationProtocol(OpenSSLEngine engine) throws Exception {
+        Field field = OpenSSLEngine.class.getDeclaredField("fallbackApplicationProtocol");
+        field.setAccessible(true);
+        return (String) field.get(engine);
+    }
+
+
     private static void assertVerificationMode(CertificateVerification verification, boolean needClientAuth,
             boolean wantClientAuth, int expectedMode) throws Exception {
         OpenSSLContext context = createInitializedContext(verification);
@@ -140,6 +147,31 @@ public class TestOpenSSLContextLifecycle {
         sslHostConfig.setEnabledProtocols(protocols);
         SSLHostConfigCertificate certificate = new SSLHostConfigCertificate(sslHostConfig, Type.RSA);
         Assert.assertThrows(SSLException.class, () -> new OpenSSLContext(certificate, null));
+    }
+
+
+    @Test
+    public void testEnabledProtocolControlsFallback() throws Exception {
+        OpenSSLContext context = createInitializedContext(CertificateVerification.NONE);
+        try {
+            Assert.assertEquals("TLS", context.getEnabledProtocol());
+            OpenSSLEngine engine = (OpenSSLEngine) context.createSSLEngine();
+            try {
+                Assert.assertEquals("TLS", getFallbackApplicationProtocol(engine));
+            } finally {
+                engine.shutdown();
+            }
+
+            context.setEnabledProtocol("h2");
+            engine = (OpenSSLEngine) context.createSSLEngine();
+            try {
+                Assert.assertEquals("h2", getFallbackApplicationProtocol(engine));
+            } finally {
+                engine.shutdown();
+            }
+        } finally {
+            context.destroy();
+        }
     }
 
 
