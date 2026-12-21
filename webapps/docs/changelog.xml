@@ -549,6 +549,11 @@
         such as <code>secure=false</code> replaced the <code>Secure</code>
         attribute set for a secure request. (abernal)
       </fix>
+      <fix>
+        Resolve redirect locations that consist only of a query string and/or
+        fragment, or are empty, against the full request URI rather than its
+        parent path when generating an absolute URL. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
