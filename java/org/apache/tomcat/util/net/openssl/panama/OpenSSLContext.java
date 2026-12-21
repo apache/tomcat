@@ -144,7 +144,7 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
     private final List<byte[]> negotiableProtocols;
 
     private OpenSSLSessionContext sessionContext;
-    private String enabledProtocol;
+    private String enabledProtocol = defaultProtocol;
     private volatile boolean initialized = false;
     private volatile boolean destroyed = false;
 
@@ -1759,7 +1759,7 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
         if (!initialized) {
             throw new IllegalStateException(sm.getString("openssl.contextNotInitialized"));
         }
-        return new OpenSSLEngine(cleaner, state.sslCtx, defaultProtocol, clientMode, sessionContext, alpn, initialized,
+        return new OpenSSLEngine(cleaner, state.sslCtx, enabledProtocol, clientMode, sessionContext, alpn, initialized,
                 sslHostConfig.getCertificateVerification(), sslHostConfig.getCertificateVerificationDepth(), noOcspCheck,
                 ocspSoftFail, ocspTimeout, ocspVerifyFlags);
     }
