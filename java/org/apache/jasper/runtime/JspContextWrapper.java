@@ -256,9 +256,28 @@ public class JspContextWrapper extends PageContext implements VariableResolver {
 
         if (pageAttributes.get(name) != null) {
             return PAGE_SCOPE;
-        } else {
-            return rootJspCtxt.getAttributesScope(name);
         }
+
+        if (rootJspCtxt.getAttribute(name, REQUEST_SCOPE) != null) {
+            return REQUEST_SCOPE;
+        }
+
+        if (getSession() != null) {
+            try {
+                if (rootJspCtxt.getAttribute(name, SESSION_SCOPE) != null) {
+                    return SESSION_SCOPE;
+                }
+            } catch (IllegalStateException ignore) {
+                // Session has been invalidated.
+                // Ignore and fall through to application scope.
+            }
+        }
+
+        if (rootJspCtxt.getAttribute(name, APPLICATION_SCOPE) != null) {
+            return APPLICATION_SCOPE;
+        }
+
+        return 0;
     }
 
     @Override
