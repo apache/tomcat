@@ -996,6 +996,10 @@
         Enable the FFM OpenSSL session cache when a nonnegative cache size is
         configured, matching Tomcat Native. (remm)
       </fix>
+      <fix>
+        Use pointer-sized writes for TLS 1.3 PSK identity lengths so 32-bit
+        platforms do not overwrite adjacent native memory. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
