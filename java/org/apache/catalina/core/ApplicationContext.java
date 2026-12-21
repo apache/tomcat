@@ -37,6 +37,7 @@ import javax.naming.NamingException;
 
 import jakarta.servlet.Filter;
 import jakarta.servlet.FilterRegistration;
+import jakarta.servlet.MultipartConfigElement;
 import jakarta.servlet.RequestDispatcher;
 import jakarta.servlet.Servlet;
 import jakarta.servlet.ServletContext;
@@ -51,6 +52,7 @@ import jakarta.servlet.ServletRequestListener;
 import jakarta.servlet.ServletSecurityElement;
 import jakarta.servlet.SessionCookieConfig;
 import jakarta.servlet.SessionTrackingMode;
+import jakarta.servlet.annotation.MultipartConfig;
 import jakarta.servlet.annotation.ServletSecurity;
 import jakarta.servlet.descriptor.JspConfigDescriptor;
 import jakarta.servlet.http.HttpServletMapping;
@@ -851,6 +853,10 @@ public class ApplicationContext implements ServletContext {
             wrapper.setServlet(servlet);
             if (context.wasCreatedDynamicServlet(servlet)) {
                 annotation = servlet.getClass().getAnnotation(ServletSecurity.class);
+                MultipartConfig multipartConfig = servlet.getClass().getAnnotation(MultipartConfig.class);
+                if (multipartConfig != null && wrapper.getMultipartConfigElement() == null) {
+                    wrapper.setMultipartConfigElement(new MultipartConfigElement(multipartConfig));
+                }
             }
         }
 
