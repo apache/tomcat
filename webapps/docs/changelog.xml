@@ -981,6 +981,11 @@
         implementation, which could terminate the JVM during a TLS handshake.
         (remm)
       </fix>
+      <fix>
+        Prevent the FFM OpenSSL context from being reused after destruction
+        or after a failed initialization, avoiding access to freed native
+        resources. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
