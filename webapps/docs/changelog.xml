@@ -538,6 +538,11 @@
         is configured on a Host and the request is not mapped to a web
         application. (abernal)
       </fix>
+      <fix>
+        Include the configured session cookie domain when the
+        <code>LoadBalancerDrainingValve</code> removes the session cookie,
+        otherwise the client retains the cookie. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
