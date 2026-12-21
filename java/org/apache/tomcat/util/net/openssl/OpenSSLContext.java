@@ -101,7 +101,7 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
 
     private OpenSSLSessionContext sessionContext;
     private X509TrustManager x509TrustManager;
-    private String enabledProtocol;
+    private String enabledProtocol = defaultProtocol;
     private boolean initialized = false;
 
 
@@ -667,7 +667,7 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
 
     @Override
     public SSLEngine createSSLEngine() {
-        return new OpenSSLEngine(ctx, defaultProtocol, clientMode, sessionContext,
+        return new OpenSSLEngine(ctx, enabledProtocol, clientMode, sessionContext,
                 (negotiableProtocols != null && !negotiableProtocols.isEmpty()), initialized,
                 sslHostConfig.getCertificateVerificationDepth(),
                 sslHostConfig.getCertificateVerification() == CertificateVerification.OPTIONAL_NO_CA);
