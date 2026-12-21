@@ -1165,6 +1165,10 @@
         longer removes attributes with the same name from the request, session
         and application scopes. (abernal)
       </fix>
+      <fix>
+        Align <code>removeAttribute(String)</code> in tag files with JSP pages
+        and ignore a session that has been invalidated. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Cluster">

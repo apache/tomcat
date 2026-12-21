@@ -222,7 +222,12 @@ public class JspContextWrapper extends PageContext implements VariableResolver {
         pageAttributes.remove(name);
         rootJspCtxt.removeAttribute(name, REQUEST_SCOPE);
         if (getSession() != null) {
-            rootJspCtxt.removeAttribute(name, SESSION_SCOPE);
+            try {
+                rootJspCtxt.removeAttribute(name, SESSION_SCOPE);
+            } catch (IllegalStateException ignore) {
+                // Session has been invalidated.
+                // Ignore and fall through to application scope.
+            }
         }
         rootJspCtxt.removeAttribute(name, APPLICATION_SCOPE);
     }
