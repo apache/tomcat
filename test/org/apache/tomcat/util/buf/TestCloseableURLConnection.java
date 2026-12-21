@@ -29,6 +29,7 @@ import java.net.MalformedURLException;
 import java.net.URI;
 import java.net.URL;
 import java.net.URLConnection;
+import java.nio.file.Files;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -48,6 +49,7 @@ public class TestCloseableURLConnection {
         Assert.assertSame(inner, c.getConnection());
         // The wrapper disables caching on the connection it wraps
         Assert.assertFalse(inner.getUseCaches());
+        Assert.assertFalse(c.getUseCaches());
 
         c.setUseCaches(true);
         Assert.assertTrue(c.getUseCaches());
@@ -93,7 +95,7 @@ public class TestCloseableURLConnection {
         Assert.assertEquals("text/plain", c.getContentType());
         Assert.assertEquals(1, c.getContentLength());
         Assert.assertEquals(2, c.getContentLengthLong());
-        Assert.assertEquals(3, c.getLastModified());
+        Assert.assertEquals(6, c.getLastModified());
         Assert.assertEquals("gzip", c.getContentEncoding());
         Assert.assertEquals(4, c.getExpiration());
         Assert.assertEquals(5, c.getDate());
@@ -186,13 +188,23 @@ public class TestCloseableURLConnection {
 
     @Test
     public void testCloseJdkJarClosesJarFile() throws Exception {
-        File f = File.createTempFile("test", ".jar");
+        doTestCloseJdkJarClosesJarFile("!/entry.txt");
+    }
+
+
+    /*
+     * There is no input stream for a URL that refers to the whole JAR, so the JarFile has to be closed directly.
+     */
+    @Test
+    public void testCloseJdkJarWithoutEntryClosesJarFile() throws Exception {
+        doTestCloseJdkJarClosesJarFile("!/");
+    }
+
+
+    private void doTestCloseJdkJarClosesJarFile(String entry) throws Exception {
+        File f = createJar();
         try {
-            try (JarOutputStream jos = new JarOutputStream(new FileOutputStream(f))) {
-                jos.putNextEntry(new JarEntry("entry.txt"));
-                jos.write('a');
-            }
-            URL url = URI.create("jar:" + f.toURI() + "!/entry.txt").toURL();
+            URL url = URI.create("jar:" + f.toURI() + entry).toURL();
             CloseableURLConnection c = new CloseableURLConnection(url);
             JarFile jarFile = ((JarURLConnection) c.getConnection()).getJarFile();
             Assert.assertNotNull(jarFile.getEntry("entry.txt"));
@@ -205,11 +217,39 @@ public class TestCloseableURLConnection {
 
 
     @Test
+    public void testCloseJdkJarWithCachesLeavesJarFileOpen() throws Exception {
+        File f = createJar();
+        try {
+            URL url = URI.create("jar:" + f.toURI() + "!/entry.txt").toURL();
+            // Another user of the JarFile that the JDK caches for this JAR
+            JarURLConnection other = (JarURLConnection) url.openConnection();
+            other.setUseCaches(true);
+            // Closing the cached JarFile also removes it from the cache
+            try (JarFile shared = other.getJarFile()) {
+                CloseableURLConnection c = new CloseableURLConnection(url);
+                c.setUseCaches(true);
+                Assert.assertSame(shared, ((JarURLConnection) c.getConnection()).getJarFile());
+                c.close();
+                // Throws an IllegalStateException if the JarFile has been closed
+                Assert.assertNotNull(shared.getEntry("entry.txt"));
+            }
+        } finally {
+            Assert.assertTrue(f.delete());
+        }
+    }
+
+
+    @Test
     public void testCloseJdkJarMissing() throws Exception {
-        File f = new File("does-not-exist.jar").getAbsoluteFile();
-        Assert.assertFalse(f.exists());
-        URL url = URI.create("jar:" + f.toURI() + "!/entry.txt").toURL();
-        new CloseableURLConnection(url).close();
+        // A new directory, so nothing can already exist in it
+        File dir = Files.createTempDirectory("test").toFile();
+        try {
+            File f = new File(dir, "does-not-exist.jar");
+            URL url = URI.create("jar:" + f.toURI() + "!/entry.txt").toURL();
+            new CloseableURLConnection(url).close();
+        } finally {
+            Assert.assertTrue(dir.delete());
+        }
     }
 
 
@@ -272,6 +312,16 @@ public class TestCloseableURLConnection {
         Assert.assertEquals(1, inner.streams.opened);
         Assert.assertEquals(1, inner.streams.closed);
         Assert.assertTrue(inner.disconnected);
+    }
+
+
+    private static File createJar() throws IOException {
+        File f = File.createTempFile("test", ".jar");
+        try (JarOutputStream jos = new JarOutputStream(new FileOutputStream(f))) {
+            jos.putNextEntry(new JarEntry("entry.txt"));
+            jos.write('a');
+        }
+        return f;
     }
 
 
@@ -361,7 +411,8 @@ public class TestCloseableURLConnection {
 
         @Override
         public long getLastModified() {
-            return 3;
+            // Not 3, which is what the superclass would obtain from getHeaderFieldDate()
+            return 6;
         }
 
         @Override
