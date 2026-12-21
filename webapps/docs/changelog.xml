@@ -948,6 +948,11 @@
         <code>Set-Cookie</code> header so that an attribute such as
         <code>samesite</code> is not written twice. (abernal)
       </fix>
+      <fix>
+        Correct the OpenSSL verify-mode flags used by the FFM OpenSSL
+        implementation for required and optional-without-CA client certificate
+        authentication. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
