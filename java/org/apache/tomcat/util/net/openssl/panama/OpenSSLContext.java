@@ -124,7 +124,7 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
 
     private OpenSSLSessionContext sessionContext;
     private String enabledProtocol;
-    private boolean initialized = false;
+    private volatile boolean initialized = false;
     private volatile boolean destroyed = false;
 
     private boolean noOcspCheck = false;
@@ -1399,6 +1399,9 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
     public SSLEngine createSSLEngine() {
         if (destroyed) {
             throw new IllegalStateException(sm.getString("openssl.contextDestroyed"));
+        }
+        if (!initialized) {
+            throw new IllegalStateException(sm.getString("openssl.contextNotInitialized"));
         }
         return new OpenSSLEngine(cleaner, state.sslCtx, defaultProtocol, clientMode, sessionContext, alpn, initialized,
                 sslHostConfig.getCertificateVerificationDepth(),
