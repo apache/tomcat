@@ -515,6 +515,13 @@
         fragment, or are empty, against the full request URI rather than its
         parent path when generating an absolute URL. (abernal)
       </fix>
+      <fix>
+        <bug>70401</bug>: Make <code>NamingContext.close()</code> a no-op on
+        a read-only context instead of throwing
+        <code>OperationNotSupportedException</code>. The Jakarta EE TCK calls
+        <code>close()</code> on <code>java:comp/env</code> and expects it to
+        succeed. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
