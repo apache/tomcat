@@ -288,6 +288,7 @@ public class TestDataSourceUserDatabase extends LoggingBaseTest {
     @Test
     public void testModifiedGroupWithCreatedRoleWithoutDescriptionColumns()
         throws Exception {
+        Assume.assumeTrue(JreCompat.isJre16Available());
 
         db = new DerbyUserDatabase("modifiedgroup");
         db.setReadonly(false);
