@@ -517,8 +517,8 @@ public class TestB2CConverter {
         String loggerName = B2CConverter.class.getName();
         Logger logger = Logger.getLogger(loggerName);
         try {
-            TesterLogValidationFilter filter = TesterLogValidationFilter.add(Level.WARNING,
-                    "Failed to reset instance of decoder for character set [x-test-reset-fails]",
+            // The log message is localized so only look for the name of the character set in it
+            TesterLogValidationFilter filter = TesterLogValidationFilter.add(Level.WARNING, "x-test-reset-fails",
                     "IllegalStateException", loggerName);
             conv.recycle();
             Assert.assertEquals(1, filter.getMessageCount());
