@@ -522,6 +522,11 @@
         <code>close()</code> on <code>java:comp/env</code> and expects it to
         succeed. (remm)
       </fix>
+      <fix>
+        Report an unpaired high surrogate as an error when URL encoding, as is
+        already done for an unpaired low surrogate, rather than dropping it or
+        combining it with a low surrogate that follows later. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
