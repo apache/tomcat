@@ -177,4 +177,63 @@ public class TestHttp2Section_6_8 extends Http2TestBase {
 
         handleGoAwayResponse(1);
     }
+
+
+    @Test
+    public void testGoawayDataOnEvenStreamIsError() throws Exception {
+        pauseAfterProcessingStream(3);
+
+        // Server initiated stream IDs are never ignored after GOAWAY
+        sendData(6, new byte[16]);
+
+        handleGoAwayResponse(3);
+    }
+
+
+    @Test
+    public void testGoawayDataOnStreamBelowLastStreamIdIsError() throws Exception {
+        pauseAfterProcessingStream(5);
+
+        // Stream 3 was never opened and is not above the GOAWAY last stream ID
+        sendData(3, new byte[16]);
+
+        handleGoAwayResponse(5);
+    }
+
+
+    private void pauseAfterProcessingStream(int streamId) throws Exception {
+        setPingAckDelayMillis(PING_ACK_DELAY_MS);
+
+        http2Connect();
+
+        http2Protocol.setMaxConcurrentStreams(200);
+
+        Thread.sleep(PING_ACK_DELAY_MS + TIMING_MARGIN_MS);
+
+        getTomcatInstance().getConnector().pause();
+
+        // Go away
+        parser.readFrame();
+        Assert.assertEquals("0-Goaway-[2147483647]-[0]-[null]", output.getTrace());
+        output.clearTrace();
+
+        // Should be processed
+        sendSimpleGetRequest(streamId);
+
+        Thread.sleep(PING_ACK_DELAY_MS + TIMING_MARGIN_MS);
+
+        // Should be ignored
+        sendSimpleGetRequest(streamId + 2);
+
+        parser.readFrame();
+        parser.readFrame();
+
+        Assert.assertEquals(getSimpleResponseTrace(streamId), output.getTrace());
+        output.clearTrace();
+
+        // Final go away frame
+        parser.readFrame();
+        Assert.assertEquals("0-Goaway-[" + streamId + "]-[0]-[null]", output.getTrace());
+        output.clearTrace();
+    }
 }
