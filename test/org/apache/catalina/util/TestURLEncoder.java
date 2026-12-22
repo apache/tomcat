@@ -73,6 +73,53 @@ public class TestURLEncoder {
     }
 
 
+    @Test
+    public void testSurrogatePair() {
+        Assert.assertEquals("a%F0%90%90%81b",
+                URLEncoder.DEFAULT.encode("a\uD801\uDC01b", StandardCharsets.UTF_8));
+        // The first and the last surrogates of each range
+        Assert.assertEquals("%F0%90%80%80", URLEncoder.DEFAULT.encode("\uD800\uDC00", StandardCharsets.UTF_8));
+        Assert.assertEquals("%F4%8F%BF%BF", URLEncoder.DEFAULT.encode("\uDBFF\uDFFF", StandardCharsets.UTF_8));
+    }
+
+
+    @Test
+    public void testUnpairedHighSurrogate() {
+        // Followed by safe characters only
+        doTestUnpairedSurrogate("\uD801abc");
+        // At the end of the input
+        doTestUnpairedSurrogate("abc\uD801");
+        // Followed by safe characters and then a low surrogate
+        doTestUnpairedSurrogate("\uD801abc\uDC01");
+        // Followed by a character that is encoded
+        doTestUnpairedSurrogate("\uD801 ");
+        // The last high surrogate
+        doTestUnpairedSurrogate("\uDBFFabc");
+    }
+
+
+    @Test
+    public void testUnpairedLowSurrogate() {
+        doTestUnpairedSurrogate("\uDC01abc");
+        doTestUnpairedSurrogate("abc\uDFFF");
+    }
+
+
+    @Test
+    public void testUnpairedSurrogateSafeCharacter() {
+        // Safe characters are passed through without being checked
+        URLEncoder encoder = (URLEncoder) URLEncoder.DEFAULT.clone();
+        encoder.addSafeCharacter('\uD801');
+        Assert.assertEquals("\uD801abc", encoder.encode("\uD801abc", StandardCharsets.UTF_8));
+    }
+
+
+    private void doTestUnpairedSurrogate(String input) {
+        Assert.assertThrows(IllegalArgumentException.class,
+                () -> URLEncoder.DEFAULT.encode(input, StandardCharsets.UTF_8));
+    }
+
+
     private void testRoundTrip(String input, Charset charset) {
         URLEncoder encoder = new URLEncoder();
 
