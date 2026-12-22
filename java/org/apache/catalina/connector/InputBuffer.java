@@ -38,6 +38,7 @@ import org.apache.coyote.ActionCode;
 import org.apache.coyote.BadRequestException;
 import org.apache.juli.logging.Log;
 import org.apache.juli.logging.LogFactory;
+import org.apache.tomcat.util.buf.AbstractChunk;
 import org.apache.tomcat.util.buf.B2CConverter;
 import org.apache.tomcat.util.buf.ByteChunk;
 import org.apache.tomcat.util.collections.SynchronizedStack;
@@ -622,7 +623,8 @@ public class InputBuffer extends Reader implements ByteChunk.ByteInputChannel, A
                 cb.flip();
             }
         }
-        readLimit = cb.position() + readAheadLimit + size;
+        // The read ahead limit may be as large as Integer.MAX_VALUE
+        readLimit = (int) Math.min((long) cb.position() + readAheadLimit + size, AbstractChunk.ARRAY_MAX_SIZE);
         markPos = cb.position();
     }
 
@@ -742,7 +744,7 @@ public class InputBuffer extends Reader implements ByteChunk.ByteInputChannel, A
     }
 
     private void makeSpace(int count) {
-        int desiredSize = cb.limit() + count;
+        long desiredSize = (long) cb.limit() + count;
         if (desiredSize > readLimit) {
             desiredSize = readLimit;
         }
@@ -751,16 +753,16 @@ public class InputBuffer extends Reader implements ByteChunk.ByteInputChannel, A
             return;
         }
 
-        int newSize = 2 * cb.capacity();
+        long newSize = 2L * cb.capacity();
         if (desiredSize >= newSize) {
-            newSize = 2 * cb.capacity() + count;
+            newSize = 2L * cb.capacity() + count;
         }
 
         if (newSize > readLimit) {
             newSize = readLimit;
         }
 
-        CharBuffer tmp = CharBuffer.allocate(newSize);
+        CharBuffer tmp = CharBuffer.allocate((int) newSize);
         int oldPosition = cb.position();
         cb.position(0);
         tmp.put(cb);
