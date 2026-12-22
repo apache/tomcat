@@ -21,6 +21,12 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.Reader;
 import java.io.Writer;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.Charset;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CharsetEncoder;
+import java.nio.charset.CoderResult;
 import java.nio.charset.MalformedInputException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -83,6 +89,142 @@ public class TestInputBuffer extends TomcatBaseTest {
         Assert.assertEquals(HttpServletResponse.SC_OK, rc);
         bc.setCharset(StandardCharsets.UTF_8);
         Assert.assertEquals("\uD83D\uDE00\uD83D\uDE01", bc.toString());
+    }
+
+
+    /*
+     * CoyoteReader.readLine() marks the reader. The character that requires a surrogate pair is split across reads and
+     * the first byte is read when there is space for a single character left in the buffer.
+     */
+    @Test(timeout = 10000)
+    public void testReadLineSurrogatePairSplitAcrossReads() throws Exception {
+        try (InputBuffer inputBuffer = new TesterInputBuffer(8, new org.apache.coyote.Request(), utf8("aaaaaaa"),
+                new byte[] { (byte) 0xF0 }, new byte[] { (byte) 0x9F },
+                new byte[] { (byte) 0x98, (byte) 0x80, (byte) '\n' }, utf8("b"));
+                CoyoteReader reader = new CoyoteReader(inputBuffer)) {
+            Assert.assertEquals("aaaaaaa\uD83D\uDE00", reader.readLine());
+            Assert.assertEquals("b", reader.readLine());
+            Assert.assertNull(reader.readLine());
+        }
+    }
+
+
+    /*
+     * As testReadLineSurrogatePairSplitAcrossReads() but the character that requires a surrogate pair is the end of the
+     * request body. It must not be lost.
+     */
+    @Test(timeout = 10000)
+    public void testReadLineSurrogatePairSplitAtEndOfBody() throws Exception {
+        try (InputBuffer inputBuffer = new TesterInputBuffer(8, new org.apache.coyote.Request(), utf8("aaaaaaa"),
+                new byte[] { (byte) 0xF0 }, new byte[] { (byte) 0x9F }, new byte[] { (byte) 0x98, (byte) 0x80 });
+                CoyoteReader reader = new CoyoteReader(inputBuffer)) {
+            Assert.assertEquals("aaaaaaa\uD83D\uDE00", reader.readLine());
+            Assert.assertNull(reader.readLine());
+        }
+    }
+
+
+    /*
+     * The buffer may not grow beyond the read ahead limit plus the initial buffer size. A character that requires a
+     * surrogate pair is next when there is space for a single character left before that limit is reached.
+     */
+    @Test(timeout = 10000)
+    public void testReadSurrogatePairAtMarkLimit() throws Exception {
+        String body = "aaaaaaaa\uD83D\uDE00b";
+        try (InputBuffer inputBuffer = new TesterInputBuffer(8, new org.apache.coyote.Request(), utf8(body))) {
+            inputBuffer.mark(1);
+            Assert.assertEquals('a', inputBuffer.read());
+            inputBuffer.reset();
+
+            StringBuilder result = new StringBuilder();
+            char[] buf = new char[16];
+            int n;
+            while ((n = inputBuffer.read(buf)) != -1) {
+                Assert.assertNotEquals("Blocking read returned zero characters", 0, n);
+                result.append(buf, 0, n);
+            }
+            Assert.assertEquals(body, result.toString());
+        }
+    }
+
+
+    /*
+     * The mark is retained when the end of the request body is reached, even if the buffer is full, so the reader can
+     * still be reset.
+     */
+    @Test(timeout = 10000)
+    public void testResetAtEndOfBodyWithFullBuffer() throws Exception {
+        try (InputBuffer inputBuffer = new TesterInputBuffer(8, new org.apache.coyote.Request(), utf8("aaaaaaaa"))) {
+            inputBuffer.mark(0);
+            char[] buf = new char[16];
+            Assert.assertEquals(8, inputBuffer.read(buf));
+            Assert.assertEquals(-1, inputBuffer.read(buf));
+            inputBuffer.reset();
+            Assert.assertEquals(8, inputBuffer.read(buf));
+        }
+    }
+
+
+    /*
+     * CoyoteReader.readLine() reads one character more than the read ahead limit if the last character within the limit
+     * is a carriage return.
+     */
+    @Test
+    public void testReadLineSmallBufferLineFeedInNextRead() throws Exception {
+        char[] line = new char[4095];
+        Arrays.fill(line, 'a');
+        String expected = new String(line);
+        try (CoyoteReader reader = new CoyoteReader(
+                new TesterInputBuffer(1, new org.apache.coyote.Request(), utf8(expected + "\r"), utf8("\nb")))) {
+            Assert.assertEquals(expected, reader.readLine());
+            Assert.assertEquals("b", reader.readLine());
+            Assert.assertNull(reader.readLine());
+        }
+    }
+
+
+    @Test(timeout = 10000)
+    public void testReadSmallBufferSurrogatePair() throws Exception {
+        doTestReadSmallBufferSurrogatePair(utf8("a\uD83D\uDE00"));
+    }
+
+
+    @Test(timeout = 10000)
+    public void testReadSmallBufferSurrogatePairSplitAcrossReads() throws Exception {
+        doTestReadSmallBufferSurrogatePair(new byte[] { 'a', (byte) 0xF0 },
+                new byte[] { (byte) 0x9F, (byte) 0x98, (byte) 0x80 });
+    }
+
+
+    private void doTestReadSmallBufferSurrogatePair(byte[]... reads) throws Exception {
+        // The requested size is too small to hold a surrogate pair
+        try (InputBuffer inputBuffer = new TesterInputBuffer(1, new org.apache.coyote.Request(), reads)) {
+            Assert.assertEquals('a', inputBuffer.read());
+            Assert.assertEquals('\uD83D', inputBuffer.read());
+            Assert.assertEquals('\uDE00', inputBuffer.read());
+            Assert.assertEquals(-1, inputBuffer.read());
+        }
+    }
+
+
+    @Test(expected = IllegalArgumentException.class)
+    public void testNegativeBufferSize() {
+        new TesterInputBuffer(-1, new org.apache.coyote.Request());
+    }
+
+
+    @Test(timeout = 10000)
+    public void testReadInsufficientSpace() throws Exception {
+        org.apache.coyote.Request coyoteRequest = new org.apache.coyote.Request();
+        try (InputBuffer inputBuffer = new TesterInputBuffer(2, coyoteRequest, new byte[] { 'a' })) {
+            coyoteRequest.setCharset(new TesterThreeCharactersCharset());
+            try {
+                inputBuffer.read();
+                Assert.fail("Expected IOException");
+            } catch (IOException expected) {
+                Assert.assertSame(expected, coyoteRequest.getErrorException());
+            }
+        }
     }
 
 
@@ -196,6 +338,81 @@ public class TestInputBuffer extends TomcatBaseTest {
         } else {
             bc.setCharset(StandardCharsets.UTF_8);
             Assert.assertEquals(description, expected, bc.toString());
+        }
+    }
+
+
+    private static byte[] utf8(String s) {
+        return s.getBytes(StandardCharsets.UTF_8);
+    }
+
+
+    /*
+     * Every byte is decoded to three characters. None of the JRE provided character sets require more than two.
+     */
+    private static class TesterThreeCharactersCharset extends Charset {
+
+        TesterThreeCharactersCharset() {
+            super("x-tester-three-characters", null);
+        }
+
+        @Override
+        public boolean contains(Charset cs) {
+            return false;
+        }
+
+        @Override
+        public CharsetDecoder newDecoder() {
+            return new CharsetDecoder(this, 3, 3) {
+                @Override
+                protected CoderResult decodeLoop(ByteBuffer in, CharBuffer out) {
+                    while (in.hasRemaining()) {
+                        if (out.remaining() < 3) {
+                            return CoderResult.OVERFLOW;
+                        }
+                        char c = (char) in.get();
+                        out.put(c).put(c).put(c);
+                    }
+                    return CoderResult.UNDERFLOW;
+                }
+            };
+        }
+
+        @Override
+        public CharsetEncoder newEncoder() {
+            throw new UnsupportedOperationException();
+        }
+    }
+
+
+    /*
+     * Blocking InputBuffer for a UTF-8 request body where each read returns the next of the provided blocks of data.
+     */
+    private static class TesterInputBuffer extends InputBuffer {
+
+        private final byte[][] reads;
+        private int next = 0;
+
+        TesterInputBuffer(int size, org.apache.coyote.Request coyoteRequest, byte[]... reads) {
+            super(size);
+            coyoteRequest.setCharset(StandardCharsets.UTF_8);
+            setRequest(coyoteRequest);
+            this.reads = reads;
+        }
+
+        @Override
+        boolean isBlocking() {
+            return true;
+        }
+
+        @Override
+        public int realReadBytes() {
+            if (next == reads.length) {
+                return -1;
+            }
+            byte[] read = reads[next++];
+            setByteBuffer(ByteBuffer.wrap(read));
+            return read.length;
         }
     }
 

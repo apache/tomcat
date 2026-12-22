@@ -555,6 +555,13 @@
         now treated as an empty list, and whitespace after the final comma no
         longer adds an empty value to the end of the list. (markt)
       </fix>
+      <fix>
+        When reading a request body using a <code>Reader</code> that has been
+        marked, ensure that there is always enough space in the character buffer
+        to convert a character that requires a surrogate pair. Previously, the
+        read could fail to make any progress or the character could be lost.
+        (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
