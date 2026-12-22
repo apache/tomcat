@@ -118,9 +118,20 @@ public class B2CConverter {
     }
 
     /**
-     * Reset the decoder state.
+     * Reset the decoder state and release the references to the buffers used for the previous conversion.
      */
     public void recycle() {
+        reset();
+        // Recycled converters may be pooled. Don't retain what may be very large arrays.
+        bb = null;
+        cb = null;
+    }
+
+    /**
+     * Reset the decoder state but retain the references to the buffers used for the previous conversion. This avoids
+     * creating new wrappers if the next conversion uses the same buffers.
+     */
+    public void reset() {
         try {
             decoder.reset();
         } catch (Throwable t) {
