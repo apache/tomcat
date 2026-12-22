@@ -1063,6 +1063,13 @@
         Honor OpenSSLConf protocol bounds when reporting enabled protocols and
         configuring cipher suites in the FFM OpenSSL implementation. (remm)
       </fix>
+      <fix>
+        Release the references that a recycled <code>B2CConverter</code> held to
+        the buffers used for the previous conversion. If a <code>Reader</code>
+        for a request body was marked with a large read ahead limit, the
+        expanded character buffer was retained after the request completed.
+        (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
