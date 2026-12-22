@@ -134,4 +134,12 @@ public class TestStringUtils {
         Assert.assertArrayEquals(new String[0], StringUtils.splitCommaSeparated(" "));
         Assert.assertArrayEquals(new String[0], StringUtils.splitCommaSeparated(" , "));
     }
+
+
+    @Test
+    public void testSplitCommaSeparatedUnicodeWhitespace() {
+        // U+2003 is an em space
+        Assert.assertArrayEquals(new String[] { "a", "b" },
+                StringUtils.splitCommaSeparated("\u2003a\u2003,\u2003b\u2003"));
+    }
 }
