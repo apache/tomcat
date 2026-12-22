@@ -1204,6 +1204,11 @@
         large client hello, large uploads could fail for all of the later
         connections that used the same buffer. (dsoumis)
       </fix>
+      <fix>
+        If the network input buffer of a TLS connection was expanded to read a
+        large client hello, do not retain the larger buffer for use by later
+        connections. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">

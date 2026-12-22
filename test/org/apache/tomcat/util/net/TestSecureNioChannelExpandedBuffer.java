@@ -86,12 +86,13 @@ public class TestSecureNioChannelExpandedBuffer extends TomcatBaseTest {
 
 
     /*
-     * The channel, including the buffer, is used again for later connections.
+     * The channel is used again for later connections. The buffer that was expanded for an earlier connection must not
+     * prevent the data of a later connection from being processed.
      */
     @Test
     public void testLaterConnection() throws Exception {
         Tomcat tomcat = configureTomcat();
-        // Always cache the first channel that is closed and only that one so the expanded buffer has to be used again
+        // Always cache the first channel that is closed and only that one so that channel has to be used again
         Assert.assertTrue(tomcat.getConnector().setProperty("socket.bufferPool", "1"));
 
         try (LogCapture logCapture = attachLogCapture(Level.INFO, SecureNioChannel.class.getName())) {
