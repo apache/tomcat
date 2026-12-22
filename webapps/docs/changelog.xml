@@ -1075,6 +1075,13 @@
         client had sent further data, Tomcat repeatedly tried to process that
         data even if the client had disconnected. (dsoumis)
       </fix>
+      <fix>
+        Do not close a connection that uses OpenSSL, via Tomcat Native or FFM,
+        if more data than the largest TLS packet has been received but not yet
+        processed. Once the network input buffer had been expanded to read a
+        large client hello, large uploads could fail for all of the later
+        connections that used the same buffer. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
