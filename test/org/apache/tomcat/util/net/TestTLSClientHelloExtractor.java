@@ -282,32 +282,174 @@ public class TestTLSClientHelloExtractor {
 
     @Test
     public void testClientHelloInTwoRecords() throws IOException {
-        /*
-         * The content of a client hello that does not fit into a single record is never used, whether or not the next
-         * record has been received and wherever the client hello is split. In particular, the header of the next record
-         * must not be read as if it was part of the client hello.
-         */
-        byte[] sni = extension(0, vector16(serverName(0, "good.example")));
-        byte[] handshake = handshake(CLIENT_HELLO_START, vector16(sni));
+        // Wherever the client hello is split, including within the size of the client hello
+        byte[] handshake = handshake(CLIENT_HELLO_START, vector16(SNI_GOOD_EXAMPLE));
         for (int i = 1; i < handshake.length; i++) {
             byte[] first = record(Arrays.copyOfRange(handshake, 0, i));
             byte[] second = record(Arrays.copyOfRange(handshake, i, handshake.length));
-            assertNothingExtracted("First record only, split at [" + i + "]", first);
-            assertNothingExtracted("Both records, split at [" + i + "]", concat(first, second));
+            byte[] both = concat(first, second);
+            doTestSplitClientHello("Split at [" + i + "]", both);
+
+            // Any part of the second record may not have been received yet
+            for (int received = first.length; received < both.length; received++) {
+                String message = "Split at [" + i + "], received [" + received + "]";
+                ByteBuffer testInput = ByteBuffer.allocate(1024);
+                testInput.put(both, 0, received);
+                Assert.assertEquals(message, ExtractorResult.NEED_READ,
+                        new TLSClientHelloExtractor(testInput).getResult());
+
+                // The same but there is no room in the buffer to read the rest
+                testInput = ByteBuffer.allocate(received);
+                testInput.put(both, 0, received);
+                Assert.assertEquals(message, ExtractorResult.UNDERFLOW,
+                        new TLSClientHelloExtractor(testInput).getResult());
+            }
         }
     }
 
 
-    private void assertNothingExtracted(String message, byte[] data) throws IOException {
+    @Test
+    public void testClientHelloInManyRecords() throws IOException {
+        byte[] handshake = handshake(CLIENT_HELLO_START, vector16(SNI_GOOD_EXAMPLE));
+        for (int size = 1; size < handshake.length; size++) {
+            byte[] data = new byte[0];
+            for (int i = 0; i < handshake.length; i += size) {
+                data = concat(data, record(Arrays.copyOfRange(handshake, i, Math.min(i + size, handshake.length))));
+            }
+            doTestSplitClientHello("Records of [" + size + "]", data);
+        }
+    }
+
+
+    @Test
+    public void testClientHelloLargerThan64k() throws IOException {
+        // 30000 cipher suites and a padding extension of 40000 bytes
+        ByteBuffer body = ByteBuffer.allocate(110000);
+        body.putShort((short) 0x0303).put(new byte[32]).put((byte) 0);
+        body.putShort((short) 60000);
+        for (int i = 0; i < 30000; i++) {
+            body.putShort((short) 0x1301);
+        }
+        body.put((byte) 1).put((byte) 0);
+        body.putShort((short) (SNI_GOOD_EXAMPLE.length + 4 + 40000));
+        body.put(SNI_GOOD_EXAMPLE);
+        body.putShort((short) 21).putShort((short) 40000).put(new byte[40000]);
+        body.flip();
+        // All three bytes of the size are used and the lower two are 128 or more
+        int size = body.remaining();
+        Assert.assertEquals(0x0186E2, size);
+
+        ByteBuffer handshake = ByteBuffer.allocate(4 + size);
+        handshake.put((byte) 1).put((byte) (size >> 16)).put((byte) (size >> 8)).put((byte) size).put(body);
+        handshake.flip();
+
+        // Records of the largest size
+        ByteBuffer testInput = ByteBuffer.allocate(120000);
+        while (handshake.hasRemaining()) {
+            byte[] data = new byte[Math.min(16384, handshake.remaining())];
+            handshake.get(data);
+            testInput.put((byte) 22).put((byte) 3).put((byte) 3).putShort((short) data.length).put(data);
+        }
+        int position = testInput.position();
+
+        TLSClientHelloExtractor extractor = new TLSClientHelloExtractor(testInput);
+        Assert.assertEquals(ExtractorResult.COMPLETE, extractor.getResult());
+        Assert.assertEquals("good.example", extractor.getSNIValue());
+        Assert.assertEquals(Collections.nCopies(30000, "TLS_AES_128_GCM_SHA256"),
+                extractor.getClientRequestedCipherNames());
+        Assert.assertEquals(position, testInput.position());
+    }
+
+
+    @Test
+    public void testClientHelloInTwoRecordsWithMessageAfter() throws IOException {
+        // The second record contains the end of the client hello and the start of another message
+        byte[] handshake = handshake(CLIENT_HELLO_START, vector16(SNI_GOOD_EXAMPLE));
+        byte[] first = record(Arrays.copyOfRange(handshake, 0, 50));
+        byte[] second = record(concat(Arrays.copyOfRange(handshake, 50, handshake.length), new byte[] { 16, 0, 0, 2 }));
+        doTestSplitClientHello("Message after", concat(first, second));
+    }
+
+
+    @Test
+    public void testClientHelloInTwoRecordsWithEmptyRecordBetween() throws IOException {
+        // Not permitted by RFC 8446. Some TLS implementations reject it and some do not. It has no content to add.
+        byte[] handshake = handshake(CLIENT_HELLO_START, vector16(SNI_GOOD_EXAMPLE));
+        byte[] first = record(Arrays.copyOfRange(handshake, 0, 50));
+        byte[] second = record(Arrays.copyOfRange(handshake, 50, handshake.length));
+        doTestSplitClientHello("Empty record", concat(first, record(new byte[0]), second));
+    }
+
+
+    @Test
+    public void testClientHelloInTwoRecordsDirectBuffer() throws IOException {
+        byte[] handshake = handshake(CLIENT_HELLO_START, vector16(SNI_GOOD_EXAMPLE));
+        ByteBuffer testInput = ByteBuffer.allocateDirect(1024);
+        testInput.put(record(Arrays.copyOfRange(handshake, 0, 50)));
+        testInput.put(record(Arrays.copyOfRange(handshake, 50, handshake.length)));
+        Assert.assertEquals("good.example", new TLSClientHelloExtractor(testInput).getSNIValue());
+    }
+
+
+    @Test(expected = IOException.class)
+    public void testClientHelloInTwoRecordsMalformed() throws IOException {
+        // The size of the extensions is greater than the size of the client hello
+        byte[] handshake = handshake(CLIENT_HELLO_START, new byte[] { 0, 8, 0x12, 0x34, 0, 0 });
+        ByteBuffer testInput = ByteBuffer.allocate(1024);
+        testInput.put(record(Arrays.copyOfRange(handshake, 0, 20)));
+        testInput.put(record(Arrays.copyOfRange(handshake, 20, handshake.length)));
+        // More data that the extensions must not be allowed to read
+        testInput.put(record(new byte[8]));
+        @SuppressWarnings("unused")
+        TLSClientHelloExtractor unused = new TLSClientHelloExtractor(testInput);
+    }
+
+
+    @Test
+    public void testClientHelloInterrupted() throws IOException {
+        // A record of another type is not permitted between the records of a client hello
+        byte[] handshake = handshake(CLIENT_HELLO_START, vector16(SNI_GOOD_EXAMPLE));
+        byte[] first = record(Arrays.copyOfRange(handshake, 0, 50));
+        byte[] alert = new byte[] { 21, 3, 3, 0, 2, 1, 90 };
+        byte[] second = record(Arrays.copyOfRange(handshake, 50, handshake.length));
+
+        String loggerName = TLSClientHelloExtractor.class.getName();
+        // Hold a reference so the level is not lost when the logger is garbage collected
+        Logger logger = Logger.getLogger(loggerName);
+        Level level = logger.getLevel();
+        try {
+            for (Level l : new Level[] { Level.INFO, Level.FINE }) {
+                logger.setLevel(l);
+                TesterLogValidationFilter filter = TesterLogValidationFilter.add(Level.FINE,
+                        sm.getString("sniExtractor.clientHelloInterrupted", "21"), null, loggerName);
+                assertNotPresent(concat(first, alert, second));
+                Assert.assertEquals(l == Level.FINE ? 1 : 0, filter.getMessageCount());
+            }
+        } finally {
+            logger.setFilter(null);
+            logger.setLevel(level);
+        }
+    }
+
+
+    private void doTestSplitClientHello(String message, byte[] data) throws IOException {
         ByteBuffer testInput = ByteBuffer.allocate(1024);
         testInput.put(data);
         TLSClientHelloExtractor extractor = new TLSClientHelloExtractor(testInput);
-        Assert.assertEquals(message, ExtractorResult.NOT_PRESENT, extractor.getResult());
-        Assert.assertTrue(message, extractor.getClientRequestedCipherNames().isEmpty());
-        Assert.assertTrue(message, extractor.getClientRequestedProtocols().isEmpty());
+        Assert.assertEquals(message, ExtractorResult.COMPLETE, extractor.getResult());
+        Assert.assertEquals(message, "good.example", extractor.getSNIValue());
+        Assert.assertEquals(message, Collections.singletonList("TLS_AES_128_GCM_SHA256"),
+                extractor.getClientRequestedCipherNames());
+        Assert.assertEquals(message, Collections.singletonList(Constants.SSL_PROTO_TLSv1_2),
+                extractor.getClientRequestedProtocols());
+
         // The buffer is passed to the TLS implementation so it must be unchanged
         Assert.assertEquals(message, data.length, testInput.position());
         Assert.assertEquals(message, testInput.capacity(), testInput.limit());
+        byte[] content = new byte[data.length];
+        testInput.flip();
+        testInput.get(content);
+        Assert.assertArrayEquals(message, data, content);
     }
 
 
