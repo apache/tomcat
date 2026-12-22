@@ -17,6 +17,7 @@
 package org.apache.tomcat.util.net;
 
 import java.io.BufferedReader;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -26,10 +27,13 @@ import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.logging.Level;
 
+import javax.net.ssl.SNIHostName;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.TrustManager;
 
@@ -47,6 +51,7 @@ import org.junit.runners.Parameterized.Parameter;
 import org.apache.catalina.Context;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.startup.TomcatBaseTest;
+import org.apache.tomcat.util.net.SSLHostConfigCertificate.Type;
 
 /*
  * The network input buffer is expanded if that is necessary to read the client hello. It may then hold more data than
@@ -54,6 +59,8 @@ import org.apache.catalina.startup.TomcatBaseTest;
  */
 @RunWith(Parameterized.class)
 public class TestSecureNioChannelExpandedBuffer extends TomcatBaseTest {
+
+    private static final String OTHER_HOST = "other.example";
 
     // Large enough to fill the expanded buffer more than once
     private static final int UPLOAD_SIZE = 512 * 1024;
@@ -130,6 +137,80 @@ public class TestSecureNioChannelExpandedBuffer extends TomcatBaseTest {
     }
 
 
+    /*
+     * The client splits a client hello of this size across two TLS records.
+     */
+    @Test
+    public void testSplitClientHello() throws Exception {
+        Tomcat tomcat = configureTomcat();
+        addOtherHost(tomcat);
+
+        try (LogCapture logCapture = attachLogCapture(Level.INFO, SecureNioChannel.class.getName())) {
+            tomcat.start();
+
+            // Around 20k of application protocols
+            try (SSLSocket socket = connectToOtherHost(80)) {
+                assertBufferExpanded(logCapture);
+                Assert.assertEquals("EC", getCertificateAlgorithm(socket));
+                doUpload(socket, OTHER_HOST);
+            }
+        }
+    }
+
+
+    /*
+     * The OpenSSL based implementations retain a buffer that is larger than this limit. The limit has to be applied to
+     * every connection, not just to the first connection that uses the channel.
+     */
+    @Test
+    public void testClientHelloLargerThanParseLimit() throws Exception {
+        Tomcat tomcat = configureTomcat();
+        addOtherHost(tomcat);
+        Assert.assertTrue(tomcat.getConnector().setProperty("socket.bufferPool", "1"));
+        Assert.assertTrue(tomcat.getConnector().setProperty("sniParseLimit", "17000"));
+
+        try (LogCapture logCapture = attachLogCapture(Level.INFO, SecureNioChannel.class.getName())) {
+            tomcat.start();
+
+            // The first connection may be made before the channel is available again
+            for (int i = 0; i < 4; i++) {
+                /*
+                 * The client hello has to be larger than the limit and smaller than the largest packet supported by
+                 * OpenSSL (18713). The application protocols use 16817 bytes. The remainder is around 500 bytes, or
+                 * around 1700 bytes if the client also sends a post-quantum key share.
+                 */
+                try (SSLSocket socket = connectToOtherHost(67)) {
+                    // As if no server name was indicated by the client
+                    Assert.assertEquals("Connection " + i, "RSA", getCertificateAlgorithm(socket));
+                    doUpload(socket, "localhost");
+                }
+            }
+            assertBufferExpanded(logCapture);
+        }
+    }
+
+
+    /*
+     * A limit that is smaller than the initial size of the buffer does not prevent a client hello that fits in that
+     * buffer from being used.
+     */
+    @Test
+    public void testClientHelloSmallerThanInitialBuffer() throws Exception {
+        Tomcat tomcat = configureTomcat();
+        addOtherHost(tomcat);
+        Assert.assertTrue(tomcat.getConnector().setProperty("socket.bufferPool", "1"));
+        Assert.assertTrue(tomcat.getConnector().setProperty("sniParseLimit", "-1"));
+        tomcat.start();
+
+        for (int i = 0; i < 4; i++) {
+            try (SSLSocket socket = connectToOtherHost(1)) {
+                Assert.assertEquals("Connection " + i, "EC", getCertificateAlgorithm(socket));
+                doUpload(socket, OTHER_HOST);
+            }
+        }
+    }
+
+
     private Tomcat configureTomcat() throws Exception {
         Tomcat tomcat = getTomcatInstance();
 
@@ -142,6 +223,43 @@ public class TestSecureNioChannelExpandedBuffer extends TomcatBaseTest {
         Assert.assertTrue(
                 tomcat.getConnector().setProperty("socket.directSslBuffer", Boolean.toString(directSslBuffer)));
         return tomcat;
+    }
+
+
+    /*
+     * The default host uses an RSA certificate and the other host uses an EC certificate.
+     */
+    private static void addOtherHost(Tomcat tomcat) {
+        SSLHostConfig otherHostConfig = new SSLHostConfig();
+        otherHostConfig.setHostName(OTHER_HOST);
+        SSLHostConfigCertificate certificate = new SSLHostConfigCertificate(otherHostConfig, Type.EC);
+        certificate.setCertificateKeystoreFile(new File(TesterSupport.LOCALHOST_EC_JKS).getAbsolutePath());
+        certificate.setCertificateKeystorePassword(TesterSupport.JKS_PASS);
+        otherHostConfig.addCertificate(certificate);
+        tomcat.getConnector().addSslHostConfig(otherHostConfig);
+    }
+
+
+    private static String getCertificateAlgorithm(SSLSocket socket) throws IOException {
+        return socket.getSession().getPeerCertificates()[0].getPublicKey().getAlgorithm();
+    }
+
+
+    /*
+     * Each application protocol adds 251 bytes to the client hello.
+     */
+    private SSLSocket connectToOtherHost(int protocolCount) throws Exception {
+        String[] protocols = new String[protocolCount];
+        for (int i = 0; i < protocols.length; i++) {
+            protocols[i] = String.format("%0250d", Integer.valueOf(i));
+        }
+        SSLSocket socket = connect();
+        SSLParameters parameters = socket.getSSLParameters();
+        parameters.setApplicationProtocols(protocols);
+        parameters.setServerNames(Collections.singletonList(new SNIHostName(OTHER_HOST)));
+        socket.setSSLParameters(parameters);
+        socket.startHandshake();
+        return socket;
     }
 
 

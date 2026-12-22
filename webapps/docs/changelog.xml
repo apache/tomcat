@@ -1209,6 +1209,12 @@
         large client hello, do not retain the larger buffer for use by later
         connections. (dsoumis)
       </fix>
+      <fix>
+        Extract the SNI host name and the other values the client requested from
+        a TLS client hello that is split across more than one TLS record.
+        Previously, the default <code>SSLHostConfig</code> was always used for
+        these clients. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
