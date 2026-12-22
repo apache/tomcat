@@ -206,6 +206,27 @@ public class TestInputBuffer extends TomcatBaseTest {
     }
 
 
+    @Test
+    public void testMarkMaximumReadAheadLimit() throws Exception {
+        String body = "abcdefghijklmnopqrstuvwxyz";
+        try (InputBuffer inputBuffer = new TesterInputBuffer(8, new org.apache.coyote.Request(), utf8(body))) {
+            // Mark the reader when it is not at the start of the buffer
+            Assert.assertEquals('a', inputBuffer.read());
+            inputBuffer.mark(Integer.MAX_VALUE);
+            for (int i = 1; i < body.length(); i++) {
+                Assert.assertEquals(body.charAt(i), inputBuffer.read());
+            }
+            Assert.assertEquals(-1, inputBuffer.read());
+
+            inputBuffer.reset();
+            for (int i = 1; i < body.length(); i++) {
+                Assert.assertEquals(body.charAt(i), inputBuffer.read());
+            }
+            Assert.assertEquals(-1, inputBuffer.read());
+        }
+    }
+
+
     /*
      * CoyoteReader.readLine() reads one character more than the read ahead limit if the last character within the limit
      * is a carriage return.

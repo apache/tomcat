@@ -579,6 +579,12 @@
         read could fail to make any progress or the character could be lost.
         (dsoumis)
       </fix>
+      <fix>
+        When a <code>Reader</code> for a request body is marked with a very
+        large read ahead limit, such as <code>Integer.MAX_VALUE</code>, ensure
+        that the limit is respected. Previously, the mark was lost once the
+        character buffer was full. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
