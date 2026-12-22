@@ -63,6 +63,8 @@ public class TestUriUtilIsAbsoluteURI {
         parameterSets.add(new Object[] { "a-b.c://foo", Boolean.TRUE } );
         parameterSets.add(new Object[] { "http;//foo", Boolean.FALSE } );
         parameterSets.add(new Object[] { "http:x/foo", Boolean.FALSE } );
+        // No scheme before the colon
+        parameterSets.add(new Object[] { "://foo", Boolean.FALSE } );
 
         return parameterSets;
     }

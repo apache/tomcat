@@ -121,6 +121,15 @@ public abstract class TesterUriUtilBase {
     }
 
 
+    @Test
+    public void testWarToJarSeparatorInArchivePath() throws MalformedURLException {
+        // Only the first separator marks the end of the WAR file
+        URL warUrl = new URL("war:file:/external/path" + separator + "/internal" + separator + "/path");
+        URL jarUrl = UriUtil.warToJar(warUrl);
+        Assert.assertEquals("jar:file:/external/path!/internal" + separator + "/path", jarUrl.toString());
+    }
+
+
     private void doTestWarToJar(String separator) throws MalformedURLException {
         URL warUrl = new URL("war:file:/external/path" + separator + "/internal/path");
         URL jarUrl = UriUtil.warToJar(warUrl);

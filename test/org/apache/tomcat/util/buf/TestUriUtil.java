@@ -26,6 +26,8 @@ import java.net.URL;
 import org.junit.Assert;
 import org.junit.Test;
 
+import org.apache.catalina.webresources.TomcatURLStreamHandlerFactory;
+
 public class TestUriUtil {
 
     @Test
@@ -70,9 +72,24 @@ public class TestUriUtil {
 
 
     @Test
+    public void testWarToJarSeparatorInArchivePath() throws Exception {
+        // Only the first separator marks the end of the WAR file
+        doTestWarToJar("war:file:/aaa/bbb.war*/WEB-INF/lib/ccc*/ddd.jar",
+                "jar:file:/aaa/bbb.war!/WEB-INF/lib/ccc*/ddd.jar");
+    }
+
+
+    @Test
     public void testIndexOfWarSeparator() {
         Assert.assertEquals(17, UriUtil.indexOfWarSeparator("war:file:/aaa.war*/WEB-INF/lib/bbb.jar"));
         Assert.assertEquals(-1, UriUtil.indexOfWarSeparator("war:file:/aaa.war"));
+    }
+
+
+    private void doTestWarToJar(String warUrl, String expected) throws Exception {
+        TomcatURLStreamHandlerFactory.getInstance();
+        URL result = UriUtil.warToJar(new URL(warUrl));
+        Assert.assertEquals(expected, result.toString());
     }
 
 
@@ -109,8 +126,9 @@ public class TestUriUtil {
 
     @Test
     public void testBuildJarUrlFileWithEntry() throws IOException {
-        File f = new File("/aaa/bbb.jar");
-        Assert.assertEquals(UriUtil.buildJarUrl(f.toURI().toString(), "ccc"), UriUtil.buildJarUrl(f, "ccc"));
+        String result = UriUtil.buildJarUrl(new File("/aaa/bbb.jar"), "ccc").toString();
+        Assert.assertTrue(result, result.startsWith("jar:file:/"));
+        Assert.assertTrue(result, result.endsWith("/aaa/bbb.jar!/ccc"));
     }
 
 
@@ -123,9 +141,8 @@ public class TestUriUtil {
 
 
     @Test
-    public void testWarToJarNoSeparator() throws IOException {
-        // With the default separator and none present, the URL is used as it is
-        URL result = UriUtil.warToJar(new URL("jar:file:/aaa/bbb.jar!/ccc"));
-        Assert.assertEquals("jar:file:/aaa/bbb.jar!/ccc", result.toString());
+    public void testWarToJarNoSeparator() throws Exception {
+        // With no separator to replace, only the protocol changes
+        doTestWarToJar("war:file:/aaa/bbb.war", "jar:file:/aaa/bbb.war");
     }
 }
