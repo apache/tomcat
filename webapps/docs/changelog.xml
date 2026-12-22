@@ -1184,6 +1184,12 @@
         and a client hello without extensions could be rejected as malformed.
         (dsoumis)
       </fix>
+      <fix>
+        Include the version of a TLS client hello that has no extensions in the
+        protocols requested by the client. The
+        <code>org.apache.tomcat.util.net.secure_requested_protocol_versions</code>
+        request attribute was empty for these clients. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
