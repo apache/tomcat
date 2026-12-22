@@ -116,4 +116,21 @@ public class TestStringUtils {
         Assert.assertArrayEquals(new String[] { "a", "b c", "d" }, StringUtils.splitCommaSeparated(" a , b c,d "));
         Assert.assertArrayEquals(new String[] { "a" }, StringUtils.splitCommaSeparated("a"));
     }
+
+
+    @Test
+    public void testSplitCommaSeparatedEmptyElements() {
+        // Empty elements at the end are removed. Other empty elements are kept.
+        Assert.assertArrayEquals(new String[] { "a" }, StringUtils.splitCommaSeparated("a,"));
+        Assert.assertArrayEquals(new String[] { "a" }, StringUtils.splitCommaSeparated("a,,"));
+        Assert.assertArrayEquals(new String[0], StringUtils.splitCommaSeparated(","));
+        Assert.assertArrayEquals(new String[] { "", "a" }, StringUtils.splitCommaSeparated(",a"));
+        Assert.assertArrayEquals(new String[] { "a", "", "b" }, StringUtils.splitCommaSeparated("a,,b"));
+        Assert.assertArrayEquals(new String[] { "a", "", "b" }, StringUtils.splitCommaSeparated("a, ,b"));
+        // An element of only whitespace is an empty element
+        Assert.assertArrayEquals(new String[] { "a" }, StringUtils.splitCommaSeparated("a, "));
+        Assert.assertArrayEquals(new String[] { "a" }, StringUtils.splitCommaSeparated("a , , "));
+        Assert.assertArrayEquals(new String[0], StringUtils.splitCommaSeparated(" "));
+        Assert.assertArrayEquals(new String[0], StringUtils.splitCommaSeparated(" , "));
+    }
 }
