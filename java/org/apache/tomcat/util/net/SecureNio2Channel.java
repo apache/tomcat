@@ -136,6 +136,19 @@ public class SecureNio2Channel extends Nio2Channel {
     public void reset(AsynchronousSocketChannel channel, SocketWrapperBase<Nio2Channel> socket) throws IOException {
         super.reset(channel, socket);
         sslEngine = null;
+        if (netInBuffer.capacity() > netOutBuffer.capacity()) {
+            /*
+             * The network buffers are the same size unless the input buffer was expanded to read the client hello. Few
+             * connections require that so don't retain the larger buffer.
+             */
+            ByteBuffer expandedBuffer = netInBuffer;
+            if (expandedBuffer.isDirect()) {
+                netInBuffer = ByteBuffer.allocateDirect(netOutBuffer.capacity());
+                ByteBufferUtils.cleanDirectBuffer(expandedBuffer);
+            } else {
+                netInBuffer = ByteBuffer.allocate(netOutBuffer.capacity());
+            }
+        }
         if (channel != null) {
             sniComplete = false;
             handshakeComplete = false;
