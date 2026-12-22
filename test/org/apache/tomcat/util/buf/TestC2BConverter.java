@@ -19,19 +19,11 @@ package org.apache.tomcat.util.buf;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
-import java.nio.charset.Charset;
-import java.nio.charset.CharsetDecoder;
-import java.nio.charset.CharsetEncoder;
-import java.nio.charset.CoderResult;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
-import java.util.logging.Level;
-import java.util.logging.Logger;
 
 import org.junit.Assert;
 import org.junit.Test;
-
-import org.apache.tomcat.unittest.TesterLogValidationFilter;
 
 public class TestC2BConverter {
 
@@ -568,72 +560,14 @@ public class TestC2BConverter {
 
     @Test
     public void testRecycleEncoderResetFails() throws Exception {
-        C2BConverter conv = new C2BConverter(new ResetFailsCharset());
+        C2BConverter conv = new C2BConverter(new TesterResetFailsCharset());
         ByteBuffer out = emptyOutput(8);
         conv.convert(CharBuffer.wrap(new char[] { HIGH }), out);
         Assert.assertTrue(conv.isUnderflow());
 
-        // Hold a reference so the filter is not lost when the logger is garbage collected
-        String loggerName = C2BConverter.class.getName();
-        Logger logger = Logger.getLogger(loggerName);
-        try {
-            // The log message is localized so only look for the name of the character set in it
-            TesterLogValidationFilter filter = TesterLogValidationFilter.add(Level.WARNING, "x-test-reset-fails",
-                    "IllegalStateException", loggerName);
-            conv.recycle();
-            Assert.assertEquals(1, filter.getMessageCount());
-        } finally {
-            logger.setFilter(null);
-        }
+        TesterResetFailsCharset.assertResetFailureLogged(C2BConverter.class, conv::recycle);
         // The held back character is dropped even though the encoder could not be reset
         Assert.assertFalse(conv.isUnderflow());
-    }
-
-
-    /*
-     * Encodes each char as its low byte, holds back a high surrogate until more input arrives, and fails when it is
-     * reset.
-     */
-    private static class ResetFailsCharset extends Charset {
-
-        ResetFailsCharset() {
-            super("x-test-reset-fails", null);
-        }
-
-        @Override
-        public boolean contains(Charset cs) {
-            return false;
-        }
-
-        @Override
-        public CharsetDecoder newDecoder() {
-            return StandardCharsets.ISO_8859_1.newDecoder();
-        }
-
-        @Override
-        public CharsetEncoder newEncoder() {
-            return new CharsetEncoder(this, 1, 1) {
-
-                @Override
-                protected CoderResult encodeLoop(CharBuffer in, ByteBuffer out) {
-                    while (in.hasRemaining()) {
-                        if (Character.isHighSurrogate(in.get(in.position())) && in.remaining() == 1) {
-                            return CoderResult.UNDERFLOW;
-                        }
-                        if (!out.hasRemaining()) {
-                            return CoderResult.OVERFLOW;
-                        }
-                        out.put((byte) in.get());
-                    }
-                    return CoderResult.UNDERFLOW;
-                }
-
-                @Override
-                protected void implReset() {
-                    throw new IllegalStateException();
-                }
-            };
-        }
     }
 
 
