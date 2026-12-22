@@ -156,6 +156,7 @@ public final class OpenSSLEngine extends SSLEngine implements SSLUtil.ProtocolIn
     private boolean isOutboundDone;
     private boolean engineClosed;
     private boolean sendHandshakeError = false;
+    private String handshakeError = null;
 
     private final boolean clientMode;
     private final String fallbackApplicationProtocol;
@@ -504,6 +505,12 @@ public final class OpenSSLEngine extends SSLEngine implements SSLUtil.ProtocolIn
         SSLEngineResult.HandshakeStatus handshakeStatus = getHandshakeStatus();
         if ((!handshakeFinished || engineClosed) && handshakeStatus == SSLEngineResult.HandshakeStatus.NEED_WRAP) {
             return new SSLEngineResult(getEngineStatus(), SSLEngineResult.HandshakeStatus.NEED_WRAP, 0, 0);
+        }
+
+        // The handshake failed and the peer has been informed. OpenSSL will not process any further data.
+        if (!handshakeFinished && handshakeError != null) {
+            shutdown();
+            throw new SSLException(handshakeError);
         }
 
         int len = src.remaining();
@@ -955,6 +962,7 @@ public final class OpenSSLEngine extends SSLEngine implements SSLUtil.ProtocolIn
         if (log.isTraceEnabled()) {
             log.trace("Start renegotiate");
         }
+        handshakeError = null;
         clearLastError();
         int code;
         if (SSL_get_version(state.ssl).getString(0).equals(Constants.SSL_PROTO_TLSv1_3)) {
@@ -986,6 +994,10 @@ public final class OpenSSLEngine extends SSLEngine implements SSLUtil.ProtocolIn
             // Many errors can occur during handshake and need to be reported
             if (!handshakeFinished) {
                 sendHandshakeError = true;
+                // Later errors are likely to be a consequence of the first
+                if (handshakeError == null) {
+                    handshakeError = sslError;
+                }
             } else {
                 throw new SSLException(sslError);
             }
