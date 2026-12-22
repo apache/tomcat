@@ -1026,6 +1026,12 @@
         expanded character buffer was retained after the request completed.
         (dsoumis)
       </fix>
+      <fix>
+        Do not retain a reference in <code>C2BConverter</code> to the characters
+        written by an application, nor to a response buffer that has been
+        discarded because it was too large. Previously, these were retained
+        after the request completed. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">

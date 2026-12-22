@@ -17,6 +17,7 @@
 package org.apache.tomcat.util.buf;
 
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
@@ -541,6 +542,22 @@ public class TestC2BConverter {
         Assert.assertEquals("613f623f63", hex(out));
         Assert.assertEquals(0, in.getLength());
         Assert.assertFalse(conv.isUnderflow());
+    }
+
+
+    /*
+     * The input may be a very large array provided by an application. The converter is reused so must not retain it.
+     */
+    @Test
+    public void testInputBufferNotRetained() throws Exception {
+        C2BConverter conv = new C2BConverter(StandardCharsets.UTF_8);
+        ByteBuffer out = emptyOutput(8);
+        conv.convert(CharBuffer.wrap(new char[] { 'a' }), out);
+
+        Assert.assertEquals("61", hex(out));
+        Field field = C2BConverter.class.getDeclaredField("cb");
+        field.setAccessible(true);
+        Assert.assertNull(field.get(conv));
     }
 
 

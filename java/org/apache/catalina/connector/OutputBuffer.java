@@ -196,8 +196,9 @@ public class OutputBuffer extends Writer {
         charsWritten = 0;
 
         if (bb.capacity() > 16 * defaultBufferSize) {
-            // Discard buffers which are too large
+            // Discard buffers which are too large along with the converters since they may reference them
             bb = ByteBuffer.allocate(defaultBufferSize);
+            encoders.clear();
         }
         clear(bb);
         clear(cb);
