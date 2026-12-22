@@ -78,6 +78,14 @@ public class TestUriUtil {
 
 
     @Test
+    public void testWarToJarSeparatorInArchivePath() throws Exception {
+        // Only the first separator marks the end of the WAR file
+        doTestWarToJar("war:file:/aaa/bbb.war*/WEB-INF/lib/ccc*/ddd.jar",
+                "jar:file:/aaa/bbb.war!/WEB-INF/lib/ccc*/ddd.jar");
+    }
+
+
+    @Test
     public void testWarToJarPercentEncoded() throws Exception {
         // The path is already percent-encoded and must not be encoded again
         doTestWarToJar("war:file:/aaa%20bbb/ccc.war*/WEB-INF/lib/ddd.jar",
@@ -92,11 +100,19 @@ public class TestUriUtil {
     }
 
 
-    @SuppressWarnings("deprecation")
     private void doTestWarToJar(String warUrl, String expected) throws Exception {
-        TomcatURLStreamHandlerFactory.getInstance();
-        URL result = UriUtil.warToJar(new URL(warUrl));
+        URL result = UriUtil.warToJar(createUrl(warUrl));
         Assert.assertEquals(expected, result.toString());
+    }
+
+
+    /*
+     * Uses the deprecated constructor as it accepts a URL, such as one with a space, that is not a valid URI.
+     */
+    @SuppressWarnings("deprecation")
+    private URL createUrl(String url) throws MalformedURLException {
+        TomcatURLStreamHandlerFactory.getInstance();
+        return new URL(url);
     }
 
 
@@ -133,8 +149,9 @@ public class TestUriUtil {
 
     @Test
     public void testBuildJarUrlFileWithEntry() throws IOException {
-        File f = new File("/aaa/bbb.jar");
-        Assert.assertEquals(UriUtil.buildJarUrl(f.toURI().toString(), "ccc"), UriUtil.buildJarUrl(f, "ccc"));
+        String result = UriUtil.buildJarUrl(new File("/aaa/bbb.jar"), "ccc").toString();
+        Assert.assertTrue(result, result.startsWith("jar:file:/"));
+        Assert.assertTrue(result, result.endsWith("/aaa/bbb.jar!/ccc"));
     }
 
 
@@ -154,13 +171,17 @@ public class TestUriUtil {
 
     @Test
     public void testWarToJarNoSeparator() throws Exception {
-        // With the default separator and none present, the URL is used as it is
-        doTestWarToJar("jar:file:/aaa/bbb.jar!/ccc", "jar:file:/aaa/bbb.jar!/ccc");
+        URL warUrl = createUrl("war:file:/aaa/bbb.war");
+        // With no separator to replace, the result is not a valid JAR URL
+        Assert.assertThrows(MalformedURLException.class, () -> UriUtil.warToJar(warUrl));
     }
 
 
-    @Test(expected = IOException.class)
+    @Test
     public void testWarToJarInvalid() throws Exception {
-        doTestWarToJar("file:/aaa bbb.war*/ccc", null);
+        URL warUrl = createUrl("war:file:/aaa bbb.war*/ccc");
+        // The space is not valid in a URI
+        IOException ioe = Assert.assertThrows(IOException.class, () -> UriUtil.warToJar(warUrl));
+        Assert.assertTrue(String.valueOf(ioe.getCause()), ioe.getCause() instanceof URISyntaxException);
     }
 }
