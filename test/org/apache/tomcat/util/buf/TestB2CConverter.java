@@ -21,21 +21,16 @@ import java.io.UnsupportedEncodingException;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.Charset;
-import java.nio.charset.CharsetDecoder;
-import java.nio.charset.CharsetEncoder;
-import java.nio.charset.CoderResult;
 import java.nio.charset.MalformedInputException;
 import java.nio.charset.StandardCharsets;
+import java.nio.charset.UnmappableCharacterException;
 import java.util.Arrays;
 import java.util.Locale;
-import java.util.logging.Level;
-import java.util.logging.Logger;
 
 import org.junit.Assert;
 import org.junit.Test;
 
 import org.apache.catalina.connector.InputBuffer;
-import org.apache.tomcat.unittest.TesterLogValidationFilter;
 
 public class TestB2CConverter {
 
@@ -145,13 +140,15 @@ public class TestB2CConverter {
 
         conv.convert(bc, cc, false);
 
-        Exception e = null;
+        MalformedInputException e = null;
         try {
             conv.convert(bc, cc, true);
         } catch (MalformedInputException mie) {
             e = mie;
         }
         Assert.assertNotNull(e);
+        // The length reported is that of the bytes that were held back
+        Assert.assertEquals(UTF8_PARTIAL.length, e.getInputLength());
     }
 
 
@@ -321,13 +318,15 @@ public class TestB2CConverter {
         conv.convert(bb, cb, ib, false);
         assertCharBufferEquals("", cb);
 
-        Exception e = null;
+        MalformedInputException e = null;
         try {
             conv.convert(bb, cb, ib, true);
         } catch (MalformedInputException mie) {
             e = mie;
         }
         Assert.assertNotNull(e);
+        // The length reported is that of the bytes that were held back
+        Assert.assertEquals(UTF8_PARTIAL.length, e.getInputLength());
     }
 
 
@@ -493,6 +492,13 @@ public class TestB2CConverter {
     }
 
 
+    @Test(expected = UnmappableCharacterException.class)
+    public void testChunkUnmappable() throws Exception {
+        // 0x81 is not assigned to a character in windows-1252
+        new B2CConverter(Charset.forName("windows-1252")).convert(bytes('a', 0x81), new CharChunk(8), false);
+    }
+
+
     @Test(expected = MalformedInputException.class)
     public void testChunkLeftoverMalformed() throws Exception {
         B2CConverter conv = new B2CConverter(StandardCharsets.UTF_8);
@@ -506,6 +512,15 @@ public class TestB2CConverter {
     public void testBufferMalformed() throws Exception {
         ByteBuffer bb = ByteBuffer.wrap(new byte[] { 'a', (byte) 0xFF });
         new B2CConverter(StandardCharsets.UTF_8).convert(bb, newCharBuffer(8), new TesterInputBuffer(bb), false);
+    }
+
+
+    @Test(expected = UnmappableCharacterException.class)
+    public void testBufferUnmappable() throws Exception {
+        // 0x81 is not assigned to a character in windows-1252
+        ByteBuffer bb = ByteBuffer.wrap(new byte[] { 'a', (byte) 0x81 });
+        new B2CConverter(Charset.forName("windows-1252")).convert(bb, newCharBuffer(8), new TesterInputBuffer(bb),
+                false);
     }
 
 
@@ -529,9 +544,9 @@ public class TestB2CConverter {
         bb.put((byte) 0xC3).flip();
         TesterInputBuffer ib = new TesterInputBuffer(bb);
         conv.convert(bb, cb, ib, false);
-        // No bytes are available yet, so the held back byte is kept even at the end of the input
+        // No bytes are available yet, so the held back byte is kept
         ib.setNextRealBytes(new byte[0]);
-        conv.convert(bb, cb, ib, true);
+        conv.convert(bb, cb, ib, false);
         ib.setNextRealBytes(new byte[] { (byte) 0xA9 });
         conv.convert(bb, cb, ib, true);
         assertCharBufferEquals(String.valueOf((char) 0xE9), cb);
@@ -552,22 +567,11 @@ public class TestB2CConverter {
 
     @Test
     public void testRecycleDecoderResetFails() throws Exception {
-        B2CConverter conv = new B2CConverter(new ResetFailsCharset());
+        B2CConverter conv = new B2CConverter(new TesterResetFailsCharset());
         CharChunk cc = new CharChunk(8);
         conv.convert(bytes('a', 0xC3), cc, false);
 
-        // Hold a reference so the filter is not lost when the logger is garbage collected
-        String loggerName = B2CConverter.class.getName();
-        Logger logger = Logger.getLogger(loggerName);
-        try {
-            // The log message is localized so only look for the name of the character set in it
-            TesterLogValidationFilter filter = TesterLogValidationFilter.add(Level.WARNING, "x-test-reset-fails",
-                    "IllegalStateException", loggerName);
-            conv.recycle();
-            Assert.assertEquals(1, filter.getMessageCount());
-        } finally {
-            logger.setFilter(null);
-        }
+        TesterResetFailsCharset.assertResetFailureLogged(B2CConverter.class, conv::recycle);
         // The held back byte is dropped even though the decoder could not be reset
         conv.convert(bytes('b'), cc, false);
         Assert.assertEquals("ab", cc.toString());
@@ -582,53 +586,6 @@ public class TestB2CConverter {
         ByteChunk bc = new ByteChunk();
         bc.setBytes(b, 0, b.length);
         return bc;
-    }
-
-
-    /*
-     * Decodes each byte below 0x80 as that char, holds back other bytes until more input arrives, and fails when it
-     * is reset.
-     */
-    private static class ResetFailsCharset extends Charset {
-
-        ResetFailsCharset() {
-            super("x-test-reset-fails", null);
-        }
-
-        @Override
-        public boolean contains(Charset cs) {
-            return false;
-        }
-
-        @Override
-        public CharsetDecoder newDecoder() {
-            return new CharsetDecoder(this, 1, 1) {
-
-                @Override
-                protected CoderResult decodeLoop(ByteBuffer in, CharBuffer out) {
-                    while (in.hasRemaining()) {
-                        if (in.get(in.position()) < 0) {
-                            return CoderResult.UNDERFLOW;
-                        }
-                        if (!out.hasRemaining()) {
-                            return CoderResult.OVERFLOW;
-                        }
-                        out.put((char) in.get());
-                    }
-                    return CoderResult.UNDERFLOW;
-                }
-
-                @Override
-                protected void implReset() {
-                    throw new IllegalStateException();
-                }
-            };
-        }
-
-        @Override
-        public CharsetEncoder newEncoder() {
-            throw new UnsupportedOperationException();
-        }
     }
 
 
