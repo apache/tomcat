@@ -411,6 +411,50 @@ public class TestB2CConverter {
 
 
     @Test
+    public void testSlicedBuffersNoLeftovers() throws Exception {
+        B2CConverter conv = new B2CConverter(StandardCharsets.UTF_8);
+        byte[] bytes = new byte[] { 'x', 'x', 'a', 'b', 'c', 'd' };
+        char[] chars = new char[8];
+        // The output starts at index 4 of the array and holds no chars yet
+        CharBuffer cb = CharBuffer.wrap(chars, 4, 4).slice();
+        cb.limit(0);
+
+        ByteBuffer bb = ByteBuffer.wrap(bytes, 2, 2).slice();
+        TesterInputBuffer ib = new TesterInputBuffer(bb);
+        conv.convert(bb, cb, ib, false);
+        Assert.assertEquals(0, bb.remaining());
+        assertCharBufferEquals("ab", cb);
+
+        // The same arrays again, so the converter reuses its own buffers. There is no held back character.
+        bb = ByteBuffer.wrap(bytes, 4, 2).slice();
+        conv.convert(bb, cb, ib, false);
+        Assert.assertEquals(0, bb.remaining());
+        assertCharBufferEquals("abcd", cb);
+        Assert.assertArrayEquals(new char[] { 0, 0, 0, 0, 'a', 'b', 'c', 'd' }, chars);
+    }
+
+
+    @Test
+    public void testSlicedBuffersOverflow() throws Exception {
+        B2CConverter conv = new B2CConverter(StandardCharsets.UTF_8);
+        byte[] bytes = new byte[] { 'x', 'x', 'a', 'b' };
+        char[] chars = new char[4];
+        // The output starts at index 2 of the array and has room for one of the two chars
+        CharBuffer cb = CharBuffer.wrap(chars, 2, 1).slice();
+        cb.limit(0);
+
+        ByteBuffer bb = ByteBuffer.wrap(bytes, 2, 2).slice();
+        conv.convert(bb, cb, new TesterInputBuffer(bb), false);
+        // The input position and the output limit are relative to the slices
+        Assert.assertEquals(1, bb.position());
+        Assert.assertEquals(1, bb.remaining());
+        Assert.assertEquals(1, cb.limit());
+        assertCharBufferEquals("a", cb);
+        Assert.assertArrayEquals(new char[] { 0, 0, 'a', 0 }, chars);
+    }
+
+
+    @Test
     public void testGetCharsetByName() throws Exception {
         Assert.assertEquals(StandardCharsets.UTF_8, B2CConverter.getCharset("UTF-8"));
         Assert.assertEquals(StandardCharsets.ISO_8859_1, new B2CConverter(StandardCharsets.ISO_8859_1).getCharset());
