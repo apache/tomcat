@@ -163,8 +163,9 @@ public final class StringUtils {
     }
 
     /**
-     * Splits a comma-separated string into an array of String values. Whitespace around the commas is removed. Null or
-     * empty values will return a zero-element array.
+     * Splits a comma-separated string into an array of String values. Whitespace around the commas is removed. Null,
+     * empty or blank values will return a zero-element array. As with {@link String#split(String)}, empty values at the
+     * end of the string are not included in the result.
      *
      * @param s The string to split by commas.
      *
@@ -176,10 +177,18 @@ public final class StringUtils {
         }
 
         String[] splits = s.split(",");
+        // The split removes the empty values at the end but not those that only contain whitespace
+        int length = 0;
         for (int i = 0; i < splits.length; ++i) {
             splits[i] = splits[i].strip();
+            if (!splits[i].isEmpty()) {
+                length = i + 1;
+            }
         }
 
+        if (length < splits.length) {
+            return Arrays.copyOf(splits, length);
+        }
         return splits;
     }
 }
