@@ -47,8 +47,20 @@ public class TestCharsetUtil {
 
     @Test
     public void testIsAsciiSupersetByteDecodedToOtherChar() {
-        // Decodes the byte 'z' as '?'
+        // Decodes the byte 'z' as '?', which has a lower value
         Assert.assertFalse(CharsetUtil.isAsciiSuperset(new TesterCharset('z', '?')));
+        // Decodes the byte '?' as 'z', which has a higher value
+        Assert.assertFalse(CharsetUtil.isAsciiSuperset(new TesterCharset('?', 'z')));
+    }
+
+
+    @Test
+    public void testIsAsciiSupersetFirstAndLastByte() {
+        // The first and the last bytes that have to be decoded as ASCII
+        Assert.assertFalse(CharsetUtil.isAsciiSuperset(new TesterCharset(0x00, '?')));
+        Assert.assertFalse(CharsetUtil.isAsciiSuperset(new TesterCharset(0x7F, '?')));
+        // 0x80 is not ASCII so it does not matter how it is decoded
+        Assert.assertTrue(CharsetUtil.isAsciiSuperset(new TesterCharset(0x80, '?')));
     }
 
 
