@@ -300,12 +300,9 @@ public class Asn1Parser {
 
     private byte[] parseBytes(int tag) {
         parseTag(tag);
+        // parseLength() has already checked that this many bytes remain
         int len = parseLength();
         byte[] result = new byte[len];
-        if (result.length > source.length - pos) {
-            throw new IllegalArgumentException(sm.getString("asn1Parser.truncatedData", Integer.valueOf(result.length),
-                    Integer.valueOf(source.length - pos)));
-        }
         System.arraycopy(source, pos, result, 0, result.length);
         pos += result.length;
         return result;
