@@ -19,6 +19,7 @@ package org.apache.catalina.connector;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.Writer;
+import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
 
 import jakarta.servlet.ServletException;
@@ -33,6 +34,7 @@ import org.apache.catalina.Context;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.startup.TomcatBaseTest;
 import org.apache.tomcat.util.buf.ByteChunk;
+import org.apache.tomcat.util.buf.C2BConverter;
 
 public class TestOutputBuffer extends TomcatBaseTest {
 
@@ -220,6 +222,38 @@ public class TestOutputBuffer extends TomcatBaseTest {
 
         bc.setCharset(StandardCharsets.UTF_8);
         Assert.assertEquals(expected, bc.toString());
+    }
+
+
+    @Test
+    public void testRecycleRetainsConverter() throws Exception {
+        doTestRecycleConverter(16 * 8, true);
+    }
+
+
+    /*
+     * The byte buffer is discarded when it is too large. The converter references it so must be discarded as well.
+     */
+    @Test
+    public void testRecycleDiscardsConverterWithLargeBuffer() throws Exception {
+        doTestRecycleConverter(16 * 8 + 1, false);
+    }
+
+
+    private void doTestRecycleConverter(int bufferSize, boolean retained) throws Exception {
+        try (OutputBuffer outputBuffer = new OutputBuffer(8, new org.apache.coyote.Response())) {
+            outputBuffer.setBufferSize(bufferSize);
+            outputBuffer.checkConverter();
+            C2BConverter conv = outputBuffer.conv;
+            outputBuffer.realWriteChars(CharBuffer.wrap(new char[] { 'a' }));
+
+            outputBuffer.recycle();
+            outputBuffer.checkConverter();
+
+            Assert.assertEquals(Boolean.valueOf(retained), Boolean.valueOf(conv == outputBuffer.conv));
+            // Nothing to write on close
+            outputBuffer.setSuspended(true);
+        }
     }
 
 
