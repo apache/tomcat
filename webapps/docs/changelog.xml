@@ -1046,6 +1046,13 @@
         <code>org.apache.tomcat.util.net.secure_requested_protocol_versions</code>
         request attribute was empty for these clients. (dsoumis)
       </fix>
+      <fix>
+        Close the connection once the client has been informed that the TLS
+        handshake failed when using OpenSSL, via Tomcat Native or FFM.
+        Previously, the connection remained open until it timed out and, if the
+        client had sent further data, Tomcat repeatedly tried to process that
+        data even if the client had disconnected. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
