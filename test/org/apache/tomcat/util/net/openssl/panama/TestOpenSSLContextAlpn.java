@@ -32,7 +32,7 @@ import org.apache.catalina.core.OpenSSLLifecycleListener;
 import org.apache.tomcat.util.net.SSLHostConfig;
 import org.apache.tomcat.util.net.SSLHostConfigCertificate;
 import org.apache.tomcat.util.net.SSLHostConfigCertificate.Type;
-import org.apache.tomcat.util.net.SSLHostConfigPreSharedKey;
+import org.apache.tomcat.util.net.TesterSupport;
 import org.apache.tomcat.util.openssl.openssl_h;
 import org.apache.tomcat.util.openssl.openssl_h_Macros;
 
@@ -72,11 +72,9 @@ public class TestOpenSSLContextAlpn {
     public void testClientAlpnInitialization() throws Exception {
         SSLHostConfig sslHostConfig = new SSLHostConfig();
         sslHostConfig.setEnabledProtocols(new String[] { "TLSv1.2", "TLSv1.3" });
-        SSLHostConfigPreSharedKey psk = new SSLHostConfigPreSharedKey(sslHostConfig);
-        psk.setIdentity("client");
-        psk.setKey("00112233");
-        sslHostConfig.addPreSharedKey(psk);
         SSLHostConfigCertificate certificate = new SSLHostConfigCertificate(sslHostConfig, Type.RSA);
+        certificate.setCertificateFile(TesterSupport.LOCALHOST_RSA_CERT_PEM);
+        certificate.setCertificateKeyFile(TesterSupport.LOCALHOST_RSA_KEY_PEM);
         OpenSSLContext context = new OpenSSLContext(certificate, List.of("h2"), true);
         try {
             context.init(null, null, null);
