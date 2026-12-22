@@ -249,6 +249,31 @@ public class TestB2CConverter {
     }
 
 
+    /*
+     * The bytes of a complete character that does not fit in the output must be left for the caller to convert once
+     * there is more space.
+     */
+    @Test
+    public void testOverflowWithCompleteCharacter() throws Exception {
+        for (String character : new String[] { "b", "\u2328", "\uD83D\uDE00" }) {
+            B2CConverter conv = new B2CConverter(StandardCharsets.UTF_8);
+            byte[] bytes = character.getBytes(StandardCharsets.UTF_8);
+            ByteBuffer bb = ByteBuffer.wrap(bytes);
+            CharBuffer cb = newCharBuffer(character.length() - 1);
+            TesterInputBuffer ib = new TesterInputBuffer(bb);
+
+            conv.convert(bb, cb, ib, false);
+            assertCharBufferEquals("", cb);
+            Assert.assertEquals(bytes.length, bb.remaining());
+
+            cb = newCharBuffer(character.length());
+            conv.convert(bb, cb, ib, true);
+            assertCharBufferEquals(character, cb);
+            Assert.assertEquals(0, bb.remaining());
+        }
+    }
+
+
     @Test
     public void testLeftoverChunkWithTrailingBytes() throws Exception {
         B2CConverter conv = new B2CConverter(StandardCharsets.UTF_8);

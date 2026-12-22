@@ -291,7 +291,8 @@ public class B2CConverter {
         bc.position(bb.position() - bc.arrayOffset());
         cc.limit(cb.position() - cc.arrayOffset());
         if (result.isOverflow()) {
-            if (bb.position() == bbStart && bc.remaining() > 0 && bc.remaining() <= leftovers.array().length) {
+            if (bb.position() == bbStart && isIncompleteUtf8Character(bb)) {
+                // Put leftovers in the leftovers byte buffer
                 leftovers.limit(leftovers.array().length);
                 leftovers.position(bc.remaining());
                 bc.get(leftovers.array(), 0, bc.remaining());
@@ -302,6 +303,22 @@ public class B2CConverter {
             leftovers.position(bc.remaining());
             bc.get(leftovers.array(), 0, bc.remaining());
         }
+    }
+
+
+    /*
+     * If there is no space for any output, Utf8Decoder returns overflow for an incomplete character whereas the JRE
+     * provided decoders return underflow. The bytes of a complete character must not be treated as leftovers else the
+     * caller is unable to determine that more space is required.
+     */
+    private boolean isIncompleteUtf8Character(ByteBuffer input) {
+        if (!(decoder instanceof Utf8Decoder) || input.remaining() > 3) {
+            return false;
+        }
+        ByteBuffer copy = input.duplicate();
+        // Space for a surrogate pair so an overflow is not possible
+        CoderResult result = decoder.decode(copy, CharBuffer.allocate(2), false);
+        return result.isUnderflow() && copy.position() == input.position();
     }
 
 
