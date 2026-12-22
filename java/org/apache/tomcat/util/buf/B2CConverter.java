@@ -191,21 +191,16 @@ public class B2CConverter {
         result = decoder.decode(bb, cb, endOfInput);
         if (result.isError()) {
             result.throwException();
-        } else if (result.isOverflow()) {
-            // Propagate current positions to the byte chunk and char chunk, if
-            // this continues the char buffer will get resized
-            bc.setStart(bb.position());
-            cc.setEnd(cb.position());
-        } else {
-            // Underflow. Propagate current positions to the byte chunk and char chunk
-            bc.setStart(bb.position());
-            cc.setEnd(cb.position());
+        }
+        // Propagate current positions to the byte chunk and char chunk. After
+        // an overflow, if this continues the char buffer will get resized
+        bc.setStart(bb.position());
+        cc.setEnd(cb.position());
+        if (result.isUnderflow() && bc.getLength() > 0) {
             // Put leftovers in the leftovers byte buffer
-            if (bc.getLength() > 0) {
-                leftovers.limit(leftovers.array().length);
-                leftovers.position(bc.getLength());
-                bc.subtract(leftovers.array(), 0, bc.getLength());
-            }
+            leftovers.limit(leftovers.array().length);
+            leftovers.position(bc.getLength());
+            bc.subtract(leftovers.array(), 0, bc.getLength());
         }
     }
 
@@ -285,21 +280,16 @@ public class B2CConverter {
         result = decoder.decode(bb, cb, endOfInput);
         if (result.isError()) {
             result.throwException();
-        } else if (result.isOverflow()) {
-            // Propagate current positions to the byte chunk and char chunk, if
-            // this continues the char buffer will get resized
-            bc.position(bb.position() - bc.arrayOffset());
-            cc.limit(cb.position() - cc.arrayOffset());
-        } else {
-            // Underflow. Propagate current positions to the byte chunk and char chunk
-            bc.position(bb.position() - bc.arrayOffset());
-            cc.limit(cb.position() - cc.arrayOffset());
+        }
+        // Propagate current positions to the byte chunk and char chunk. After
+        // an overflow, if this continues the char buffer will get resized
+        bc.position(bb.position() - bc.arrayOffset());
+        cc.limit(cb.position() - cc.arrayOffset());
+        if (result.isUnderflow() && bc.remaining() > 0) {
             // Put leftovers in the leftovers byte buffer
-            if (bc.remaining() > 0) {
-                leftovers.limit(leftovers.array().length);
-                leftovers.position(bc.remaining());
-                bc.get(leftovers.array(), 0, bc.remaining());
-            }
+            leftovers.limit(leftovers.array().length);
+            leftovers.position(bc.remaining());
+            bc.get(leftovers.array(), 0, bc.remaining());
         }
     }
 
