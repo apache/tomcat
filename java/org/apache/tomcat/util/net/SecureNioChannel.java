@@ -110,6 +110,19 @@ public class SecureNioChannel extends NioChannel {
     public void reset(SocketChannel channel, NioSocketWrapper socketWrapper) throws IOException {
         super.reset(channel, socketWrapper);
         sslEngine = null;
+        if (netInBuffer.capacity() > netOutBuffer.capacity()) {
+            /*
+             * The network buffers are the same size unless the input buffer was expanded to read the client hello. Few
+             * connections require that so don't retain the larger buffer.
+             */
+            ByteBuffer expandedBuffer = netInBuffer;
+            if (expandedBuffer.isDirect()) {
+                netInBuffer = ByteBuffer.allocateDirect(netOutBuffer.capacity());
+                ByteBufferUtils.cleanDirectBuffer(expandedBuffer);
+            } else {
+                netInBuffer = ByteBuffer.allocate(netOutBuffer.capacity());
+            }
+        }
         if (channel != null) {
             sniComplete = false;
             handshakeComplete = false;
