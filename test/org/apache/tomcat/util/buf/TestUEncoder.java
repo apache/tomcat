@@ -79,6 +79,39 @@ public class TestUEncoder {
     }
 
 
+    @Test
+    public void testEncodeURLSurrogateRangeEnds() throws IOException {
+        // The first and the last surrogates of each range, as pairs
+        doTestEncodeURL("\uD800\uDC00", "%f0%90%80%80");
+        doTestEncodeURL("\uDBFF\uDFFF", "%f4%8f%bf%bf");
+        // The last surrogate of each range, unpaired
+        doTestEncodeURL((char) 0xDBFF + "x", "%3fx");
+        doTestEncodeURL((char) 0xDFFF + "x", "%3fx");
+    }
+
+
+    @Test
+    public void testEncodeURLAfterFailedCall() throws IOException {
+        UEncoder urlEncoder = new UEncoder(SafeCharsSet.DEFAULT);
+        String loneHigh = "a\uD800";
+        // The end is after the end of the string so the call fails once the high surrogate has been read
+        Assert.assertThrows(StringIndexOutOfBoundsException.class,
+                () -> urlEncoder.encodeURL(loneHigh, 0, loneHigh.length() + 1));
+        // The high surrogate from the failed call must not be combined with this low surrogate
+        String low = "\uDC00";
+        Assert.assertEquals("%3f", urlEncoder.encodeURL(low, 0, low.length()).toString());
+    }
+
+
+    @Test
+    public void testEncodeURLSurrogatePairSplitByEnd() throws IOException {
+        UEncoder urlEncoder = new UEncoder(SafeCharsSet.DEFAULT);
+        String s = "a\uD801\uDC01";
+        // The range to encode ends between the surrogates so the high surrogate is unpaired
+        Assert.assertEquals("a%3f", urlEncoder.encodeURL(s, 0, 2).toString());
+    }
+
+
     private void doTestEncodeURL(String s, String expected) throws IOException {
         UEncoder urlEncoder = new UEncoder(SafeCharsSet.DEFAULT);
         Assert.assertEquals(expected, urlEncoder.encodeURL(s, 0, s.length()).toString());
