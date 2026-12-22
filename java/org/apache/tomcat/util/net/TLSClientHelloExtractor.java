@@ -169,6 +169,7 @@ public class TLSClientHelloExtractor {
 
             if (!netInBuffer.hasRemaining()) {
                 // No more data means no extensions present
+                clientRequestedProtocols.add(legacyVersion);
                 return;
             }
 

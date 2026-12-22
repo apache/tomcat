@@ -277,6 +277,12 @@ public class TestTLSClientHelloExtractor {
 
 
     @Test
+    public void testNoExtensions() throws IOException {
+        doTestNoExtensions(record(handshake(CLIENT_HELLO_START)));
+    }
+
+
+    @Test
     public void testNoExtensionsWithRecordAfter() throws IOException {
         // The record that follows the client hello must not be read as the extensions
         doTestNoExtensions(concat(record(handshake(CLIENT_HELLO_START)), new byte[] { 20, 3, 3, 0, 1, 1 }));
@@ -297,6 +303,9 @@ public class TestTLSClientHelloExtractor {
         Assert.assertEquals(ExtractorResult.NOT_PRESENT, extractor.getResult());
         Assert.assertEquals(Collections.singletonList(Cipher.TLS_AES_128_GCM_SHA256),
                 extractor.getClientRequestedCiphers());
+        // Without the supported versions extension, the version of the client hello is the requested protocol
+        Assert.assertEquals(Collections.singletonList(Constants.SSL_PROTO_TLSv1_2),
+                extractor.getClientRequestedProtocols());
     }
 
 
