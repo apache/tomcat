@@ -1076,6 +1076,14 @@
         discarded because it was too large. Previously, these were retained
         after the request completed. (dsoumis)
       </fix>
+      <fix>
+        Do not read beyond the end of the TLS client hello, or of the TLS record
+        that contains it, when extracting the SNI host name and the other values
+        the client requested. A client hello that was split across more than one
+        TLS record could result in an incorrect host name or a closed connection
+        and a client hello without extensions could be rejected as malformed.
+        (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">

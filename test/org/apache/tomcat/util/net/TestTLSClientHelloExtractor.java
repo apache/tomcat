@@ -19,11 +19,14 @@ package org.apache.tomcat.util.net;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Collections;
 
 import org.junit.Assert;
 import org.junit.Test;
 
 import org.apache.tomcat.util.net.TLSClientHelloExtractor.ExtractorResult;
+import org.apache.tomcat.util.net.openssl.ciphers.Cipher;
 import org.apache.tomcat.util.net.openssl.ciphers.Group;
 import org.apache.tomcat.util.net.openssl.ciphers.SignatureScheme;
 
@@ -242,6 +245,70 @@ public class TestTLSClientHelloExtractor {
     }
 
 
+    @Test
+    public void testClientHelloInTwoRecords() throws IOException {
+        /*
+         * The content of a client hello that does not fit into a single record is never used, whether or not the next
+         * record has been received and wherever the client hello is split. In particular, the header of the next record
+         * must not be read as if it was part of the client hello.
+         */
+        byte[] sni = extension(0, vector16(serverName(0, "good.example")));
+        byte[] handshake = handshake(CLIENT_HELLO_START, vector16(sni));
+        for (int i = 1; i < handshake.length; i++) {
+            byte[] first = record(Arrays.copyOfRange(handshake, 0, i));
+            byte[] second = record(Arrays.copyOfRange(handshake, i, handshake.length));
+            assertNothingExtracted("First record only, split at [" + i + "]", first);
+            assertNothingExtracted("Both records, split at [" + i + "]", concat(first, second));
+        }
+    }
+
+
+    private void assertNothingExtracted(String message, byte[] data) throws IOException {
+        ByteBuffer testInput = ByteBuffer.allocate(1024);
+        testInput.put(data);
+        TLSClientHelloExtractor extractor = new TLSClientHelloExtractor(testInput);
+        Assert.assertEquals(message, ExtractorResult.NOT_PRESENT, extractor.getResult());
+        Assert.assertTrue(message, extractor.getClientRequestedCipherNames().isEmpty());
+        Assert.assertTrue(message, extractor.getClientRequestedProtocols().isEmpty());
+        // The buffer is passed to the TLS implementation so it must be unchanged
+        Assert.assertEquals(message, data.length, testInput.position());
+        Assert.assertEquals(message, testInput.capacity(), testInput.limit());
+    }
+
+
+    @Test
+    public void testNoExtensionsWithRecordAfter() throws IOException {
+        // The record that follows the client hello must not be read as the extensions
+        doTestNoExtensions(concat(record(handshake(CLIENT_HELLO_START)), new byte[] { 20, 3, 3, 0, 1, 1 }));
+    }
+
+
+    @Test
+    public void testNoExtensionsWithHandshakeMessageAfter() throws IOException {
+        // The same but for a message that follows the client hello in the same record
+        doTestNoExtensions(record(concat(handshake(CLIENT_HELLO_START), new byte[] { 16, 0, 0, 2, 0, 0 })));
+    }
+
+
+    private void doTestNoExtensions(byte[] data) throws IOException {
+        ByteBuffer testInput = ByteBuffer.allocate(1024);
+        testInput.put(data);
+        TLSClientHelloExtractor extractor = new TLSClientHelloExtractor(testInput);
+        Assert.assertEquals(ExtractorResult.NOT_PRESENT, extractor.getResult());
+        Assert.assertEquals(Collections.singletonList(Cipher.TLS_AES_128_GCM_SHA256),
+                extractor.getClientRequestedCiphers());
+    }
+
+
+    @Test(expected = IOException.class)
+    public void testContentLongerThanClientHello() throws IOException {
+        // The declared size ends in the middle of the cipher suites. The rest is in the record but not in the message.
+        byte[] handshake = handshake(CLIENT_HELLO_START);
+        handshake[3] = 38;
+        doTestNoExtensions(record(handshake));
+    }
+
+
     private String extractSni(byte[]... extensions) throws IOException {
         byte[] body = concat(new byte[] { 3, 3 }, new byte[32], new byte[] { 0 }, vector16(new byte[] { 0x13, 0x01 }),
                 new byte[] { 1, 0 }, vector16(concat(extensions)));
@@ -254,6 +321,28 @@ public class TestTLSClientHelloExtractor {
 
         Assert.assertEquals(ExtractorResult.COMPLETE, extractor.getResult());
         return extractor.getSNIValue();
+    }
+
+
+    // Everything before the extensions: TLS 1.2, random, no session ID, one cipher suite and no compression
+    private static final byte[] CLIENT_HELLO_START = concat(new byte[] { 3, 3 }, new byte[32], new byte[] { 0 },
+            vector16(new byte[] { 0x13, 0x01 }), new byte[] { 1, 0 });
+
+
+    /*
+     * A client hello message that contains the given parts.
+     */
+    private static byte[] handshake(byte[]... parts) {
+        byte[] body = concat(parts);
+        return concat(new byte[] { 1, 0, (byte) (body.length >> 8), (byte) body.length }, body);
+    }
+
+
+    /*
+     * A handshake record that contains the given data.
+     */
+    private static byte[] record(byte[] data) {
+        return concat(new byte[] { 22, 3, 1 }, vector16(data));
     }
 
 
