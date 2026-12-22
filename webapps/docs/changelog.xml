@@ -634,6 +634,11 @@
         fragment, or are empty, against the full request URI rather than its
         parent path when generating an absolute URL. (abernal)
       </fix>
+      <fix>
+        Report an unpaired high surrogate as an error when URL encoding, as is
+        already done for an unpaired low surrogate, rather than dropping it or
+        combining it with a low surrogate that follows later. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
