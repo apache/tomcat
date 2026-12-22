@@ -2331,7 +2331,11 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
                     Long.toString(errorCode)));
         }
         increaseOverheadCount(FrameType.RST, getProtocol().getOverheadResetFactor());
-        AbstractNonZeroStream abstractNonZeroStream = getAbstractNonZeroStream(streamId, true);
+        AbstractNonZeroStream abstractNonZeroStream = getAbstractNonZeroStream(streamId, !isIgnoredAfterGoAway(streamId));
+        if (abstractNonZeroStream == null) {
+            // New stream ignored after the final GOAWAY
+            return;
+        }
         abstractNonZeroStream.checkState(FrameType.RST);
         if (abstractNonZeroStream instanceof Stream stream) {
             boolean active = stream.isActive();

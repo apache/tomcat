@@ -201,6 +201,30 @@ public class TestHttp2Section_6_8 extends Http2TestBase {
     }
 
 
+    @Test
+    public void testGoawayIgnoreNewStreamReset() throws Exception {
+        pauseAfterProcessingStream(3);
+
+        // Stream 5 was ignored so a reset for it must not close the connection
+        sendRst(5, Http2Error.CANCEL.getCode());
+        sendPing();
+
+        parser.readFrame();
+        Assert.assertEquals("0-Ping-Ack-[0,0,0,0,0,0,0,0]\n", output.getTrace());
+    }
+
+
+    @Test
+    public void testGoawayResetOnStreamBelowLastStreamIdIsError() throws Exception {
+        pauseAfterProcessingStream(5);
+
+        // Stream 3 was never opened and is not above the GOAWAY last stream ID
+        sendRst(3, Http2Error.CANCEL.getCode());
+
+        handleGoAwayResponse(5);
+    }
+
+
     private void pauseAfterProcessingStream(int streamId) throws Exception {
         setPingAckDelayMillis(PING_ACK_DELAY_MS);
 
