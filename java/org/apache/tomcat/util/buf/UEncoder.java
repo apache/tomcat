@@ -93,10 +93,9 @@ public final class UEncoder {
             bb.recycle();
             cb.recycle();
             output.recycle();
-            // Recycle the converter as well. Otherwise, an unpaired surrogate
-            // left over from the previous call is retained in the converter's
-            // internal buffer and silently combined with the start of the
-            // next, unrelated string.
+            // Recycle the converter as well. If a previous call failed after
+            // the converter had been given a high surrogate, that surrogate
+            // would otherwise be combined with the start of this string.
             c2b.recycle();
         }
 
