@@ -307,7 +307,9 @@ public final class OpenSSLEngine extends SSLEngine implements SSLUtil.ProtocolIn
     private int writeEncryptedData(final long networkBIO, final ByteBuffer src) throws SSLException {
         clearLastError();
         final int pos = src.position();
-        final int len = src.remaining();
+        final int limit = src.limit();
+        // There may be more than one packet. Any data that is not written remains in the source buffer.
+        final int len = Math.min(limit - pos, MAX_ENCRYPTED_PACKET_LENGTH);
         if (src.isDirect()) {
             final long addr = Buffer.address(src) + pos;
             final int netWrote = SSL.writeToBIO(networkBIO, addr, len);
@@ -322,7 +324,10 @@ public final class OpenSSLEngine extends SSLEngine implements SSLUtil.ProtocolIn
             try {
                 final long addr = Buffer.address(buf);
 
+                src.limit(pos + len);
+
                 buf.put(src);
+                src.limit(limit);
 
                 final int netWrote = SSL.writeToBIO(networkBIO, addr, len);
                 if (netWrote <= 0) {
@@ -583,14 +588,6 @@ public final class OpenSSLEngine extends SSLEngine implements SSLUtil.ProtocolIn
         if (!handshakeFinished && handshakeError != null) {
             shutdown();
             throw new SSLException(handshakeError);
-        }
-
-        int len = src.remaining();
-
-        // protect against protocol overflow attack vector
-        if (len > MAX_ENCRYPTED_PACKET_LENGTH) {
-            shutdown();
-            throw new SSLException(sm.getString("engine.oversizedPacket"));
         }
 
         // Write encrypted data to network BIO
