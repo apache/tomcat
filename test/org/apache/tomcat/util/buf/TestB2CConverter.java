@@ -18,6 +18,7 @@ package org.apache.tomcat.util.buf;
 
 import java.io.IOException;
 import java.io.UnsupportedEncodingException;
+import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.Charset;
@@ -527,6 +528,51 @@ public class TestB2CConverter {
         // The held back byte was dropped so this is a complete character
         conv.convert(bytes('a'), cc, false);
         Assert.assertEquals("a", cc.toString());
+    }
+
+
+    /*
+     * Recycled converters are pooled so must not retain references to the (possibly very large) buffers used for the
+     * previous conversion.
+     */
+    @Test
+    public void testRecycleReleasesBuffers() throws Exception {
+        B2CConverter conv = new B2CConverter(StandardCharsets.UTF_8);
+        conv.convert(bytes('a'), new CharChunk(8), false);
+        conv.recycle();
+        Assert.assertNull(getField(conv, "bb"));
+        Assert.assertNull(getField(conv, "cb"));
+    }
+
+
+    /*
+     * URI conversion resets the converter on every request so must not create new wrappers for unchanged buffers.
+     */
+    @Test
+    public void testResetRetainsBuffers() throws Exception {
+        B2CConverter conv = new B2CConverter(StandardCharsets.UTF_8);
+        ByteChunk bc = bytes('a', 0xC3);
+        CharChunk cc = new CharChunk(8);
+        conv.convert(bc, cc, false);
+        Object bb = getField(conv, "bb");
+        Object cb = getField(conv, "cb");
+
+        conv.reset();
+        bc.setStart(0);
+        bc.setEnd(1);
+        conv.convert(bc, cc, false);
+
+        // The held back byte was dropped
+        Assert.assertEquals("aa", cc.toString());
+        Assert.assertSame(bb, getField(conv, "bb"));
+        Assert.assertSame(cb, getField(conv, "cb"));
+    }
+
+
+    private static Object getField(B2CConverter conv, String name) throws Exception {
+        Field field = B2CConverter.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(conv);
     }
 
 
