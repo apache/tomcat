@@ -474,8 +474,8 @@ public abstract class WsFrameBase {
                         throw new WsIOException(
                                 new CloseReason(CloseCodes.TOO_BIG, sm.getString("wsFrame.textMessageTooBig")));
                     }
-                } else if (cr.isUnderflow()) {
-                    // Compact what we have to create as much space as possible
+                } else {
+                    // Underflow. Compact what we have to create as much space as possible
                     messageBufferBinary.compact();
 
                     // Need more input
@@ -514,8 +514,8 @@ public abstract class WsFrameBase {
                     throw new WsIOException(
                             new CloseReason(CloseCodes.TOO_BIG, sm.getString("wsFrame.textMessageTooBig")));
                 }
-            } else if (cr.isUnderflow() && !last) {
-                // End of frame and possible message as well.
+            } else if (!last) {
+                // Underflow. End of frame and possible message as well.
 
                 if (continuationExpected) {
                     // If partial messages are supported, send what we have
