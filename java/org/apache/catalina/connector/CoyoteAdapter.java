@@ -1110,7 +1110,7 @@ public class CoyoteAdapter implements Adapter {
             conv = new B2CConverter(charset);
             request.setURIConverter(conv);
         } else {
-            conv.recycle();
+            conv.reset();
         }
 
         try {
