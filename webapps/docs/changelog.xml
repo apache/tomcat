@@ -527,6 +527,12 @@
         already done for an unpaired low surrogate, rather than dropping it or
         combining it with a low surrogate that follows later. (markt)
       </fix>
+      <fix>
+        When splitting a comma separated list of values, treat a value that
+        consists only of whitespace as an empty value. A list that is blank is
+        now treated as an empty list, and whitespace after the final comma no
+        longer adds an empty value to the end of the list. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
