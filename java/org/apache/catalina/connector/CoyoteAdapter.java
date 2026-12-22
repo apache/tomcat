@@ -255,6 +255,13 @@ public class CoyoteAdapter implements Adapter {
             AtomicBoolean error = new AtomicBoolean(false);
             res.action(ActionCode.IS_ERROR, error);
             if (error.get()) {
+                // As in service(), handle an error reported on a non-container thread after async was started
+                AtomicBoolean asyncError = new AtomicBoolean(false);
+                res.action(ActionCode.ASYNC_IS_ERROR, asyncError);
+                if (asyncError.get()) {
+                    Throwable t = (Throwable) request.getAttribute(RequestDispatcher.ERROR_EXCEPTION);
+                    asyncConImpl.setErrorState(t, true);
+                }
                 if (request.isAsyncCompleting() || request.isAsyncDispatching()) {
                     // Connection will be forcibly closed which will prevent completion/dispatch happening at the usual
                     // point. Trigger post-processing here.
