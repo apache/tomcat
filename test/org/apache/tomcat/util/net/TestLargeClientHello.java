@@ -71,20 +71,6 @@ public class TestLargeClientHello extends TomcatBaseTest {
 
     @Test
     public void testClientHelloLargerThanParseLimit() throws Exception {
-        Tomcat tomcat = getTomcatInstance();
-
-        Context ctx = getProgrammaticRootContext();
-        Tomcat.addServlet(ctx, "hello", new HelloWorldServlet());
-        ctx.addServletMapping("/", "hello");
-
-        TesterSupport.initSsl(tomcat);
-
-        // Limit SNI parsing to less than SecureNioChannel.DEFAULT_NET_BUFFER_SIZE (16921) so that the
-        // buffer cannot be expanded to hold the record below and SNI extraction returns UNDERFLOW. The
-        // endpoint must then fall back to the default SSLHostConfig rather than failing with an
-        // IllegalStateException from the extractor getters.
-        tomcat.getConnector().setProperty("sniParseLimit", "1024");
-
         // A handshake record with a declared length far larger than sniParseLimit
         byte[] record = new byte[65537];
         record[0] = 22; // Handshake content type
@@ -94,6 +80,43 @@ public class TestLargeClientHello extends TomcatBaseTest {
         record[4] = (byte) 0xFF;
         record[5] = 1; // ClientHello handshake type
 
+        doTestClientHelloLargerThanParseLimit(record);
+    }
+
+    @Test
+    public void testSplitClientHelloLargerThanParseLimit() throws Exception {
+        // Handshake records that are smaller than the limit but the client hello they contain is not
+        int recordSize = 512;
+        byte[] records = new byte[128 * (5 + recordSize)];
+        for (int i = 0; i < records.length; i += 5 + recordSize) {
+            records[i] = 22; // Handshake content type
+            records[i + 1] = 3;
+            records[i + 2] = 3;
+            records[i + 3] = (byte) (recordSize >> 8);
+            records[i + 4] = (byte) recordSize;
+        }
+        records[5] = 1; // ClientHello handshake type
+        records[7] = (byte) 0xFF; // ClientHello length of 65280
+        records[8] = 0;
+
+        doTestClientHelloLargerThanParseLimit(records);
+    }
+
+    private void doTestClientHelloLargerThanParseLimit(byte[] data) throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        Context ctx = getProgrammaticRootContext();
+        Tomcat.addServlet(ctx, "hello", new HelloWorldServlet());
+        ctx.addServletMapping("/", "hello");
+
+        TesterSupport.initSsl(tomcat);
+
+        // Limit SNI parsing to less than SecureNioChannel.DEFAULT_NET_BUFFER_SIZE (16921) so that the
+        // buffer cannot be expanded to hold the client hello and SNI extraction returns UNDERFLOW. The
+        // endpoint must then fall back to the default SSLHostConfig rather than failing with an
+        // IllegalStateException from the extractor getters.
+        tomcat.getConnector().setProperty("sniParseLimit", "1024");
+
         try (LogCapture logCapture = attachLogCapture(Level.FINE, "org.apache.tomcat.util.net");
                 Socket socket = new Socket()) {
 
@@ -101,7 +124,7 @@ public class TestLargeClientHello extends TomcatBaseTest {
 
             socket.connect(new InetSocketAddress("localhost", getPort()));
             OutputStream out = socket.getOutputStream();
-            out.write(record);
+            out.write(data);
             out.flush();
 
             String sniDefault = TomcatBaseTest.getKeyFromPropertiesFile("org.apache.tomcat.util.net",
