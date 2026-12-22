@@ -54,6 +54,7 @@ public class TLSClientHelloExtractor {
     private final List<SignatureScheme> clientSignatureSchemes;
 
     private static final int TLS_RECORD_HEADER_LEN = 5;
+    private static final int TLS_HANDSHAKE_SIZE_LEN = 3;
 
     private static final int TLS_EXTENSION_SERVER_NAME = 0;
     private static final int TLS_EXTENSION_SUPPORTED_GROUPS = 10;
@@ -116,10 +117,14 @@ public class TLSClientHelloExtractor {
                 return;
             }
 
-            if (!isAllRecordAvailable(netInBuffer)) {
+            // Next two bytes (unsigned) are the size of the record. We need all of it.
+            int recordSize = netInBuffer.getChar();
+            if (!isAvailable(netInBuffer, recordSize)) {
                 result = handleIncompleteRead(netInBuffer);
                 return;
             }
+            // The buffer may contain further records. They must not be read as part of this one.
+            netInBuffer.limit(netInBuffer.position() + recordSize);
 
             if (!isClientHello(netInBuffer)) {
                 return;
@@ -127,13 +132,15 @@ public class TLSClientHelloExtractor {
 
             // Next three bytes (unsigned) are the size of the client hello. We need all of it.
             int clientHelloSize = readClientHelloSize(netInBuffer);
-            if (!isAvailable(netInBuffer, clientHelloSize)) {
+            if (clientHelloSize < 0 || !isAvailable(netInBuffer, clientHelloSize)) {
                 // Client hello didn't fit into single TLS record.
                 // Treat this as not present.
                 log.warn(sm.getString("sniExtractor.clientHelloTooBig"));
                 return;
             }
+            // The record may contain further messages. They must not be read as part of the client hello.
             int clientHelloEnd = netInBuffer.position() + clientHelloSize;
+            netInBuffer.limit(clientHelloEnd);
 
             // Protocol Version
             String legacyVersion = readProtocol(netInBuffer);
@@ -454,14 +461,6 @@ public class TLSClientHelloExtractor {
     }
 
 
-    private static boolean isAllRecordAvailable(ByteBuffer bb) {
-        // Next two bytes (unsigned) are the size of the record. We need all of
-        // it.
-        int size = bb.getChar();
-        return isAvailable(bb, size);
-    }
-
-
     private static boolean isClientHello(ByteBuffer bb) {
         // Client hello is handshake type 1
         return bb.get() == 1;
@@ -469,6 +468,10 @@ public class TLSClientHelloExtractor {
 
 
     private static int readClientHelloSize(ByteBuffer bb) {
+        if (!isAvailable(bb, TLS_HANDSHAKE_SIZE_LEN)) {
+            // The record ends before the end of the size
+            return -1;
+        }
         // Three bytes (unsigned) are the size of the client hello
         return ((bb.get() & 0xFF) << 16) + ((bb.get() & 0xFF) << 8) + (bb.get() & 0xFF);
     }
