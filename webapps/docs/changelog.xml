@@ -635,6 +635,11 @@
         Return the same <code>Content-Length</code> for a HEAD request as for a
         GET request when the SSI filter processes the response. (abernal)
       </fix>
+      <fix>
+        Use the path of the directory for the <code>directory</code> and
+        <code>hasParent</code> attributes of the XML directory listing used with
+        an XSLT, as the HTML directory listing does. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
