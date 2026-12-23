@@ -56,6 +56,11 @@
     <tag-class>org.apache.taglibs.standard.tag.rt.core.ForTokensTag</tag-class>
     <plugin-class>org.apache.jasper.tagplugins.jstl.core.ForTokens</plugin-class>
   </tag-plugin>
+  <!--
+    The Import plug-in generates the parameters in its body using the Param
+    plug-in, so the two must be registered together. The same applies to the
+    Url and Redirect plug-ins, which are not registered here.
+  -->
   <tag-plugin>
     <tag-class>org.apache.taglibs.standard.tag.rt.core.ImportTag</tag-class>
     <plugin-class>org.apache.jasper.tagplugins.jstl.core.Import</plugin-class>
