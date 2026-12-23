@@ -1894,29 +1894,13 @@ public class TestHttp11Processor extends TomcatBaseTest {
      */
     @Test
     public void testBlockingReadTimeoutStartsAtRead() throws Exception {
-        Tomcat tomcat = getTomcatInstance();
-        tomcat.getConnector().setProperty("connectionTimeout", "3000");
-
-        Context ctx = getProgrammaticRootContext();
         CountDownLatch reading = new CountDownLatch(1);
-        Tomcat.addServlet(ctx, "SlowReader", new SlowReaderServlet(3500, reading));
-        ctx.addServletMapping("/foo", "SlowReader");
-
-        tomcat.start();
+        startBlockingTimeoutTest(new SlowReaderServlet(3500, reading));
 
         try (Socket socket = new Socket("localhost", getPort())) {
             socket.setSoTimeout(10000);
-            // @formatter:off
-            String request =
-                    "POST /foo HTTP/1.1" + CRLF +
-                    "Host: localhost:" + getPort() + CRLF +
-                    "Content-Length: 5" + CRLF +
-                    "Connection: close" + CRLF +
-                    CRLF;
-            // @formatter:on
             OutputStream os = socket.getOutputStream();
-            os.write(request.getBytes(StandardCharsets.ISO_8859_1));
-            os.flush();
+            sendSlowReaderRequestHeaders(os);
 
             Assert.assertTrue(reading.await(10, TimeUnit.SECONDS));
             Thread.sleep(1500);
@@ -1936,34 +1920,51 @@ public class TestHttp11Processor extends TomcatBaseTest {
      */
     @Test
     public void testBlockingReadTimeoutSilentClient() throws Exception {
-        Tomcat tomcat = getTomcatInstance();
-        tomcat.getConnector().setProperty("connectionTimeout", "3000");
-
-        Context ctx = getProgrammaticRootContext();
         SlowReaderServlet servlet = new SlowReaderServlet(0, new CountDownLatch(1));
-        Tomcat.addServlet(ctx, "SlowReader", servlet);
-        ctx.addServletMapping("/foo", "SlowReader");
-
-        tomcat.start();
+        startBlockingTimeoutTest(servlet);
 
         try (Socket socket = new Socket("localhost", getPort())) {
             socket.setSoTimeout(15000);
-            // @formatter:off
-            String request =
-                    "POST /foo HTTP/1.1" + CRLF +
-                    "Host: localhost:" + getPort() + CRLF +
-                    "Content-Length: 5" + CRLF +
-                    "Connection: close" + CRLF +
-                    CRLF;
-            // @formatter:on
-            socket.getOutputStream().write(request.getBytes(StandardCharsets.ISO_8859_1));
-            socket.getOutputStream().flush();
+            sendSlowReaderRequestHeaders(socket.getOutputStream());
 
             readToEnd(socket.getInputStream());
         }
 
         long elapsed = servlet.getReadMillis();
         Assert.assertTrue("Read timed out after [" + elapsed + "] ms", elapsed >= 2500 && elapsed < 5500);
+    }
+
+
+    /*
+     * Starts Tomcat with the servlet mapped to /foo and a connectionTimeout of 3 seconds, which is also the timeout for
+     * blocking reads and writes.
+     */
+    private void startBlockingTimeoutTest(HttpServlet servlet) throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        tomcat.getConnector().setProperty("connectionTimeout", "3000");
+
+        Context ctx = getProgrammaticRootContext();
+        Tomcat.addServlet(ctx, "servlet", servlet);
+        ctx.addServletMapping("/foo", "servlet");
+
+        tomcat.start();
+    }
+
+
+    /*
+     * Sends the headers of a request with a body of 5 bytes, but not the body.
+     */
+    private void sendSlowReaderRequestHeaders(OutputStream os) throws IOException {
+        // @formatter:off
+        String request =
+                "POST /foo HTTP/1.1" + CRLF +
+                "Host: localhost:" + getPort() + CRLF +
+                "Content-Length: 5" + CRLF +
+                "Connection: close" + CRLF +
+                CRLF;
+        // @formatter:on
+        os.write(request.getBytes(StandardCharsets.ISO_8859_1));
+        os.flush();
     }
 
 

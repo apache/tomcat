@@ -1755,7 +1755,8 @@ public class NioEndpoint extends AbstractNetworkChannelEndpoint<NioChannel,Socke
                             // Ensure a spurious wake-up doesn't trigger a duplicate registration
                             if (!readBlocking) {
                                 readBlocking = true;
-                                // Time spent before the read started must not count towards the time spent waiting for the client
+                                // Time spent before the read started must not count towards the time spent waiting
+                                // for the client
                                 updateLastRead();
                                 registerReadInterest();
                             }
