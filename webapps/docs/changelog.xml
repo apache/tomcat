@@ -1187,6 +1187,10 @@
       <fix>
         Align tomcat-native TLS selection with the FFM and JSSE version. (remm)
       </fix>
+      <fix>
+        Align FFM OpenSSL commands check with tomcat-native when check or
+        apply fails, to be a fatal error. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
