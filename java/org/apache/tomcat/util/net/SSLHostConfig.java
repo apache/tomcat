@@ -553,7 +553,7 @@ public class SSLHostConfig implements Serializable {
         if (conf == null) {
             throw new IllegalArgumentException(sm.getString("sslHostConfig.opensslconf.null"));
         } else if (openSslConf != null) {
-            throw new IllegalArgumentException(sm.getString("sslHostConfig.opensslconf.alreadySet"));
+            throw new IllegalArgumentException(sm.getString("sslHostConfig.opensslconf.alreadyset"));
         }
         openSslConf = conf;
     }
