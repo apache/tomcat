@@ -959,7 +959,7 @@
         <p>(int) The timeout for a socket unlock. When a connector is stopped,
         it will try to release the acceptor thread by opening a connector to
         itself. The default value is <code>250</code> and the value is in
-        milliseconds. This vaoue must be positive. Negative or zero values will
+        milliseconds. This value must be positive. Negative or zero values will
         be ignored.</p>
       </attribute>
     </attributes>
@@ -1059,9 +1059,9 @@
         <code>buffer size = read buffer size + write buffer size</code><br/>
         SecureNioXChannel <code>buffer size = application read buffer size +
         application write buffer size + twice the max SNI parse size</code>.
-        If the maximum memory as reported by the runtime is greater than
-        1GB, then the pool size value is the memory divided by the buffer
-        size. Otherwise, it will be 0.
+        If the maximum memory as reported by the runtime is 2GB or more, then
+        the pool size value is one thirty-second of that memory divided by the
+        buffer size. Otherwise, it will be 0.
         </p>
       </attribute>
 
@@ -1206,9 +1206,10 @@
         <p>(int)The NIO2 connector uses a class called Nio2Channel that holds
         elements linked to a socket. To reduce garbage collection, the NIO2
         connector caches these channel objects. This value specifies the size of
-        this cache. The default value is <code>500</code>, and represents that
-        the cache will hold 500 Nio2Channel objects. Other values are
-        <code>-1</code> for unlimited cache and <code>0</code> for no cache.</p>
+        this cache. The default value is <code>-2</code>. Special values are
+        <code>-1</code> for unlimited cache, <code>0</code> for no cache,
+        and <code>-2</code> for a value computed using the bufferPoolSize
+        attribute.</p>
       </attribute>
 
       <attribute name="socket.processorCache" required="false">
