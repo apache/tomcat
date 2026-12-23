@@ -146,24 +146,30 @@ public class SocketProperties {
     protected Integer soTimeout = Integer.valueOf(20000);
 
     /**
-     * Performance preferences according to
-     * https://docs.oracle.com/javase/8/docs/api/java/net/Socket.html#setPerformancePreferences(int,%20int,%20int) All
-     * three performance attributes must be set or the JVM defaults will be used.
+     * Unused. Socket performance preferences have never had any effect and the Java methods that set them are
+     * deprecated for removal as of Java 26.
+     *
+     * @deprecated Unused. This field will be removed in Tomcat 12.
      */
+    @Deprecated
     protected Integer performanceConnectionTime = null;
 
     /**
-     * Performance preferences according to
-     * https://docs.oracle.com/javase/8/docs/api/java/net/Socket.html#setPerformancePreferences(int,%20int,%20int) All
-     * three performance attributes must be set or the JVM defaults will be used.
+     * Unused. Socket performance preferences have never had any effect and the Java methods that set them are
+     * deprecated for removal as of Java 26.
+     *
+     * @deprecated Unused. This field will be removed in Tomcat 12.
      */
+    @Deprecated
     protected Integer performanceLatency = null;
 
     /**
-     * Performance preferences according to
-     * https://docs.oracle.com/javase/8/docs/api/java/net/Socket.html#setPerformancePreferences(int,%20int,%20int) All
-     * three performance attributes must be set or the JVM defaults will be used.
+     * Unused. Socket performance preferences have never had any effect and the Java methods that set them are
+     * deprecated for removal as of Java 26.
+     *
+     * @deprecated Unused. This field will be removed in Tomcat 12.
      */
+    @Deprecated
     protected Integer performanceBandwidth = null;
 
     /**
@@ -203,10 +209,6 @@ public class SocketProperties {
         if (soKeepAlive != null) {
             socket.setKeepAlive(soKeepAlive.booleanValue());
         }
-        if (performanceConnectionTime != null && performanceLatency != null && performanceBandwidth != null) {
-            socket.setPerformancePreferences(performanceConnectionTime.intValue(), performanceLatency.intValue(),
-                    performanceBandwidth.intValue());
-        }
         if (soReuseAddress != null) {
             socket.setReuseAddress(soReuseAddress.booleanValue());
         }
@@ -233,10 +235,6 @@ public class SocketProperties {
     public void setProperties(ServerSocket socket) throws SocketException {
         if (rxBufSize != null) {
             socket.setReceiveBufferSize(rxBufSize.intValue());
-        }
-        if (performanceConnectionTime != null && performanceLatency != null && performanceBandwidth != null) {
-            socket.setPerformancePreferences(performanceConnectionTime.intValue(), performanceLatency.intValue(),
-                    performanceBandwidth.intValue());
         }
         if (soReuseAddress != null) {
             socket.setReuseAddress(soReuseAddress.booleanValue());
@@ -313,7 +311,10 @@ public class SocketProperties {
     /**
      * Returns the performance preference for bandwidth.
      * @return the bandwidth preference value
+     *
+     * @deprecated Unused. Socket performance preferences have no effect. This method will be removed in Tomcat 12.
      */
+    @Deprecated
     public int getPerformanceBandwidth() {
         return performanceBandwidth == null ? 0 : performanceBandwidth.intValue();
     }
@@ -321,7 +322,10 @@ public class SocketProperties {
     /**
      * Returns the performance preference for connection time.
      * @return the connection time preference value
+     *
+     * @deprecated Unused. Socket performance preferences have no effect. This method will be removed in Tomcat 12.
      */
+    @Deprecated
     public int getPerformanceConnectionTime() {
         return performanceConnectionTime == null ? 0 : performanceConnectionTime.intValue();
     }
@@ -329,7 +333,10 @@ public class SocketProperties {
     /**
      * Returns the performance preference for latency.
      * @return the latency preference value
+     *
+     * @deprecated Unused. Socket performance preferences have no effect. This method will be removed in Tomcat 12.
      */
+    @Deprecated
     public int getPerformanceLatency() {
         return performanceLatency == null ? 0 : performanceLatency.intValue();
     }
@@ -465,7 +472,10 @@ public class SocketProperties {
     /**
      * Sets the performance preference for connection time.
      * @param performanceConnectionTime the connection time preference value
+     *
+     * @deprecated Unused. Socket performance preferences have no effect. This method will be removed in Tomcat 12.
      */
+    @Deprecated
     public void setPerformanceConnectionTime(int performanceConnectionTime) {
         this.performanceConnectionTime = Integer.valueOf(performanceConnectionTime);
     }
@@ -529,7 +539,10 @@ public class SocketProperties {
     /**
      * Sets the performance preference for latency.
      * @param performanceLatency the latency preference value
+     *
+     * @deprecated Unused. Socket performance preferences have no effect. This method will be removed in Tomcat 12.
      */
+    @Deprecated
     public void setPerformanceLatency(int performanceLatency) {
         this.performanceLatency = Integer.valueOf(performanceLatency);
     }
@@ -537,7 +550,10 @@ public class SocketProperties {
     /**
      * Sets the performance preference for bandwidth.
      * @param performanceBandwidth the bandwidth preference value
+     *
+     * @deprecated Unused. Socket performance preferences have no effect. This method will be removed in Tomcat 12.
      */
+    @Deprecated
     public void setPerformanceBandwidth(int performanceBandwidth) {
         this.performanceBandwidth = Integer.valueOf(performanceBandwidth);
     }
