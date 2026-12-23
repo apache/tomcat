@@ -78,6 +78,26 @@ public class TestUrl extends AbstractTestTag {
 
 
     /*
+     * A <c:param> may provide its value in its body. The plugin does not
+     * support that so the parameter, the <c:url> it belongs to and the other
+     * parameters of that tag are returned to the standard tag handlers.
+     */
+    @Test
+    public void testParamValueInBody() throws Exception {
+        ByteChunk res = new ByteChunk();
+
+        int rc = getUrl("http://localhost:" + getPort() +
+                "/test/jstl/url-param-body.jsp", res, null);
+
+        Assert.assertEquals(HttpServletResponse.SC_OK, rc);
+
+        String body = res.toString();
+        Assert.assertTrue(body, body.contains("BODY=[/test/a.jsp?message=hello+world]"));
+        Assert.assertTrue(body, body.contains("MIXED=[/test/a.jsp?p1=1&message=hello+world&p3=3&q=1]"));
+    }
+
+
+    /*
      * A nested <c:url> in the body of another <c:url> (a nesting the JSTL tag
      * library validator accepts) must not disturb the outer tag. The plugins
      * used to exchange the working URL through the fixed page scope attribute
