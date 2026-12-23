@@ -134,4 +134,26 @@ public class TestRedirect extends AbstractTestTag {
         Assert.assertNotNull(location);
         Assert.assertTrue(location, location.endsWith("/test/jstl/redirect-target.jsp?sp=x+y&u=%26%3D&a=b"));
     }
+
+
+    /*
+     * A <c:param> may provide its value in its body. The plugin does not
+     * support that so the parameter, the <c:redirect> it belongs to and the
+     * other parameters of that tag are returned to the standard tag handlers.
+     */
+    @Test
+    public void testRedirectParamValueInBody() throws Exception {
+        ByteChunk res = new ByteChunk();
+        Map<String, List<String>> resHead = new HashMap<>();
+
+        int rc = methodUrl("http://localhost:" + getPort() + "/test/jstl/redirect-param-body.jsp", res,
+                DEFAULT_CLIENT_TIMEOUT_MS, null, resHead, Method.GET, false);
+
+        Assert.assertEquals(HttpServletResponse.SC_FOUND, rc);
+
+        String location = getSingleHeader("Location", resHead);
+        Assert.assertNotNull(location);
+        Assert.assertTrue(location,
+                location.endsWith("/test/jstl/redirect-target.jsp?p1=1&message=hello+world&a=b"));
+    }
 }

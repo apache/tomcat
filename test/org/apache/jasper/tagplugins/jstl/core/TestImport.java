@@ -68,6 +68,26 @@ public class TestImport extends AbstractTestTag {
 
 
     /*
+     * A <c:param> may provide its value in its body. The plugin does not
+     * support that so the parameter, the <c:import> it belongs to and the
+     * other parameters of that tag are returned to the standard tag handlers.
+     */
+    @Test
+    public void testParamValueInBody() throws Exception {
+        ByteChunk res = new ByteChunk();
+
+        int rc = getUrl("http://localhost:" + getPort() +
+                "/test/jstl/import-param-body.jsp", res, null);
+
+        Assert.assertEquals(HttpServletResponse.SC_OK, rc);
+
+        String body = res.toString();
+        Assert.assertTrue(body, body.contains("QS=[message=hello+world&a=b]"));
+        Assert.assertTrue(body, body.contains("QS=[p1=1&message=hello+world&p3=3&a=b]"));
+    }
+
+
+    /*
      * A nested <c:import> in the body of a non-varReader <c:import> is
      * rejected by the JSTL tag library validator before code generation
      * (only <c:param> children are allowed there), which is why the body of
