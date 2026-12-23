@@ -733,22 +733,6 @@ public class Http11Processor extends AbstractProcessor {
             prepareExpectation(headers);
         }
 
-        // Check user-agent header
-        Pattern restrictedUserAgents = protocol.getRestrictedUserAgentsPattern();
-        if (restrictedUserAgents != null && (http11 || keepAlive)) {
-            MessageBytes userAgentValueMB = headers.getValue("user-agent");
-            // Check in the restricted list, and adjust the http11
-            // and keepAlive flags accordingly
-            if (userAgentValueMB != null && !userAgentValueMB.isNull()) {
-                String userAgentValue = userAgentValueMB.toString();
-                if (restrictedUserAgents.matcher(userAgentValue).matches()) {
-                    http11 = false;
-                    keepAlive = false;
-                }
-            }
-        }
-
-
         // Check host header
         MessageBytes hostValueMB = null;
         try {
@@ -872,6 +856,21 @@ public class Http11Processor extends AbstractProcessor {
         // Match host name with SNI if required
         if (!protocol.checkSni(socketWrapper.getSniHostName(), request.serverName().toString())) {
             badRequest("http11processor.request.sni");
+        }
+
+        // Check user-agent header after the request checks as it only changes how the response is sent
+        Pattern restrictedUserAgents = protocol.getRestrictedUserAgentsPattern();
+        if (restrictedUserAgents != null && (http11 || keepAlive)) {
+            MessageBytes userAgentValueMB = headers.getValue("user-agent");
+            // Check in the restricted list, and adjust the http11
+            // and keepAlive flags accordingly
+            if (userAgentValueMB != null && !userAgentValueMB.isNull()) {
+                String userAgentValue = userAgentValueMB.toString();
+                if (restrictedUserAgents.matcher(userAgentValue).matches()) {
+                    http11 = false;
+                    keepAlive = false;
+                }
+            }
         }
 
         if (!getErrorState().isIoAllowed()) {
