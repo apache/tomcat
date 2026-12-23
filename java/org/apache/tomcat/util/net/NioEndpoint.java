@@ -1888,6 +1888,9 @@ public class NioEndpoint extends AbstractNetworkChannelEndpoint<NioChannel,Socke
                             // Ensure a spurious wake-up doesn't trigger a duplicate registration
                             if (!writeBlocking) {
                                 writeBlocking = true;
+                                // Time since the previous write must not count towards the time spent waiting for the
+                                // client
+                                updateLastWrite();
                                 registerWriteInterest();
                             }
                             try {
