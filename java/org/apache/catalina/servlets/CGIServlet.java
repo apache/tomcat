@@ -187,7 +187,7 @@ import org.apache.tomcat.util.res.StringManager;
  * </p>
  * <h3>TODO:</h3>
  * <ul>
- * <li>Support for setting headers (for example, Location headers don't work)
+ * <li>Support for local redirect responses (RFC 3875, section 6.2.2)
  * <li>Support for collapsing multiple header lines (per RFC 2616)
  * <li>Ensure handling of POST method does not interfere with 2.3 Filters
  * <li>Refactor some debug code out of core
@@ -1466,6 +1466,8 @@ public final class CGIServlet extends HttpServlet {
                 // process. But, if the output of the CGI process isn't read
                 // then that process can hang.
                 boolean skipBody = false;
+                boolean statusSet = false;
+                boolean locationSet = false;
 
                 while (isRunning) {
                     try {
@@ -1477,17 +1479,27 @@ public final class CGIServlet extends HttpServlet {
                             }
                             if (line.startsWith("HTTP")) {
                                 skipBody = setStatus(response, getSCFromHttpStatusLine(line));
+                                statusSet = true;
                             } else if (line.indexOf(':') >= 0) {
                                 String header = line.substring(0, line.indexOf(':')).trim();
                                 String value = line.substring(line.indexOf(':') + 1).trim();
                                 if (header.equalsIgnoreCase("status")) {
                                     skipBody = setStatus(response, getSCFromCGIStatusHeader(value));
+                                    statusSet = true;
                                 } else {
+                                    if (header.equalsIgnoreCase("location")) {
+                                        locationSet = true;
+                                    }
                                     response.addHeader(header, value);
                                 }
                             } else {
                                 log.info(sm.getString("cgiServlet.runBadHeader", line));
                             }
+                        }
+
+                        // RFC 3875, section 6.2.3: a redirect without a status is sent as 302
+                        if (locationSet && !statusSet) {
+                            response.setStatus(HttpServletResponse.SC_FOUND);
                         }
 
                         // write output
