@@ -16,6 +16,7 @@
  */
 package org.apache.catalina.core;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.PrintWriter;
 
@@ -96,6 +97,43 @@ public class TestApplicationMapping extends TomcatBaseTest {
     @Test
     public void testContextRootMappingPath() throws Exception {
         doTestMapping("", "/foo/bar/*", "/foo/bar/foo2", "foo2", "PATH");
+    }
+
+    @Test
+    public void testWelcomeFileDefault() throws Exception {
+        doTestMappingWelcomeFile("/", "index.html", "", "DEFAULT");
+    }
+
+    @Test
+    public void testWelcomeFileExtension() throws Exception {
+        doTestMappingWelcomeFile("*.test", "index.test", "index", "EXTENSION");
+    }
+
+    private void doTestMappingWelcomeFile(String mapping, String welcomeFile, String matchValue, String matchType)
+            throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        File docBase = new File(getTemporaryDirectory(), "mapping-welcome");
+        Assert.assertTrue(docBase.mkdirs());
+        addDeleteOnTearDown(docBase);
+        Assert.assertTrue(new File(docBase, welcomeFile).createNewFile());
+
+        Context ctx = tomcat.addContext("/dummy", docBase.getAbsolutePath());
+        ctx.addWelcomeFile(welcomeFile);
+
+        Tomcat.addServlet(ctx, "Mapping", new MappingServlet());
+        ctx.addServletMapping(mapping, "Mapping");
+
+        tomcat.start();
+
+        // The welcome file is mapped as if it had been requested directly
+        ByteChunk bc = getUrl("http://localhost:" + getPort() + "/dummy/");
+        String body = bc.toString();
+
+        Assert.assertTrue(body, body.contains("MatchValue=[" + matchValue + "]"));
+        Assert.assertTrue(body, body.contains("Pattern=[" + mapping + "]"));
+        Assert.assertTrue(body, body.contains("MatchType=[" + matchType + "]"));
+        Assert.assertTrue(body, body.contains("ServletName=[Mapping]"));
     }
 
     private void doTestMapping(String contextPath, String mapping, String requestPath, String matchValue,

@@ -954,6 +954,7 @@ public final class Mapper {
                                 mappingData.wrapperPath.setChars(path.getBuffer(), path.getStart(), path.getLength());
                                 mappingData.requestPath.setString(pathStr);
                                 mappingData.wrapperPath.setString(pathStr);
+                                mappingData.matchType = MappingMatch.DEFAULT;
                             }
                         }
                     }
