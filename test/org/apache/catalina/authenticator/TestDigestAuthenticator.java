@@ -165,6 +165,21 @@ public class TestDigestAuthenticator extends TomcatBaseTest {
         doTest(USER, PWD, CONTEXT_PATH + URI, false, true, REALM, true, true, NC1, NC1, CNONCE, QOP, true, false);
     }
 
+    @Test
+    public void testSetAlgorithmsWithWhitespace() {
+        DigestAuthenticator auth = new DigestAuthenticator();
+        auth.setAlgorithms("MD5, SHA-256");
+        Assert.assertEquals("MD5,SHA-256", auth.getAlgorithms());
+    }
+
+    @Test
+    public void testSetAlgorithmsInvalidIgnored() {
+        DigestAuthenticator auth = new DigestAuthenticator();
+        auth.setAlgorithms("MD5");
+        auth.setAlgorithms("MD5, FOO");
+        Assert.assertEquals("MD5", auth.getAlgorithms());
+    }
+
     public void doTest(String user, String pwd, String uri, boolean breakUri, boolean validateUri, String realm,
             boolean useServerNonce, boolean useServerOpaque, String nc1, String nc2, String cnonce, String qop,
             boolean req2expect200, boolean req3expect200) throws Exception {

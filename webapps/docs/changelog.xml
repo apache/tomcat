@@ -718,6 +718,12 @@
         <code>Authorization</code> request header seen by the application when
         the SPNEGO authenticator processes it. (abernal)
       </fix>
+      <fix>
+        Allow white space around the names in the <code>algorithms</code>
+        attribute of the DIGEST authenticator. Previously, a value such as
+        <code>MD5, SHA-256</code> was rejected and the previous value was
+        kept. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
