@@ -693,7 +693,7 @@ public class ChunkedInputFilter implements InputFilter, ApplicationBufferHandler
         if (status == HeaderParseStatus.DONE) {
             parseState = ParseState.FINISHED;
             request.getMimeTrailerFields().filter(allowedTrailerHeaders);
-            if (request.getReadListener() != null) {
+            if (request.getReadListener() != null && !request.isRequestThread()) {
                 /*
                  * Perform the dispatch back to the container for the onAllDataRead() event. For non-chunked input this
                  * would be performed when isReady() is next called.
