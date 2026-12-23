@@ -704,6 +704,10 @@
         header without a <code>Status</code> header, as required by RFC 3875.
         (abernal)
       </fix>
+      <fix>
+        Return the same <code>Content-Length</code> for a HEAD request as for a
+        GET request when the SSI filter processes the response. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
