@@ -30,12 +30,17 @@ public class TestSSIFsize {
     @Test
     public void testFormatSizeIsLocaleIndependent() throws Exception {
         Locale defaultLocale = Locale.getDefault();
+        Locale defaultDisplayLocale = Locale.getDefault(Locale.Category.DISPLAY);
+        Locale defaultFormatLocale = Locale.getDefault(Locale.Category.FORMAT);
         try {
             Locale.setDefault(Locale.GERMANY);
             Assert.assertEquals("1,234", formatSize(1234, "bytes"));
             Assert.assertEquals(" 1.5M", formatSize(1572864, "abbrev"));
         } finally {
+            // Setting the default locale also sets the default for each category
             Locale.setDefault(defaultLocale);
+            Locale.setDefault(Locale.Category.DISPLAY, defaultDisplayLocale);
+            Locale.setDefault(Locale.Category.FORMAT, defaultFormatLocale);
         }
     }
 
