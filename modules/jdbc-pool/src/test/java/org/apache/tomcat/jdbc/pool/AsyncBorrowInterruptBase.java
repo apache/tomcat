@@ -18,9 +18,13 @@ package org.apache.tomcat.jdbc.pool;
 
 import java.lang.reflect.Field;
 import java.sql.Connection;
+import java.sql.SQLException;
+import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Assertions;
@@ -141,6 +145,29 @@ abstract class AsyncBorrowInterruptBase extends JdbcPoolBaseTest {
 
     @Test
     void interruptingAfterTheConnectionIsDeliveredReturnsItToThePool() throws Exception {
+        doTestInterruptAfterTheConnectionIsDelivered(false, false);
+    }
+
+    /*
+     * A second interrupt, received before the interrupted get() has reclaimed the delivered connection, must not stop
+     * it from reclaiming that connection. The interrupt is left pending for the caller.
+     */
+    @Test
+    void interruptingTwiceAfterTheConnectionIsDeliveredReturnsItToThePool() throws Exception {
+        doTestInterruptAfterTheConnectionIsDelivered(true, false);
+    }
+
+    /*
+     * The interrupted borrow is complete. A later get() reports the interruption rather than waiting, or setting up
+     * the connection that has been returned to the pool.
+     */
+    @Test
+    void gettingAgainAfterAnInterruptedDeliveryReportsTheInterruption() throws Exception {
+        doTestInterruptAfterTheConnectionIsDelivered(false, true);
+    }
+
+    private void doTestInterruptAfterTheConnectionIsDelivered(boolean interruptTwice, boolean getAgain)
+            throws Exception {
         DataSource ds = newDataSource();
         ds.getPoolProperties().setFairQueue(true);
         ds.getPoolProperties().setInitialSize(0);
@@ -161,12 +188,14 @@ abstract class AsyncBorrowInterruptBase extends JdbcPoolBaseTest {
                 (FairBlockingQueue<PooledConnection>) idleField.get(pool);
 
         AtomicReference<Throwable> failure = new AtomicReference<>();
+        AtomicBoolean interruptPending = new AtomicBoolean();
         Thread caller = new Thread(() -> {
             try {
                 future.get(AWAIT_TIMEOUT_MS, TimeUnit.MILLISECONDS);
             } catch (Throwable x) {
                 failure.set(x);
             }
+            interruptPending.set(Thread.currentThread().isInterrupted());
         }, "interrupted-delivered-async-waiter");
         caller.setDaemon(true);
         caller.start();
@@ -181,6 +210,11 @@ abstract class AsyncBorrowInterruptBase extends JdbcPoolBaseTest {
         try {
             caller.interrupt();
             awaitUntil(() -> !caller.isInterrupted());
+            if (interruptTwice) {
+                // The waiter has consumed the first interrupt and is waiting
+                // for the queue lock, which is not an interruptible wait
+                caller.interrupt();
+            }
             holder.close();
         } finally {
             idle.lock.unlock();
@@ -190,12 +224,24 @@ abstract class AsyncBorrowInterruptBase extends JdbcPoolBaseTest {
         Assertions.assertFalse(caller.isAlive(), "the interrupted get must return");
         Assertions.assertInstanceOf(InterruptedException.class, failure.get(),
                 "the interrupted get must report InterruptedException, got " + failure.get());
+        Assertions.assertEquals(Boolean.valueOf(interruptTwice), Boolean.valueOf(interruptPending.get()),
+                "only an interrupt that get() did not report is left pending");
 
         awaitUntil(() -> ds.getIdle() == 1 && ds.getActive() == 0 && ds.getSize() == 1);
         Assertions.assertTrue(future.isDone(), "the interrupted borrow must be complete");
         Assertions.assertFalse(future.isCancelled(), "an interruption is not a cancellation");
         Assertions.assertFalse(future.cancel(true),
                 "a completed interrupted borrow must not be cancelled again");
+        if (getAgain) {
+            // Without a timeout, a get() that wrongly claimed the connection would set it up and return it
+            // rather than start the setup and wait for it. The outer timeout stops a failure from hanging the test.
+            ExecutionException later = Assertions.assertTimeoutPreemptively(Duration.ofMillis(AWAIT_TIMEOUT_MS),
+                    () -> Assertions.assertThrows(ExecutionException.class, () -> future.get(),
+                            "a later get must report the failure of the borrow"));
+            Assertions.assertInstanceOf(SQLException.class, later.getCause());
+            Assertions.assertInstanceOf(InterruptedException.class, later.getCause().getCause());
+            Assertions.assertEquals(1, ds.getIdle(), "a later get must not take the connection from the pool");
+        }
         Assertions.assertEquals(0, pool.getBorrowedCount(),
                 "the connection returned for the interrupted waiter never reached a borrower");
         Assertions.assertEquals(1, pool.getReturnedCount(),

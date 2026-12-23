@@ -738,6 +738,24 @@ public class FairBlockingQueue<E> implements BlockingQueue<E> {
             }
         }
 
+        /**
+         * Returns the item that has been handed over to this future, without waiting for the hand-over to be
+         * signalled. An item is handed over under the queue lock, so once the waiter of this future has been
+         * deregistered the value returned will not change.
+         *
+         * @return the item, or {@code null} if no item has been handed over
+         */
+        T getDeliveredItem() {
+            T delivered = item;
+            if (delivered == null) {
+                ExchangeCountDownLatch<T> l = latch;
+                if (l != null) {
+                    delivered = l.getItem();
+                }
+            }
+            return delivered;
+        }
+
         @Override
         public boolean isCancelled() {
             return canceled;

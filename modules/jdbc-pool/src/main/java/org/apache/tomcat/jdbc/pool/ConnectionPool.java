@@ -3527,6 +3527,14 @@ public class ConnectionPool {
                 throw new IllegalStateException(
                         MessageFactory.get("connectionPool.connectionFutureAlreadyTaken"));
             }
+            if (pcFuture != null && latch.getCount() == 0) {
+                // The outcome of this future has been published, so there
+                // is nothing to wait for. The queue future must not be asked
+                // again: it may have handed its connection over without yet
+                // having been signalled, and waiting on it would delay a
+                // caller that only needs to be told the outcome.
+                return takeTerminalResult();
+            }
             boolean timed = timeout != Long.MAX_VALUE;
             long deadline = 0;
             if (timed) {
@@ -3552,14 +3560,16 @@ public class ConnectionPool {
                 throw x;
             } catch (InterruptedException x) {
                 PooledConnection delivered = null;
-                if (pcFuture.isDone() && !pcFuture.isCancelled()) {
-                    try {
-                        delivered = pcFuture.get();
-                    } catch (InterruptedException y) {
-                        // No item was retrievable; keep the original interruption.
-                    } catch (ExecutionException | CancellationException y) {
-                        // The queue waiter was abandoned or cancelled and produced no item.
-                    }
+                if (pcFuture instanceof FairBlockingQueue.ItemFuture) {
+                    // Read what the queue has handed over rather than
+                    // calling get() again. That is an interruptible wait, so
+                    // a further interrupt would strand the connection, and
+                    // on some platforms the queue hands the connection over
+                    // before it signals the waiter.
+                    @SuppressWarnings("unchecked")
+                    FairBlockingQueue<PooledConnection>.ItemFuture<PooledConnection> itemFuture =
+                            (FairBlockingQueue<PooledConnection>.ItemFuture<PooledConnection>) pcFuture;
+                    delivered = itemFuture.getDeliveredItem();
                 }
                 if (delivered != null && configured.compareAndSet(false, true)) {
                     // The queue handed a connection to its latch before this
