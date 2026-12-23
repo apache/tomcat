@@ -16,6 +16,11 @@
  */
 package org.apache.tomcat.util.net;
 
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.SocketTimeoutException;
+import java.nio.channels.ServerSocketChannel;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -27,9 +32,40 @@ import org.junit.Assume;
 import org.junit.Test;
 
 import org.apache.tomcat.util.compat.JreCompat;
+import org.apache.tomcat.util.net.Acceptor.AcceptorState;
 import org.apache.tomcat.util.threads.VirtualThreadExecutor;
 
 public class TestAbstractEndpoint {
+
+    @Test
+    public void testUnlockAcceptKeepsSocketOpenUntilAcceptorPauses() throws Exception {
+        NioEndpoint endpoint = new NioEndpoint();
+        endpoint.setAddress(InetAddress.getLoopbackAddress());
+        endpoint.setPort(0);
+        endpoint.init();
+        try {
+            // Handle the connection here so we control when the acceptor acknowledges the pause.
+            ServerSocket listener = ((ServerSocketChannel) endpoint.getServerSocket()).socket();
+            listener.setSoTimeout(5000);
+            endpoint.acceptor = new Acceptor<>(endpoint);
+            endpoint.acceptor.state = AcceptorState.RUNNING;
+
+            Thread unlock = new Thread(endpoint::unlockAccept);
+            unlock.start();
+            try (Socket socket = listener.accept()) {
+                // The unlock connection carries no data. An early close would produce EOF or a reset.
+                socket.setSoTimeout(100);
+                Assert.assertThrows(SocketTimeoutException.class, socket.getInputStream()::read);
+            } finally {
+                endpoint.acceptor.state = AcceptorState.PAUSED;
+                // The acknowledgement should end the wait before the one second fallback timeout.
+                unlock.join(500);
+            }
+            Assert.assertFalse("Still waiting after the acceptor paused", unlock.isAlive());
+        } finally {
+            endpoint.destroy();
+        }
+    }
 
     @Test
     public void testUtilityExecutorIsCreatedOnce() throws Exception {

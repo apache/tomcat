@@ -1049,6 +1049,11 @@
         configuring cipher suites in the FFM OpenSSL implementation. (remm)
       </fix>
       <fix>
+        <bug>70420</bug>: Fix a delay of up to two seconds when shutting down
+        an idle NIO connector bound to a non-loopback address with the macOS
+        firewall enabled. Patch submitted by Carsten Bartelt.
+      </fix>
+      <fix>
         Release the references that a recycled <code>B2CConverter</code> held to
         the buffers used for the previous conversion. If a <code>Reader</code>
         for a request body was marked with a large read ahead limit, the
