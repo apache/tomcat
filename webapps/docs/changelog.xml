@@ -1169,6 +1169,15 @@
         close_notify has been read. Previously, this was only reported once the
         client had also closed the connection. (markt)
       </fix>
+      <fix>
+        Correct the handling of a close_notify received from a TLS client when
+        an OpenSSL based TLS implementation is used. A response may now be
+        written after a TLS 1.3 client has sent close_notify. Previously, the
+        first write of the response data failed although the data from that
+        write may still have reached the client. The end of the stream is now
+        reported once the close_notify has been read. Previously, it was not
+        reported until the client had also closed the connection. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
