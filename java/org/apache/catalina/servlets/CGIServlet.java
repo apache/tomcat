@@ -731,9 +731,10 @@ public final class CGIServlet extends HttpServlet {
                 this.pathInfo = req.getPathInfo();
             }
             // If getPathInfo() returns null, must be using extension mapping
-            // In this case, pathInfo should be same as servletPath
+            // In this case, the servletPath is the path of the script to search for
             if (this.pathInfo == null) {
                 this.pathInfo = this.servletPath;
+                this.servletPath = "";
             }
 
             // If the request method is GET, POST or HEAD and the query string
@@ -790,7 +791,7 @@ public final class CGIServlet extends HttpServlet {
          * </PRE>
          * <ul>
          * <LI><b>path</b> = $CATALINA_HOME/mywebapp/dir1/realCGIscript
-         * <LI><b>scriptName</b> = /servlet/cgigateway/dir1/realCGIscript
+         * <LI><b>scriptName</b> = &lt;contextPath&gt;/servlet/cgigateway/dir1/realCGIscript
          * <LI><b>cgiName</b> = /dir1/realCGIscript
          * <LI><b>name</b> = realCGIscript
          * </ul>
@@ -911,9 +912,10 @@ public final class CGIServlet extends HttpServlet {
                 path = tmpCgiFile.getAbsolutePath();
             }
 
-            scriptName = urlPath.toString();
-            cgiName = scriptName.substring(servletPath.length());
-            name = scriptName.substring(scriptName.lastIndexOf('/') + 1);
+            String url = urlPath.toString();
+            scriptName = contextPath + url;
+            cgiName = url.substring(servletPath.length());
+            name = url.substring(url.lastIndexOf('/') + 1);
 
             if (log.isTraceEnabled()) {
                 log.trace(sm.getString("cgiServlet.find.found", name, path, scriptName, cgiName));

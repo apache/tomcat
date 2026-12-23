@@ -687,6 +687,13 @@
         Return the class name of the referenced object rather than that of the
         reference from <code>Context.list()</code>. (abernal)
       </fix>
+      <fix>
+        Restore the context path in the <code>SCRIPT_NAME</code> provided by
+        the CGI servlet and correct the script look-up and the
+        <code>SCRIPT_NAME</code>, which was doubled with a
+        <code>cgiPathPrefix</code>, when the CGI servlet is mapped by
+        extension. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
