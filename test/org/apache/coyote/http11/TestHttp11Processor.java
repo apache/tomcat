@@ -1852,6 +1852,48 @@ public class TestHttp11Processor extends TomcatBaseTest {
 
 
     /*
+     * The time a blocking write waits for the client is measured from the start of the wait, not from the time of the
+     * previous write. The servlet starts writing after connectionTimeout has passed and the client starts reading half
+     * way through the next timeout. The network buffers are small and the response is passed to the network with a
+     * single write, so that write has to wait for the client.
+     */
+    @Test
+    public void testBlockingWriteTimeoutStartsAtWrite() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        Assert.assertTrue(tomcat.getConnector().setProperty("socket.appWriteBufSize",
+                Integer.toString(SlowWriterServlet.BODY_SIZE)));
+        Assert.assertTrue(tomcat.getConnector().setProperty("socket.txBufSize", "16384"));
+        CountDownLatch writing = new CountDownLatch(1);
+        startBlockingTimeoutTest(new SlowWriterServlet(3500, writing));
+
+        try (Socket socket = new Socket()) {
+            // Set before the connection is made so it is used from the start
+            socket.setReceiveBufferSize(8192);
+            socket.connect(new InetSocketAddress("localhost", getPort()));
+            socket.setSoTimeout(10000);
+            // @formatter:off
+            String request =
+                    "GET /foo HTTP/1.1" + CRLF +
+                    "Host: localhost:" + getPort() + CRLF +
+                    "Connection: close" + CRLF +
+                    CRLF;
+            // @formatter:on
+            OutputStream os = socket.getOutputStream();
+            os.write(request.getBytes(StandardCharsets.ISO_8859_1));
+            os.flush();
+
+            Assert.assertTrue(writing.await(10, TimeUnit.SECONDS));
+            Thread.sleep(1500);
+
+            String response = new String(readToEnd(socket.getInputStream()), StandardCharsets.ISO_8859_1);
+            int bodyStart = response.indexOf(CRLF + CRLF) + 4;
+            Assert.assertTrue(response.substring(0, bodyStart), response.startsWith("HTTP/1.1 200"));
+            Assert.assertEquals(SlowWriterServlet.BODY_SIZE, response.length() - bodyStart);
+        }
+    }
+
+
+    /*
      * Starts Tomcat with the servlet mapped to /foo and a connectionTimeout of 3 seconds, which is also the timeout for
      * blocking reads and writes.
      */
@@ -1937,6 +1979,38 @@ public class TestHttp11Processor extends TomcatBaseTest {
             done.countDown();
             resp.setContentType("text/plain");
             resp.getWriter().print("count=" + count);
+        }
+    }
+
+
+    private static class SlowWriterServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        static final int BODY_SIZE = 1024 * 1024;
+
+        private final long delay;
+        private final transient CountDownLatch writing;
+
+        SlowWriterServlet(long delay, CountDownLatch writing) {
+            this.delay = delay;
+            this.writing = writing;
+        }
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+            try {
+                Thread.sleep(delay);
+            } catch (InterruptedException e) {
+                throw new ServletException(e);
+            }
+            writing.countDown();
+            resp.setContentType("text/plain");
+            // Set the content-length to avoid having to parse chunked
+            resp.setContentLength(BODY_SIZE);
+            byte[] body = new byte[BODY_SIZE];
+            Arrays.fill(body, (byte) 'x');
+            resp.getOutputStream().write(body);
         }
     }
 
