@@ -724,6 +724,14 @@
         <code>MD5, SHA-256</code> was rejected and the previous value was
         kept. (abernal)
       </fix>
+      <fix>
+        Set the cookie and the request attributes configured with the
+        <code>CO</code> and <code>E</code> flags of a <code>RewriteRule</code>
+        when the rule also has the <code>R</code>, <code>F</code> or
+        <code>G</code> flag. They were silently ignored for these rules. An
+        invalid cookie is now logged and no longer fails the request. Patch
+        provided by Mansur Akhmadi.
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
