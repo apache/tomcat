@@ -16,7 +16,10 @@
  */
 package org.apache.tomcat.util.net;
 
+import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
+import java.nio.channels.AsynchronousSocketChannel;
+import java.nio.channels.SocketChannel;
 import java.util.Arrays;
 
 import javax.net.ssl.SSLContext;
@@ -51,13 +54,50 @@ public class TesterSslEnginePair {
     }
 
 
-    public SSLEngine getServer() {
-        return server;
+    public int getApplicationBufferSize() {
+        return server.getSession().getApplicationBufferSize();
     }
 
 
-    public int getApplicationBufferSize() {
-        return server.getSession().getApplicationBufferSize();
+    /**
+     * Creates a channel for the server end of a connection that uses the server engine, as if the handshake had just
+     * completed.
+     *
+     * @param bufferHandler The socket buffers for the channel
+     * @param socket        The server end of the connection
+     *
+     * @return the channel
+     */
+    public SecureNioChannel newServerChannel(SocketBufferHandler bufferHandler, SocketChannel socket) {
+        SecureNioChannel channel = new SecureNioChannel(bufferHandler, new NioEndpoint());
+        channel.sc = socket;
+        channel.sslEngine = server;
+        channel.handshakeComplete = true;
+        return channel;
+    }
+
+
+    /**
+     * Creates an NIO2 channel for the server end of a connection that uses the server engine, as if the handshake had
+     * just completed.
+     *
+     * @param bufferHandler The socket buffers for the channel
+     * @param socket        The server end of the connection
+     *
+     * @return the channel
+     *
+     * @throws Exception if the channel cannot be marked as having completed the handshake
+     */
+    public SecureNio2Channel newServerChannel(SocketBufferHandler bufferHandler, AsynchronousSocketChannel socket)
+            throws Exception {
+        SecureNio2Channel channel = new SecureNio2Channel(bufferHandler, new Nio2Endpoint());
+        channel.sc = socket;
+        channel.sslEngine = server;
+        // The field is private. Setting it avoids performing a real handshake.
+        Field handshakeComplete = SecureNio2Channel.class.getDeclaredField("handshakeComplete");
+        handshakeComplete.setAccessible(true);
+        handshakeComplete.setBoolean(channel, true);
+        return channel;
     }
 
 

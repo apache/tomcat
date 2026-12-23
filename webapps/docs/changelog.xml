@@ -1161,6 +1161,14 @@
         <code>SSLHostConfig</code>. Previously the message was
         <code>null</code>. (dsoumis)
       </fix>
+      <fix>
+        Correct the handling of a TLS client that sends data followed by
+        close_notify. The data is now read, rather than discarded, when an
+        OpenSSL based TLS implementation is used. The end of the stream, rather
+        than an error, is reported once the data received before the
+        close_notify has been read. Previously, this was only reported once the
+        client had also closed the connection. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
