@@ -1270,6 +1270,10 @@
         are deprecated for removal as of Java 26. The attributes will be
         removed in Tomcat 12. (dsoumis)
       </update>
+      <fix>
+        <bug>70421</bug>: Send the 505 response for an unsupported HTTP version
+        when the request headers arrive in more than one read. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">

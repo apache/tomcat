@@ -312,6 +312,38 @@ public class TestHttp11Processor extends TomcatBaseTest {
 
 
     @Test
+    public void testUnsupportedVersion() throws Exception {
+        doTestUnsupportedVersion(false);
+    }
+
+
+    @Test
+    public void testUnsupportedVersionSplitHeaders() throws Exception {
+        doTestUnsupportedVersion(true);
+    }
+
+
+    private void doTestUnsupportedVersion(boolean split) throws Exception {
+        getTomcatInstanceTestWebapp(false, true);
+
+        String requestLine = "GET /index.html HTTP/1.2" + CRLF;
+        String headers = "Host: any" + CRLF + CRLF;
+
+        Client client = new Client(getPort());
+        if (split) {
+            client.setRequest(new String[] { requestLine, headers });
+            client.setRequestPause(500);
+        } else {
+            client.setRequest(new String[] { requestLine + headers });
+        }
+
+        client.connect();
+        client.processRequest();
+        Assert.assertTrue(client.getResponseLine(), client.isResponse505());
+    }
+
+
+    @Test
     public void testPipelining() throws Exception {
         Tomcat tomcat = getTomcatInstance();
 
