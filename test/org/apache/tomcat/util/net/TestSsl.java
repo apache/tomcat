@@ -134,12 +134,11 @@ public class TestSsl extends TomcatBaseTest {
 
     /*
      * With TLS 1.3 a client may send its request followed by close_notify and half-close the connection, RFC 8446
-     * section 6.1. The response must still be sent. With the OpenSSL based engines the response cannot be written
-     * once close_notify has been received so they are not tested.
+     * section 6.1. The response must still be sent. The response is written in several parts since a single write
+     * made after the close_notify has been received may reach the client even when later writes fail.
      */
     @Test
     public void testRequestFollowedByCloseNotify() throws Exception {
-        Assume.assumeFalse(useOpenSSL);
         Assume.assumeTrue(Arrays.asList(SSLContext.getDefault().getSupportedSSLParameters().getProtocols())
                 .contains("TLSv1.3"));
 
@@ -147,8 +146,8 @@ public class TestSsl extends TomcatBaseTest {
 
         Tomcat tomcat = getTomcatInstance();
         Context ctxt = getProgrammaticRootContext();
-        Tomcat.addServlet(ctxt, "TesterServlet", new TesterServlet());
-        ctxt.addServletMapping("/", "TesterServlet");
+        Tomcat.addServlet(ctxt, "MultipleWriteServlet", new MultipleWriteServlet());
+        ctxt.addServletMapping("/", "MultipleWriteServlet");
 
         TesterSupport.initSsl(tomcat);
         TesterSupport.configureSSLImplementation(tomcat, sslImplementationName, useOpenSSL);
@@ -176,7 +175,9 @@ public class TestSsl extends TomcatBaseTest {
                     baos.write(buf, 0, n);
                 }
                 String response = new String(baos.toByteArray(), StandardCharsets.ISO_8859_1);
-                Assert.assertTrue(response, response.startsWith("HTTP/1.1 200"));
+                int bodyStart = response.indexOf(CRLF + CRLF) + 4;
+                Assert.assertTrue(response.substring(0, bodyStart), response.startsWith("HTTP/1.1 200"));
+                Assert.assertEquals(MULTIPLE_WRITE_COUNT * MULTIPLE_WRITE_SIZE, response.length() - bodyStart);
             }
         }
     }
@@ -723,6 +724,29 @@ public class TestSsl extends TomcatBaseTest {
             // Set the content-length to avoid having to parse chunked
             resp.setContentLength(out.length);
             resp.getOutputStream().write(out);
+        }
+
+    }
+
+    private static final int MULTIPLE_WRITE_COUNT = 10;
+    private static final int MULTIPLE_WRITE_SIZE = 10000;
+
+    public static class MultipleWriteServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+            resp.setContentType("text/plain");
+            // Set the content-length to avoid having to parse chunked
+            resp.setContentLength(MULTIPLE_WRITE_COUNT * MULTIPLE_WRITE_SIZE);
+            byte[] data = new byte[MULTIPLE_WRITE_SIZE];
+            Arrays.fill(data, (byte) 'x');
+            OutputStream os = resp.getOutputStream();
+            for (int i = 0; i < MULTIPLE_WRITE_COUNT; i++) {
+                os.write(data);
+                os.flush();
+            }
         }
 
     }
