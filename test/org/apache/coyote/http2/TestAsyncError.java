@@ -19,6 +19,8 @@ package org.apache.coyote.http2;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.nio.ByteBuffer;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import jakarta.servlet.AsyncContext;
@@ -92,6 +94,112 @@ public class TestAsyncError extends Http2TestBase {
     }
 
 
+    @Test
+    public void testIdleStreamReset() throws Exception {
+        doTestIdleStream(3, false);
+    }
+
+
+    @Test
+    public void testIdleStreamConnectionClosed() throws Exception {
+        doTestIdleStream(3, true);
+    }
+
+
+    @Test
+    public void testIdleUpgradedStreamReset() throws Exception {
+        doTestIdleStream(1, false);
+    }
+
+
+    @Test
+    public void testIdleUpgradedStreamConnectionClosed() throws Exception {
+        doTestIdleStream(1, true);
+    }
+
+
+    /*
+     * The application never writes to the response after the headers so the only way it can learn that the client has
+     * gone is if the container calls AsyncListener.onError().
+     */
+    private void doTestIdleStream(int streamId, boolean closeConnection) throws Exception {
+
+        enableHttp2();
+
+        Tomcat tomcat = getTomcatInstance();
+
+        AsyncIdleServlet asyncIdleServlet = new AsyncIdleServlet();
+
+        Context ctxt = getProgrammaticRootContext();
+        // The HTTP/1.1 upgrade request, which becomes stream 1, is always for /simple
+        if (streamId == 1) {
+            Wrapper w = Tomcat.addServlet(ctxt, "simple", asyncIdleServlet);
+            w.setAsyncSupported(true);
+        } else {
+            Tomcat.addServlet(ctxt, "simple", new SimpleServlet());
+            Wrapper w = Tomcat.addServlet(ctxt, "async", asyncIdleServlet);
+            w.setAsyncSupported(true);
+            ctxt.addServletMapping("/async", "async");
+        }
+        ctxt.addServletMapping("/simple", "simple");
+        tomcat.start();
+
+        openClientConnection();
+        doHttpUpgrade();
+        sendClientPreface();
+
+        if (streamId != 1) {
+            validateHttp2InitialResponse();
+
+            byte[] frameHeader = new byte[9];
+            ByteBuffer headersPayload = ByteBuffer.allocate(128);
+            buildGetRequest(frameHeader, headersPayload, null, streamId, "/async");
+            writeFrame(frameHeader, headersPayload);
+        }
+
+        // Wait for the response headers
+        String headersStart = streamId + "-HeadersStart";
+        while (!output.getTrace().contains(headersStart)) {
+            parser.readFrame();
+        }
+        Assert.assertEquals(0, asyncIdleServlet.getErrorCount());
+
+        if (closeConnection) {
+            s.close();
+        } else {
+            sendRst(streamId, Http2Error.CANCEL.getCode());
+        }
+
+        Assert.assertTrue("AsyncListener.onComplete() not called", asyncIdleServlet.awaitComplete());
+        Assert.assertEquals(1, asyncIdleServlet.getErrorCount());
+    }
+
+
+    private static final class AsyncIdleServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        private final transient TestListener testListener = new TestListener();
+
+        int getErrorCount() {
+            return testListener.getErrorCount();
+        }
+
+        boolean awaitComplete() throws InterruptedException {
+            return testListener.awaitComplete();
+        }
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+            AsyncContext asyncContext = req.startAsync();
+            // Ensure that a timeout can't be mistaken for the client going away
+            asyncContext.setTimeout(0);
+            asyncContext.addListener(testListener);
+            resp.flushBuffer();
+        }
+    }
+
+
     private static final class AsyncErrorServlet extends HttpServlet {
 
         private static final long serialVersionUID = 1L;
@@ -147,14 +255,19 @@ public class TestAsyncError extends Http2TestBase {
     private static final class TestListener implements AsyncListener {
 
         private final AtomicInteger errorCount = new AtomicInteger(0);
+        private final CountDownLatch completeLatch = new CountDownLatch(1);
 
         public int getErrorCount() {
             return errorCount.get();
         }
 
+        boolean awaitComplete() throws InterruptedException {
+            return completeLatch.await(10, TimeUnit.SECONDS);
+        }
+
         @Override
         public void onComplete(AsyncEvent event) throws IOException {
-            // NO-OP
+            completeLatch.countDown();
         }
 
         @Override
