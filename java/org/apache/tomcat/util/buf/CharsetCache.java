@@ -166,7 +166,8 @@ public class CharsetCache {
 
     private static final Charset DUMMY_CHARSET = new DummyCharset("Dummy", null);
 
-    private final ConcurrentMap<String,Charset> cache = new ConcurrentHashMap<>();
+    /* Note: Package private to enable testing without reflection */
+    final ConcurrentMap<String,Charset> cache = new ConcurrentHashMap<>();
 
     /**
      * Creates a new CharsetCache and pre-populates it with the initial charsets.
