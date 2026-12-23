@@ -45,11 +45,31 @@ public class TestCharsetHolder {
 
 
     @Test
+    public void testFromNameKeepsCase() throws Exception {
+        // The name is returned as it was given
+        CharsetHolder holder = CharsetHolder.getInstance("Utf-8");
+        Assert.assertEquals("Utf-8", holder.getName());
+        Assert.assertEquals(StandardCharsets.UTF_8, holder.getValidatedCharset());
+    }
+
+
+    @Test
     public void testFromCharset() throws Exception {
         CharsetHolder holder = CharsetHolder.getInstance(StandardCharsets.ISO_8859_1);
         Assert.assertEquals("ISO-8859-1", holder.getName());
-        Assert.assertEquals(StandardCharsets.ISO_8859_1, holder.getCharset());
-        Assert.assertEquals(StandardCharsets.ISO_8859_1, holder.getValidatedCharset());
+        Assert.assertSame(StandardCharsets.ISO_8859_1, holder.getCharset());
+        Assert.assertSame(StandardCharsets.ISO_8859_1, holder.getValidatedCharset());
+    }
+
+
+    @Test
+    public void testFromCharsetNotRegistered() throws Exception {
+        // This charset cannot be looked up by name so the holder has to keep the instance it is given
+        Charset charset = new TesterResetFailsCharset();
+        CharsetHolder holder = CharsetHolder.getInstance(charset);
+        Assert.assertEquals(charset.name(), holder.getName());
+        Assert.assertSame(charset, holder.getCharset());
+        Assert.assertSame(charset, holder.getValidatedCharset());
     }
 
 
@@ -59,7 +79,10 @@ public class TestCharsetHolder {
         Assert.assertEquals("x-does-not-exist", holder.getName());
         // The error is reported when the charset is used
         Assert.assertNull(holder.getCharset());
-        Assert.assertThrows(UnsupportedEncodingException.class, holder::validate);
-        Assert.assertThrows(UnsupportedEncodingException.class, holder::getValidatedCharset);
+        // The message of the exception is the name
+        UnsupportedEncodingException e = Assert.assertThrows(UnsupportedEncodingException.class, holder::validate);
+        Assert.assertEquals("x-does-not-exist", e.getMessage());
+        e = Assert.assertThrows(UnsupportedEncodingException.class, holder::getValidatedCharset);
+        Assert.assertEquals("x-does-not-exist", e.getMessage());
     }
 }
