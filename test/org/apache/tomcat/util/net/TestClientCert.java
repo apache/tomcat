@@ -191,7 +191,21 @@ public class TestClientCert extends TomcatBaseTest {
 
     @Test
     public void testClientCertPostExpectContinue() throws Exception {
+        doTestClientCertPostExpectContinue("immediately");
+    }
+
+    /*
+     * The 100 response has to be sent before the request body is buffered, whenever the connector is configured to
+     * send it.
+     */
+    @Test
+    public void testClientCertPostExpectContinueOnRead() throws Exception {
+        doTestClientCertPostExpectContinue("onRead");
+    }
+
+    private void doTestClientCertPostExpectContinue(String continueResponseTiming) throws Exception {
         Tomcat tomcat = getTomcatInstance();
+        Assert.assertTrue(tomcat.getConnector().setProperty("continueResponseTiming", continueResponseTiming));
         tomcat.start();
 
         Assume.assumeFalse("LibreSSL does not allow renegotiation",
