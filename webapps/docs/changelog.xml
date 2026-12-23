@@ -621,6 +621,11 @@
         <code>cgiPathPrefix</code>, when the CGI servlet is mapped by
         extension. (abernal)
       </fix>
+      <fix>
+        Set the <code>HttpServletMapping</code> match type to
+        <code>DEFAULT</code> when a welcome file is mapped to the default
+        servlet. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
