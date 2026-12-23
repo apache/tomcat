@@ -19,6 +19,7 @@ package org.apache.tomcat.websocket;
 import java.io.IOException;
 import java.net.URI;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -35,6 +36,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.websocket.ClientEndpointConfig;
 import jakarta.websocket.ClientEndpointConfig.Configurator;
 import jakarta.websocket.ContainerProvider;
+import jakarta.websocket.DeploymentException;
 import jakarta.websocket.HandshakeResponse;
 import jakarta.websocket.Session;
 import jakarta.websocket.WebSocketContainer;
@@ -53,6 +55,7 @@ import org.apache.tomcat.util.buf.ByteChunk;
 import org.apache.tomcat.util.descriptor.web.LoginConfig;
 import org.apache.tomcat.util.descriptor.web.SecurityCollection;
 import org.apache.tomcat.util.descriptor.web.SecurityConstraint;
+import org.apache.tomcat.util.res.StringManager;
 import org.apache.tomcat.websocket.TesterMessageCountClient.BasicText;
 import org.apache.tomcat.websocket.TesterMessageCountClient.TesterEndpoint;
 import org.apache.tomcat.websocket.TesterMessageCountClient.TesterProgrammaticEndpoint;
@@ -63,6 +66,15 @@ public class TestWebSocketFrameClient extends WebSocketBaseTest {
     private static final String PWD = "open sesame";
     private static final String ROLE = "role";
     private static final String URI_PROTECTED = "/foo";
+
+    private static final StringManager sm = StringManager.getManager(WsWebSocketContainer.class);
+
+    // Challenges that the client cannot use
+    private static final String UNSUPPORTED_SCHEME = "Negotiate";
+    private static final String DIGEST_UNKNOWN_ALGORITHM =
+            "Digest realm=\"test\", qop=\"auth\", nonce=\"abc\", algorithm=UNKNOWN";
+    private static final String DIGEST_NO_QOP = "Digest realm=\"test\", nonce=\"abc\"";
+    private static final String DIGEST_UNKNOWN_QOP = "Digest realm=\"test\", qop=\"unknown\", nonce=\"abc\"";
 
     @Test
     public void testConnectToServerEndpoint() throws Exception {
@@ -326,23 +338,99 @@ public class TestWebSocketFrameClient extends WebSocketBaseTest {
 
     @Test
     public void testConnectToDigestEndpoint() throws Exception {
-        doTestConnectToDigestEndpoint(null, false);
+        doTestConnectToDigestEndpoint(null, null);
     }
 
 
     @Test
     public void testConnectToDigestEndpointSha512256() throws Exception {
-        doTestConnectToDigestEndpoint("SHA-512-256", false);
+        doTestConnectToDigestEndpoint("SHA-512-256", null);
     }
 
 
     @Test
     public void testConnectToDigestEndpointFirstChallengesUnsupported() throws Exception {
-        doTestConnectToDigestEndpoint(null, true);
+        doTestConnectToDigestEndpoint(null,
+                new ChallengesValve(true, Arrays.asList(UNSUPPORTED_SCHEME, DIGEST_UNKNOWN_ALGORITHM), null));
     }
 
 
-    private void doTestConnectToDigestEndpoint(String algorithms, boolean unsupportedChallengesFirst)
+    /*
+     * The first challenge that is supported is used, not the last. The server only accepts DIGEST so the connection
+     * fails if the client uses the BASIC challenge.
+     */
+    @Test
+    public void testConnectToDigestEndpointBasicChallengeLast() throws Exception {
+        doTestConnectToDigestEndpoint(null, new ChallengesValve(true, null, Arrays.asList("Basic realm=\"test\"")));
+    }
+
+
+    /*
+     * If none of the schemes are supported, the first one is reported.
+     */
+    @Test
+    public void testConnectAllSchemesUnsupported() throws Exception {
+        DeploymentException e = connectToDigestEndpointExpectingFailure(
+                new ChallengesValve(false, Arrays.asList(UNSUPPORTED_SCHEME, "NTLM"), null));
+
+        // The expected message is looked up so the check does not depend on the locale
+        Assert.assertEquals(sm.getString("wsWebSocketContainer.unsupportedAuthScheme",
+                Integer.valueOf(HttpServletResponse.SC_UNAUTHORIZED), UNSUPPORTED_SCHEME), e.getMessage());
+    }
+
+
+    /*
+     * If the schemes are supported but none of the challenges can be used, the first failure is reported.
+     */
+    @Test
+    public void testConnectAllChallengesFail() throws Exception {
+        DeploymentException e = connectToDigestEndpointExpectingFailure(
+                new ChallengesValve(false, Arrays.asList(DIGEST_NO_QOP, DIGEST_UNKNOWN_QOP), null));
+
+        Assert.assertTrue(String.valueOf(e.getCause()), e.getCause() instanceof AuthenticationException);
+        Assert.assertEquals(sm.getString("digestAuthenticator.noQop"), e.getCause().getMessage());
+    }
+
+
+    /*
+     * A challenge that could not be used says more about the failure than a scheme that is not supported, wherever it
+     * appears in the list.
+     */
+    @Test
+    public void testConnectFailureReportedBeforeUnsupportedScheme() throws Exception {
+        DeploymentException e = connectToDigestEndpointExpectingFailure(
+                new ChallengesValve(false, Arrays.asList(UNSUPPORTED_SCHEME, DIGEST_NO_QOP), null));
+
+        Assert.assertTrue(String.valueOf(e.getCause()), e.getCause() instanceof AuthenticationException);
+        Assert.assertEquals(sm.getString("digestAuthenticator.noQop"), e.getCause().getMessage());
+    }
+
+
+    private void doTestConnectToDigestEndpoint(String algorithms, ChallengesValve challengesValve) throws Exception {
+        echoTester(URI_PROTECTED, startDigestEndpoint(algorithms, challengesValve));
+    }
+
+
+    private DeploymentException connectToDigestEndpointExpectingFailure(ChallengesValve challengesValve)
+            throws Exception {
+        ClientEndpointConfig clientEndpointConfig = startDigestEndpoint(null, challengesValve);
+        WebSocketContainer wsContainer = ContainerProvider.getWebSocketContainer();
+        try {
+            wsContainer.connectToServer(TesterProgrammaticEndpoint.class, clientEndpointConfig,
+                    new URI("ws://localhost:" + getPort() + URI_PROTECTED));
+        } catch (DeploymentException e) {
+            return e;
+        }
+        Assert.fail("The connection was established");
+        return null;
+    }
+
+
+    /*
+     * Starts Tomcat with an endpoint protected by DIGEST authentication and returns the configuration for a client that
+     * has the credentials to connect to it.
+     */
+    private ClientEndpointConfig startDigestEndpoint(String algorithms, ChallengesValve challengesValve)
             throws Exception {
 
         Tomcat tomcat = getTomcatInstance();
@@ -371,8 +459,8 @@ public class TestWebSocketFrameClient extends WebSocketBaseTest {
         if (algorithms != null) {
             digestAuthenticator.setAlgorithms(algorithms);
         }
-        if (unsupportedChallengesFirst) {
-            ctx.getPipeline().addValve(new UnsupportedChallengesValve());
+        if (challengesValve != null) {
+            ctx.getPipeline().addValve(challengesValve);
         }
         ctx.getPipeline().addValve(digestAuthenticator);
 
@@ -382,25 +470,38 @@ public class TestWebSocketFrameClient extends WebSocketBaseTest {
         clientEndpointConfig.getUserProperties().put(Constants.WS_AUTHENTICATION_USER_NAME, USER);
         clientEndpointConfig.getUserProperties().put(Constants.WS_AUTHENTICATION_PASSWORD, PWD);
 
-        echoTester(URI_PROTECTED, clientEndpointConfig);
+        return clientEndpointConfig;
     }
 
 
     /*
-     * Puts challenges that the client does not support ahead of the ones added by the authenticator.
+     * Changes the challenges in a 401 response. The challenges added by the authenticator are either kept, between the
+     * challenges to send first and the challenges to send last, or removed.
      */
-    private static class UnsupportedChallengesValve extends ValveBase {
+    private static class ChallengesValve extends ValveBase {
+
+        private final boolean keepAuthenticatorChallenges;
+        private final List<String> first;
+        private final List<String> last;
+
+        ChallengesValve(boolean keepAuthenticatorChallenges, List<String> first, List<String> last) {
+            this.keepAuthenticatorChallenges = keepAuthenticatorChallenges;
+            this.first = first == null ? Collections.emptyList() : first;
+            this.last = last == null ? Collections.emptyList() : last;
+        }
 
         @Override
         public void invoke(Request request, Response response) throws IOException, ServletException {
             getNext().invoke(request, response);
             if (response.getStatus() == HttpServletResponse.SC_UNAUTHORIZED) {
-                List<String> challenges = new ArrayList<>(response.getHeaders("WWW-Authenticate"));
-                response.setHeader("WWW-Authenticate", "Negotiate");
-                response.addHeader("WWW-Authenticate",
-                        "Digest realm=\"test\", qop=\"auth\", nonce=\"abc\", algorithm=UNKNOWN");
-                for (String challenge : challenges) {
-                    response.addHeader("WWW-Authenticate", challenge);
+                List<String> challenges = new ArrayList<>(first);
+                if (keepAuthenticatorChallenges) {
+                    challenges.addAll(response.getHeaders("WWW-Authenticate"));
+                }
+                challenges.addAll(last);
+                response.setHeader("WWW-Authenticate", challenges.get(0));
+                for (int i = 1; i < challenges.size(); i++) {
+                    response.addHeader("WWW-Authenticate", challenges.get(i));
                 }
             }
         }
