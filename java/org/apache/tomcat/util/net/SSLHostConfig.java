@@ -379,9 +379,13 @@ public class SSLHostConfig implements Serializable {
     /**
      * Expose in String form for JMX.
      *
-     * @return the configuration type as a string
+     * @return the configuration type as a string or {@code null} if no property that is specific to one type of
+     *             configuration has been set
      */
     public String getConfigType() {
+        if (configType == null) {
+            return null;
+        }
         return configType.name();
     }
 
