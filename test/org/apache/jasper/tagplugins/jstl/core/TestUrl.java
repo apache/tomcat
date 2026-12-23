@@ -116,9 +116,32 @@ public class TestUrl extends AbstractTestTag {
         Assert.assertEquals(HttpServletResponse.SC_OK, rc);
 
         String body = res.toString();
-        // The inner tag renders its URL, then the outer tag renders its own,
-        // never the literal "null"
-        Assert.assertTrue(body, body.contains("NEXT=[/test/b.jsp/test/a.jsp]"));
+        // The outer tag renders its own URL, never the literal "null". The
+        // URL rendered by the inner tag is part of the body of the outer tag
+        // so it is discarded, as the standard tag handler does.
+        Assert.assertTrue(body, body.contains("NEXT=[/test/a.jsp]"));
+    }
+
+
+    /*
+     * The standard tag handler buffers the body of <c:url> and then discards
+     * it, so the parameters are the only part of the body that has any effect.
+     * The plugin used to write the rest of the body, including the white space
+     * between the parameters, to the page.
+     */
+    @Test
+    public void testBodyContentDiscarded() throws Exception {
+        ByteChunk res = new ByteChunk();
+
+        int rc = getUrl("http://localhost:" + getPort() +
+                "/test/jstl/url-body-content.jsp", res, null);
+
+        Assert.assertEquals(HttpServletResponse.SC_OK, rc);
+
+        String body = res.toString();
+        Assert.assertTrue(body, body.contains("TEXT=[]"));
+        Assert.assertTrue(body, body.contains("U=[/test/a.jsp?a=1]"));
+        Assert.assertTrue(body, body.contains("INLINE=[/test/b.jsp?b=2]"));
     }
 
 

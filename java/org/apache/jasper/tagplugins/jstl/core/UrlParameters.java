@@ -47,7 +47,8 @@ final class UrlParameters {
     }
 
     /**
-     * Generate the body of a URL tag whose working URL is held in a local variable.
+     * Generate the body of a URL tag whose working URL is held in a local variable. The output of the body is written
+     * to the page, as the standard tag handler for {@code <c:import>} does.
      *
      * @param ctxt    the context of the URL tag
      * @param urlName the name of the local variable that holds the working URL
@@ -62,6 +63,26 @@ final class UrlParameters {
             ctxt.setPluginAttribute(PARAMS_ATTRIBUTE, new ArrayList<>());
         }
         ctxt.generateBody();
+    }
+
+    /**
+     * Generate the body of a URL tag whose standard tag handler buffers its body and then discards it, so that the
+     * parameters are the only part of the body that has any effect.
+     *
+     * @param ctxt    the context of the URL tag
+     * @param urlName the name of the local variable that holds the working URL
+     */
+    static void generateDiscardedBody(TagPluginContext ctxt, String urlName) {
+        if (!ctxt.hasBody()) {
+            return;
+        }
+        // The capture is unwound in a finally block, so a failing body does not leave the output redirected.
+        ctxt.generateJavaSource("out = _jspx_page_context.pushBody();");
+        ctxt.generateJavaSource("try {");
+        generateBody(ctxt, urlName);
+        ctxt.generateJavaSource("} finally {");
+        ctxt.generateJavaSource("    out = _jspx_page_context.popBody();");
+        ctxt.generateJavaSource("}");
     }
 
     /**

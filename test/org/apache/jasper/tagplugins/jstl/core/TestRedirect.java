@@ -156,4 +156,25 @@ public class TestRedirect extends AbstractTestTag {
         Assert.assertTrue(location,
                 location.endsWith("/test/jstl/redirect-target.jsp?p1=1&message=hello+world&a=b"));
     }
+
+
+    /*
+     * The standard tag handler buffers the body of <c:redirect> and then
+     * discards it. The plugin used to write the body to the page, so a body
+     * that was large enough to commit the response made the redirect fail.
+     */
+    @Test
+    public void testRedirectBodyContentDiscarded() throws Exception {
+        ByteChunk res = new ByteChunk();
+        Map<String, List<String>> resHead = new HashMap<>();
+
+        int rc = methodUrl("http://localhost:" + getPort() + "/test/jstl/redirect-body-content.jsp", res,
+                DEFAULT_CLIENT_TIMEOUT_MS, null, resHead, Method.GET, false);
+
+        Assert.assertEquals(HttpServletResponse.SC_FOUND, rc);
+
+        String location = getSingleHeader("Location", resHead);
+        Assert.assertNotNull(location);
+        Assert.assertTrue(location, location.endsWith("/test/jstl/redirect-target.jsp?a=1"));
+    }
 }

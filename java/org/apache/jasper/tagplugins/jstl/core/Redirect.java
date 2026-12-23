@@ -61,7 +61,7 @@ public class Redirect implements TagPlugin {
                 urlName + ", " + contextName + ", _jspx_page_context);");
 
         // add params
-        UrlParameters.generateBody(ctxt, baseUrlName);
+        UrlParameters.generateDiscardedBody(ctxt, baseUrlName);
 
         // get the response object
         ctxt.generateJavaSource("HttpServletResponse " + responseName + " = " +
