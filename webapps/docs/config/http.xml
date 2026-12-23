@@ -1740,7 +1740,14 @@
       used.</p>
     </attribute>
 
-    <attribute name="ocspVerify" required="false">
+    <attribute name="ocspTimeout" required="false">
+      <p>The timeout, in milliseconds, used for OCSP requests when certificate
+      verification is performed by OpenSSL.</p>
+      <p>If not specified, the default value of <code>15000</code> (15 seconds)
+      will be used.</p>
+    </attribute>
+
+    <attribute name="ocspVerifyFlags" required="false">
       <p>Configures the verification flags passed to
       <code>OCSP_basic_verify</code> when using OCSP checks with an OpenSSL
       based TLS implementation. This attribute has no effect if a JSSE based TLS

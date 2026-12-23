@@ -1431,6 +1431,12 @@
         application has been undeployed. The absence of the WAR file in the
         appBase was reported as a failure to delete it. (abernal)
       </fix>
+      <fix>
+        Documentation: Correct the name of the <code>ocspVerifyFlags</code>
+        attribute of the <code>SSLHostConfig</code> element, which was
+        documented as <code>ocspVerify</code>, and add the missing description
+        of the <code>ocspTimeout</code> attribute. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Tribes">
