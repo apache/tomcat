@@ -17,7 +17,6 @@
 package org.apache.tomcat.util.net;
 
 import java.io.IOException;
-import java.lang.reflect.Field;
 import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.channels.AsynchronousServerSocketChannel;
@@ -187,14 +186,7 @@ public class TestSecureNio2ChannelOverflow {
 
 
     private SecureNio2Channel newChannel(SocketBufferHandler bh) throws Exception {
-        SecureNio2Channel ch = new SecureNio2Channel(bh, new Nio2Endpoint());
-        ch.sc = serverSock;
-        ch.sslEngine = engines.getServer();
-        // The field is private. Setting it avoids performing a real handshake.
-        Field handshakeComplete = SecureNio2Channel.class.getDeclaredField("handshakeComplete");
-        handshakeComplete.setAccessible(true);
-        handshakeComplete.setBoolean(ch, true);
-        return ch;
+        return engines.newServerChannel(bh, serverSock);
     }
 
 
