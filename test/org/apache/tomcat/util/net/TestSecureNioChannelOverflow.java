@@ -245,11 +245,7 @@ public class TestSecureNioChannelOverflow {
 
 
     private SecureNioChannel newChannel(SocketBufferHandler bh) {
-        SecureNioChannel ch = new SecureNioChannel(bh, new NioEndpoint());
-        ch.sc = serverSock;
-        ch.sslEngine = engines.getServer();
-        ch.handshakeComplete = true;
-        return ch;
+        return engines.newServerChannel(bh, serverSock);
     }
 
 

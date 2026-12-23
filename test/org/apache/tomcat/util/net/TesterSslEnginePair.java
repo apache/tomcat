@@ -17,6 +17,7 @@
 package org.apache.tomcat.util.net;
 
 import java.nio.ByteBuffer;
+import java.nio.channels.SocketChannel;
 import java.util.Arrays;
 
 import javax.net.ssl.SSLContext;
@@ -51,13 +52,26 @@ public class TesterSslEnginePair {
     }
 
 
-    public SSLEngine getServer() {
-        return server;
+    public int getApplicationBufferSize() {
+        return server.getSession().getApplicationBufferSize();
     }
 
 
-    public int getApplicationBufferSize() {
-        return server.getSession().getApplicationBufferSize();
+    /**
+     * Creates a channel for the server end of a connection that uses the server engine, as if the handshake had just
+     * completed.
+     *
+     * @param bufferHandler The socket buffers for the channel
+     * @param socket        The server end of the connection
+     *
+     * @return the channel
+     */
+    public SecureNioChannel newServerChannel(SocketBufferHandler bufferHandler, SocketChannel socket) {
+        SecureNioChannel channel = new SecureNioChannel(bufferHandler, new NioEndpoint());
+        channel.sc = socket;
+        channel.sslEngine = server;
+        channel.handshakeComplete = true;
+        return channel;
     }
 
 
