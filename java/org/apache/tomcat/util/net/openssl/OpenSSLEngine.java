@@ -489,7 +489,7 @@ public final class OpenSSLEngine extends SSLEngine implements SSLUtil.ProtocolIn
                 continueHandshake();
             }
 
-            return new SSLEngineResult(getEngineStatus(), getHandshakeStatus(), 0, bytesProduced);
+            return new SSLEngineResult(getWrapStatus(), getHandshakeStatus(), 0, bytesProduced);
         }
 
         // There was no pending data in the network BIO -- encrypt any application data
@@ -526,11 +526,11 @@ public final class OpenSSLEngine extends SSLEngine implements SSLUtil.ProtocolIn
                         throw new SSLException(e);
                     }
 
-                    return new SSLEngineResult(getEngineStatus(), getHandshakeStatus(), bytesConsumed, bytesProduced);
+                    return new SSLEngineResult(getWrapStatus(), getHandshakeStatus(), bytesConsumed, bytesProduced);
                 }
             }
         }
-        return new SSLEngineResult(getEngineStatus(), getHandshakeStatus(), bytesConsumed, bytesProduced);
+        return new SSLEngineResult(getWrapStatus(), getHandshakeStatus(), bytesConsumed, bytesProduced);
     }
 
     @Override
@@ -655,7 +655,9 @@ public final class OpenSSLEngine extends SSLEngine implements SSLUtil.ProtocolIn
             receivedShutdown = true;
             closeInbound();
         }
-        if (bytesProduced == 0 && (written == 0 || (written > 0 && !src.hasRemaining() && handshakeFinished))) {
+        // Once the close_notify from the peer has been processed there is no more data to wait for
+        if (bytesProduced == 0 && !isInboundDone &&
+                (written == 0 || (written > 0 && !src.hasRemaining() && handshakeFinished))) {
             return new SSLEngineResult(SSLEngineResult.Status.BUFFER_UNDERFLOW, getHandshakeStatus(), written, 0);
         } else {
             return new SSLEngineResult(getEngineStatus(), getHandshakeStatus(), written, bytesProduced);
@@ -1037,6 +1039,18 @@ public final class OpenSSLEngine extends SSLEngine implements SSLUtil.ProtocolIn
 
     private SSLEngineResult.Status getEngineStatus() {
         return engineClosed ? SSLEngineResult.Status.CLOSED : SSLEngineResult.Status.OK;
+    }
+
+    /*
+     * Receiving a close_notify from the peer only closes this engine for input. TLS 1.3 allows this side to continue to
+     * send data, RFC 8446 section 6.1. Earlier versions require that any pending writes are discarded, RFC 5246 section
+     * 7.2.1, so for those the engine is closed for output as well.
+     */
+    private SSLEngineResult.Status getWrapStatus() {
+        if (handshakeFinished && !isOutboundDone && Constants.SSL_PROTO_TLSv1_3.equals(version)) {
+            return SSLEngineResult.Status.OK;
+        }
+        return getEngineStatus();
     }
 
     @Override
