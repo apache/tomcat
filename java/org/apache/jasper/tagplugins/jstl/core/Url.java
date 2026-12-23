@@ -73,7 +73,7 @@ public class Url implements TagPlugin {
                 valueName + ", " + contextName + ", _jspx_page_context);");
 
         // add params
-        UrlParameters.generateBody(ctxt, baseUrlName);
+        UrlParameters.generateDiscardedBody(ctxt, baseUrlName);
 
         // if the url is relative, encode it
         ctxt.generateJavaSource("if(!org.apache.jasper.tagplugins.jstl.Util.isAbsoluteUrl(" + baseUrlName + ")){");

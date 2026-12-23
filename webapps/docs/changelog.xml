@@ -1437,6 +1437,12 @@
         with the standard tag handler when the <code>Param</code> tag plugin is
         used. Previously, compilation of the JSP failed. (markt)
       </fix>
+      <fix>
+        Align the <code>Url</code> and <code>Redirect</code> tag plugins with
+        the standard tag handlers so that the body of a <code>c:url</code> or
+        <code>c:redirect</code> tag, apart from the parameters it provides, is
+        discarded rather than written to the response. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Cluster">
