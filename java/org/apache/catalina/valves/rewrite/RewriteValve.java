@@ -54,6 +54,7 @@ import org.apache.tomcat.util.buf.UriUtil;
 import org.apache.tomcat.util.file.ConfigFileLoader;
 import org.apache.tomcat.util.file.ConfigurationSource;
 import org.apache.tomcat.util.http.RequestUtil;
+import org.apache.tomcat.util.res.StringManager;
 
 /**
  * Note: Extra caution should be used when adding a Rewrite Rule. When specifying a regex to match for in a Rewrite
@@ -65,6 +66,11 @@ import org.apache.tomcat.util.http.RequestUtil;
  * @see <a href= "https://www.owasp.org/index.php/Regular_expression_Denial_of_Service_-_ReDoS">OWASP ReDoS</a>
  */
 public class RewriteValve extends ValveBase {
+
+    /**
+     * The string manager for this package.
+     */
+    protected static final StringManager sm = StringManager.getManager(RewriteValve.class);
 
     private static final URLEncoder REWRITE_DEFAULT_ENCODER;
     private static final URLEncoder REWRITE_QUERY_ENCODER;

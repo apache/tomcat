@@ -1452,6 +1452,15 @@ public class TestRewriteValve extends TomcatBaseTest {
 
 
     @Test
+    public void testInvalidLineMessage() {
+        String line = "RewriteRule ^/from/a$";
+        IllegalArgumentException e =
+                Assert.assertThrows(IllegalArgumentException.class, () -> RewriteValve.parse(line));
+        Assert.assertTrue(e.getMessage(), e.getMessage().contains(line));
+    }
+
+
+    @Test
     public void testCookieEnvRedirect() throws Exception {
         doTestCookieEnvFinalReply("R", "a", "localhost", "seen=a; Domain=localhost",
                 HttpServletResponse.SC_FOUND);

@@ -732,6 +732,11 @@
         invalid cookie is now logged and no longer fails the request. Patch
         provided by Mansur Akhmadi.
       </fix>
+      <fix>
+        Use the correct resource bundle for the messages of the
+        <code>RewriteValve</code>. Only the key of a message was logged. Patch
+        provided by Mansur Akhmadi.
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
