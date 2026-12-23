@@ -812,7 +812,7 @@ public class TestSSLHostConfig {
             hc.setOpenSslConf(new OpenSSLConf());
             Assert.fail("A second OpenSSLConf was accepted");
         } catch (IllegalArgumentException iae) {
-            // Expected
+            Assert.assertEquals(message("sslHostConfig.opensslconf.alreadyset"), iae.getMessage());
         }
         try {
             hc.setOpenSslConf(null);

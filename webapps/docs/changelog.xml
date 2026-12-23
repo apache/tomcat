@@ -1282,6 +1282,12 @@
         read via JMX before an attribute that is specific to JSSE or to OpenSSL
         has been configured. (dsoumis)
       </fix>
+      <fix>
+        Provide the intended error message when more than one
+        <code>OpenSSLConf</code> element is configured for an
+        <code>SSLHostConfig</code>. Previously the message was
+        <code>null</code>. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
