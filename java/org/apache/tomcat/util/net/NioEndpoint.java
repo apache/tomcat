@@ -1308,7 +1308,7 @@ public class NioEndpoint extends AbstractJsseEndpoint<NioChannel,SocketChannel> 
                                 if (log.isTraceEnabled()) {
                                     log.trace("Send file connection is being closed");
                                 }
-                                poller.cancelledKey(sk, socketWrapper);
+                                cancelledKey(sk, socketWrapper);
                                 break;
                             }
                             case PIPELINED: {
@@ -1316,7 +1316,7 @@ public class NioEndpoint extends AbstractJsseEndpoint<NioChannel,SocketChannel> 
                                     log.trace("Connection is keep alive, processing pipe-lined data");
                                 }
                                 if (!processSocket(socketWrapper, SocketEvent.OPEN_READ, true)) {
-                                    poller.cancelledKey(sk, socketWrapper);
+                                    cancelledKey(sk, socketWrapper);
                                 }
                                 break;
                             }
@@ -1348,13 +1348,13 @@ public class NioEndpoint extends AbstractJsseEndpoint<NioChannel,SocketChannel> 
                     log.debug(sm.getString("endpoint.sendfile.error"), ioe);
                 }
                 if (!calledByProcessor && sc != null) {
-                    poller.cancelledKey(sk, socketWrapper);
+                    cancelledKey(sk, socketWrapper);
                 }
                 return SendfileState.ERROR;
             } catch (Throwable t) {
                 log.error(sm.getString("endpoint.sendfile.error"), t);
                 if (!calledByProcessor && sc != null) {
-                    poller.cancelledKey(sk, socketWrapper);
+                    cancelledKey(sk, socketWrapper);
                 }
                 return SendfileState.ERROR;
             }
@@ -2289,11 +2289,11 @@ public class NioEndpoint extends AbstractJsseEndpoint<NioChannel,SocketChannel> 
                         state = getHandler().process(socketWrapper, event);
                     }
                     if (state == SocketState.CLOSED) {
-                        poller.cancelledKey(getSelectionKey(), socketWrapper);
+                        poller.cancelledKey(getSelectionKey(poller), socketWrapper);
                     }
                 } else if (handshake == -1) {
                     getHandler().process(socketWrapper, SocketEvent.CONNECT_FAIL);
-                    poller.cancelledKey(getSelectionKey(), socketWrapper);
+                    poller.cancelledKey(getSelectionKey(poller), socketWrapper);
                 } else if (handshake == SelectionKey.OP_READ) {
                     /*
                      * The handshake reads from the channel directly so does not update the last read time. Time spent
@@ -2309,12 +2309,12 @@ public class NioEndpoint extends AbstractJsseEndpoint<NioChannel,SocketChannel> 
                     socketWrapper.registerWriteInterest();
                 }
             } catch (CancelledKeyException cx) {
-                poller.cancelledKey(getSelectionKey(), socketWrapper);
+                poller.cancelledKey(getSelectionKey(poller), socketWrapper);
             } catch (VirtualMachineError vme) {
                 ExceptionUtils.handleThrowable(vme);
             } catch (Throwable t) {
                 log.error(sm.getString("endpoint.processing.fail"), t);
-                poller.cancelledKey(getSelectionKey(), socketWrapper);
+                poller.cancelledKey(getSelectionKey(poller), socketWrapper);
             } finally {
                 socketWrapper = null;
                 event = null;
@@ -2325,7 +2325,11 @@ public class NioEndpoint extends AbstractJsseEndpoint<NioChannel,SocketChannel> 
             }
         }
 
-        private SelectionKey getSelectionKey() {
+        /*
+         * The Poller is passed to this method as stopping the endpoint sets NioEndpoint.this.poller to null and that
+         * may happen while this SocketProcessor is still processing the socket.
+         */
+        private SelectionKey getSelectionKey(Poller poller) {
             // Shortcut for Java 11 onwards
             if (JreCompat.isJre11Available()) {
                 return null;
@@ -2336,7 +2340,7 @@ public class NioEndpoint extends AbstractJsseEndpoint<NioChannel,SocketChannel> 
                 return null;
             }
 
-            return socketChannel.keyFor(NioEndpoint.this.poller.getSelector());
+            return socketChannel.keyFor(poller.getSelector());
         }
     }
 

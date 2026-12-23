@@ -1222,6 +1222,11 @@
         processing is in progress. This is consistent with all other streams
         created by the client. (dsoumis)
       </fix>
+      <fix>
+        Avoid a <code>NullPointerException</code> being logged when the NIO
+        connector is stopped while it is processing a connection. This affected
+        connections using sendfile and, with Java 8, all connections. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
