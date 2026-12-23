@@ -828,6 +828,8 @@ public class SecureNio2Channel extends Nio2Channel {
             }
             // the data read
             int read = 0;
+            // set once the client has closed the TLS connection for input
+            boolean inboundClosed = false;
             // the SSL engine result
             SSLEngineResult unwrap;
             do {
@@ -901,9 +903,12 @@ public class SecureNio2Channel extends Nio2Channel {
                     }
                 } else if (unwrap.getStatus() == Status.CLOSED) {
                     // Clean TLS close. Return any data read; the EOF is reported once there is none.
+                    // An OpenSSL based engine may return data along with the close.
+                    read += unwrap.bytesProduced();
                     if (read == 0) {
                         return Integer.valueOf(-1);
                     }
+                    inboundClosed = true;
                     break;
                 } else {
                     // Something else went wrong
@@ -911,7 +916,8 @@ public class SecureNio2Channel extends Nio2Channel {
                             new IOException(sm.getString("channel.nio.ssl.unwrapFail", unwrap.getStatus())));
                 }
             } while (netInBuffer.position() != 0); // continue to unwrapping as long as the input buffer has stuff
-            unwrapBeforeRead = !dst.hasRemaining();
+            // After a TLS close the next read must report the EOF rather than wait for the socket
+            unwrapBeforeRead = inboundClosed || !dst.hasRemaining();
             return Integer.valueOf(read);
         }
     }
@@ -1054,6 +1060,8 @@ public class SecureNio2Channel extends Nio2Channel {
                         ByteBuffer dst2 = dst;
                         // the data read
                         int read = 0;
+                        // set once the client has closed the TLS connection for input
+                        boolean inboundClosed = false;
                         // the SSL engine result
                         SSLEngineResult unwrap;
                         do {
@@ -1123,10 +1131,13 @@ public class SecureNio2Channel extends Nio2Channel {
                                 }
                             } else if (unwrap.getStatus() == Status.CLOSED) {
                                 // Clean TLS close. Return any data read; the EOF is reported once there is none.
+                                // An OpenSSL based engine may return data along with the close.
+                                read += unwrap.bytesProduced();
                                 if (read == 0) {
                                     failed(new EOFException(), attach);
                                     return;
                                 }
+                                inboundClosed = true;
                                 break;
                             } else {
                                 // Something else went wrong
@@ -1134,7 +1145,8 @@ public class SecureNio2Channel extends Nio2Channel {
                             }
                             // continue to unwrap as long as the input buffer has stuff
                         } while (netInBuffer.position() != 0);
-                        unwrapBeforeRead = !dst2.hasRemaining();
+                        // After a TLS close the next read must report the EOF rather than wait for the socket
+                        unwrapBeforeRead = inboundClosed || !dst2.hasRemaining();
                         // If everything is OK, so complete
                         handler.completed(Integer.valueOf(read), attach);
                     } catch (Exception e) {
@@ -1185,6 +1197,8 @@ public class SecureNio2Channel extends Nio2Channel {
                     try {
                         // the data read
                         long read = 0;
+                        // set once the client has closed the TLS connection for input
+                        boolean inboundClosed = false;
                         // the SSL engine result
                         SSLEngineResult unwrap;
                         ByteBuffer[] dsts2 = dsts;
@@ -1282,11 +1296,19 @@ public class SecureNio2Channel extends Nio2Channel {
                                 }
                             } else if (unwrap.getStatus() == Status.CLOSED) {
                                 // Clean TLS close. Return any data read; the EOF is reported once there is none.
-                                // Data may have been spilled into the socket read buffer.
-                                if (read == 0 && overflowState == OverflowState.NONE) {
+                                // An OpenSSL based engine may return data along with the close.
+                                read += unwrap.bytesProduced();
+                                if (overflowState == OverflowState.DONE) {
+                                    // Remove the data read into the overflow buffer
+                                    read -= getBufHandler().getReadBuffer().position();
+                                }
+                                // This read may have spilled data into the socket read buffer.
+                                if (read == 0 && (overflowState == OverflowState.NONE ||
+                                        getBufHandler().getReadBuffer().position() == 0)) {
                                     failed(new EOFException(), attach);
                                     return;
                                 }
+                                inboundClosed = true;
                                 break;
                             } else {
                                 throw new IOException(sm.getString("channel.nio.ssl.unwrapFail", unwrap.getStatus()));
@@ -1298,7 +1320,8 @@ public class SecureNio2Channel extends Nio2Channel {
                         for (int i = offset; i < endOffset; i++) {
                             capacity += dsts[i].remaining();
                         }
-                        unwrapBeforeRead = capacity == 0;
+                        // After a TLS close the next read must report the EOF rather than wait for the socket
+                        unwrapBeforeRead = inboundClosed || capacity == 0;
                         // If everything is OK, so complete
                         handler.completed(Long.valueOf(read), attach);
                     } catch (Exception e) {

@@ -694,15 +694,18 @@ public class SecureNioChannel extends NioChannel {
 
         // read from the network
         int netread = sc.read(netInBuffer);
-        // Records received before the EOF must still be unwrapped, a client may send its request and then half-close.
-        if (netread == -1 && netInBuffer.position() == 0) {
-            return -1;
-        }
 
         // the data read
         int read = 0;
+        // set once the client has closed the TLS connection for input
+        boolean inboundClosed = false;
         // the SSL engine result
         SSLEngineResult unwrap;
+        /*
+         * Always unwrap, even at EOF with nothing in netInBuffer. A client may send its request and then half-close so
+         * records received before the EOF must still be unwrapped. An OpenSSL based engine consumes all the input it
+         * is given so it may also hold records, including some received with the end of the handshake.
+         */
         do {
             // prepare the buffer
             netInBuffer.flip();
@@ -761,21 +764,23 @@ public class SecureNioChannel extends NioChannel {
                         throw new IOException(sm.getString("channel.nio.ssl.unwrapFailNoRoom", unwrap.getStatus()));
                     }
                 }
-            } else if (unwrap.getStatus() == Status.CLOSED && netInBuffer.position() == 0 &&
-                    (read > 0 || netread == -1)) {
+            } else if (unwrap.getStatus() == Status.CLOSED && netInBuffer.position() == 0) {
                 // Clean TLS close on input side. Any application data read is
                 // returned. Can't tell if the client closed the connection
                 // mid-request or if the client is performing a half-close after
                 // a complete request. Assume it is a half-close and allow
                 // processing to continue. If the connection has been closed
                 // mid-request then the next attempt to read will trigger an
-                // EOF.
+                // EOF, whether or not the client has also closed the socket.
+                // An OpenSSL based engine may return data along with the close.
+                read += unwrap.bytesProduced();
+                inboundClosed = true;
             } else {
                 // Something else went wrong
                 throw new IOException(sm.getString("channel.nio.ssl.unwrapFail", unwrap.getStatus()));
             }
         } while (netInBuffer.position() != 0); // continue unwrapping as long as the input buffer has stuff
-        return (read == 0 && netread == -1) ? -1 : read;
+        return (read == 0 && (netread == -1 || inboundClosed)) ? -1 : read;
     }
 
     private static long remaining(ByteBuffer[] dsts, int offset, int length) {
@@ -800,16 +805,15 @@ public class SecureNioChannel extends NioChannel {
 
         // read from the network
         int netread = sc.read(netInBuffer);
-        // Records received before the EOF must still be unwrapped, a client may send its request and then half-close.
-        if (netread == -1 && netInBuffer.position() == 0) {
-            return -1;
-        }
 
         // the data read
         int read = 0;
+        // set once the client has closed the TLS connection for input
+        boolean inboundClosed = false;
         // the SSL engine result
         SSLEngineResult unwrap;
         OverflowState overflowState = OverflowState.NONE;
+        // Always unwrap, even at EOF with nothing in netInBuffer. See read(ByteBuffer).
         do {
             if (overflowState == OverflowState.PROCESSING) {
                 overflowState = OverflowState.DONE;
@@ -895,17 +899,33 @@ public class SecureNioChannel extends NioChannel {
                         overflowState = OverflowState.PROCESSING;
                     }
                 }
-            } else if (unwrap.getStatus() == Status.CLOSED && netInBuffer.position() == 0 &&
-                    (read > 0 || netread == -1)) {
+            } else if (unwrap.getStatus() == Status.CLOSED && netInBuffer.position() == 0) {
                 // Clean TLS close. Return any data read; the EOF is reported once there is none.
+                // An OpenSSL based engine may return data along with the close.
+                read += unwrap.bytesProduced();
+                if (overflowState == OverflowState.DONE) {
+                    // Remove the data read into the overflow buffer
+                    read -= getBufHandler().getReadBuffer().position();
+                }
+                inboundClosed = true;
             } else {
                 // Something else went wrong
                 throw new IOException(sm.getString("channel.nio.ssl.unwrapFail", unwrap.getStatus()));
             }
         } while ((netInBuffer.position() != 0 || overflowState == OverflowState.PROCESSING) &&
                 overflowState != OverflowState.DONE);
-        // Data may have been spilled into the socket read buffer
-        return (read == 0 && netread == -1 && overflowState == OverflowState.NONE) ? -1 : read;
+        if (read == 0) {
+            if (inboundClosed) {
+                // Clean TLS close. Report the EOF unless this read spilled data into the socket read buffer.
+                if (overflowState == OverflowState.NONE || getBufHandler().getReadBuffer().position() == 0) {
+                    return -1;
+                }
+            } else if (netread == -1 && overflowState == OverflowState.NONE) {
+                // After an overflow, data may have been spilled and there may be more records to unwrap
+                return -1;
+            }
+        }
+        return read;
     }
 
     /**
