@@ -632,10 +632,7 @@ public class SSLHostConfigCertificate implements Serializable {
 
         Type(String keyType, Authentication... authentications) {
             this.keyType = keyType;
-            compatibleAuthentications = new HashSet<>();
-            if (authentications != null) {
-                compatibleAuthentications.addAll(Arrays.asList(authentications));
-            }
+            compatibleAuthentications = new HashSet<>(Arrays.asList(authentications));
         }
 
         /**
