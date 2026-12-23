@@ -20,6 +20,7 @@ import java.io.File;
 import java.lang.reflect.Method;
 import java.net.URI;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 
@@ -164,6 +165,49 @@ public class TestSSLHostConfigCompat extends TomcatBaseTest {
         configureHostRSA();
 
         // Configure cipher suite that requires an EC certificate on the server
+        ClientSSLSocketFactory clientSSLSocketFactory = TesterSupport.configureClientSsl(true);
+        clientSSLSocketFactory.setCipher(new String[] {"TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384"});
+
+        doTest(false);
+    }
+
+
+    @Test(expected = javax.net.ssl.SSLHandshakeException.class)
+    public void testHostRSAandECWithECClientTls13Only() throws Exception {
+        Assume.assumeTrue(TesterSupport.TLSV13_AVAILABLE);
+        configureHostRSA();
+        configureHostEC();
+        getSSLHostConfig().setProtocols(Constants.SSL_PROTO_TLSv1_3);
+
+        // A TLS 1.2 client must not be able to select the EC certificate and downgrade the connection.
+        ClientSSLSocketFactory clientSSLSocketFactory = TesterSupport.configureClientSsl(true);
+        clientSSLSocketFactory.setCipher(new String[] {"TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384"});
+
+        doTest(false);
+    }
+
+
+    @Test
+    public void testHostRSAandECTls13OnlyEnabledProtocols() throws Exception {
+        Assume.assumeTrue(TesterSupport.TLSV13_AVAILABLE);
+        configureHostRSA();
+        configureHostEC();
+        SSLHostConfig sslHostConfig = getSSLHostConfig();
+        sslHostConfig.setProtocols(Constants.SSL_PROTO_TLSv1_3);
+
+        getTomcatInstance().start();
+
+        Assert.assertFalse(Arrays.asList(sslHostConfig.getEnabledProtocols()).contains(Constants.SSL_PROTO_TLSv1_2));
+    }
+
+
+    @Test(expected = javax.net.ssl.SSLHandshakeException.class)
+    public void testHostECandRSAWithECClientTls13Only() throws Exception {
+        Assume.assumeTrue(TesterSupport.TLSV13_AVAILABLE);
+        configureHostEC();
+        configureHostRSA();
+        getSSLHostConfig().setProtocols(Constants.SSL_PROTO_TLSv1_3);
+
         ClientSSLSocketFactory clientSSLSocketFactory = TesterSupport.configureClientSsl(true);
         clientSSLSocketFactory.setCipher(new String[] {"TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384"});
 

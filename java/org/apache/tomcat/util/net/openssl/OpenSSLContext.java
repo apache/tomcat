@@ -72,6 +72,14 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
 
     private static final String defaultProtocol = "TLS";
 
+    /* Protocol version numbers used by OpenSSL's min/max protocol APIs. */
+    private static final int SSL3_VERSION = 0x0300;
+    private static final int TLS1_VERSION = 0x0301;
+    private static final int TLS1_1_VERSION = 0x0302;
+    private static final int TLS1_2_VERSION = 0x0303;
+    private static final int TLS1_3_VERSION = 0x0304;
+    private static final long OPENSSL_1_1_0 = 0x10100000L;
+
     private static final String BEGIN_KEY = "-----BEGIN PRIVATE KEY-----\n";
     private static final String END_KEY = "\n-----END PRIVATE KEY-----";
 
@@ -98,6 +106,7 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
     protected final long cctx;
     // SSL context
     protected final long ctx;
+    private final int protocolMask;
 
     private OpenSSLSessionContext sessionContext;
     private X509TrustManager x509TrustManager;
@@ -187,6 +196,7 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                     throw new Exception(netSm.getString("endpoint.apr.invalidSslProtocol", protocol));
                 }
             }
+            this.protocolMask = value;
 
             // Create SSL Context
             try {
@@ -208,6 +218,70 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                 destroy();
             }
         }
+    }
+
+
+    private static int getProtocolVersion(String protocol) {
+        if (protocol == null) {
+            return -1;
+        }
+        switch (protocol.trim()) {
+            case "None":
+                return 0;
+            case "SSLv3":
+                return SSL3_VERSION;
+            case "TLSv1":
+                return TLS1_VERSION;
+            case "TLSv1.1":
+                return TLS1_1_VERSION;
+            case "TLSv1.2":
+                return TLS1_2_VERSION;
+            case "TLSv1.3":
+                return TLS1_3_VERSION;
+            default:
+                return -1;
+        }
+    }
+
+
+    private static int getMaxProtocolVersion(int protocolMask) {
+        if ((protocolMask & SSL.SSL_PROTOCOL_TLSV1_3) > 0) {
+            return TLS1_3_VERSION;
+        } else if ((protocolMask & SSL.SSL_PROTOCOL_TLSV1_2) > 0) {
+            return TLS1_2_VERSION;
+        } else if ((protocolMask & SSL.SSL_PROTOCOL_TLSV1_1) > 0) {
+            return TLS1_1_VERSION;
+        } else if ((protocolMask & SSL.SSL_PROTOCOL_TLSV1) > 0) {
+            return TLS1_VERSION;
+        } else if ((protocolMask & SSL.SSL_PROTOCOL_SSLV3) > 0) {
+            return SSL3_VERSION;
+        }
+        return 0;
+    }
+
+
+    private static int getMinProtocolVersion(int protocolMask) {
+        int prot = getMaxProtocolVersion(protocolMask);
+        if (prot == TLS1_3_VERSION && (protocolMask & SSL.SSL_PROTOCOL_TLSV1_2) > 0) {
+            prot = TLS1_2_VERSION;
+        }
+        if (prot == TLS1_2_VERSION && (protocolMask & SSL.SSL_PROTOCOL_TLSV1_1) > 0) {
+            prot = TLS1_1_VERSION;
+        }
+        if (prot == TLS1_1_VERSION && (protocolMask & SSL.SSL_PROTOCOL_TLSV1) > 0) {
+            prot = TLS1_VERSION;
+        }
+        if (prot == TLS1_VERSION && (protocolMask & SSL.SSL_PROTOCOL_SSLV3) > 0) {
+            prot = SSL3_VERSION;
+        }
+        return prot;
+    }
+
+
+    private static boolean isProtocolEnabled(int version, int minVersion, int maxVersion, long options,
+            long disableOption) {
+        return (minVersion == 0 || version >= minVersion) && (maxVersion == 0 || version <= maxVersion) &&
+                (options & disableOption) == 0;
     }
 
 
@@ -527,25 +601,46 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                 } catch (Exception e) {
                     throw new SSLException(sm.getString("openssl.errApplyConf"), e);
                 }
-                // Reconfigure the enabled protocols
+                // Reconfigure the enabled protocols using both the version bounds and option bits.
+                // Tomcat Native does not expose the bounds through JNI, so track the bounds used to
+                // create the context and the bounds commands applied by OpenSSLConf.
+                int minProto = 0;
+                int maxProto = 0;
+                if (SSL.version() >= OPENSSL_1_1_0) {
+                    minProto = getMinProtocolVersion(protocolMask);
+                    maxProto = getMaxProtocolVersion(protocolMask);
+                    for (OpenSSLConfCmd command : openSslConf.getCommands()) {
+                        if ("MinProtocol".equalsIgnoreCase(command.getName())) {
+                            int version = getProtocolVersion(command.getValue());
+                            if (version >= 0) {
+                                minProto = version;
+                            }
+                        } else if ("MaxProtocol".equalsIgnoreCase(command.getName())) {
+                            int version = getProtocolVersion(command.getValue());
+                            if (version >= 0) {
+                                maxProto = version;
+                            }
+                        }
+                    }
+                }
                 long opts = SSLContext.getOptionsLong(ctx);
                 List<String> enabled = new ArrayList<>();
                 // Seems like there is no way to explicitly disable SSLv2Hello
                 // in OpenSSL so it is always enabled
                 enabled.add(Constants.SSL_PROTO_SSLv2Hello);
-                if ((opts & SSL.SSL_OP_NO_TLSv1) == 0) {
+                if (isProtocolEnabled(TLS1_VERSION, minProto, maxProto, opts, SSL.SSL_OP_NO_TLSv1)) {
                     enabled.add(Constants.SSL_PROTO_TLSv1);
                 }
-                if ((opts & SSL.SSL_OP_NO_TLSv1_1) == 0) {
+                if (isProtocolEnabled(TLS1_1_VERSION, minProto, maxProto, opts, SSL.SSL_OP_NO_TLSv1_1)) {
                     enabled.add(Constants.SSL_PROTO_TLSv1_1);
                 }
-                if ((opts & SSL.SSL_OP_NO_TLSv1_2) == 0) {
+                if (isProtocolEnabled(TLS1_2_VERSION, minProto, maxProto, opts, SSL.SSL_OP_NO_TLSv1_2)) {
                     enabled.add(Constants.SSL_PROTO_TLSv1_2);
                 }
-                if ((opts & SSL.SSL_OP_NO_TLSv1_3) == 0) {
+                if (isProtocolEnabled(TLS1_3_VERSION, minProto, maxProto, opts, SSL.SSL_OP_NO_TLSv1_3)) {
                     enabled.add(Constants.SSL_PROTO_TLSv1_3);
                 }
-                if ((opts & SSL.SSL_OP_NO_SSLv3) == 0) {
+                if (isProtocolEnabled(SSL3_VERSION, minProto, maxProto, opts, SSL.SSL_OP_NO_SSLv3)) {
                     enabled.add(Constants.SSL_PROTO_SSLv3);
                 }
                 sslHostConfig.setEnabledProtocols(enabled.toArray(new String[0]));
