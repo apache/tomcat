@@ -91,12 +91,35 @@ public class TestCharsetCache {
 
     @Test
     public void testGetLazyCharset() {
-        CharsetCache cache = new CharsetCache();
+        CharsetCache charsetCache = new CharsetCache();
         Charset windows1252 = Charset.forName("windows-1252");
-        Assert.assertEquals(windows1252, cache.getCharset("Windows-1252"));
+        // The cache holds a placeholder until the charset is requested
+        Assert.assertNotEquals(windows1252, charsetCache.cache.get("windows-1252"));
+        Assert.assertNotEquals(windows1252, charsetCache.cache.get("cp1252"));
+        Assert.assertEquals(windows1252, charsetCache.getCharset("Windows-1252"));
         // Now in the cache, with its aliases
-        Assert.assertEquals(windows1252, cache.getCharset("windows-1252"));
-        Assert.assertEquals(windows1252, cache.getCharset("cp1252"));
+        Assert.assertEquals(windows1252, charsetCache.cache.get("windows-1252"));
+        Assert.assertEquals(windows1252, charsetCache.cache.get("cp1252"));
+        Assert.assertEquals(windows1252, charsetCache.getCharset("windows-1252"));
+        Assert.assertEquals(windows1252, charsetCache.getCharset("cp1252"));
+    }
+
+
+    @Test
+    public void testGetCharsetTurkishLocale() {
+        Locale defaultLocale = Locale.getDefault();
+        Locale defaultDisplayLocale = Locale.getDefault(Locale.Category.DISPLAY);
+        Locale defaultFormatLocale = Locale.getDefault(Locale.Category.FORMAT);
+        Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+        try {
+            // In Turkish, the lower case form of 'I' is not 'i'
+            Assert.assertEquals(StandardCharsets.ISO_8859_1, new CharsetCache().getCharset("ISO-8859-1"));
+        } finally {
+            // Setting the default locale also sets the default for each category
+            Locale.setDefault(defaultLocale);
+            Locale.setDefault(Locale.Category.DISPLAY, defaultDisplayLocale);
+            Locale.setDefault(Locale.Category.FORMAT, defaultFormatLocale);
+        }
     }
 
 
@@ -118,9 +141,12 @@ public class TestCharsetCache {
         // The list includes names from other JVMs. This JVM provides all of them.
         Assume.assumeNotNull(unsupported);
 
-        CharsetCache cache = new CharsetCache();
-        Assert.assertNull(cache.getCharset(unsupported));
+        CharsetCache charsetCache = new CharsetCache();
+        // The cache holds a placeholder until the charset is requested
+        Assert.assertTrue(charsetCache.cache.containsKey(unsupported));
+        Assert.assertNull(charsetCache.getCharset(unsupported));
         // Removed from the cache
-        Assert.assertNull(cache.getCharset(unsupported));
+        Assert.assertFalse(charsetCache.cache.containsKey(unsupported));
+        Assert.assertNull(charsetCache.getCharset(unsupported));
     }
 }
