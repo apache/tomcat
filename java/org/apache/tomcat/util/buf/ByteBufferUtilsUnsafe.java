@@ -36,7 +36,8 @@ class ByteBufferUtilsUnsafe {
     private static final Log log = LogFactory.getLog(ByteBufferUtilsUnsafe.class);
 
     private static final Object unsafe;
-    private static final Method invokeCleanerMethod;
+    /* Note: Package private to enable testing without reflection */
+    static final Method invokeCleanerMethod;
 
     static {
         ByteBuffer tempBuffer = ByteBuffer.allocateDirect(0);
