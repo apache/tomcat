@@ -1134,6 +1134,15 @@
         sending the request body. HTTP/2 now sends at most one <code>100</code>
         response per stream. (abernal)
       </fix>
+      <update>
+        Deprecate the <code>socket.performanceConnectionTime</code>,
+        <code>socket.performanceLatency</code> and
+        <code>socket.performanceBandwidth</code> connector attributes. They are
+        now ignored. The Java socket performance preferences they were used to
+        configure have never had any effect and the Java methods that set them
+        are deprecated for removal as of Java 26. The attributes will be
+        removed in Tomcat 12. (dsoumis)
+      </update>
     </changelog>
   </subsection>
   <subsection name="Jasper">

@@ -938,22 +938,19 @@
         <strong>connectionTimeout</strong>.</p>
       </attribute>
       <attribute name="socket.performanceConnectionTime" required="false">
-        <p>(int)The first value for the performance settings. See
-        <a href="https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/net/Socket.html#setPerformancePreferences(int,int,int)">Socket Performance Options</a>.
-        All three performance attributes must be set else the JVM defaults will
-        be used for all three.</p>
+        <p>(int)This attribute is deprecated and is ignored. The Java socket
+        performance preferences it was used to configure have never had any
+        effect. This attribute will be removed in Tomcat 12.</p>
       </attribute>
       <attribute name="socket.performanceLatency" required="false">
-        <p>(int)The second value for the performance settings. See
-        <a href="https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/net/Socket.html#setPerformancePreferences(int,int,int)">Socket Performance Options</a>.
-        All three performance attributes must be set else the JVM defaults will
-        be used for all three.</p>
+        <p>(int)This attribute is deprecated and is ignored. The Java socket
+        performance preferences it was used to configure have never had any
+        effect. This attribute will be removed in Tomcat 12.</p>
       </attribute>
       <attribute name="socket.performanceBandwidth" required="false">
-        <p>(int)The third value for the performance settings. See
-        <a href="https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/net/Socket.html#setPerformancePreferences(int,int,int)">Socket Performance Options</a>.
-        All three performance attributes must be set else the JVM defaults will
-        be used for all three.</p>
+        <p>(int)This attribute is deprecated and is ignored. The Java socket
+        performance preferences it was used to configure have never had any
+        effect. This attribute will be removed in Tomcat 12.</p>
       </attribute>
       <attribute name="socket.unlockTimeout" required="false">
         <p>(int) The timeout for a socket unlock. When a connector is stopped,
