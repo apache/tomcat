@@ -19,6 +19,7 @@ package org.apache.tomcat.util.net.openssl.panama;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.util.List;
 
 import org.junit.Assert;
 import org.junit.Assume;
@@ -26,7 +27,12 @@ import org.junit.BeforeClass;
 import org.junit.Test;
 
 import org.apache.catalina.core.OpenSSLLifecycleListener;
+import org.apache.tomcat.util.net.SSLHostConfig;
+import org.apache.tomcat.util.net.SSLHostConfigCertificate;
+import org.apache.tomcat.util.net.SSLHostConfigCertificate.Type;
+import org.apache.tomcat.util.net.SSLHostConfigPreSharedKey;
 import org.apache.tomcat.util.openssl.openssl_h;
+import org.apache.tomcat.util.openssl.openssl_h_Compatibility;
 import org.apache.tomcat.util.openssl.openssl_h_Macros;
 
 public class TestOpenSSLContextPsk {
@@ -35,6 +41,8 @@ public class TestOpenSSLContextPsk {
     public static void initOpenSSL() {
         new OpenSSLLifecycleListener();
         Assume.assumeTrue(OpenSSLLifecycleListener.isAvailable());
+        Assume.assumeFalse("TLS 1.3 pre-shared keys are not supported with LibreSSL or BoringSSL",
+                openssl_h_Compatibility.LIBRESSL || openssl_h_Compatibility.BORINGSSL);
     }
 
 
@@ -66,6 +74,25 @@ public class TestOpenSSLContextPsk {
         } finally {
             openssl_h.SSL_free(ssl);
             openssl_h.SSL_CTX_free(sslCtx);
+        }
+    }
+
+
+    @Test
+    public void testClientPskInitialization() throws Exception {
+        SSLHostConfig sslHostConfig = new SSLHostConfig();
+        sslHostConfig.setEnabledProtocols(new String[] { "TLSv1.2", "TLSv1.3" });
+        SSLHostConfigPreSharedKey psk = new SSLHostConfigPreSharedKey(sslHostConfig);
+        psk.setIdentity("client");
+        psk.setKey("00112233");
+        sslHostConfig.addPreSharedKey(psk);
+        SSLHostConfigCertificate certificate = new SSLHostConfigCertificate(sslHostConfig, Type.RSA);
+        OpenSSLContext context = new OpenSSLContext(certificate, List.of("h2"), true);
+        try {
+            context.init(null, null, null);
+            Assert.assertNotNull(context.getServerSessionContext());
+        } finally {
+            context.destroy();
         }
     }
 }

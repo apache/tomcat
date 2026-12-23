@@ -174,6 +174,7 @@ public final class OpenSSLEngine extends SSLEngine implements SSLUtil.ProtocolIn
     private boolean isOutboundDone;
     private boolean engineClosed;
     private boolean sendHandshakeError = false;
+    private String handshakeError = null;
 
     private final boolean clientMode;
     private final String fallbackApplicationProtocol;
@@ -297,7 +298,9 @@ public final class OpenSSLEngine extends SSLEngine implements SSLUtil.ProtocolIn
     private int writeEncryptedData(final long networkBIO, final ByteBuffer src) throws SSLException {
         clearLastError();
         final int pos = src.position();
-        final int len = src.remaining();
+        final int limit = src.limit();
+        // There may be more than one packet. Any data that is not written remains in the source buffer.
+        final int len = Math.min(limit - pos, MAX_ENCRYPTED_PACKET_LENGTH);
         if (src.isDirect()) {
             final long addr = Buffer.address(src) + pos;
             final int netWrote = SSL.writeToBIO(networkBIO, addr, len);
@@ -312,7 +315,10 @@ public final class OpenSSLEngine extends SSLEngine implements SSLUtil.ProtocolIn
             try {
                 final long addr = Buffer.address(buf);
 
+                src.limit(pos + len);
+
                 buf.put(src);
+                src.limit(limit);
 
                 final int netWrote = SSL.writeToBIO(networkBIO, addr, len);
                 if (netWrote <= 0) {
@@ -569,12 +575,10 @@ public final class OpenSSLEngine extends SSLEngine implements SSLUtil.ProtocolIn
             return new SSLEngineResult(getEngineStatus(), SSLEngineResult.HandshakeStatus.NEED_WRAP, 0, 0);
         }
 
-        int len = src.remaining();
-
-        // protect against protocol overflow attack vector
-        if (len > MAX_ENCRYPTED_PACKET_LENGTH) {
+        // The handshake failed and the peer has been informed. OpenSSL will not process any further data.
+        if (!handshakeFinished && handshakeError != null) {
             shutdown();
-            throw new SSLException(sm.getString("engine.oversizedPacket"));
+            throw new SSLException(handshakeError);
         }
 
         // Write encrypted data to network BIO
@@ -958,6 +962,7 @@ public final class OpenSSLEngine extends SSLEngine implements SSLUtil.ProtocolIn
     }
 
     private synchronized void renegotiate() throws SSLException {
+        handshakeError = null;
         clearLastError();
         int code;
         if (SSL.getVersion(state.ssl).equals(Constants.SSL_PROTO_TLSv1_3)) {
@@ -988,6 +993,10 @@ public final class OpenSSLEngine extends SSLEngine implements SSLUtil.ProtocolIn
             // Many errors can occur during handshake and need to be reported
             if (!handshakeFinished) {
                 sendHandshakeError = true;
+                // Later errors are likely to be a consequence of the first
+                if (handshakeError == null) {
+                    handshakeError = sslError;
+                }
             } else {
                 throw new SSLException(sslError);
             }

@@ -309,7 +309,13 @@ public class PEMFile {
                     privateKey = part.toPrivateKey(keyAlgorithm, Format.PKCS8, filename);
                     break;
                 case Part.EC_PRIVATE_KEY:
-                    privateKey = part.toPrivateKey("EC", Format.RFC5915, filename);
+                    if (part.algorithm == null) {
+                        // If no encryption algorithm was detected, ignore any
+                        // (probably default) key password provided.
+                        privateKey = part.toPrivateKey("EC", Format.RFC5915, filename);
+                    } else {
+                        privateKey = part.toPrivateKey(passwordToUse, "EC", Format.RFC5915, filename);
+                    }
                     break;
                 case Part.ENCRYPTED_PRIVATE_KEY:
                     privateKey = part.toPrivateKey(passwordToUse, keyAlgorithm, Format.PKCS8, filename);
@@ -421,7 +427,8 @@ public class PEMFile {
             int keyLength;
 
             switch (format) {
-                case PKCS1: {
+                case PKCS1:
+                case RFC5915: {
 
                     switch (algorithm) {
                         case "DES-CBC": {
@@ -470,8 +477,8 @@ public class PEMFile {
                     SecretKey secretKey = new SecretKeySpec(key, secretKeyAlgorithm);
                     Cipher cipher = Cipher.getInstance(cipherTransformation);
                     cipher.init(Cipher.DECRYPT_MODE, secretKey, new IvParameterSpec(iv));
-                    byte[] pkcs1 = cipher.doFinal(decode());
-                    return toPrivateKey(keyAlgorithm, format, filename, pkcs1);
+                    byte[] decrypted = cipher.doFinal(decode());
+                    return toPrivateKey(keyAlgorithm, format, filename, decrypted);
                 }
                 case PKCS8: {
                     // Encrypted PEM file is PKCS8

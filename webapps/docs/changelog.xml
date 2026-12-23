@@ -634,6 +634,59 @@
         fragment, or are empty, against the full request URI rather than its
         parent path when generating an absolute URL. (abernal)
       </fix>
+      <fix>
+        Report an unpaired high surrogate as an error when URL encoding, as is
+        already done for an unpaired low surrogate, rather than dropping it or
+        combining it with a low surrogate that follows later. (markt)
+      </fix>
+      <fix>
+        When splitting a comma separated list of values, treat a value that
+        consists only of whitespace as an empty value. A list that is blank is
+        now treated as an empty list, and whitespace after the final comma no
+        longer adds an empty value to the end of the list. (markt)
+      </fix>
+      <fix>
+        When reading a request body using a <code>Reader</code> that has been
+        marked, ensure that there is always enough space in the character buffer
+        to convert a character that requires a surrogate pair. Previously, the
+        read could fail to make any progress or the character could be lost.
+        (dsoumis)
+      </fix>
+      <fix>
+        When a <code>Reader</code> for a request body is marked with a very
+        large read ahead limit, such as <code>Integer.MAX_VALUE</code>, ensure
+        that the limit is respected. Previously, the mark was lost once the
+        character buffer was full. (dsoumis)
+      </fix>
+      <fix>
+        When obtaining a <code>RequestDispatcher</code> for a relative path
+        during an include, resolve the path using the path info of the included
+        resource rather than that of the including request. (abernal)
+      </fix>
+      <fix>
+        Match filters for the ERROR dispatcher type against the path of the
+        error page rather than the configured location which may include a query
+        string. (abernal)
+      </fix>
+      <fix>
+        Set <code>jakarta.servlet.async.mapping</code> from the original
+        request, consistent with the other async request attributes. (abernal)
+      </fix>
+      <fix>
+        Do not add a directory to the web application class loader cache of
+        resources that were not found when <code>getResourceAsStream()</code> is
+        called for it. Later calls to <code>getResource()</code> for that
+        directory returned <code>null</code>. (abernal)
+      </fix>
+      <fix>
+        Process the <code>@MultipartConfig</code> annotation for servlets
+        created with <code>ServletContext.createServlet()</code> and then added
+        as an instance. (abernal)
+      </fix>
+      <fix>
+        Return the class name of the referenced object rather than that of the
+        reference from <code>Context.list()</code>. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
@@ -1144,6 +1197,70 @@
         an idle NIO connector bound to a non-loopback address with the macOS
         firewall enabled. Patch submitted by Carsten Bartelt (itd-cba).
       </fix>
+      <fix>
+        Release the references that a recycled <code>B2CConverter</code> held to
+        the buffers used for the previous conversion. If a <code>Reader</code>
+        for a request body was marked with a large read ahead limit, the
+        expanded character buffer was retained after the request completed.
+        (dsoumis)
+      </fix>
+      <fix>
+        Do not retain a reference in <code>C2BConverter</code> to the characters
+        written by an application, nor to a response buffer that has been
+        discarded because it was too large. Previously, these were retained
+        after the request completed. (dsoumis)
+      </fix>
+      <fix>
+        Do not read beyond the end of the TLS client hello, or of the TLS record
+        that contains it, when extracting the SNI host name and the other values
+        the client requested. A client hello that was split across more than one
+        TLS record could result in an incorrect host name or a closed connection
+        and a client hello without extensions could be rejected as malformed.
+        (dsoumis)
+      </fix>
+      <fix>
+        Include the version of a TLS client hello that has no extensions in the
+        protocols requested by the client. The
+        <code>org.apache.tomcat.util.net.secure_requested_protocol_versions</code>
+        request attribute was empty for these clients. (dsoumis)
+      </fix>
+      <fix>
+        Close the connection once the client has been informed that the TLS
+        handshake failed when using OpenSSL, via Tomcat Native or FFM.
+        Previously, the connection remained open until it timed out and, if the
+        client had sent further data, Tomcat repeatedly tried to process that
+        data even if the client had disconnected. (dsoumis)
+      </fix>
+      <fix>
+        Do not close a connection that uses OpenSSL, via Tomcat Native or FFM,
+        if more data than the largest TLS packet has been received but not yet
+        processed. Once the network input buffer had been expanded to read a
+        large client hello, large uploads could fail for all of the later
+        connections that used the same buffer. (dsoumis)
+      </fix>
+      <fix>
+        If the network input buffer of a TLS connection was expanded to read a
+        large client hello, do not retain the larger buffer for use by later
+        connections. (dsoumis)
+      </fix>
+      <fix>
+        Extract the SNI host name and the other values the client requested from
+        a TLS client hello that is split across more than one TLS record.
+        Previously, the default <code>SSLHostConfig</code> was always used for
+        these clients. (dsoumis)
+      </fix>
+      <add>
+        Add support for EC private keys in the traditional OpenSSL encrypted PEM
+        format (<code>DEK-Info</code>) when using JSSE. (abernal)
+      </add>
+      <fix>
+        When <code>continueResponseTiming</code> is set to <code>onRead</code>,
+        send the <code>100</code> response when the application registers a
+        <code>ReadListener</code>. Previously, no <code>100</code> response was
+        sent for non-blocking reads and the client had to time out before
+        sending the request body. HTTP/2 now sends at most one <code>100</code>
+        response per stream. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
@@ -1244,6 +1361,19 @@
         Handle quoted and nested braces when finding the end of an EL expression
         in template text of JSP documents (XML syntax), as is already done for
         standard syntax. (abernal)
+      </fix>
+      <fix>
+        Removing an entry from the <code>pageScope</code> EL implicit object no
+        longer removes attributes with the same name from the request, session
+        and application scopes. (abernal)
+      </fix>
+      <fix>
+        Align <code>removeAttribute(String)</code> in tag files with JSP pages
+        and ignore a session that has been invalidated. (abernal)
+      </fix>
+      <fix>
+        <code>getAttributesScope()</code> in a tag file no longer reports
+        attributes from the page scope of the calling page. (abernal)
       </fix>
     </changelog>
   </subsection>

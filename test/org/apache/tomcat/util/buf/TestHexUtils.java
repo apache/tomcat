@@ -40,6 +40,13 @@ public class TestHexUtils {
         Assert.assertEquals(10, HexUtils.getDec('A'));
         Assert.assertEquals(15, HexUtils.getDec('F'));
         Assert.assertEquals(-1, HexUtils.getDec(0));
+        // The characters either side of each range of hex digits
+        Assert.assertEquals(-1, HexUtils.getDec('/'));
+        Assert.assertEquals(-1, HexUtils.getDec(':'));
+        Assert.assertEquals(-1, HexUtils.getDec('@'));
+        Assert.assertEquals(-1, HexUtils.getDec('G'));
+        Assert.assertEquals(-1, HexUtils.getDec('`'));
+        Assert.assertEquals(-1, HexUtils.getDec('g'));
         Assert.assertEquals(-1, HexUtils.getDec('Z'));
         Assert.assertEquals(-1, HexUtils.getDec(255));
         Assert.assertEquals(-1, HexUtils.getDec(-60));
@@ -73,6 +80,20 @@ public class TestHexUtils {
         Assert.assertEquals("fedc", HexUtils.toHexString((char) 0xfedc));
     }
 
+    @Test
+    public void testToHex02() {
+        // Every hex digit
+        Assert.assertEquals("0123456789abcdef", HexUtils.toHexString(new byte[] { 0x01, 0x23, 0x45, 0x67,
+                (byte) 0x89, (byte) 0xAB, (byte) 0xCD, (byte) 0xEF }));
+        // Bytes with the high bit set
+        Assert.assertEquals("0080ff", HexUtils.toHexString(new byte[] { 0x00, (byte) 0x80, (byte) 0xFF }));
+    }
+
+    @Test(expected=IllegalArgumentException.class)
+    public void testFromHexInvalidFirstDigit() {
+        HexUtils.fromHexString("g0");
+    }
+
     @Test(expected=IllegalArgumentException.class)
     public void testFromHexInvalidSecondDigit() {
         HexUtils.fromHexString("ag");
@@ -91,8 +112,9 @@ public class TestHexUtils {
 
     @Test
     public void testGetHex() {
-        Assert.assertEquals('0', HexUtils.getHex(0));
-        Assert.assertEquals('a', HexUtils.getHex(10));
-        Assert.assertEquals('f', HexUtils.getHex(15));
+        String hexDigits = "0123456789abcdef";
+        for (int i = 0; i < hexDigits.length(); i++) {
+            Assert.assertEquals(hexDigits.charAt(i), HexUtils.getHex(i));
+        }
     }
 }

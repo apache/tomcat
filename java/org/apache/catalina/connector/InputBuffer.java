@@ -34,6 +34,7 @@ import org.apache.coyote.ActionCode;
 import org.apache.coyote.BadRequestException;
 import org.apache.juli.logging.Log;
 import org.apache.juli.logging.LogFactory;
+import org.apache.tomcat.util.buf.AbstractChunk;
 import org.apache.tomcat.util.buf.B2CConverter;
 import org.apache.tomcat.util.buf.ByteChunk;
 import org.apache.tomcat.util.collections.SynchronizedStack;
@@ -157,16 +158,20 @@ public class InputBuffer extends Reader implements ByteChunk.ByteInputChannel, A
     /**
      * Alternate constructor which allows specifying the initial buffer size.
      *
-     * @param size          Buffer size to use
+     * @param size          Buffer size to use. A minimum of 2 is used since a single character may require a surrogate
+     *                          pair.
      * @param coyoteRequest The associated Coyote request
+     *
+     * @throws IllegalArgumentException If the buffer size is negative
      */
     public InputBuffer(int size, org.apache.coyote.Request coyoteRequest) {
-        this.size = size;
+        // Negative sizes are rejected when the buffer is allocated
+        this.size = (size == 0 || size == 1) ? 2 : size;
         // Will be replaced when there is data to read so initialise to empty buffer.
         bb = EMPTY_BUFFER;
-        cb = CharBuffer.allocate(size);
+        cb = CharBuffer.allocate(this.size);
         clear(cb);
-        readLimit = size;
+        readLimit = this.size;
 
         this.coyoteRequest = coyoteRequest;
     }
@@ -463,10 +468,14 @@ public class InputBuffer extends Reader implements ByteChunk.ByteInputChannel, A
 
             if (markPos == -1) {
                 clear(cb);
-            } else {
-                // Make sure there's enough space in the worst case
-                makeSpace(bb.remaining());
-                if ((cb.capacity() - cb.limit()) == 0 && bb.remaining() != 0) {
+            } else if (!eof) {
+                /*
+                 * Make sure there's enough space in the worst case. That is always at least a surrogate pair. The
+                 * converter may be holding bytes from a previous read that are not included in bb.remaining() and it
+                 * is unable to make any progress if the next character requires a surrogate pair that does not fit.
+                 */
+                makeSpace(Math.max(bb.remaining(), 2));
+                if ((cb.capacity() - cb.limit()) < 2) {
                     // We went over the limit
                     clear(cb);
                     markPos = -1;
@@ -475,6 +484,16 @@ public class InputBuffer extends Reader implements ByteChunk.ByteInputChannel, A
 
             state = CHAR_STATE;
             conv.convert(bb, cb, this, eof);
+            if (cb.remaining() == 0 && bb.remaining() > 0) {
+                /*
+                 * The converter only leaves bytes unread without producing any characters if there is not enough space
+                 * for the next character. The space reserved above should prevent this. If it does happen, trying again
+                 * will not make any progress so fail the read rather than enter an infinite loop.
+                 */
+                IOException ioe = new IOException(sm.getString("inputBuffer.insufficientSpace"));
+                coyoteRequest.setErrorException(ioe);
+                throw ioe;
+            }
             /*
              * The converter may consume all the available bytes to complete a partial multi-byte character without
              * producing any characters. In blocking mode, keep reading until at least one character is available or the
@@ -592,7 +611,8 @@ public class InputBuffer extends Reader implements ByteChunk.ByteInputChannel, A
                 cb.flip();
             }
         }
-        readLimit = cb.position() + readAheadLimit + size;
+        // The read ahead limit may be as large as Integer.MAX_VALUE
+        readLimit = (int) Math.min((long) cb.position() + readAheadLimit + size, AbstractChunk.ARRAY_MAX_SIZE);
         markPos = cb.position();
     }
 
@@ -693,7 +713,7 @@ public class InputBuffer extends Reader implements ByteChunk.ByteInputChannel, A
     }
 
     private void makeSpace(int count) {
-        int desiredSize = cb.limit() + count;
+        long desiredSize = (long) cb.limit() + count;
         if (desiredSize > readLimit) {
             desiredSize = readLimit;
         }
@@ -702,16 +722,16 @@ public class InputBuffer extends Reader implements ByteChunk.ByteInputChannel, A
             return;
         }
 
-        int newSize = 2 * cb.capacity();
+        long newSize = 2L * cb.capacity();
         if (desiredSize >= newSize) {
-            newSize = 2 * cb.capacity() + count;
+            newSize = 2L * cb.capacity() + count;
         }
 
         if (newSize > readLimit) {
             newSize = readLimit;
         }
 
-        CharBuffer tmp = CharBuffer.allocate(newSize);
+        CharBuffer tmp = CharBuffer.allocate((int) newSize);
         int oldPosition = cb.position();
         cb.position(0);
         tmp.put(cb);

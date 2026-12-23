@@ -116,6 +116,15 @@ public abstract class TesterUriUtilBase {
     }
 
 
+    @Test
+    public void testWarToJarSeparatorInArchivePath() throws IOException {
+        // Only the first separator marks the end of the WAR file
+        URL warUrl = URI.create("war:file:/external/path" + separator + "/internal" + separator + "/path").toURL();
+        URL jarUrl = UriUtil.warToJar(warUrl);
+        Assert.assertEquals("jar:file:/external/path!/internal" + separator + "/path", jarUrl.toString());
+    }
+
+
     private void doTestWarToJar(String separator) throws IOException {
         URL warUrl = URI.create("war:file:/external/path" + separator + "/internal/path").toURL();
         URL jarUrl = UriUtil.warToJar(warUrl);

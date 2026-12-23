@@ -170,14 +170,6 @@ public final class C2BConverter {
             bb.limit(bc.arrayOffset() + bc.capacity());
             bb.position(bc.arrayOffset() + bc.limit());
         }
-        if ((cb == null) || (cb.array() != cc.array())) {
-            // Create a new char buffer if anything changed
-            cb = CharBuffer.wrap(cc.array(), cc.arrayOffset() + cc.position(), cc.remaining());
-        } else {
-            // Initialize the char buffer
-            cb.limit(cc.arrayOffset() + cc.limit());
-            cb.position(cc.arrayOffset() + cc.position());
-        }
         CoderResult result;
         // Parse leftover if any are present
         if (leftovers.position() > 0) {
@@ -192,7 +184,6 @@ public final class C2BConverter {
                 result = encoder.encode(leftovers, bb, false);
                 leftovers.compact();
             }
-            cb.position(cc.arrayOffset() + cc.position());
             if (leftovers.position() > 0) {
                 // More input or more room in the output is needed. Keep the
                 // leftovers for the next call.
@@ -200,14 +191,15 @@ public final class C2BConverter {
                 return;
             }
         }
-        // Do the encoding and get the results into the byte chunk and the char
-        // chunk
+        // Do the encoding directly from the provided char buffer. Wrapping it
+        // would retain a reference to what may be a very large array provided
+        // by an application.
         // The encoder replaces malformed and unmappable input so the result is
         // always underflow or overflow
-        result = encoder.encode(cb, bb, false);
-        // Propagate current positions to the byte chunk and char chunk
+        result = encoder.encode(cc, bb, false);
+        // Propagate the current position to the provided byte buffer. The
+        // encoder has already updated the position of the char buffer.
         bc.limit(bb.position() - bc.arrayOffset());
-        cc.position(cb.position() - cc.arrayOffset());
         if (result.isUnderflow() && cc.remaining() > 0) {
             // Put leftovers in the leftovers char buffer
             leftovers.limit(leftovers.array().length);

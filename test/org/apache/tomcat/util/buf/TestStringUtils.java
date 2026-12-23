@@ -116,4 +116,29 @@ public class TestStringUtils {
         Assert.assertArrayEquals(new String[] { "a", "b c", "d" }, StringUtils.splitCommaSeparated(" a , b c,d "));
         Assert.assertArrayEquals(new String[] { "a" }, StringUtils.splitCommaSeparated("a"));
     }
+
+
+    @Test
+    public void testSplitCommaSeparatedEmptyElements() {
+        // Empty elements at the end are removed. Other empty elements are kept.
+        Assert.assertArrayEquals(new String[] { "a" }, StringUtils.splitCommaSeparated("a,"));
+        Assert.assertArrayEquals(new String[] { "a" }, StringUtils.splitCommaSeparated("a,,"));
+        Assert.assertArrayEquals(new String[0], StringUtils.splitCommaSeparated(","));
+        Assert.assertArrayEquals(new String[] { "", "a" }, StringUtils.splitCommaSeparated(",a"));
+        Assert.assertArrayEquals(new String[] { "a", "", "b" }, StringUtils.splitCommaSeparated("a,,b"));
+        Assert.assertArrayEquals(new String[] { "a", "", "b" }, StringUtils.splitCommaSeparated("a, ,b"));
+        // An element of only whitespace is an empty element
+        Assert.assertArrayEquals(new String[] { "a" }, StringUtils.splitCommaSeparated("a, "));
+        Assert.assertArrayEquals(new String[] { "a" }, StringUtils.splitCommaSeparated("a , , "));
+        Assert.assertArrayEquals(new String[0], StringUtils.splitCommaSeparated(" "));
+        Assert.assertArrayEquals(new String[0], StringUtils.splitCommaSeparated(" , "));
+    }
+
+
+    @Test
+    public void testSplitCommaSeparatedUnicodeWhitespace() {
+        // U+2003 is an em space
+        Assert.assertArrayEquals(new String[] { "a", "b" },
+                StringUtils.splitCommaSeparated("\u2003a\u2003,\u2003b\u2003"));
+    }
 }

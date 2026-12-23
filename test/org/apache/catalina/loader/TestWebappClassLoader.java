@@ -149,6 +149,19 @@ public class TestWebappClassLoader extends TomcatBaseTest {
 
 
     @Test
+    public void testDirectoryNotCachedAsNotFound() throws Exception {
+        Tomcat tomcat = getTomcatInstanceTestWebapp(false, true);
+
+        ClassLoader cl = ((Context) tomcat.getHost().findChildren()[0]).getLoader().getClassLoader();
+
+        Assert.assertNotNull(cl.getResource("META-INF/org.apache.jasper"));
+        // A directory has no stream
+        Assert.assertNull(cl.getResourceAsStream("META-INF/org.apache.jasper"));
+        Assert.assertNotNull(cl.getResource("META-INF/org.apache.jasper"));
+    }
+
+
+    @Test
     public void testResourceNameEmptyString() throws Exception {
         Tomcat tomcat = getTomcatInstance();
         getProgrammaticRootContext();

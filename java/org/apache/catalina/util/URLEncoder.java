@@ -21,6 +21,7 @@ import java.io.IOException;
 import java.io.OutputStreamWriter;
 import java.nio.charset.Charset;
 import java.nio.charset.CodingErrorAction;
+import java.nio.charset.MalformedInputException;
 import java.util.BitSet;
 
 /**
@@ -165,6 +166,10 @@ public final class URLEncoder implements Cloneable {
      * @param charset The character set to use to convert the path to bytes
      *
      * @return The encoded path
+     *
+     * @throws IllegalArgumentException if the path cannot be converted to bytes using the given character set or if it
+     *                                      contains an unpaired surrogate. Safe characters are not checked, so a
+     *                                      surrogate that has been added as a safe character is not reported.
      */
     public String encode(String path, Charset charset) {
 
@@ -176,8 +181,7 @@ public final class URLEncoder implements Cloneable {
          * happen. The only Tomcat code that currently (January 2026) might call this method with something other than
          * UTF-8 is the rewrite valve. In that case, the rewrite rules should be consistent with the configured URI
          * encoding on the Connector. Given all of this, the IAE is only expected to be thrown as a result of
-         * configuration errors. Note that unpaired surrogate characters are not reported by the UTF-8 encoder and are
-         * silently dropped.
+         * configuration errors.
          */
         OutputStreamWriter writer = new OutputStreamWriter(buf, charset.newEncoder()
                 .onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT));
@@ -191,7 +195,21 @@ public final class URLEncoder implements Cloneable {
             } else {
                 // convert to external encoding before hex conversion
                 try {
-                    writer.write((char) c);
+                    if (Character.isHighSurrogate((char) c)) {
+                        /*
+                         * The writer holds back a high surrogate until the next character is written, which may be
+                         * after any number of safe characters. Write a surrogate pair in one call and report an
+                         * unpaired high surrogate here, as the encoder does for an unpaired low surrogate.
+                         */
+                        if (i + 1 < path.length() && Character.isLowSurrogate(path.charAt(i + 1))) {
+                            writer.write(path, i, 2);
+                            i++;
+                        } else {
+                            throw new MalformedInputException(1);
+                        }
+                    } else {
+                        writer.write((char) c);
+                    }
                     writer.flush();
                 } catch (IOException ioe) {
                     throw new IllegalArgumentException(ioe);

@@ -180,6 +180,98 @@ public class TestApplicationHttpRequest extends TomcatBaseTest {
     }
 
 
+    @Test
+    public void testRelativeIncludeUsesPathOfIncludedResource() throws Exception {
+        doTestRelativeInclude("/front/orders/42", "page|FOOTER");
+    }
+
+
+    @Test
+    public void testRelativeIncludeUsesPathInfoOfIncludedResource() throws Exception {
+        doTestRelativeInclude("/frontb/orders/42", "page|FOOTER-A");
+    }
+
+
+    @Test
+    public void testRelativeDispatchNoInclude() throws Exception {
+        doTestRelativeInclude("/views/a/b", "page|FOOTER-A");
+    }
+
+
+    private void doTestRelativeInclude(String path, String expected) throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        Context ctx = getProgrammaticRootContext();
+        Tomcat.addServlet(ctx, "front", new IncludeServlet("/views/page"));
+        ctx.addServletMapping("/front/*", "front");
+        Tomcat.addServlet(ctx, "frontb", new IncludeServlet("/views/a/b"));
+        ctx.addServletMapping("/frontb/*", "frontb");
+        Tomcat.addServlet(ctx, "page", new IncludeServlet("footer", "page|"));
+        ctx.addServletMapping("/views/page", "page");
+        ctx.addServletMapping("/views/a/*", "page");
+        Tomcat.addServlet(ctx, "footer", new TextServlet("FOOTER"));
+        ctx.addServletMapping("/views/footer", "footer");
+        Tomcat.addServlet(ctx, "footerA", new TextServlet("FOOTER-A"));
+        ctx.addServletMapping("/views/a/footer", "footerA");
+
+        tomcat.start();
+
+        ByteChunk res = getUrl("http://localhost:" + getPort() + path);
+
+        Assert.assertEquals(expected, res.toString());
+    }
+
+
+    private static class IncludeServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        private final String target;
+        private final String prefix;
+
+        IncludeServlet(String target) {
+            this(target, "");
+        }
+
+        IncludeServlet(String target, String prefix) {
+            this.target = target;
+            this.prefix = prefix;
+        }
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+            resp.setContentType("text/plain");
+            if (!prefix.isEmpty()) {
+                if (req.getAttribute("included") != null) {
+                    // The relative path resolved to this servlet again
+                    resp.getWriter().print("LOOP");
+                    return;
+                }
+                req.setAttribute("included", Boolean.TRUE);
+            }
+            resp.getWriter().print(prefix);
+            req.getRequestDispatcher(target).include(req, resp);
+        }
+    }
+
+
+    private static class TextServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        private final String text;
+
+        TextServlet(String text) {
+            this.text = text;
+        }
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+            resp.getWriter().print(text);
+        }
+    }
+
+
     private void doQueryStringTest(String originalQueryString, String forwardQueryString, Map<String,String[]> expected)
             throws Exception {
         Tomcat tomcat = getTomcatInstance();

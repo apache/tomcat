@@ -82,4 +82,60 @@ public class TestJspContextWrapper extends TomcatBaseTest {
         Assert.assertTrue(result, result.contains("JSP count: 1"));
         Assert.assertTrue(result, result.contains("Tag count: 1"));
     }
+
+    @Test
+    public void testRemoveAttributeAfterSessionInvalidated() throws Exception {
+        getTomcatInstanceTestWebapp(false, true);
+
+        ByteChunk out = new ByteChunk();
+
+        int rc = getUrl("http://localhost:" + getPort() + "/test/jsp/jspcontext/remove-after-invalidate.jsp", out,
+                null);
+
+        Assert.assertEquals(HttpServletResponse.SC_OK, rc);
+
+        String result = out.toString();
+
+        Assert.assertTrue(result, result.contains("application=null"));
+    }
+
+    @Test
+    public void testGetAttributesScopeRequest() throws Exception {
+        // The page scope of the calling page is not visible to the tag file
+        doTestGetAttributesScope("attributes-scope-request.jsp", "scope=2 local=1");
+    }
+
+    @Test
+    public void testGetAttributesScopeCallerPageOnly() throws Exception {
+        doTestGetAttributesScope("attributes-scope-caller-page.jsp", "scope=0 local=1");
+    }
+
+    @Test
+    public void testGetAttributesScopeSession() throws Exception {
+        doTestGetAttributesScope("attributes-scope-session.jsp", "scope=3 local=1");
+    }
+
+    @Test
+    public void testGetAttributesScopeApplication() throws Exception {
+        doTestGetAttributesScope("attributes-scope-application.jsp", "scope=4 local=1");
+    }
+
+    @Test
+    public void testGetAttributesScopeInvalidatedSession() throws Exception {
+        doTestGetAttributesScope("attributes-scope-invalidated-session.jsp", "scope=4 local=1");
+    }
+
+    private void doTestGetAttributesScope(String jsp, String expected) throws Exception {
+        getTomcatInstanceTestWebapp(false, true);
+
+        ByteChunk out = new ByteChunk();
+
+        int rc = getUrl("http://localhost:" + getPort() + "/test/jsp/jspcontext/" + jsp, out, null);
+
+        Assert.assertEquals(HttpServletResponse.SC_OK, rc);
+
+        String result = out.toString();
+
+        Assert.assertTrue(result, result.contains(expected));
+    }
 }

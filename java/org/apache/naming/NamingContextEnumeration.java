@@ -21,6 +21,7 @@ import java.util.Iterator;
 import javax.naming.NameClassPair;
 import javax.naming.NamingEnumeration;
 import javax.naming.NamingException;
+import javax.naming.Reference;
 
 /**
  * Naming enumeration implementation.
@@ -79,7 +80,14 @@ public class NamingContextEnumeration implements NamingEnumeration<NameClassPair
     @Override
     public NameClassPair nextElement() {
         NamingEntry entry = iterator.next();
-        return new NameClassPair(entry.name, entry.value == null ? null : entry.value.getClass().getName());
+        String className = null;
+        if (entry.value instanceof Reference reference) {
+            className = reference.getClassName();
+        }
+        if (className == null && entry.value != null) {
+            className = entry.value.getClass().getName();
+        }
+        return new NameClassPair(entry.name, className);
     }
 
 

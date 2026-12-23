@@ -110,6 +110,19 @@ public class SecureNioChannel extends NioChannel {
     public void reset(SocketChannel channel, NioSocketWrapper socketWrapper) throws IOException {
         super.reset(channel, socketWrapper);
         sslEngine = null;
+        if (netInBuffer.capacity() > netOutBuffer.capacity()) {
+            /*
+             * The network buffers are the same size unless the input buffer was expanded to read the client hello. Few
+             * connections require that so don't retain the larger buffer.
+             */
+            ByteBuffer expandedBuffer = netInBuffer;
+            if (expandedBuffer.isDirect()) {
+                netInBuffer = ByteBuffer.allocateDirect(netOutBuffer.capacity());
+                ByteBufferUtils.cleanDirectBuffer(expandedBuffer);
+            } else {
+                netInBuffer = ByteBuffer.allocate(netOutBuffer.capacity());
+            }
+        }
         if (channel != null) {
             sniComplete = false;
             handshakeComplete = false;
@@ -259,6 +272,21 @@ public class SecureNioChannel extends NioChannel {
     }
 
 
+    /*
+     * Returns a view of the data received so far that is limited to the amount of data that may be used to read the
+     * client hello. The network input buffer may be larger than that if an earlier connection used this channel. The
+     * limit must not depend on that else the SSLHostConfig selected would depend on the channel used.
+     *
+     * The initial size of the buffer is always available, even if sniParseLimit is smaller.
+     */
+    private ByteBuffer getClientHelloBuffer() {
+        int size = Math.min(netInBuffer.capacity(), Math.max(DEFAULT_NET_BUFFER_SIZE, endpoint.getSniParseLimit()));
+        ByteBuffer clientHelloBuffer = netInBuffer.slice(0, size);
+        clientHelloBuffer.position(Math.min(netInBuffer.position(), size));
+        return clientHelloBuffer;
+    }
+
+
     /**
      * Peeks at the initial network bytes to determine if the SNI extension is present and, if it is, what host name has
      * been requested. Based on the provided host name, configure the SSLEngine for this connection.
@@ -275,7 +303,7 @@ public class SecureNioChannel extends NioChannel {
             // Reached end of stream before SNI could be processed.
             return -1;
         }
-        TLSClientHelloExtractor extractor = new TLSClientHelloExtractor(netInBuffer);
+        TLSClientHelloExtractor extractor = new TLSClientHelloExtractor(getClientHelloBuffer());
 
         while (extractor.getResult() == ExtractorResult.UNDERFLOW &&
                 netInBuffer.capacity() < endpoint.getSniParseLimit()) {
@@ -288,7 +316,7 @@ public class SecureNioChannel extends NioChannel {
             if (sc.read(netInBuffer) < 0) {
                 return -1;
             }
-            extractor = new TLSClientHelloExtractor(netInBuffer);
+            extractor = new TLSClientHelloExtractor(getClientHelloBuffer());
         }
 
         String hostName = null;
