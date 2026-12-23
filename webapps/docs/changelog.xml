@@ -1206,6 +1206,9 @@
         could fail with a timeout although the client read the data in time.
         (markt)
       </fix>
+      <fix>
+        Align tomcat-native TLS selection with the FFM and JSSE version. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">

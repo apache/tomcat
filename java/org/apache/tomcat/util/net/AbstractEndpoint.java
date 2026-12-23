@@ -573,13 +573,17 @@ public abstract class AbstractEndpoint<S, U> {
             getLog().debug(sm.getString("endpoint.tls.enabledGroups", groupList));
         }
 
+        String[] enabledProtocols = null;
+        String[] enabledCiphers = null;
         boolean firstCertificate = true;
         for (SSLHostConfigCertificate certificate : sslHostConfig.getCertificates(true)) {
             SSLUtil sslUtil = sslImplementation.getSSLUtil(certificate);
             if (firstCertificate) {
                 firstCertificate = false;
-                sslHostConfig.setEnabledProtocols(sslUtil.getEnabledProtocols());
-                sslHostConfig.setEnabledCiphers(sslUtil.getEnabledCiphers());
+                enabledProtocols = sslUtil.getEnabledProtocols();
+                enabledCiphers = sslUtil.getEnabledCiphers();
+                sslHostConfig.setEnabledProtocols(enabledProtocols);
+                sslHostConfig.setEnabledCiphers(enabledCiphers);
             }
 
             SSLContext sslContext = certificate.getSslContext();
@@ -591,6 +595,10 @@ public abstract class AbstractEndpoint<S, U> {
             // Reload, SSLContext provided - sslContext will be non-null and sslContextGenerated will be null
             // Reload, SSLContext not provided - sslContext non-null and equal to sslContextGenerated
             if (sslContext == null || sslContext == sslContextGenerated) {
+                // Each generated context must start with the same configuration. A previous context may have
+                // updated these values after applying OpenSSLConf.
+                sslHostConfig.setEnabledProtocols(enabledProtocols);
+                sslHostConfig.setEnabledCiphers(enabledCiphers);
                 try {
                     sslContext = sslUtil.createSSLContext(negotiableProtocols);
                 } catch (Exception e) {
