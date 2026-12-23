@@ -1458,6 +1458,12 @@
         <code>socket.bufferPool</code> and <code>socket.bufferPoolSize</code>
         connector attributes. (dsoumis)
       </fix>
+      <fix>
+        Documentation: Correct the name of the <code>ocspVerifyFlags</code>
+        attribute of the <code>SSLHostConfig</code> element, which was
+        documented as <code>ocspVerify</code>, and add the missing description
+        of the <code>ocspTimeout</code> attribute. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Tribes">
