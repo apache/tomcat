@@ -35,7 +35,14 @@ public class Param implements TagPlugin {
     @Override
     public void doTag(TagPluginContext ctxt) {
 
-        // don't support the body content
+        // The value may be provided by the body rather than by an attribute.
+        // That is not supported here. Let the standard tag handler process
+        // the parameter, which requires that the enclosing URL tag is
+        // returned to its standard handler as well.
+        if (!ctxt.isAttributeSpecified("value")) {
+            UrlParameters.fallBack(ctxt);
+            return;
+        }
 
         // Append the parameter to the working URL of the enclosing URL tag.
         // The URL plugins share the names of the local variables holding

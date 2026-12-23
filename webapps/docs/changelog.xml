@@ -1264,6 +1264,11 @@
         <code>getAttributesScope()</code> in a tag file no longer reports
         attributes from the page scope of the calling page. (abernal)
       </fix>
+      <fix>
+        Process a <code>c:param</code> tag that provides its value in its body
+        with the standard tag handler when the <code>Param</code> tag plugin is
+        used. Previously, compilation of the JSP failed. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Cluster">
