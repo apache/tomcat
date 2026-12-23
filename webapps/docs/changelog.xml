@@ -1200,6 +1200,13 @@
         reported once the close_notify has been read. Previously, it was not
         reported until the client had also closed the connection. (markt)
       </fix>
+      <fix>
+        When a blocking write has to wait for the client some time after the
+        previous write, measure the write timeout from the start of the wait
+        rather than from the time of the previous write. Previously, the write
+        could fail with a timeout although the client read the data in time.
+        (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
