@@ -1448,6 +1448,11 @@
         application has been undeployed. The absence of the WAR file in the
         appBase was reported as a failure to delete it. (abernal)
       </fix>
+      <fix>
+        Documentation: Correct the description of the default values of the
+        <code>socket.bufferPool</code> and <code>socket.bufferPoolSize</code>
+        connector attributes. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Tribes">
