@@ -168,6 +168,26 @@ public class TestWebSocketFrameClient extends WebSocketBaseTest {
 
     @Test
     public void testConnectToBasicEndpoint() throws Exception {
+        doTestConnectToBasicEndpoint(null);
+    }
+
+
+    /*
+     * RFC 9110, section 11.6.1. A field may hold more than one challenge.
+     */
+    @Test
+    public void testConnectToBasicEndpointChallengesInOneField() throws Exception {
+        doTestConnectToBasicEndpoint(new ChallengesValve(true, Arrays.asList(UNSUPPORTED_SCHEME), null, true));
+    }
+
+
+    @Test
+    public void testConnectToBasicEndpointEmptyFirstField() throws Exception {
+        doTestConnectToBasicEndpoint(new ChallengesValve(true, Arrays.asList(""), null, false));
+    }
+
+
+    private void doTestConnectToBasicEndpoint(ChallengesValve challengesValve) throws Exception {
 
         Tomcat tomcat = getTomcatInstance();
         Context ctx = tomcat.addContext(URI_PROTECTED, null);
@@ -193,6 +213,9 @@ public class TestWebSocketFrameClient extends WebSocketBaseTest {
         ctx.setLoginConfig(lc);
 
         AuthenticatorBase basicAuthenticator = new org.apache.catalina.authenticator.BasicAuthenticator();
+        if (challengesValve != null) {
+            ctx.getPipeline().addValve(challengesValve);
+        }
         ctx.getPipeline().addValve(basicAuthenticator);
 
         tomcat.start();
@@ -351,7 +374,34 @@ public class TestWebSocketFrameClient extends WebSocketBaseTest {
     @Test
     public void testConnectToDigestEndpointFirstChallengesUnsupported() throws Exception {
         doTestConnectToDigestEndpoint(null,
-                new ChallengesValve(true, Arrays.asList(UNSUPPORTED_SCHEME, DIGEST_UNKNOWN_ALGORITHM), null));
+                new ChallengesValve(true, Arrays.asList(UNSUPPORTED_SCHEME, DIGEST_UNKNOWN_ALGORITHM), null, false));
+    }
+
+
+    /*
+     * As testConnectToDigestEndpointFirstChallengesUnsupported() but all of the challenges are in one field.
+     */
+    @Test
+    public void testConnectToDigestEndpointChallengesInOneField() throws Exception {
+        doTestConnectToDigestEndpoint(null,
+                new ChallengesValve(true, Arrays.asList(UNSUPPORTED_SCHEME, DIGEST_UNKNOWN_ALGORITHM), null, true));
+    }
+
+
+    /*
+     * The parameters of a challenge that follows in the same field are not parameters of the DIGEST challenge. The
+     * realm of the BASIC challenge used to replace the realm of the DIGEST challenge.
+     */
+    @Test
+    public void testConnectToDigestEndpointBasicChallengeInSameField() throws Exception {
+        doTestConnectToDigestEndpoint(null,
+                new ChallengesValve(true, null, Arrays.asList("Basic realm=\"other\""), true));
+    }
+
+
+    @Test
+    public void testConnectToDigestEndpointEmptyFirstField() throws Exception {
+        doTestConnectToDigestEndpoint(null, new ChallengesValve(true, Arrays.asList(""), null, false));
     }
 
 
@@ -361,7 +411,8 @@ public class TestWebSocketFrameClient extends WebSocketBaseTest {
      */
     @Test
     public void testConnectToDigestEndpointBasicChallengeLast() throws Exception {
-        doTestConnectToDigestEndpoint(null, new ChallengesValve(true, null, Arrays.asList("Basic realm=\"test\"")));
+        doTestConnectToDigestEndpoint(null,
+                new ChallengesValve(true, null, Arrays.asList("Basic realm=\"test\""), false));
     }
 
 
@@ -371,7 +422,7 @@ public class TestWebSocketFrameClient extends WebSocketBaseTest {
     @Test
     public void testConnectAllSchemesUnsupported() throws Exception {
         DeploymentException e = connectToDigestEndpointExpectingFailure(
-                new ChallengesValve(false, Arrays.asList(UNSUPPORTED_SCHEME, "NTLM"), null));
+                new ChallengesValve(false, Arrays.asList(UNSUPPORTED_SCHEME, "NTLM"), null, false));
 
         // The expected message is looked up so the check does not depend on the locale
         Assert.assertEquals(sm.getString("wsWebSocketContainer.unsupportedAuthScheme",
@@ -385,7 +436,7 @@ public class TestWebSocketFrameClient extends WebSocketBaseTest {
     @Test
     public void testConnectAllChallengesFail() throws Exception {
         DeploymentException e = connectToDigestEndpointExpectingFailure(
-                new ChallengesValve(false, Arrays.asList(DIGEST_NO_QOP, DIGEST_UNKNOWN_QOP), null));
+                new ChallengesValve(false, Arrays.asList(DIGEST_NO_QOP, DIGEST_UNKNOWN_QOP), null, false));
 
         Assert.assertTrue(String.valueOf(e.getCause()), e.getCause() instanceof AuthenticationException);
         Assert.assertEquals(sm.getString("digestAuthenticator.noQop"), e.getCause().getMessage());
@@ -399,10 +450,23 @@ public class TestWebSocketFrameClient extends WebSocketBaseTest {
     @Test
     public void testConnectFailureReportedBeforeUnsupportedScheme() throws Exception {
         DeploymentException e = connectToDigestEndpointExpectingFailure(
-                new ChallengesValve(false, Arrays.asList(UNSUPPORTED_SCHEME, DIGEST_NO_QOP), null));
+                new ChallengesValve(false, Arrays.asList(UNSUPPORTED_SCHEME, DIGEST_NO_QOP), null, false));
 
         Assert.assertTrue(String.valueOf(e.getCause()), e.getCause() instanceof AuthenticationException);
         Assert.assertEquals(sm.getString("digestAuthenticator.noQop"), e.getCause().getMessage());
+    }
+
+
+    /*
+     * A response with fields that are all empty has no challenge.
+     */
+    @Test
+    public void testConnectNoChallenges() throws Exception {
+        DeploymentException e = connectToDigestEndpointExpectingFailure(
+                new ChallengesValve(false, Arrays.asList("", ""), null, false));
+
+        Assert.assertEquals(sm.getString("wsWebSocketContainer.missingAuthenticateHeader",
+                Integer.toString(HttpServletResponse.SC_UNAUTHORIZED), "WWW-Authenticate"), e.getMessage());
     }
 
 
@@ -476,18 +540,21 @@ public class TestWebSocketFrameClient extends WebSocketBaseTest {
 
     /*
      * Changes the challenges in a 401 response. The challenges added by the authenticator are either kept, between the
-     * challenges to send first and the challenges to send last, or removed.
+     * challenges to send first and the challenges to send last, or removed. The challenges are sent in a field each or
+     * all in one field.
      */
     private static class ChallengesValve extends ValveBase {
 
         private final boolean keepAuthenticatorChallenges;
         private final List<String> first;
         private final List<String> last;
+        private final boolean oneField;
 
-        ChallengesValve(boolean keepAuthenticatorChallenges, List<String> first, List<String> last) {
+        ChallengesValve(boolean keepAuthenticatorChallenges, List<String> first, List<String> last, boolean oneField) {
             this.keepAuthenticatorChallenges = keepAuthenticatorChallenges;
             this.first = first == null ? Collections.emptyList() : first;
             this.last = last == null ? Collections.emptyList() : last;
+            this.oneField = oneField;
         }
 
         @Override
@@ -499,9 +566,13 @@ public class TestWebSocketFrameClient extends WebSocketBaseTest {
                     challenges.addAll(response.getHeaders("WWW-Authenticate"));
                 }
                 challenges.addAll(last);
-                response.setHeader("WWW-Authenticate", challenges.get(0));
-                for (int i = 1; i < challenges.size(); i++) {
-                    response.addHeader("WWW-Authenticate", challenges.get(i));
+                if (oneField) {
+                    response.setHeader("WWW-Authenticate", String.join(", ", challenges));
+                } else {
+                    response.setHeader("WWW-Authenticate", challenges.get(0));
+                    for (int i = 1; i < challenges.size(); i++) {
+                        response.addHeader("WWW-Authenticate", challenges.get(i));
+                    }
                 }
             }
         }

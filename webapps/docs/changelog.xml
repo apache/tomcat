@@ -1431,6 +1431,13 @@
         the web application was stopped, or not at all if the session was
         opened while the web application was stopping. (dsoumis)
       </fix>
+      <fix>
+        Process each challenge separately when a server or proxy sends more than
+        one in a single <code>WWW-Authenticate</code> or
+        <code>Proxy-Authenticate</code> header, as allowed by RFC 9110 section
+        11.6.1, so that the WebSocket client can use the first one it supports.
+        Ignore any such headers that are empty. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">
