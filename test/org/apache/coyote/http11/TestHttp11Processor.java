@@ -2191,6 +2191,109 @@ public class TestHttp11Processor extends TomcatBaseTest {
 
 
     @Test
+    public void testRestrictedUserAgentChunked() throws Exception {
+        doTestRestrictedUserAgentChunked("OldAgent/1.0", true);
+    }
+
+
+    @Test
+    public void testRestrictedUserAgentChunkedOtherAgent() throws Exception {
+        doTestRestrictedUserAgentChunked("NewAgent/1.0", false);
+    }
+
+
+    private void doTestRestrictedUserAgentChunked(String userAgent, boolean restricted) throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        Assert.assertTrue(tomcat.getConnector().setProperty("restrictedUserAgents", ".*OldAgent.*"));
+
+        // No file system docBase required
+        Context ctx = getProgrammaticRootContext();
+
+        Tomcat.addServlet(ctx, "echo", new EchoBodyServlet());
+        ctx.addServletMapping("/echo", "echo");
+
+        tomcat.start();
+
+        // @formatter:off
+        String request =
+                "POST /echo HTTP/1.1" + CRLF +
+                "Host: localhost:" + getPort() + CRLF +
+                "User-Agent: " + userAgent + CRLF +
+                "Transfer-Encoding: chunked" + CRLF +
+                "Connection: close" + CRLF +
+                CRLF +
+                "5" + CRLF +
+                "hello" + CRLF +
+                "0" + CRLF +
+                CRLF;
+        // @formatter:on
+
+        Client client = new Client(tomcat.getConnector().getLocalPort());
+        client.setRequest(new String[] { request });
+
+        client.connect();
+        client.processRequest();
+
+        Assert.assertTrue(client.getResponseLine(), client.isResponse200());
+        List<String> headers = client.getResponseHeaders();
+        Assert.assertTrue(headers.toString(), headers.contains("Connection: close"));
+        if (restricted) {
+            // No HTTP/1.1 response features for a restricted user agent
+            Assert.assertFalse(headers.toString(), headers.contains("Transfer-Encoding: chunked"));
+            Assert.assertEquals("hello", client.getResponseBody());
+        } else {
+            Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("hello"));
+        }
+    }
+
+
+    @Test
+    public void testRestrictedUserAgentNoHostHttp11() throws Exception {
+        doTestRestrictedUserAgentNoHost("HTTP/1.1", true);
+    }
+
+
+    @Test
+    public void testRestrictedUserAgentNoHostHttp10() throws Exception {
+        doTestRestrictedUserAgentNoHost("HTTP/1.0", false);
+    }
+
+
+    private void doTestRestrictedUserAgentNoHost(String protocol, boolean expect400) throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        Assert.assertTrue(tomcat.getConnector().setProperty("restrictedUserAgents", ".*OldAgent.*"));
+
+        // No file system docBase required
+        Context ctx = getProgrammaticRootContext();
+
+        Tomcat.addServlet(ctx, "TesterServlet", new TesterServlet());
+        ctx.addServletMapping("/foo", "TesterServlet");
+
+        tomcat.start();
+
+        // @formatter:off
+        String request =
+                "GET /foo " + protocol + CRLF +
+                "User-Agent: OldAgent/1.0" + CRLF +
+                "Connection: close" + CRLF +
+                CRLF;
+        // @formatter:on
+
+        Client client = new Client(tomcat.getConnector().getLocalPort());
+        client.setRequest(new String[] { request });
+
+        client.connect();
+        client.processRequest();
+
+        if (expect400) {
+            Assert.assertTrue(client.getResponseLine(), client.isResponse400());
+        } else {
+            Assert.assertTrue(client.getResponseLine(), client.isResponse200());
+        }
+    }
+
+
+    @Test
     public void test100ContinueWithNoAck() throws Exception {
         Tomcat tomcat = getTomcatInstance();
 
