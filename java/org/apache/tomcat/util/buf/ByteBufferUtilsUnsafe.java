@@ -37,8 +37,10 @@ class ByteBufferUtilsUnsafe {
 
     private static final Object unsafe;
     private static final Method cleanerMethod;
-    private static final Method cleanMethod;
-    private static final Method invokeCleanerMethod;
+    /* Note: Package private to enable testing without reflection */
+    static final Method cleanMethod;
+    /* Note: Package private to enable testing without reflection */
+    static final Method invokeCleanerMethod;
 
     static {
         ByteBuffer tempBuffer = ByteBuffer.allocateDirect(0);

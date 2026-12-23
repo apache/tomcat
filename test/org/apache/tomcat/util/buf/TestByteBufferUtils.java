@@ -17,10 +17,12 @@
 package org.apache.tomcat.util.buf;
 
 import java.nio.ByteBuffer;
+import java.util.logging.Filter;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
 import org.junit.Assert;
+import org.junit.Assume;
 import org.junit.Test;
 
 import org.apache.tomcat.unittest.TesterLogValidationFilter;
@@ -40,9 +42,13 @@ public class TestByteBufferUtils {
     public void testExpandHeap() {
         ByteBuffer in = ByteBuffer.allocate(4);
         in.put(new byte[] { 1, 2, 3 });
-        ByteBuffer out = ByteBufferUtils.expand(in, 8);
-        Assert.assertFalse(out.isDirect());
-        doTestExpanded(out);
+        try (CleanFailureCounter counter = new CleanFailureCounter()) {
+            ByteBuffer out = ByteBufferUtils.expand(in, 8);
+            Assert.assertFalse(out.isDirect());
+            doTestExpanded(out);
+            // Only direct buffers can be cleaned so no attempt is made to clean the old buffer
+            Assert.assertEquals(0, counter.getCount());
+        }
     }
 
 
@@ -50,11 +56,14 @@ public class TestByteBufferUtils {
     public void testExpandDirect() {
         ByteBuffer in = ByteBuffer.allocateDirect(4);
         in.put(new byte[] { 1, 2, 3 });
-        // The old buffer is freed so it must not be used after this
-        ByteBuffer out = ByteBufferUtils.expand(in, 8);
-        Assert.assertTrue(out.isDirect());
-        doTestExpanded(out);
-        ByteBufferUtils.cleanDirectBuffer(out);
+        try (CleanFailureCounter counter = new CleanFailureCounter()) {
+            // The old buffer is freed so it must not be used after this
+            ByteBuffer out = ByteBufferUtils.expand(in, 8);
+            Assert.assertTrue(out.isDirect());
+            doTestExpanded(out);
+            ByteBufferUtils.cleanDirectBuffer(out);
+            Assert.assertEquals(0, counter.getCount());
+        }
     }
 
 
@@ -62,10 +71,29 @@ public class TestByteBufferUtils {
         Assert.assertEquals(8, out.capacity());
         // The data is copied and the buffer is ready for more
         Assert.assertEquals(3, out.position());
+        Assert.assertEquals(5, out.remaining());
         out.flip();
         byte[] data = new byte[3];
         out.get(data);
         Assert.assertArrayEquals(new byte[] { 1, 2, 3 }, data);
+    }
+
+
+    @Test
+    public void testExpandDirectCleansOldBuffer() {
+        // Only the cleaner used with Java 9 onwards reports that it cannot clean a duplicate
+        Assume.assumeTrue(ByteBufferUtilsUnsafe.invokeCleanerMethod != null);
+
+        ByteBuffer original = ByteBuffer.allocateDirect(4);
+        // A duplicate is direct but cannot be cleaned so the attempt to clean it is logged
+        ByteBuffer in = original.duplicate();
+        try (CleanFailureCounter counter = new CleanFailureCounter()) {
+            ByteBuffer out = ByteBufferUtils.expand(in, 8);
+            Assert.assertEquals(1, counter.getCount());
+            ByteBufferUtils.cleanDirectBuffer(out);
+            Assert.assertEquals(1, counter.getCount());
+        }
+        ByteBufferUtils.cleanDirectBuffer(original);
     }
 
 
@@ -78,19 +106,41 @@ public class TestByteBufferUtils {
 
     @Test
     public void testCleanHeapBufferDebug() {
-        String loggerName = ByteBufferUtilsUnsafe.class.getName();
-        // Hold a reference so the level is not lost when the logger is garbage collected
-        Logger logger = Logger.getLogger(loggerName);
-        Level level = logger.getLevel();
-        logger.setLevel(Level.ALL);
-        try {
-            String message = StringManager.getManager(ByteBufferUtilsUnsafe.class).getString("byteBufferUtils.cleaner");
-            TesterLogValidationFilter filter =
-                    TesterLogValidationFilter.add(Level.FINE, message, "IllegalArgumentException", loggerName);
+        // Without a cleaner, no attempt is made to clean the buffer so there is no failure to log
+        boolean cleanerAvailable =
+                ByteBufferUtilsUnsafe.cleanMethod != null || ByteBufferUtilsUnsafe.invokeCleanerMethod != null;
+        int expected = cleanerAvailable ? 1 : 0;
+        try (CleanFailureCounter counter = new CleanFailureCounter()) {
             ByteBufferUtils.cleanDirectBuffer(ByteBuffer.allocate(4));
-            Assert.assertEquals(1, filter.getMessageCount());
-        } finally {
-            logger.setFilter(null);
+            Assert.assertEquals(expected, counter.getCount());
+        }
+    }
+
+
+    /*
+     * Counts the failures to clean a buffer, which are logged at debug level, until it is closed.
+     */
+    private static class CleanFailureCounter implements AutoCloseable {
+
+        // Hold a reference so the level and filter are not lost when the logger is garbage collected
+        private final Logger logger = Logger.getLogger(ByteBufferUtilsUnsafe.class.getName());
+        private final Level level = logger.getLevel();
+        private final Filter filter = logger.getFilter();
+        private final TesterLogValidationFilter counter;
+
+        CleanFailureCounter() {
+            logger.setLevel(Level.ALL);
+            String message = StringManager.getManager(ByteBufferUtilsUnsafe.class).getString("byteBufferUtils.cleaner");
+            counter = TesterLogValidationFilter.add(Level.FINE, message, "IllegalArgumentException", logger.getName());
+        }
+
+        int getCount() {
+            return counter.getMessageCount();
+        }
+
+        @Override
+        public void close() {
+            logger.setFilter(filter);
             logger.setLevel(level);
         }
     }
