@@ -1885,24 +1885,25 @@ public class DefaultServlet extends HttpServlet {
 
         StringBuilder sb = new StringBuilder();
 
+        String directoryWebappPath = resource.getWebappPath();
+
         sb.append("<?xml version=\"1.0\"?>");
         sb.append("<listing ");
         sb.append(" contextPath='");
         sb.append(Escape.xml(contextPath));
         sb.append('\'');
         sb.append(" directory='");
-        sb.append(Escape.xml(resource.getName()));
+        sb.append(Escape.xml(directoryWebappPath));
         sb.append("' ");
-        sb.append(" hasParent='").append(!resource.getName().equals("/"));
+        sb.append(" hasParent='").append(!directoryWebappPath.equals("/"));
         sb.append("'>");
 
         sb.append("<entries>");
 
-        String[] entries = resources.list(resource.getWebappPath());
+        String[] entries = resources.list(directoryWebappPath);
 
         // rewriteUrl(contextPath) is expensive. cache result for later reuse
         String rewrittenContextPath = rewriteUrl(contextPath);
-        String directoryWebappPath = resource.getWebappPath();
 
         for (String entry : entries) {
 

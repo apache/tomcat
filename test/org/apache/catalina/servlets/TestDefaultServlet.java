@@ -1053,6 +1053,45 @@ public class TestDefaultServlet extends TomcatBaseTest {
     }
 
     @Test
+    public void testXmlDirectoryListingDirectory() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        File appDir = new File(getTemporaryDirectory(), "xml-listing");
+        File subDir = new File(appDir, "sub");
+        Assert.assertTrue(subDir.mkdirs());
+        File webInfDir = new File(appDir, "WEB-INF");
+        Assert.assertTrue(webInfDir.mkdirs());
+        addDeleteOnTearDown(appDir);
+        try (Writer w = new OutputStreamWriter(new FileOutputStream(new File(webInfDir, "listing.xsl")),
+                StandardCharsets.UTF_8)) {
+            w.write("<?xml version=\"1.0\"?>" +
+                    "<xsl:stylesheet version=\"1.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\">" +
+                    "<xsl:output method=\"text\"/>" +
+                    "<xsl:template match=\"listing\">" +
+                    "[<xsl:value-of select=\"@directory\"/>][<xsl:value-of select=\"@hasParent\"/>]" +
+                    "</xsl:template>" +
+                    "</xsl:stylesheet>");
+        }
+
+        Context ctxt = tomcat.addContext("", appDir.getAbsolutePath());
+
+        Wrapper defaultServlet = Tomcat.addServlet(ctxt, "default", new DefaultServlet());
+        defaultServlet.addInitParameter("listings", "true");
+        defaultServlet.addInitParameter("contextXsltFile", "/WEB-INF/listing.xsl");
+
+        ctxt.addServletMapping("/", "default");
+
+        tomcat.start();
+
+        // Same directory and parent as the HTML listing
+        ByteChunk out = getUrl("http://localhost:" + getPort() + "/");
+        Assert.assertEquals("[/][false]", out.toString());
+
+        out = getUrl("http://localhost:" + getPort() + "/sub/");
+        Assert.assertEquals("[/sub/][true]", out.toString());
+    }
+
+    @Test
     public void testDirectoryListing() throws Exception {
         Tomcat tomcat = getTomcatInstance();
 
