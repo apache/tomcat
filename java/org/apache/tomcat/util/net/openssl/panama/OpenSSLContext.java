@@ -773,9 +773,10 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                 try {
                     if (!checkConf(openSslConf)) {
                         log.error(sm.getString("openssl.errCheckConf"));
+                        throw new Exception(sm.getString("openssl.errCheckConf"));
                     }
                 } catch (Exception e) {
-                    log.error(sm.getString("openssl.errCheckConf"), e);
+                    throw new Exception(sm.getString("openssl.errCheckConf"), e);
                 }
                 if (log.isTraceEnabled()) {
                     log.trace(sm.getString("openssl.applyConf"));
@@ -783,9 +784,10 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                 try {
                     if (!applyConf(openSslConf)) {
                         log.error(sm.getString("openssl.errApplyConf"));
+                        throw new SSLException(sm.getString("openssl.errApplyConf"));
                     }
                 } catch (Exception e) {
-                    log.error(sm.getString("openssl.errApplyConf"), e);
+                    throw new SSLException(sm.getString("openssl.errApplyConf"), e);
                 }
                 // Reconfigure the enabled protocols using both the version bounds and option bits
                 long minProto = SSL_CTX_get_min_proto_version(state.sslCtx);
