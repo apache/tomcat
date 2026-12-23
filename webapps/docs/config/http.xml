@@ -1891,7 +1891,7 @@
       <p>The type of keystore file to be used for the server certificate.
       If not specified, the value of the system property
       <code>javax.net.ssl.keyStoreType</code> is used. If neither this attribute
-      nor the system property are set, a default value of "<code>JKS</code>". is
+      nor the system property are set, a default value of "<code>JKS</code>" is
       used. See the notes on <a href="#Key_store_types">key store types</a>
       below.</p>
     </attribute>
