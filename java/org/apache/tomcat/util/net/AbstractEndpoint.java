@@ -1807,17 +1807,20 @@ public abstract class AbstractEndpoint<S, U> {
                 if (getLog().isTraceEnabled()) {
                     getLog().trace("Socket unlock completed for:" + unlockAddress);
                 }
-            }
-            // Wait for up to 1000ms for acceptor thread to unlock. Particularly
-            // for the unit tests, we want to exit this loop as quickly as
-            // possible. However, we also don't want to trigger excessive CPU
-            // usage if the unlock takes longer than expected. Therefore, we
-            // initially wait for the unlock in a tight loop but if that takes
-            // more than 1ms we start using short sleeps to reduce CPU usage.
-            long startTime = System.nanoTime();
-            while (startTime + 1_000_000_000 > System.nanoTime() && acceptor.getState() == AcceptorState.RUNNING) {
-                if (startTime + 1_000_000 < System.nanoTime()) {
-                    Thread.sleep(1);
+
+                // Keep the socket open while waiting for the acceptor. With SO_LINGER(0), closing it earlier
+                // can reset the connection before accept() returns on macOS with the firewall enabled.
+                // Wait for up to 1000ms for acceptor thread to unlock. Particularly
+                // for the unit tests, we want to exit this loop as quickly as
+                // possible. However, we also don't want to trigger excessive CPU
+                // usage if the unlock takes longer than expected. Therefore, we
+                // initially wait for the unlock in a tight loop but if that takes
+                // more than 1ms we start using short sleeps to reduce CPU usage.
+                long startTime = System.nanoTime();
+                while (startTime + 1_000_000_000 > System.nanoTime() && acceptor.getState() == AcceptorState.RUNNING) {
+                    if (startTime + 1_000_000 < System.nanoTime()) {
+                        Thread.sleep(1);
+                    }
                 }
             }
         } catch (Throwable t) {
