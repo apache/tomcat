@@ -624,6 +624,40 @@ abstract class FairBlockingQueueBase {
         Assertions.assertEquals("last", queue.poll());
     }
 
+    /*
+     * The queue hands an item over to an asynchronous poll before it signals
+     * the waiter and, on some platforms, only signals it once the queue lock
+     * has been released. The item has to be readable without that signal.
+     */
+    @Test
+    void deliveredItemIsReadableBeforeTheWaiterIsSignalled() {
+        FairBlockingQueue<String> queue = new FairBlockingQueue<>();
+        Future<String> future = queue.pollAsync(); // registers a waiter
+        @SuppressWarnings("unchecked")
+        FairBlockingQueue<String>.ItemFuture<String> itemFuture =
+                (FairBlockingQueue<String>.ItemFuture<String>) future;
+        Assertions.assertNull(itemFuture.getDeliveredItem(), "nothing has been handed over yet");
+
+        // Hand the item over as offer() does, without the signal that follows
+        FairBlockingQueue<String>.ExchangeCountDownLatch<String> latch = queue.waiters.poll();
+        latch.setItem("item");
+
+        Assertions.assertEquals(1, latch.getCount(), "the waiter has not been signalled");
+        Assertions.assertEquals("item", itemFuture.getDeliveredItem());
+    }
+
+    @Test
+    void deliveredItemOfAnImmediatelyCompletedAsyncPollIsReadable() {
+        FairBlockingQueue<String> queue = new FairBlockingQueue<>();
+        queue.offer("item");
+        Future<String> future = queue.pollAsync(); // completes right away
+        @SuppressWarnings("unchecked")
+        FairBlockingQueue<String>.ItemFuture<String> itemFuture =
+                (FairBlockingQueue<String>.ItemFuture<String>) future;
+
+        Assertions.assertEquals("item", itemFuture.getDeliveredItem());
+    }
+
     /* Spins until the condition holds, or fails after a generous deadline.
        No sleep decides any outcome: the conditions awaited are the waiter's
        own queue registration and the interrupt flag transitions driven by
