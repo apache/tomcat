@@ -587,6 +587,11 @@
         <code>DEFAULT</code> when a welcome file is mapped to the default
         servlet. (abernal)
       </fix>
+      <fix>
+        Send a 302 response when a CGI script provides a <code>Location</code>
+        header without a <code>Status</code> header, as required by RFC 3875.
+        (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
