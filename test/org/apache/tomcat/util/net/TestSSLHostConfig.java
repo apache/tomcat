@@ -621,12 +621,14 @@ public class TestSSLHostConfig {
                 for (Type type : Type.values()) {
                     SSLHostConfig hc = new SSLHostConfig();
                     property.set(hc);
+                    if (property.configType == null) {
+                        Assert.assertNull(property.name, hc.getConfigType());
+                    } else {
+                        Assert.assertEquals(property.name, property.configType.name(), hc.getConfigType());
+                    }
                     boolean accepted = property.configType == null || property.configType == type;
                     Assert.assertEquals(property.name + " then configuration " + type, Boolean.valueOf(accepted),
                             Boolean.valueOf(hc.setProperty("test", type)));
-                    if (property.configType != null) {
-                        Assert.assertEquals(property.name, property.configType.name(), hc.getConfigType());
-                    }
                     if (!accepted) {
                         refused++;
                     }
@@ -644,6 +646,28 @@ public class TestSSLHostConfig {
             // Something is logged when, and only when, a property is refused
             Assert.assertEquals(refused, log.getMessages().size());
         }
+    }
+
+
+    @Test
+    public void testConfigurationTypeNotKnown() {
+        // The type is not known until a property that is specific to JSSE or to OpenSSL is set
+        SSLHostConfig hc = new SSLHostConfig();
+        Assert.assertNull(hc.getConfigType());
+
+        // Certificates in PEM files can be used with JSSE and with OpenSSL
+        SSLHostConfigCertificate certificate = new SSLHostConfigCertificate(hc, SSLHostConfigCertificate.Type.RSA);
+        certificate.setCertificateFile("certificate.pem");
+        certificate.setCertificateKeyFile("key.pem");
+        hc.addCertificate(certificate);
+        Assert.assertNull(hc.getConfigType());
+
+        // The type of the trust configuration is separate
+        hc.setTruststorePassword("truststore-password");
+        Assert.assertNull(hc.getConfigType());
+
+        hc.setSslProtocol("TLS");
+        Assert.assertEquals("JSSE", hc.getConfigType());
     }
 
 

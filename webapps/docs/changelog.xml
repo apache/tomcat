@@ -1149,6 +1149,12 @@
         firewall enabled. Pull request <pr>1374</pr> provided by Carsten
         Bartelt. (abernal)
       </fix>
+      <fix>
+        Avoid a <code>NullPointerException</code> when the
+        <code>configType</code> attribute of an <code>SSLHostConfig</code> is
+        read via JMX before an attribute that is specific to JSSE or to OpenSSL
+        has been configured. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
