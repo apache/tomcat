@@ -1544,6 +1544,31 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
 
     abstract class StreamInputBuffer implements InputBuffer {
 
+        private volatile boolean resetErrorDispatched;
+
+        /*
+         * Notifies the application, via the ReadListener, WriteListener and/or AsyncListener, that the client has reset
+         * the stream or that the connection has been closed.
+         */
+        final void dispatchResetError() {
+            /*
+             * There is a potential race between a reset being received by the Http2UpgradeHandler and the
+             * StreamProcessor recycling the Stream. The use of recycledLock ensures that an attempt is not made to
+             * notify the application after the Stream has been recycled.
+             */
+            if (!recycled && !resetErrorDispatched) {
+                synchronized (recycledLock) {
+                    if (!recycled && !resetErrorDispatched) {
+                        resetErrorDispatched = true;
+                        getCoyoteRequest().setAttribute(RequestDispatcher.ERROR_EXCEPTION,
+                                new IOException(sm.getString("stream.clientReset")));
+                        coyoteRequest.action(ActionCode.DISPATCH_ERROR, null);
+                        coyoteRequest.action(ActionCode.DISPATCH_EXECUTE, null);
+                    }
+                }
+            }
+        }
+
         abstract void receiveReset();
 
         abstract void swallowUnread() throws IOException;
@@ -1608,7 +1633,6 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
         private volatile Long readTimeoutExpiry;
         private volatile boolean closed;
         private volatile boolean resetReceived;
-        private volatile boolean resetErrorDispatched;
 
         private int endOfInput() throws IOException {
             // Closed or reset while the application is still reading is not a clean end of input
@@ -1910,23 +1934,7 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
                 readStateLock.unlock();
             }
 
-            /*
-             * There is a potential race between a reset being received by the Http2UpgradeHandler and the
-             * StreamProcessor recycling the Stream. The use of recycledLock ensures that an attempt is not made to
-             * notify the ReadListener after the Stream has been recycled.
-             */
-            if (!recycled && !resetErrorDispatched) {
-                synchronized (recycledLock) {
-                    if (!recycled && !resetErrorDispatched) {
-                        resetErrorDispatched = true;
-                        // Trigger ReadListener.onError()
-                        getCoyoteRequest().setAttribute(RequestDispatcher.ERROR_EXCEPTION,
-                                new IOException(sm.getString("stream.clientResetRequest")));
-                        coyoteRequest.action(ActionCode.DISPATCH_ERROR, null);
-                        coyoteRequest.action(ActionCode.DISPATCH_EXECUTE, null);
-                    }
-                }
-            }
+            dispatchResetError();
         }
 
         @Override
@@ -2027,7 +2035,16 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
 
         @Override
         void receiveReset() {
-            // NO-OP
+            /*
+             * The request body, if any, has already been read so there is no read to cancel.
+             *
+             * This class is also used for pushed streams. A client may reset a pushed stream as soon as it receives the
+             * PUSH_PROMISE frame, at which point the StreamProcessor may not have been fully constructed. Therefore,
+             * only notify the application for the HTTP/1.1 upgrade stream.
+             */
+            if (HTTP_UPGRADE_STREAM.equals(getIdentifier())) {
+                dispatchResetError();
+            }
         }
 
         @Override

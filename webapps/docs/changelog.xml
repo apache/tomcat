@@ -1216,6 +1216,12 @@
         connection after sending the request, the response was lost.
         (abernal)
       </fix>
+      <fix>
+        When a client resets the HTTP/2 stream created by an HTTP/1.1 upgrade,
+        or closes the connection, notify the application if asynchronous
+        processing is in progress. This is consistent with all other streams
+        created by the client. (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
