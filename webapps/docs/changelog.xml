@@ -716,6 +716,11 @@
       <update>
         Remove support for HTTP 0.9. (markt)
       </update>
+      <update>
+        Remove the deprecated <code>socket.performanceConnectionTime</code>,
+        <code>socket.performanceLatency</code> and
+        <code>socket.performanceBandwidth</code> connector attributes. (dsoumis)
+      </update>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
       <fix>
         When processing HTTP/2 <code>WINDOW_UPDATE</code> frames for a stream

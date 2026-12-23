@@ -931,21 +931,6 @@
         <p>This is equivalent to standard attribute
         <strong>connectionTimeout</strong>.</p>
       </attribute>
-      <attribute name="socket.performanceConnectionTime" required="false">
-        <p>(int)This attribute is deprecated and is ignored. The Java socket
-        performance preferences it was used to configure have never had any
-        effect. This attribute will be removed in Tomcat 12.</p>
-      </attribute>
-      <attribute name="socket.performanceLatency" required="false">
-        <p>(int)This attribute is deprecated and is ignored. The Java socket
-        performance preferences it was used to configure have never had any
-        effect. This attribute will be removed in Tomcat 12.</p>
-      </attribute>
-      <attribute name="socket.performanceBandwidth" required="false">
-        <p>(int)This attribute is deprecated and is ignored. The Java socket
-        performance preferences it was used to configure have never had any
-        effect. This attribute will be removed in Tomcat 12.</p>
-      </attribute>
       <attribute name="socket.unlockTimeout" required="false">
         <p>(int) The timeout for a socket unlock. When a connector is stopped,
         it will try to release the acceptor thread by opening a connector to

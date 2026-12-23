@@ -143,33 +143,6 @@ public class SocketProperties {
     protected Integer soTimeout = Integer.valueOf(20000);
 
     /**
-     * Unused. Socket performance preferences have never had any effect and the Java methods that set them are
-     * deprecated for removal as of Java 26.
-     *
-     * @deprecated Unused. This field will be removed in Tomcat 12.
-     */
-    @Deprecated
-    protected Integer performanceConnectionTime = null;
-
-    /**
-     * Unused. Socket performance preferences have never had any effect and the Java methods that set them are
-     * deprecated for removal as of Java 26.
-     *
-     * @deprecated Unused. This field will be removed in Tomcat 12.
-     */
-    @Deprecated
-    protected Integer performanceLatency = null;
-
-    /**
-     * Unused. Socket performance preferences have never had any effect and the Java methods that set them are
-     * deprecated for removal as of Java 26.
-     *
-     * @deprecated Unused. This field will be removed in Tomcat 12.
-     */
-    @Deprecated
-    protected Integer performanceBandwidth = null;
-
-    /**
      * The minimum frequency of the timeout interval to avoid excess load from the poller during high traffic
      */
     protected long timeoutInterval = 1000;
@@ -263,39 +236,6 @@ public class SocketProperties {
      */
     public boolean getOoBInline() {
         return ooBInline == null ? false : ooBInline.booleanValue();
-    }
-
-    /**
-     * Returns the performance preference for bandwidth.
-     * @return the bandwidth preference value
-     *
-     * @deprecated Unused. Socket performance preferences have no effect. This method will be removed in Tomcat 12.
-     */
-    @Deprecated
-    public int getPerformanceBandwidth() {
-        return performanceBandwidth == null ? 0 : performanceBandwidth.intValue();
-    }
-
-    /**
-     * Returns the performance preference for connection time.
-     * @return the connection time preference value
-     *
-     * @deprecated Unused. Socket performance preferences have no effect. This method will be removed in Tomcat 12.
-     */
-    @Deprecated
-    public int getPerformanceConnectionTime() {
-        return performanceConnectionTime == null ? 0 : performanceConnectionTime.intValue();
-    }
-
-    /**
-     * Returns the performance preference for latency.
-     * @return the latency preference value
-     *
-     * @deprecated Unused. Socket performance preferences have no effect. This method will be removed in Tomcat 12.
-     */
-    @Deprecated
-    public int getPerformanceLatency() {
-        return performanceLatency == null ? 0 : performanceLatency.intValue();
     }
 
     /**
@@ -427,17 +367,6 @@ public class SocketProperties {
     }
 
     /**
-     * Sets the performance preference for connection time.
-     * @param performanceConnectionTime the connection time preference value
-     *
-     * @deprecated Unused. Socket performance preferences have no effect. This method will be removed in Tomcat 12.
-     */
-    @Deprecated
-    public void setPerformanceConnectionTime(int performanceConnectionTime) {
-        this.performanceConnectionTime = Integer.valueOf(performanceConnectionTime);
-    }
-
-    /**
      * Sets the socket send buffer size in bytes.
      * @param txBufSize the send buffer size
      */
@@ -491,28 +420,6 @@ public class SocketProperties {
      */
     public void setRxBufSize(int rxBufSize) {
         this.rxBufSize = Integer.valueOf(rxBufSize);
-    }
-
-    /**
-     * Sets the performance preference for latency.
-     * @param performanceLatency the latency preference value
-     *
-     * @deprecated Unused. Socket performance preferences have no effect. This method will be removed in Tomcat 12.
-     */
-    @Deprecated
-    public void setPerformanceLatency(int performanceLatency) {
-        this.performanceLatency = Integer.valueOf(performanceLatency);
-    }
-
-    /**
-     * Sets the performance preference for bandwidth.
-     * @param performanceBandwidth the bandwidth preference value
-     *
-     * @deprecated Unused. Socket performance preferences have no effect. This method will be removed in Tomcat 12.
-     */
-    @Deprecated
-    public void setPerformanceBandwidth(int performanceBandwidth) {
-        this.performanceBandwidth = Integer.valueOf(performanceBandwidth);
     }
 
     /**
