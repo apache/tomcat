@@ -1209,6 +1209,13 @@
         encoding were rejected and HTTP/1.1 requests from such a user agent
         without a <code>Host</code> header were accepted. (abernal)
       </fix>
+      <fix>
+        When a chunked request body is read with a <code>ReadListener</code> on
+        a container thread, do not process the connection again from within
+        the read of the last chunk. If the client closed its side of the
+        connection after sending the request, the response was lost.
+        (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">

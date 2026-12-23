@@ -16,6 +16,7 @@
  */
 package org.apache.catalina.nonblocking;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -66,6 +67,7 @@ import org.apache.catalina.startup.SimpleHttpClient;
 import org.apache.catalina.startup.TesterServlet;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.startup.TomcatBaseTest;
+import org.apache.catalina.util.IOTools;
 import org.apache.catalina.valves.TesterAccessLogValve;
 import org.apache.coyote.InputBuffer;
 import org.apache.coyote.Request;
@@ -674,6 +676,49 @@ public class TestNonBlockingAPI extends TomcatBaseTest {
 
         Assert.assertTrue(client.isResponse200());
         Assert.assertTrue(client.isResponseBodyOK());
+    }
+
+
+    @Test
+    public void testNonBlockingReadChunkedContainerThreadHalfClose() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        // No file system docBase required
+        Context ctx = getProgrammaticRootContext();
+
+        NBReadServlet servlet = new NBReadServlet(false, false, null);
+        String servletName = NBReadServlet.class.getName();
+        Tomcat.addServlet(ctx, servletName, servlet);
+        ctx.addServletMapping("/", servletName);
+
+        tomcat.start();
+
+        // @formatter:off
+        String request =
+                "POST / HTTP/1.1" + CRLF +
+                "Host: localhost:" + getPort() + CRLF +
+                "Transfer-Encoding: chunked" + CRLF +
+                CRLF +
+                "14" + CRLF +
+                "012345678901FINISHED" + CRLF +
+                "0" + CRLF +
+                CRLF;
+        // @formatter:on
+
+        try (Socket socket = new Socket("localhost", getPort())) {
+            socket.setSoTimeout(10000);
+            OutputStream os = socket.getOutputStream();
+            os.write(request.getBytes(StandardCharsets.ISO_8859_1));
+            os.flush();
+            socket.shutdownOutput();
+
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            IOTools.flow(socket.getInputStream(), baos);
+            String response = new String(baos.toByteArray(), StandardCharsets.ISO_8859_1);
+            Assert.assertTrue(response, response.startsWith("HTTP/1.1 200"));
+            int bodyStart = response.indexOf(CRLF + CRLF);
+            Assert.assertTrue(response, bodyStart > 0 && response.substring(bodyStart).contains("OK"));
+        }
     }
 
 
