@@ -17,6 +17,7 @@
 package org.apache.tomcat.util.net.openssl;
 
 import java.lang.reflect.Method;
+import java.security.KeyManagementException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -37,6 +38,7 @@ import org.junit.runners.Parameterized.Parameter;
 
 import org.apache.catalina.Lifecycle;
 import org.apache.catalina.LifecycleEvent;
+import org.apache.catalina.LifecycleException;
 import org.apache.catalina.LifecycleListener;
 import org.apache.catalina.connector.Connector;
 import org.apache.catalina.core.AprLifecycleListener;
@@ -204,15 +206,34 @@ public class TestOpenSSLConf extends TomcatBaseTest {
 
 
     @Test
-    public void testInvalidOpenSSLConfCommandIsNonFatal() throws Exception {
+    public void testInvalidOpenSSLConfCommandIsFatal() throws Exception {
         initOpenSSL();
         OpenSSLConf conf = new OpenSSLConf();
         conf.addCmd(new OpenSSLConfCmd("UnknownCommand", "value"));
         getTomcatInstance().getConnector().findSslHostConfigs()[0].setOpenSslConf(conf);
+        // A command that fails checkConf must be fatal for both the
+        // tomcat-native (JNI) and FFM implementations: starting Tomcat
+        // must fail instead of silently continuing with the command ignored.
         try (TomcatBaseTest.LogCapture log = attachLogCapture(Level.SEVERE,
+                "org.apache.tomcat.util.net.openssl.OpenSSLContext",
                 "org.apache.tomcat.util.net.openssl.panama.OpenSSLContext")) {
-            getTomcatInstance().start();
-            Assert.assertTrue(log.containsText("UnknownCommand"));
+            try {
+                getTomcatInstance().start();
+                Assert.fail("Expected LifecycleException for invalid OpenSSLConf command");
+            } catch (LifecycleException e) {
+                boolean sslContextFailure = false;
+                for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+                    if (cause instanceof KeyManagementException) {
+                        sslContextFailure = true;
+                        break;
+                    }
+                }
+                Assert.assertTrue("Expected SSL context initialization to fail, got: " + e, sslContextFailure);
+            }
+            // Both implementations log the check failure via openssl.errCheckConf;
+            // the command name itself is only logged by the FFM implementation
+            // (tomcat-native's SSLConf.check throws instead).
+            Assert.assertTrue(log.containsText("Error during OpenSSLConf check"));
         }
     }
 
