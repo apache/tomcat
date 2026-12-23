@@ -26,7 +26,7 @@ public class TestByteBufferHolder {
     @Test
     public void testFlip() {
         ByteBuffer buf = ByteBuffer.allocate(8);
-        buf.put((byte) 1);
+        buf.put(new byte[] { 1, 2 });
         ByteBufferHolder holder = new ByteBufferHolder(buf, false);
         Assert.assertSame(buf, holder.getBuf());
         Assert.assertFalse(holder.isFlipped());
@@ -34,11 +34,13 @@ public class TestByteBufferHolder {
         Assert.assertTrue(holder.flip());
         Assert.assertTrue(holder.isFlipped());
         Assert.assertEquals(0, buf.position());
-        Assert.assertEquals(1, buf.limit());
+        Assert.assertEquals(2, buf.limit());
 
-        // Only the first call flips the buffer
+        // Only the first call flips the buffer so data that has been read is not made available again
+        Assert.assertEquals(1, buf.get());
         Assert.assertFalse(holder.flip());
-        Assert.assertEquals(1, buf.limit());
+        Assert.assertEquals(1, buf.position());
+        Assert.assertEquals(2, buf.limit());
     }
 
 
