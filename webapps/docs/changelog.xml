@@ -1195,7 +1195,7 @@
       <fix>
         <bug>70420</bug>: Fix a delay of up to two seconds when shutting down
         an idle NIO connector bound to a non-loopback address with the macOS
-        firewall enabled. Patch submitted by Carsten Bartelt (itd-cba).
+        firewall enabled. Patch submitted by Carsten Bartelt.
       </fix>
       <fix>
         Release the references that a recycled <code>B2CConverter</code> held to
