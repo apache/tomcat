@@ -287,7 +287,7 @@ public class DigestAuthenticator extends AuthenticatorBase {
 
         // Ignore the new setting if any of the algorithms are invalid
         for (String algorithm : algorithmsArray) {
-            AuthDigest authDigest = PERMITTED_ALGORITHMS.get(algorithm);
+            AuthDigest authDigest = PERMITTED_ALGORITHMS.get(algorithm.strip());
             if (authDigest == null) {
                 log.warn(sm.getString("digestAuthenticator.invalidAlgorithm", algorithmsString, algorithm));
                 return;
