@@ -253,43 +253,17 @@ public class TestSendFile extends TomcatBaseTest {
      */
     @Test
     public void testKeepAliveTimeoutAfterPendingSendfile() throws Exception {
-        Tomcat tomcat = getTomcatInstance();
-        tomcat.getConnector().setProperty("connectionTimeout", "3000");
-        tomcat.getConnector().setProperty("keepAliveTimeout", "20000");
-
-        Context ctx = tomcat.addContext("", TEMP_DIR);
-        // Large enough that sendfile can't complete while the client isn't reading
-        File file = generateFile(TEMP_DIR, "-keepalive", 64 * 1024 * 1024);
-        addDeleteOnTearDown(file);
-        Tomcat.addServlet(ctx, "test", new WritingServlet(file));
-        ctx.addServletMapping("/", "test");
-
-        tomcat.start();
+        File file = startPendingSendfileTest(3000, 20000, "-keepalive", 64 * 1024 * 1024);
 
         try (Socket s = new Socket("localhost", getPort())) {
             long requestTime = System.nanoTime();
-            s.getOutputStream().write(("GET /test HTTP/1.1\r\nHost: localhost\r\n\r\n").getBytes(
-                    StandardCharsets.ISO_8859_1));
-            s.getOutputStream().flush();
+            sendRequest(s);
 
             // Let the server block on a pending sendfile, then drain the response
             Thread.sleep(1000);
             InputStream is = s.getInputStream();
             s.setSoTimeout(10000);
-            byte[] buf = new byte[65536];
-            long total = 0;
-            long expected = file.length();
-            StringBuilder hdr = new StringBuilder();
-            // Read headers
-            int b;
-            while (!hdr.toString().endsWith("\r\n\r\n") && (b = is.read()) != -1) {
-                hdr.append((char) b);
-            }
-            while (total < expected) {
-                int n = is.read(buf);
-                Assert.assertTrue("Premature EOF after [" + total + "] bytes", n > 0);
-                total += n;
-            }
+            readResponse(is, file.length());
 
             // Response complete. Connection is idle. connectionTimeout (3s) has been exceeded (measured from the
             // request) after 4s but keepAliveTimeout (20s) has not. The connection must still be open.
@@ -312,56 +286,77 @@ public class TestSendFile extends TomcatBaseTest {
      */
     @Test
     public void testKeepAliveTimeoutStartsAfterPendingSendfile() throws Exception {
-        Tomcat tomcat = getTomcatInstance();
-        tomcat.getConnector().setProperty("connectionTimeout", "30000");
-        tomcat.getConnector().setProperty("keepAliveTimeout", "3000");
-
-        Context ctx = tomcat.addContext("", TEMP_DIR);
-        // Large enough that sendfile can't complete while the client isn't reading
-        File file = generateFile(TEMP_DIR, "-keepalive-start", 32 * 1024 * 1024);
-        addDeleteOnTearDown(file);
-        Tomcat.addServlet(ctx, "test", new WritingServlet(file));
-        ctx.addServletMapping("/", "test");
-
-        tomcat.start();
+        File file = startPendingSendfileTest(30000, 3000, "-keepalive-start", 32 * 1024 * 1024);
 
         try (Socket s = new Socket("localhost", getPort())) {
-            s.getOutputStream().write(("GET /test HTTP/1.1\r\nHost: localhost\r\n\r\n").getBytes(
-                    StandardCharsets.ISO_8859_1));
-            s.getOutputStream().flush();
+            sendRequest(s);
 
             // The transfer takes longer than keepAliveTimeout because the client does not read
             Thread.sleep(3500);
 
             InputStream is = s.getInputStream();
             s.setSoTimeout(10000);
-            byte[] buf = new byte[65536];
-            long total = 0;
-            long expected = file.length();
-            StringBuilder hdr = new StringBuilder();
-            int b;
-            while (!hdr.toString().endsWith("\r\n\r\n") && (b = is.read()) != -1) {
-                hdr.append((char) b);
-            }
-            while (total < expected) {
-                int n = is.read(buf);
-                Assert.assertTrue("Premature EOF after [" + total + "] bytes", n > 0);
-                total += n;
-            }
+            readResponse(is, file.length());
 
             // The Poller checks for timeouts every second so a connection timed out from the request would be
-            // closed within a second of the end of the transfer
-            s.setSoTimeout(1500);
-            try {
-                int r = is.read();
-                Assert.fail("Server closed the connection as soon as the transfer completed (read returned " + r + ")");
-            } catch (SocketTimeoutException expectedTimeout) {
-                // Connection still open - expected
-            }
+            // closed within a second of the end of the transfer. Wait for longer than that before the next request.
+            Thread.sleep(1500);
+            sendRequest(s);
+            String headers = readResponse(is, file.length());
+            Assert.assertTrue(headers, headers.startsWith("HTTP/1.1 200"));
 
-            // keepAliveTimeout runs from the end of the transfer and then the connection is closed
-            s.setSoTimeout(5000);
+            // keepAliveTimeout runs from the end of the last response and then the connection is closed
+            s.setSoTimeout(7000);
             Assert.assertEquals("Connection not closed by keepAliveTimeout", -1, is.read());
         }
+    }
+
+
+    /*
+     * Starts Tomcat with a servlet that uses sendfile to send a file. The file needs to be large enough that sendfile
+     * can't complete while the client isn't reading.
+     */
+    private File startPendingSendfileTest(int connectionTimeout, int keepAliveTimeout, String fileSuffix, int fileSize)
+            throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        tomcat.getConnector().setProperty("connectionTimeout", Integer.toString(connectionTimeout));
+        tomcat.getConnector().setProperty("keepAliveTimeout", Integer.toString(keepAliveTimeout));
+
+        Context ctx = tomcat.addContext("", TEMP_DIR);
+        File file = generateFile(TEMP_DIR, fileSuffix, fileSize);
+        addDeleteOnTearDown(file);
+        Tomcat.addServlet(ctx, "test", new WritingServlet(file));
+        ctx.addServletMapping("/", "test");
+
+        tomcat.start();
+
+        return file;
+    }
+
+
+    private static void sendRequest(Socket s) throws IOException {
+        s.getOutputStream().write(("GET /test HTTP/1.1\r\nHost: localhost\r\n\r\n").getBytes(
+                StandardCharsets.ISO_8859_1));
+        s.getOutputStream().flush();
+    }
+
+
+    /*
+     * Reads a response that has a body of the expected length and returns the response headers.
+     */
+    private static String readResponse(InputStream is, long expected) throws IOException {
+        StringBuilder hdr = new StringBuilder();
+        int b;
+        while (!hdr.toString().endsWith("\r\n\r\n") && (b = is.read()) != -1) {
+            hdr.append((char) b);
+        }
+        byte[] buf = new byte[65536];
+        long total = 0;
+        while (total < expected) {
+            int n = is.read(buf);
+            Assert.assertTrue("Premature EOF after [" + total + "] bytes", n > 0);
+            total += n;
+        }
+        return hdr.toString();
     }
 }
