@@ -2109,8 +2109,10 @@ public abstract class AbstractEndpoint<S, U> {
                     getLog().trace("Socket unlock completed for:" + unlockAddress);
                 }
 
-                // Keep the socket open while waiting for the acceptor. With SO_LINGER(0), closing it earlier
-                // can reset the connection before accept() returns on macOS with the firewall enabled.
+                // Keep the socket open while waiting for the acceptor. With
+                // SO_LINGER(0), closing it earlier can reset the connection
+                // before accept() returns on macOS with the firewall enabled.
+                //
                 // Wait for up to 1000ms for acceptor thread to unlock. Particularly
                 // for the unit tests, we want to exit this loop as quickly as
                 // possible. However, we also don't want to trigger excessive CPU
