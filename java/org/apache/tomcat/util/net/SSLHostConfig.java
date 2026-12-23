@@ -502,12 +502,10 @@ public class SSLHostConfig implements Serializable {
     // ------------------------------------------- Nested configuration elements
 
     private void registerDefaultCertificate() {
-        if (defaultCertificate == null) {
-            SSLHostConfigCertificate defaultCertificate =
-                    new SSLHostConfigCertificate(this, SSLHostConfigCertificate.Type.UNDEFINED);
-            addCertificate(defaultCertificate);
-            this.defaultCertificate = defaultCertificate;
-        }
+        SSLHostConfigCertificate defaultCertificate =
+                new SSLHostConfigCertificate(this, SSLHostConfigCertificate.Type.UNDEFINED);
+        addCertificate(defaultCertificate);
+        this.defaultCertificate = defaultCertificate;
     }
 
 
