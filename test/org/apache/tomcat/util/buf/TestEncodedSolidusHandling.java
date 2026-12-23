@@ -26,13 +26,21 @@ public class TestEncodedSolidusHandling {
         for (EncodedSolidusHandling value : EncodedSolidusHandling.values()) {
             Assert.assertSame(value, EncodedSolidusHandling.fromString(value.getValue()));
         }
+        // The values used in the configuration
+        Assert.assertEquals("decode", EncodedSolidusHandling.DECODE.getValue());
+        Assert.assertEquals("reject", EncodedSolidusHandling.REJECT.getValue());
         Assert.assertEquals("passthrough", EncodedSolidusHandling.PASS_THROUGH.getValue());
+        Assert.assertSame(EncodedSolidusHandling.DECODE, EncodedSolidusHandling.fromString("decode"));
+        Assert.assertSame(EncodedSolidusHandling.REJECT, EncodedSolidusHandling.fromString("reject"));
+        Assert.assertSame(EncodedSolidusHandling.PASS_THROUGH, EncodedSolidusHandling.fromString("passthrough"));
     }
 
 
     @Test
     public void testFromStringIgnoresCaseAndSpace() {
         Assert.assertSame(EncodedSolidusHandling.PASS_THROUGH, EncodedSolidusHandling.fromString(" PassThrough "));
+        // U+2003 is an em space
+        Assert.assertSame(EncodedSolidusHandling.REJECT, EncodedSolidusHandling.fromString("\u2003REJECT\u2003"));
     }
 
 
