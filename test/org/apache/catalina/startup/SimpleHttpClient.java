@@ -72,6 +72,7 @@ public abstract class SimpleHttpClient {
     public static final String FAIL_50X = "HTTP/1.1 50";
     public static final String FAIL_500 = "HTTP/1.1 500 ";
     public static final String FAIL_501 = "HTTP/1.1 501 ";
+    public static final String FAIL_505 = "HTTP/1.1 505 ";
 
     private static final String CONTENT_LENGTH_HEADER_PREFIX =
             "Content-Length: ";
@@ -515,6 +516,10 @@ public abstract class SimpleHttpClient {
 
     public boolean isResponse501() {
         return responseLineStartsWith(FAIL_501);
+    }
+
+    public boolean isResponse505() {
+        return responseLineStartsWith(FAIL_505);
     }
 
     public Socket getSocket() {

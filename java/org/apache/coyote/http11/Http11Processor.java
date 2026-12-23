@@ -292,7 +292,7 @@ public class Http11Processor extends AbstractProcessor {
                 // Process the Protocol component of the request line
                 // Need to know if this is an HTTP 0.9 request before trying to
                 // parse headers.
-                prepareRequestProtocol();
+                boolean supportedProtocol = prepareRequestProtocol();
 
                 if (protocol.isPaused()) {
                     // 503 - Service unavailable
@@ -308,6 +308,14 @@ public class Http11Processor extends AbstractProcessor {
                         openSocket = true;
                         readComplete = false;
                         break;
+                    }
+                    if (!supportedProtocol) {
+                        // Send 505 once the whole request head has been read
+                        response.setStatus(505);
+                        setErrorState(ErrorState.CLOSE_CLEAN, null);
+                        if (log.isDebugEnabled()) {
+                            log.debug(sm.getString("http11processor.request.unsupportedVersion", request.protocol()));
+                        }
                     }
                     if (!protocol.getDisableUploadTimeout()) {
                         socketWrapper.setReadTimeout(protocol.getConnectionUploadTimeout());
@@ -659,7 +667,7 @@ public class Http11Processor extends AbstractProcessor {
     }
 
 
-    private void prepareRequestProtocol() {
+    private boolean prepareRequestProtocol() {
 
         MessageBytes protocolMB = request.protocol();
         if (protocolMB.equals(Constants.HTTP_11)) {
@@ -672,13 +680,9 @@ public class Http11Processor extends AbstractProcessor {
         } else {
             // Unsupported protocol
             http11 = false;
-            // Send 505; Unsupported HTTP version
-            response.setStatus(505);
-            setErrorState(ErrorState.CLOSE_CLEAN, null);
-            if (log.isDebugEnabled()) {
-                log.debug(sm.getString("http11processor.request.unsupportedVersion", protocolMB));
-            }
+            return false;
         }
+        return true;
     }
 
 
