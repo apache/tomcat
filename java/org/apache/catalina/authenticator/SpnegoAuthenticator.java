@@ -203,11 +203,9 @@ public class SpnegoAuthenticator extends AuthenticatorBase {
             return false;
         }
 
-        authorizationBC.setStart(authorizationBC.getStart() + 10);
-
-        byte[] encoded = new byte[authorizationBC.getLength()];
-        System.arraycopy(authorizationBC.getBuffer(), authorizationBC.getStart(), encoded, 0,
-                authorizationBC.getLength());
+        // Skip "negotiate " without moving the start so the header stays intact for the application
+        byte[] encoded = new byte[authorizationBC.getLength() - 10];
+        System.arraycopy(authorizationBC.getBuffer(), authorizationBC.getStart() + 10, encoded, 0, encoded.length);
         byte[] decoded;
         try {
             decoded = Base64.getDecoder().decode(encoded);

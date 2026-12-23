@@ -713,6 +713,11 @@
         <code>hasParent</code> attributes of the XML directory listing used with
         an XSLT, as the HTML directory listing does. (abernal)
       </fix>
+      <fix>
+        Do not remove the <code>Negotiate</code> scheme from the
+        <code>Authorization</code> request header seen by the application when
+        the SPNEGO authenticator processes it. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
