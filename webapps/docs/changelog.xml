@@ -1344,6 +1344,13 @@
         Align FFM OpenSSL commands check with tomcat-native when check or
         apply fails, to be a fatal error. (remm)
       </fix>
+      <fix>
+        Apply the <code>restrictedUserAgents</code> connector setting after the
+        request has been validated so that it only changes how the response is
+        sent. HTTP/1.1 requests from a matching user agent that used chunked
+        encoding were rejected and HTTP/1.1 requests from such a user agent
+        without a <code>Host</code> header were accepted. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
