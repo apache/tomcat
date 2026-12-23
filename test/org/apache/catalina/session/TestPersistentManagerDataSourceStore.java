@@ -19,8 +19,10 @@ package org.apache.catalina.session;
 import java.io.IOException;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.sql.DataSource;
@@ -52,8 +54,11 @@ public class TestPersistentManagerDataSourceStore extends TomcatBaseTest {
             + "  data              blob(2048) not null,\n"
             + "  valid             varchar(1) not null,\n"
             + "  maxinactive       int not null,\n"
-            + "  lastaccess        double not null\n"
+            + "  lastaccess        bigint not null\n"
             + ")";
+
+    // In seconds
+    private static final int THIRTY_DAYS = 30 * 24 * 60 * 60;
 
     /**
      * Wait enough for the system clock to update its value. On some systems
@@ -152,78 +157,82 @@ public class TestPersistentManagerDataSourceStore extends TomcatBaseTest {
 
     @Test
     public void testExpiredKeysNeverExpiringSessions() throws Exception {
+        // A session that must never expire and one with a 1 second max inactive interval, both idle for 60 seconds
+        doTestExpiredKeys("expiredkeys", new String[] { "expiring" }, new StoredSession("never-expiring", -1, 60000),
+                new StoredSession("expiring", 1, 60000));
+    }
+
+    @Test
+    public void testExpiredKeysLongMaxInactiveInterval() throws Exception {
+        // 30 days is more than Integer.MAX_VALUE milliseconds
+        doTestExpiredKeys("expiredkeyslong", new String[] { "expiring" },
+                new StoredSession("long-lived", THIRTY_DAYS, 60000), new StoredSession("expiring", 1, 60000));
+    }
+
+    /*
+     * The max inactive interval is in seconds and the last accessed time is in milliseconds. Sessions either side of
+     * the time they have been idle for, and a session with a long max inactive interval that has been idle for longer
+     * than that, check that the two are compared correctly.
+     */
+    @Test
+    public void testExpiredKeysIdleTimeComparedToInterval() throws Exception {
+        doTestExpiredKeys("expiredkeysidle", new String[] { "expired", "long-expired" },
+                new StoredSession("expired", 30, 60000), new StoredSession("not-expired", 120, 60000),
+                new StoredSession("long-expired", THIRTY_DAYS, THIRTY_DAYS * 1000L + 60000));
+    }
+
+    /*
+     * Saves the sessions, makes each one idle for the given time and checks which sessions the store reports as
+     * expired.
+     */
+    private void doTestExpiredKeys(String storeName, String[] expectedExpiredKeys, StoredSession... storedSessions)
+            throws Exception {
         StandardManager manager = new StandardManager();
         TesterContext testerContext = new TesterContext();
         testerContext.setServletContext(new TesterServletContext());
         manager.setContext(testerContext);
 
-        DerbyDataSourceStore store = new DerbyDataSourceStore("expiredkeys");
+        DerbyDataSourceStore store = new DerbyDataSourceStore(storeName);
         store.setSessionTable("tomcatsessions");
         store.setManager(manager);
         store.start();
         try {
-            // A session that must never expire.
-            StandardSession neverExpiring = (StandardSession) manager.createSession("never-expiring");
-            neverExpiring.setManager(manager);
-            neverExpiring.setMaxInactiveInterval(-1);
-            store.save(neverExpiring);
-
-            // A session with a 1 second max inactive interval.
-            StandardSession expiring = (StandardSession) manager.createSession("expiring");
-            expiring.setManager(manager);
-            expiring.setMaxInactiveInterval(1);
-            store.save(expiring);
-
-            // Make both saved sessions idle for 60 seconds so that the
-            // "expiring" session is well past its max inactive interval.
-            String dbUrl = "jdbc:derby:" + getTemporaryDirectory().getAbsolutePath() +
-                    "/store-expiredkeys";
-            try (Connection conn = DriverManager.getConnection(dbUrl);
-                    Statement statement = conn.createStatement()) {
-                statement.execute("update tomcatsessions set lastaccess = lastaccess - 60000");
+            for (StoredSession storedSession : storedSessions) {
+                StandardSession session = (StandardSession) manager.createSession(storedSession.id);
+                session.setManager(manager);
+                session.setMaxInactiveInterval(storedSession.maxInactiveInterval);
+                store.save(session);
             }
 
-            Assert.assertArrayEquals(new String[] { "expiring" }, store.expiredKeys());
+            String dbUrl = "jdbc:derby:" + getTemporaryDirectory().getAbsolutePath() + "/store-" + storeName;
+            try (Connection conn = DriverManager.getConnection(dbUrl);
+                    PreparedStatement statement = conn.prepareStatement(
+                            "update tomcatsessions set lastaccess = lastaccess - ? where id = ?")) {
+                for (StoredSession storedSession : storedSessions) {
+                    statement.setLong(1, storedSession.idleMillis);
+                    statement.setString(2, storedSession.id);
+                    Assert.assertEquals(1, statement.executeUpdate());
+                }
+            }
+
+            String[] expiredKeys = store.expiredKeys();
+            Arrays.sort(expiredKeys);
+            Assert.assertArrayEquals(expectedExpiredKeys, expiredKeys);
         } finally {
             store.clear();
             store.stop();
         }
     }
 
-    @Test
-    public void testExpiredKeysLongMaxInactiveInterval() throws Exception {
-        StandardManager manager = new StandardManager();
-        TesterContext testerContext = new TesterContext();
-        testerContext.setServletContext(new TesterServletContext());
-        manager.setContext(testerContext);
+    private static class StoredSession {
+        private final String id;
+        private final int maxInactiveInterval;
+        private final long idleMillis;
 
-        DerbyDataSourceStore store = new DerbyDataSourceStore("expiredkeyslong");
-        store.setSessionTable("tomcatsessions");
-        store.setManager(manager);
-        store.start();
-        try {
-            // 30 days, more than Integer.MAX_VALUE milliseconds.
-            StandardSession longLived = (StandardSession) manager.createSession("long-lived");
-            longLived.setManager(manager);
-            longLived.setMaxInactiveInterval(2592000);
-            store.save(longLived);
-
-            StandardSession expiring = (StandardSession) manager.createSession("expiring");
-            expiring.setManager(manager);
-            expiring.setMaxInactiveInterval(1);
-            store.save(expiring);
-
-            String dbUrl = "jdbc:derby:" + getTemporaryDirectory().getAbsolutePath() +
-                    "/store-expiredkeyslong";
-            try (Connection conn = DriverManager.getConnection(dbUrl);
-                    Statement statement = conn.createStatement()) {
-                statement.execute("update tomcatsessions set lastaccess = lastaccess - 60000");
-            }
-
-            Assert.assertArrayEquals(new String[] { "expiring" }, store.expiredKeys());
-        } finally {
-            store.clear();
-            store.stop();
+        StoredSession(String id, int maxInactiveInterval, long idleMillis) {
+            this.id = id;
+            this.maxInactiveInterval = maxInactiveInterval;
+            this.idleMillis = idleMillis;
         }
     }
 
