@@ -846,6 +846,26 @@ public class TestSSLHostConfig {
 
 
     @Test
+    public void testDefaultCertificateRemoved() {
+        SSLHostConfig hc = new SSLHostConfig();
+        SSLHostConfigCertificate placeholder = hc.getCertificates(true).iterator().next();
+
+        // The set of certificates that is returned can be changed by the caller
+        Assert.assertTrue(hc.getCertificates().remove(placeholder));
+        Assert.assertTrue(hc.getCertificates(false).isEmpty());
+
+        // A placeholder is created whenever one is requested and there is no certificate
+        Set<SSLHostConfigCertificate> certificates = hc.getCertificates(true);
+        Assert.assertEquals(1, certificates.size());
+        SSLHostConfigCertificate replacement = certificates.iterator().next();
+        Assert.assertNotSame(placeholder, replacement);
+        Assert.assertEquals(SSLHostConfigCertificate.Type.UNDEFINED, replacement.getType());
+        Assert.assertSame(hc, replacement.getSSLHostConfig());
+        Assert.assertSame(replacement, hc.getDefaultCertificate());
+    }
+
+
+    @Test
     public void testOpenSslConf() {
         SSLHostConfig hc = new SSLHostConfig();
 
