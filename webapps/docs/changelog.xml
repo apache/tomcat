@@ -1696,6 +1696,14 @@
         untouched, and handle non-fatal errors during statement decoration or
         binding without escaping proxy creation. (remm)
       </fix>
+      <fix>
+        When the thread waiting for an asynchronous borrow is interrupted after a
+        pooled connection has been handed to it, reclaim that connection without
+        waiting for it again. Previously, a second interrupt left the connection
+        and its pool slot unreachable and, on platforms other than Linux, the
+        interrupted thread could wait for the thread that returned the
+        connection. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Other">
