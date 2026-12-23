@@ -54,6 +54,7 @@ import org.apache.tomcat.util.buf.UriUtil;
 import org.apache.tomcat.util.file.ConfigFileLoader;
 import org.apache.tomcat.util.file.ConfigurationSource;
 import org.apache.tomcat.util.http.RequestUtil;
+import org.apache.tomcat.util.res.StringManager;
 
 /**
  * Note: Extra caution should be used when adding a Rewrite Rule. When specifying a regex to match for in a Rewrite
@@ -65,6 +66,11 @@ import org.apache.tomcat.util.http.RequestUtil;
  * @see <a href= "https://www.owasp.org/index.php/Regular_expression_Denial_of_Service_-_ReDoS">OWASP ReDoS</a>
  */
 public class RewriteValve extends ValveBase {
+
+    /**
+     * The string manager for this package.
+     */
+    protected static final StringManager sm = StringManager.getManager(RewriteValve.class);
 
     private static final URLEncoder REWRITE_DEFAULT_ENCODER;
     private static final URLEncoder REWRITE_QUERY_ENCODER;
@@ -439,6 +445,31 @@ public class RewriteValve extends ValveBase {
                     valveSkip = true;
                 }
 
+                // Reply modification that also applies to a final reply
+
+                // - cookie
+                if (rule.isCookie() && newtest != null) {
+                    try {
+                        Cookie cookie = new Cookie(rule.getCookieName(), rule.getCookieResult());
+                        cookie.setDomain(rule.getCookieDomain());
+                        cookie.setMaxAge(rule.getCookieLifetime());
+                        cookie.setPath(rule.getCookiePath());
+                        cookie.setSecure(rule.isCookieSecure());
+                        cookie.setHttpOnly(rule.isCookieHttpOnly());
+                        response.addCookie(cookie);
+                    } catch (IllegalArgumentException e) {
+                        // Still send the reply if the cookie is not valid
+                        containerLog.warn(sm.getString("rewriteValve.invalidCookie", rule.getCookieName(),
+                                request.getRequestURI(), e.getMessage()));
+                    }
+                }
+                // - env (note: this sets a request attribute)
+                if (rule.isEnv() && newtest != null) {
+                    for (int j = 0; j < rule.getEnvSize(); j++) {
+                        request.setAttribute(rule.getEnvName(j), rule.getEnvResult(j));
+                    }
+                }
+
                 // Final reply
 
                 // - forbidden
@@ -520,22 +551,6 @@ public class RewriteValve extends ValveBase {
 
                 // Reply modification
 
-                // - cookie
-                if (rule.isCookie() && newtest != null) {
-                    Cookie cookie = new Cookie(rule.getCookieName(), rule.getCookieResult());
-                    cookie.setDomain(rule.getCookieDomain());
-                    cookie.setMaxAge(rule.getCookieLifetime());
-                    cookie.setPath(rule.getCookiePath());
-                    cookie.setSecure(rule.isCookieSecure());
-                    cookie.setHttpOnly(rule.isCookieHttpOnly());
-                    response.addCookie(cookie);
-                }
-                // - env (note: this sets a request attribute)
-                if (rule.isEnv() && newtest != null) {
-                    for (int j = 0; j < rule.getEnvSize(); j++) {
-                        request.setAttribute(rule.getEnvName(j), rule.getEnvResult(j));
-                    }
-                }
                 // - content type (note: this will not force the content type, use a filter
                 // to do that)
                 if (rule.isType() && newtest != null) {

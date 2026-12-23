@@ -28,6 +28,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -1447,6 +1448,89 @@ public class TestRewriteValve extends TomcatBaseTest {
 
         res.setCharset(StandardCharsets.UTF_8);
         Assert.assertEquals("PASS", res.toString());
+    }
+
+
+    @Test
+    public void testInvalidLineMessage() {
+        String line = "RewriteRule ^/from/a$";
+        IllegalArgumentException e =
+                Assert.assertThrows(IllegalArgumentException.class, () -> RewriteValve.parse(line));
+        Assert.assertTrue(e.getMessage(), e.getMessage().contains(line));
+    }
+
+
+    @Test
+    public void testCookieEnvRedirect() throws Exception {
+        doTestCookieEnvFinalReply("R", "a", "localhost", "seen=a; Domain=localhost",
+                HttpServletResponse.SC_FOUND);
+    }
+
+
+    @Test
+    public void testCookieEnvForbidden() throws Exception {
+        doTestCookieEnvFinalReply("F", "a", "localhost", "seen=a; Domain=localhost",
+                HttpServletResponse.SC_FORBIDDEN);
+    }
+
+
+    @Test
+    public void testCookieEnvGone() throws Exception {
+        doTestCookieEnvFinalReply("G", "a", "localhost", "seen=a; Domain=localhost",
+                HttpServletResponse.SC_GONE);
+    }
+
+
+    @Test
+    public void testCookieInvalidValueRedirect() throws Exception {
+        doTestCookieEnvFinalReply("R", "a,b", "localhost", null, HttpServletResponse.SC_FOUND);
+    }
+
+
+    @Test
+    public void testCookieInvalidValueForbidden() throws Exception {
+        doTestCookieEnvFinalReply("F", "a,b", "localhost", null, HttpServletResponse.SC_FORBIDDEN);
+    }
+
+
+    @Test
+    public void testCookieInvalidDomainRedirect() throws Exception {
+        doTestCookieEnvFinalReply("R", "a", ".localhost", null, HttpServletResponse.SC_FOUND);
+    }
+
+
+    private void doTestCookieEnvFinalReply(String flag, String page, String domain, String expectedCookie,
+            int expectedStatusCode) throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        // No file system docBase required
+        tomcat.addContext("", null);
+
+        AtomicReference<Object> env = new AtomicReference<>();
+        tomcat.getHost().getPipeline().addValve(new ValveBase() {
+            @Override
+            public void invoke(Request request, Response response) throws IOException, ServletException {
+                getNext().invoke(request, response);
+                env.set(request.getAttribute("page"));
+            }
+        });
+        RewriteValve rewriteValve = new RewriteValve();
+        tomcat.getHost().getPipeline().addValve(rewriteValve);
+
+        // The condition of the first rule does not match so its cookie and attribute must not be set
+        rewriteValve.setConfiguration("RewriteCond %{REQUEST_METHOD} POST\n" +
+                "RewriteRule ^/from/(.*)$ /to/$1 [" + flag + ",CO=skipped:$1:localhost,E=page:skipped]\n" +
+                "RewriteRule ^/from/(.*)$ /to/$1 [" + flag + ",CO=seen:$1:" + domain + ",E=page:$1]");
+
+        tomcat.start();
+
+        Map<String,List<String>> resHead = new HashMap<>();
+        int rc = methodUrl("http://localhost:" + getPort() + "/from/" + page, new ByteChunk(),
+                DEFAULT_CLIENT_TIMEOUT_MS, null, resHead, Method.GET, false);
+
+        Assert.assertEquals(expectedStatusCode, rc);
+        Assert.assertEquals(expectedCookie == null ? null : List.of(expectedCookie), resHead.get("Set-Cookie"));
+        Assert.assertEquals(page, env.get());
     }
 
 
