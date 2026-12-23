@@ -46,10 +46,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
-import java.util.logging.Filter;
 import java.util.logging.Level;
-import java.util.logging.LogRecord;
-import java.util.logging.Logger;
 
 import javax.management.ObjectName;
 import javax.net.ssl.KeyManager;
@@ -66,6 +63,7 @@ import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 
+import org.apache.tomcat.unittest.TesterLogCapture;
 import org.apache.tomcat.util.net.SSLHostConfig.CertificateVerification;
 import org.apache.tomcat.util.net.SSLHostConfig.Type;
 import org.apache.tomcat.util.net.openssl.OpenSSLConf;
@@ -616,7 +614,7 @@ public class TestSSLHostConfig {
          * property of either type.
          */
         int refused = 0;
-        try (LogCapture log = new LogCapture()) {
+        try (TesterLogCapture log = captureWarnings()) {
             for (Property<?> property : PROPERTIES) {
                 for (Type type : Type.values()) {
                     SSLHostConfig hc = new SSLHostConfig();
@@ -694,7 +692,7 @@ public class TestSSLHostConfig {
                         other);
             }
 
-            try (LogCapture log = new LogCapture()) {
+            try (TesterLogCapture log = captureWarnings()) {
                 property.set(hc);
                 Assert.assertEquals(property.name, Collections.singletonList(expected), log.getMessages());
             }
@@ -714,7 +712,7 @@ public class TestSSLHostConfig {
     @Test
     public void testConfigurationTypeIndependentOfTrustType() {
         // A JSSE configuration may use OpenSSL style trust configuration and the other way around
-        try (LogCapture log = new LogCapture()) {
+        try (TesterLogCapture log = captureWarnings()) {
             SSLHostConfig hc = new SSLHostConfig();
             hc.setSslProtocol("TLS");
             hc.setCaCertificateFile("ca-file");
@@ -749,7 +747,7 @@ public class TestSSLHostConfig {
         Assert.assertEquals("ca-path", hc.getCaCertificatePath());
 
         // It is kept when the trust configuration is in the JSSE style
-        try (LogCapture log = new LogCapture()) {
+        try (TesterLogCapture log = captureWarnings()) {
             hc = new SSLHostConfig();
             hc.setTruststorePassword("truststore-password");
             hc.setCaCertificateFile("ca-file");
@@ -902,7 +900,7 @@ public class TestSSLHostConfig {
                 Assert.assertEquals(attribute.name, attribute.value, attribute.certificateGetter.apply(certificate));
 
                 boolean accepted = attribute.configType == null || attribute.configType == type;
-                try (LogCapture log = new LogCapture()) {
+                try (TesterLogCapture log = captureWarnings()) {
                     Assert.assertEquals(attribute.name + " then configuration " + type, Boolean.valueOf(accepted),
                             Boolean.valueOf(hc.setProperty("test", type)));
                     Assert.assertEquals(attribute.name, accepted ? 0 : 1, log.getMessages().size());
@@ -1101,7 +1099,7 @@ public class TestSSLHostConfig {
     public void testCiphersOpenSSLFormat() {
         SSLHostConfig hc = new SSLHostConfig();
 
-        try (LogCapture log = new LogCapture()) {
+        try (TesterLogCapture log = captureWarnings()) {
             hc.setCiphers("ECDHE-RSA-AES128-GCM-SHA256:!aNULL");
             Assert.assertEquals("ECDHE-RSA-AES128-GCM-SHA256:!aNULL", hc.getCiphers());
             Assert.assertEquals(DEFAULT_CIPHER_SUITES, hc.getCipherSuites());
@@ -1127,7 +1125,7 @@ public class TestSSLHostConfig {
     public void testCiphersListOfNames() {
         SSLHostConfig hc = new SSLHostConfig();
 
-        try (LogCapture log = new LogCapture()) {
+        try (TesterLogCapture log = captureWarnings()) {
             /*
              * JSSE names are converted to OpenSSL names. Names that are not JSSE names are used as they are. White
              * space and empty elements are removed.
@@ -1162,7 +1160,7 @@ public class TestSSLHostConfig {
     public void testCiphersTls13AddedToCipherSuites() {
         SSLHostConfig hc = new SSLHostConfig();
 
-        try (LogCapture log = new LogCapture()) {
+        try (TesterLogCapture log = captureWarnings()) {
             // The TLS 1.3 cipher suites from the ciphers follow the configured cipher suites
             hc.setCipherSuites("TLS_AES_128_GCM_SHA256");
             hc.setCiphers("TLS_AES_128_CCM_SHA256:ECDHE-RSA-AES128-GCM-SHA256:TLS_AES_128_CCM_8_SHA256");
@@ -1218,7 +1216,7 @@ public class TestSSLHostConfig {
     public void testCipherSuitesFormats() {
         SSLHostConfig hc = new SSLHostConfig();
 
-        try (LogCapture log = new LogCapture()) {
+        try (TesterLogCapture log = captureWarnings()) {
             // OpenSSL format
             hc.setCipherSuites(" TLS_AES_128_GCM_SHA256 : :TLS_AES_256_GCM_SHA384: TLS_CHACHA20_POLY1305_SHA256");
             Assert.assertEquals("TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256",
@@ -1388,7 +1386,7 @@ public class TestSSLHostConfig {
             expectedMessages.add(message("sslHostConfig.prefix_missing", protocol, HOST_NAME));
         }
 
-        try (LogCapture log = new LogCapture()) {
+        try (TesterLogCapture log = captureWarnings()) {
             hc.setProtocols(input);
             Assert.assertEquals(input, expectedMessages, log.getMessages());
         }
@@ -1409,7 +1407,7 @@ public class TestSSLHostConfig {
     public void testGroups() {
         SSLHostConfig hc = new SSLHostConfig();
 
-        try (LogCapture log = new LogCapture()) {
+        try (TesterLogCapture log = captureWarnings()) {
             hc.setGroups(" secp384r1,x25519 , secp384r1");
             Assert.assertEquals(" secp384r1,x25519 , secp384r1", hc.getGroups());
             LinkedHashSet<Group> groupList = hc.getGroupList();
@@ -1503,7 +1501,7 @@ public class TestSSLHostConfig {
         hc.setTruststoreFile(new File(TesterSupport.CA_JKS).getAbsolutePath());
         setTruststoreFormat(hc, "JKS");
 
-        try (LogCapture log = new LogCapture()) {
+        try (TesterLogCapture log = captureWarnings()) {
             hc.setTruststorePassword(TesterSupport.JKS_PASS);
             KeyStore truststore = hc.getTruststore();
             Assert.assertEquals(Collections.singletonList(TesterSupport.CA_ALIAS),
@@ -1535,7 +1533,7 @@ public class TestSSLHostConfig {
         Assert.assertTrue(hc.setTrustProperty("first", Type.OPENSSL));
 
         KeyStore provided = KeyStore.getInstance("JKS");
-        try (LogCapture log = new LogCapture()) {
+        try (TesterLogCapture log = captureWarnings()) {
             hc.setTrustStore(provided);
             Assert.assertEquals(Collections.singletonList(
                     message("sslHostConfig.mismatch.trust", "trustStore", HOST_NAME, Type.JSSE, Type.OPENSSL)),
@@ -1559,7 +1557,7 @@ public class TestSSLHostConfig {
         hc.setTruststorePassword("not-the-password");
 
         // The problem is reported and the trust store is used without validation
-        try (LogCapture log = new LogCapture()) {
+        try (TesterLogCapture log = captureWarnings()) {
             KeyStore truststore = hc.getTruststore();
             Assert.assertEquals(Collections.singletonList(TesterSupport.CA_ALIAS),
                     Collections.list(truststore.aliases()));
@@ -1578,7 +1576,7 @@ public class TestSSLHostConfig {
         hc.setTruststorePassword(TesterSupport.JKS_PASS);
 
         // Any failure other than an invalid password is passed to the caller. The trust store is not read again.
-        try (LogCapture log = new LogCapture()) {
+        try (TesterLogCapture log = captureWarnings()) {
             hc.setTruststoreFile(new File(TesterSupport.SSL_DIR, "does-not-exist.jks").getAbsolutePath());
             try {
                 hc.getTruststore();
@@ -1599,7 +1597,7 @@ public class TestSSLHostConfig {
             // A type and a provider that do not exist. The file can be read until one of them is configured.
             hc.setTruststoreFile(new File(TesterSupport.CA_JKS).getAbsolutePath());
             Assert.assertNotNull(hc.getTruststore());
-            try (LogCapture utilLog = new LogCapture(SSLUtilBase.class, Level.SEVERE)) {
+            try (TesterLogCapture utilLog = new TesterLogCapture(SSLUtilBase.class, Level.SEVERE)) {
                 hc.setTruststoreType("no-such-type");
                 try {
                     hc.getTruststore();
@@ -1641,7 +1639,7 @@ public class TestSSLHostConfig {
             hc.setTruststoreFile(file.getAbsolutePath());
             setTruststoreFormat(hc, "JCEKS");
 
-            try (LogCapture log = new LogCapture()) {
+            try (TesterLogCapture log = captureWarnings()) {
                 hc.setTruststorePassword("password");
                 Assert.assertEquals(Collections.singletonList("test"), Collections.list(hc.getTruststore().aliases()));
                 Assert.assertEquals(Collections.emptyList(), log.getMessages());
@@ -1788,6 +1786,14 @@ public class TestSSLHostConfig {
 
 
     /*
+     * Collects the warnings that SSLHostConfig logs.
+     */
+    private static TesterLogCapture captureWarnings() {
+        return new TesterLogCapture(SSLHostConfig.class, Level.WARNING);
+    }
+
+
+    /*
      * Provides the expected text of a message. A key that is not in the resource file gives null, or the key if there
      * are arguments, in the code that is tested as well as here. Fail, so that a test cannot pass for that reason.
      */
@@ -1894,63 +1900,6 @@ public class TestSSLHostConfig {
 
         T get(SSLHostConfig hc) {
             return getter.apply(hc);
-        }
-    }
-
-
-    /*
-     * Collects what a class logs at one level, by default what SSLHostConfig logs at warning level, and keeps it out
-     * of the output of the test. A logger only passes a message to its filter if its level permits that message, so
-     * the level is changed, until the capture is closed, if the logging configuration does not permit it.
-     */
-    private static final class LogCapture implements Filter, AutoCloseable {
-
-        private final Logger logger;
-        private final Level level;
-        private final Filter previousFilter;
-        private final Level previousLevel;
-        private final List<String> messages = new ArrayList<>();
-        private final List<Throwable> throwables = new ArrayList<>();
-
-        LogCapture() {
-            this(SSLHostConfig.class, Level.WARNING);
-        }
-
-        LogCapture(Class<?> source, Level level) {
-            this.logger = Logger.getLogger(source.getName());
-            this.level = level;
-            this.previousFilter = logger.getFilter();
-            this.previousLevel = logger.getLevel();
-            logger.setFilter(this);
-            if (!logger.isLoggable(level)) {
-                logger.setLevel(level);
-            }
-        }
-
-        @Override
-        public boolean isLoggable(LogRecord record) {
-            if (record.getLevel() != level) {
-                return true;
-            }
-            messages.add(record.getMessage());
-            if (record.getThrown() != null) {
-                throwables.add(record.getThrown());
-            }
-            return false;
-        }
-
-        List<String> getMessages() {
-            return messages;
-        }
-
-        List<Throwable> getThrowables() {
-            return throwables;
-        }
-
-        @Override
-        public void close() {
-            logger.setLevel(previousLevel);
-            logger.setFilter(previousFilter);
         }
     }
 
