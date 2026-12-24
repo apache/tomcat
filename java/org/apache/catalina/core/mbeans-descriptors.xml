@@ -83,7 +83,8 @@
 
     <attribute name="children"
                description="Object names of all children"
-               type="[Ljavax.management.ObjectName;"/>
+               type="[Ljavax.management.ObjectName;"
+               writeable="false"/>
 
     <attribute name="clearReferencesRmiTargets"
                description="Should Tomcat look for memory leaks in RMI Targets and clear them if found as a work around for application coding errors?"
@@ -169,11 +170,13 @@
 
     <attribute name="logger"
                description="Associated logger."
-               type="org.apache.juli.logging.Log" />
+               type="org.apache.juli.logging.Log"
+               writeable="false"/>
 
     <attribute name="managedResource"
                description="The managed resource this MBean is associated with"
-               type="java.lang.Object"/>
+               type="java.lang.Object"
+               writeable="false"/>
 
     <attribute name="manager"
                description="Associated manager."
@@ -928,7 +931,8 @@
 
     <attribute name="catalinaBase"
                description="Base (instance) directory for this Engine, typically same as catalina.base system property"
-               type="java.lang.String"/>
+               type="java.lang.String"
+               writeable="false"/>
 
     <attribute name="defaultHost"
                description="Name of the default Host for this Engine"
@@ -940,7 +944,8 @@
 
     <attribute name="managedResource"
                description="The managed resource this MBean is associated with"
-               type="java.lang.Object"/>
+               type="java.lang.Object"
+               writeable="false"/>
 
     <attribute name="name"
                description="Unique name of this Engine"
@@ -1075,7 +1080,8 @@
 
     <attribute name="aliases"
                description="Host aliases"
-               type="[Ljava.lang.String;"/>
+               type="[Ljava.lang.String;"
+               writeable="false"/>
 
     <attribute name="appBase"
                description="The application root for this Host"
@@ -1091,7 +1097,8 @@
 
     <attribute name="children"
                description="Object names of all children"
-               type="[Ljavax.management.ObjectName;"/>
+               type="[Ljavax.management.ObjectName;"
+               writeable="false"/>
 
     <attribute name="configClass"
                description="The configuration class for contexts"
@@ -1131,7 +1138,8 @@
 
     <attribute name="managedResource"
                description="The managed resource this MBean is associated with"
-               type="java.lang.Object"/>
+               type="java.lang.Object"
+               writeable="false"/>
 
     <attribute name="name"
                description="Unique name of this Host"
@@ -1165,7 +1173,8 @@
 
     <attribute name="valveNames"
                description="Return the MBean Names of the Valves associated with this Host"
-               type="[Ljava.lang.String;"/>
+               type="[Ljava.lang.String;"
+               writeable="false"/>
 
     <attribute name="workDir"
                description="Work Directory base for applications"
@@ -1317,7 +1326,8 @@
 
     <attribute name="managedResource"
                description="The managed resource this MBean is associated with"
-               type="java.lang.Object"/>
+               type="java.lang.Object"
+               writeable="false"/>
 
     <attribute name="port"
                description="TCP port (excluding any offset) for shutdown messages"
@@ -1390,7 +1400,8 @@
 
     <attribute name="managedResource"
                description="The managed resource this MBean is associated with"
-               type="java.lang.Object"/>
+               type="java.lang.Object"
+               writeable="false"/>
 
     <attribute name="name"
                description="Unique name of this Service"
@@ -1601,7 +1612,8 @@
 
     <attribute name="objectName"
                description="Name of the object"
-               type="java.lang.String"/>
+               type="java.lang.String"
+               writeable="false"/>
 
     <attribute name="processingTime"
                description="Total execution time of the servlet's service method"

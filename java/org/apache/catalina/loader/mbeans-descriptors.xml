@@ -89,7 +89,8 @@
 
     <attribute   name="URLs"
           description="The URLs of this loader"
-                 type="[Ljava.net.URL;"/>
+                 type="[Ljava.net.URL;"
+                 writeable="false"/>
 
   </mbean>
 
@@ -121,7 +122,8 @@
 
     <attribute   name="URLs"
           description="The URLs of this loader"
-                 type="[Ljava.net.URL;"/>
+                 type="[Ljava.net.URL;"
+                 writeable="false"/>
 
   </mbean>
 </mbeans-descriptors>
