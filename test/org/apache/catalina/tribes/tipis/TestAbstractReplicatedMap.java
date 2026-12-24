@@ -46,6 +46,8 @@ import org.apache.tomcat.unittest.TesterSerializableKey;
 
 public class TestAbstractReplicatedMap {
 
+    private static final String MAP_NAME = "TestAbstractReplicatedMap";
+
     /*
      * The channel resolves any looked up member directly, so that a member can be added to the map members without
      * starting a channel.
@@ -136,7 +138,7 @@ public class TestAbstractReplicatedMap {
 
         LazyReplicatedMap<String,String> map = new LazyReplicatedMap<>((key, value) -> {
             // Not made primary here
-        }, new TestChannel(), 1000, "TestAbstractReplicatedMap", null) {
+        }, new TestChannel(), 1000, MAP_NAME, null) {
 
             @Override
             public void memberDisappeared(Member disappearedMember) {
@@ -161,7 +163,7 @@ public class TestAbstractReplicatedMap {
 
         LazyReplicatedMap<String,String> map = new LazyReplicatedMap<>((key, value) -> {
             // Not made primary here
-        }, new TestChannel(), 1000, "TestAbstractReplicatedMap", null) {
+        }, new TestChannel(), 1000, MAP_NAME, null) {
 
             @Override
             public void memberDisappeared(Member disappearedMember) {
@@ -190,7 +192,7 @@ public class TestAbstractReplicatedMap {
 
         LazyReplicatedMap<String,String> map = new LazyReplicatedMap<>((key, value) -> {
             // Not made primary here
-        }, new TestChannel(), 1000, "TestAbstractReplicatedMap", null) {
+        }, new TestChannel(), 1000, MAP_NAME, null) {
 
             @Override
             protected Member[] publishEntryInfo(Object key, Object value) {
@@ -221,7 +223,7 @@ public class TestAbstractReplicatedMap {
 
         LazyReplicatedMap<String,String> map = new LazyReplicatedMap<>((key, value) -> {
             // Not made primary here
-        }, new TestChannel(), 1000, "TestAbstractReplicatedMap", null) {
+        }, new TestChannel(), 1000, MAP_NAME, null) {
 
             @Override
             protected Member[] publishEntryInfo(Object key, Object value) {
@@ -274,13 +276,10 @@ public class TestAbstractReplicatedMap {
         CountDownLatch release = new CountDownLatch(1);
         BlockingValue value = new BlockingValue(release);
 
-        LazyReplicatedMap<String,BlockingValue> map = new LazyReplicatedMap<>((key, val) -> {
-            // Not made primary here
-        }, new TestChannel(), 1000, "TestAbstractReplicatedMap", null);
+        LazyReplicatedMap<String,BlockingValue> map = newLazyReplicatedMap(new TestChannel());
         map.put("key", value);
 
-        MapMessage stateRequest = new MapMessage("TestAbstractReplicatedMap".getBytes(StandardCharsets.UTF_8),
-                MapMessage.MSG_STATE_COPY, false, null, null, null, null, null);
+        MapMessage stateRequest = newMapMessage(MapMessage.MSG_STATE_COPY, null);
         AtomicReference<Serializable> reply = new AtomicReference<>();
         Member sender = new MemberImpl("localhost", 4013, -1);
         Thread replyThread = new Thread(() -> reply.set(map.replyRequest(stateRequest, sender)));
@@ -309,9 +308,7 @@ public class TestAbstractReplicatedMap {
     public void testStateRequestUsesStableEntrySnapshot() throws Exception {
         CountDownLatch release = new CountDownLatch(1);
         BlockingValue blockingValue = new BlockingValue(release);
-        LazyReplicatedMap<String,Serializable> map = new LazyReplicatedMap<>((key, value) -> {
-            // Not made primary here
-        }, new TestChannel(), 1000, "TestAbstractReplicatedMap", null);
+        LazyReplicatedMap<String,Serializable> map = newLazyReplicatedMap(new TestChannel());
         map.put("first", "value");
         map.put("second", "old");
 
@@ -322,8 +319,7 @@ public class TestAbstractReplicatedMap {
         first.getValue().setValue(blockingValue);
         Serializable originalSecondValue = second.getValue().getValue();
 
-        MapMessage stateRequest = new MapMessage("TestAbstractReplicatedMap".getBytes(StandardCharsets.UTF_8),
-                MapMessage.MSG_STATE_COPY, false, null, null, null, null, null);
+        MapMessage stateRequest = newMapMessage(MapMessage.MSG_STATE_COPY, null);
         AtomicReference<Serializable> reply = new AtomicReference<>();
         Member sender = new MemberImpl("localhost", 4018, -1);
         Thread replyThread = new Thread(() -> reply.set(map.replyRequest(stateRequest, sender)));
@@ -357,9 +353,7 @@ public class TestAbstractReplicatedMap {
     @Test
     public void testRemoveNonSerializableKeySkipsNotification() throws Exception {
         TestChannel channel = new TestChannel();
-        LazyReplicatedMap<Object,String> map = new LazyReplicatedMap<>((key, value) -> {
-            // Not made primary here
-        }, channel, 1000, "TestAbstractReplicatedMap", null);
+        LazyReplicatedMap<Object,String> map = newLazyReplicatedMap(channel);
         map.memberAlive(new MemberImpl("localhost", 4016, -1));
 
         Object key = new Object();
@@ -377,9 +371,7 @@ public class TestAbstractReplicatedMap {
      */
     @Test
     public void testSizeCountsActiveEntriesWithNullValue() throws Exception {
-        LazyReplicatedMap<String,String> map = new LazyReplicatedMap<>((key, value) -> {
-            // Not made primary here
-        }, new TestChannel(), 1000, "TestAbstractReplicatedMap", null);
+        LazyReplicatedMap<String,String> map = newLazyReplicatedMap(new TestChannel());
         map.put("key", "value");
         map.put("other", null);
 
@@ -409,14 +401,12 @@ public class TestAbstractReplicatedMap {
             Serializable key = (Serializable) keyClass.getConstructor(String.class).newInstance("key");
             LazyReplicatedMap<Object,String> map = new LazyReplicatedMap<>((mapKey, value) -> {
                 // Not made primary here
-            }, new TestChannel(), 1000, "TestAbstractReplicatedMap", new ClassLoader[] { externalLoader });
+            }, new TestChannel(), 1000, MAP_NAME, new ClassLoader[] { externalLoader });
             map.put(key, "value");
             Member sender = new MemberImpl("localhost", 4017, -1);
 
             // Round trip over the serialization to get a message with the key data but no live key
-            byte[] wire =
-                    XByteBuffer.serialize(new MapMessage("TestAbstractReplicatedMap".getBytes(StandardCharsets.UTF_8),
-                            MapMessage.MSG_RETRIEVE_BACKUP, false, key, null, null, null, null));
+            byte[] wire = XByteBuffer.serialize(newMapMessage(MapMessage.MSG_RETRIEVE_BACKUP, key));
 
             MapMessage received = (MapMessage) XByteBuffer.deserialize(wire);
             Serializable reply = map.replyRequest(received, sender);
@@ -453,9 +443,7 @@ public class TestAbstractReplicatedMap {
     @Test
     public void testRemoveUnserializableKeyDoesNotThrow() throws Exception {
         TestChannel channel = new TestChannel();
-        LazyReplicatedMap<Object,String> map = new LazyReplicatedMap<>((key, value) -> {
-            // Not made primary here
-        }, channel, 1000, "TestAbstractReplicatedMap", null);
+        LazyReplicatedMap<Object,String> map = newLazyReplicatedMap(channel);
         map.memberAlive(new MemberImpl("localhost", 4019, -1));
 
         // The put keeps the entry on this node, as it cannot be published to a backup
@@ -471,9 +459,7 @@ public class TestAbstractReplicatedMap {
     @Test
     public void testRemoveNonSerializableValueSendsNothing() throws Exception {
         TestChannel channel = new TestChannel();
-        ReplicatedMap<String,Object> map = new ReplicatedMap<>((key, value) -> {
-            // Not made primary here
-        }, channel, 1000, "TestAbstractReplicatedMap", null);
+        ReplicatedMap<String,Object> map = newReplicatedMap(channel);
         map.memberAlive(new MemberImpl("localhost", 4030, -1));
 
         Object value = new Object();
@@ -488,9 +474,7 @@ public class TestAbstractReplicatedMap {
     @Test
     public void testRemoveSerializableValueSendsRemove() throws Exception {
         TestChannel channel = new TestChannel();
-        ReplicatedMap<String,Object> map = new ReplicatedMap<>((key, value) -> {
-            // Not made primary here
-        }, channel, 1000, "TestAbstractReplicatedMap", null);
+        ReplicatedMap<String,Object> map = newReplicatedMap(channel);
         map.memberAlive(new MemberImpl("localhost", 4031, -1));
 
         map.put("shared", "value");
@@ -503,9 +487,7 @@ public class TestAbstractReplicatedMap {
     @Test
     public void testReplaceWithNonSerializableValueRemovesOldEntry() throws Exception {
         TestChannel channel = new TestChannel();
-        ReplicatedMap<String,Object> map = new ReplicatedMap<>((key, value) -> {
-            // Not made primary here
-        }, channel, 1000, "TestAbstractReplicatedMap", null);
+        ReplicatedMap<String,Object> map = newReplicatedMap(channel);
         map.memberAlive(new MemberImpl("localhost", 4032, -1));
 
         map.put("key", "value");
@@ -522,9 +504,7 @@ public class TestAbstractReplicatedMap {
     @Test
     public void testReplaceWithSerializableValueSendsNoRemove() throws Exception {
         TestChannel channel = new TestChannel();
-        ReplicatedMap<String,Object> map = new ReplicatedMap<>((key, value) -> {
-            // Not made primary here
-        }, channel, 1000, "TestAbstractReplicatedMap", null);
+        ReplicatedMap<String,Object> map = newReplicatedMap(channel);
         map.memberAlive(new MemberImpl("localhost", 4035, -1));
 
         map.put("key", "value");
@@ -540,9 +520,7 @@ public class TestAbstractReplicatedMap {
     @Test
     public void testReplaceWithUnserializableValueSendsRemove() throws Exception {
         TestChannel channel = new TestChannel();
-        ReplicatedMap<String,Object> map = new ReplicatedMap<>((key, value) -> {
-            // Not made primary here
-        }, channel, 1000, "TestAbstractReplicatedMap", null);
+        ReplicatedMap<String,Object> map = newReplicatedMap(channel);
         map.memberAlive(new MemberImpl("localhost", 4037, -1));
 
         map.put("key", "value");
@@ -559,9 +537,7 @@ public class TestAbstractReplicatedMap {
     @Test
     public void testReplaceWithFaultyMemberSendsNoRemove() throws Exception {
         TestChannel channel = new TestChannel();
-        ReplicatedMap<String,Object> map = new ReplicatedMap<>((key, value) -> {
-            // Not made primary here
-        }, channel, 1000, "TestAbstractReplicatedMap", null);
+        ReplicatedMap<String,Object> map = newReplicatedMap(channel);
         Member member = new MemberImpl("localhost", 4038, -1);
         map.memberAlive(member);
 
@@ -581,9 +557,7 @@ public class TestAbstractReplicatedMap {
     @Test
     public void testReplaceWithFailedSendSendsNoRemove() throws Exception {
         TestChannel channel = new TestChannel();
-        ReplicatedMap<String,Object> map = new ReplicatedMap<>((key, value) -> {
-            // Not made primary here
-        }, channel, 1000, "TestAbstractReplicatedMap", null);
+        ReplicatedMap<String,Object> map = newReplicatedMap(channel);
         map.memberAlive(new MemberImpl("localhost", 4039, -1));
 
         map.put("key", "value");
@@ -600,9 +574,7 @@ public class TestAbstractReplicatedMap {
     @Test
     public void testReplaceWithFailedBackupSendsNoRemove() throws Exception {
         TestChannel channel = new TestChannel();
-        LazyReplicatedMap<String,Object> map = new LazyReplicatedMap<>((key, value) -> {
-            // Not made primary here
-        }, channel, 1000, "TestAbstractReplicatedMap", null);
+        LazyReplicatedMap<String,Object> map = newLazyReplicatedMap(channel);
         map.memberAlive(new MemberImpl("localhost", 4040, -1));
 
         map.put("key", "value");
@@ -618,16 +590,13 @@ public class TestAbstractReplicatedMap {
 
     @Test
     public void testReceivedCopyReplacesPrimaryEntry() throws Exception {
-        ReplicatedMap<String,Object> map = new ReplicatedMap<>((key, value) -> {
-            // Not made primary here
-        }, new TestChannel(), 1000, "TestAbstractReplicatedMap", null);
+        ReplicatedMap<String,Object> map = newReplicatedMap(new TestChannel());
         Member other = new MemberImpl("localhost", 4036, -1);
         map.memberAlive(other);
 
         map.put("key", "value");
 
-        MapMessage copy = new MapMessage("TestAbstractReplicatedMap".getBytes(StandardCharsets.UTF_8),
-                MapMessage.MSG_COPY, false, "key", "other", null, other, new Member[] { other });
+        MapMessage copy = newMapMessage(MapMessage.MSG_COPY, "key", "other", other);
         map.messageReceived(copy, other);
 
         Assert.assertEquals("other", map.getInternal("key").getValue());
@@ -637,19 +606,15 @@ public class TestAbstractReplicatedMap {
 
     @Test
     public void testReceivedRemoveKeepsLocalNonSerializableEntry() throws Exception {
-        ReplicatedMap<String,Object> map = new ReplicatedMap<>((key, value) -> {
-            // Not made primary here
-        }, new TestChannel(), 1000, "TestAbstractReplicatedMap", null);
+        ReplicatedMap<String,Object> map = newReplicatedMap(new TestChannel());
         map.memberAlive(new MemberImpl("localhost", 4033, -1));
 
         Object local = new Object();
         map.put("local", local);
         map.put("shared", "value");
 
-        MapMessage removeLocal = new MapMessage("TestAbstractReplicatedMap".getBytes(StandardCharsets.UTF_8),
-                MapMessage.MSG_REMOVE, false, "local", null, null, null, null);
-        MapMessage removeShared = new MapMessage("TestAbstractReplicatedMap".getBytes(StandardCharsets.UTF_8),
-                MapMessage.MSG_REMOVE, false, "shared", null, null, null, null);
+        MapMessage removeLocal = newMapMessage(MapMessage.MSG_REMOVE, "local");
+        MapMessage removeShared = newMapMessage(MapMessage.MSG_REMOVE, "shared");
         map.messageReceived(removeLocal, new MemberImpl("localhost", 4033, -1));
         map.messageReceived(removeShared, new MemberImpl("localhost", 4033, -1));
 
@@ -664,15 +629,12 @@ public class TestAbstractReplicatedMap {
     @Test
     public void testRemoveProxyWithNonSerializableValueSendsRemove() throws Exception {
         TestChannel channel = new TestChannel();
-        LazyReplicatedMap<String,Object> map = new LazyReplicatedMap<>((key, value) -> {
-            // Not made primary here
-        }, channel, 1000, "TestAbstractReplicatedMap", null);
+        LazyReplicatedMap<String,Object> map = newLazyReplicatedMap(channel);
         Member other = new MemberImpl("localhost", 4034, -1);
         map.memberAlive(other);
 
         map.put("key", new Object());
-        MapMessage proxy = new MapMessage("TestAbstractReplicatedMap".getBytes(StandardCharsets.UTF_8),
-                MapMessage.MSG_PROXY, false, "key", null, null, other, new Member[] { other });
+        MapMessage proxy = newMapMessage(MapMessage.MSG_PROXY, "key", null, other);
         map.messageReceived(proxy, other);
         int sent = channel.sendCalls.get();
 
@@ -680,12 +642,29 @@ public class TestAbstractReplicatedMap {
         Assert.assertEquals(sent + 1, channel.sendCalls.get());
     }
 
+    /*
+     * As testRemoveProxyWithNonSerializableValueSendsRemove() but for a remove that is received. The proxy is for an
+     * entry of another node, so it is removed although it still holds the value that was not replicated.
+     */
+    @Test
+    public void testReceivedRemoveRemovesProxyWithNonSerializableValue() throws Exception {
+        LazyReplicatedMap<String,Object> map = newLazyReplicatedMap(new TestChannel());
+        Member other = new MemberImpl("localhost", 4041, -1);
+        map.memberAlive(other);
+
+        map.put("key", new Object());
+        map.messageReceived(newMapMessage(MapMessage.MSG_PROXY, "key", null, other), other);
+        Assert.assertTrue(map.getInternal("key").isProxy());
+        Assert.assertFalse(map.getInternal("key").isValueSerializable());
+
+        map.messageReceived(newMapMessage(MapMessage.MSG_REMOVE, "key"), other);
+        Assert.assertNull(map.getInternal("key"));
+    }
+
     @Test
     public void testPutUnserializableKeyReplicatedMapKeepsEntryLocal() throws Exception {
         TestChannel channel = new TestChannel();
-        ReplicatedMap<Object,String> map = new ReplicatedMap<>((key, value) -> {
-            // Not made primary here
-        }, channel, 1000, "TestAbstractReplicatedMap", null);
+        ReplicatedMap<Object,String> map = newReplicatedMap(channel);
         Member first = new MemberImpl("localhost", 4020, -1);
         Member second = new MemberImpl("localhost", 4021, -1);
         map.memberAlive(first);
@@ -705,9 +684,7 @@ public class TestAbstractReplicatedMap {
     @Test
     public void testMemberDisappearedSkipsNonSerializableEntry() throws Exception {
         TestChannel channel = new TestChannel();
-        ReplicatedMap<Object,String> map = new ReplicatedMap<>((key, value) -> {
-            // Not made primary here
-        }, channel, 1000, "TestAbstractReplicatedMap", null);
+        ReplicatedMap<Object,String> map = newReplicatedMap(channel);
         Member first = new MemberImpl("localhost", 4024, -1);
         Member second = new MemberImpl("localhost", 4025, -1);
         map.memberAlive(first);
@@ -725,14 +702,11 @@ public class TestAbstractReplicatedMap {
 
     @Test
     public void testStateRequestSkipsUnserializableEntry() throws Exception {
-        LazyReplicatedMap<Object,String> map = new LazyReplicatedMap<>((key, value) -> {
-            // Not made primary here
-        }, new TestChannel(), 1000, "TestAbstractReplicatedMap", null);
+        LazyReplicatedMap<Object,String> map = newLazyReplicatedMap(new TestChannel());
         map.put("good", "value");
         map.put(new FailingObject(), "local");
 
-        MapMessage stateRequest = new MapMessage("TestAbstractReplicatedMap".getBytes(StandardCharsets.UTF_8),
-                MapMessage.MSG_STATE_COPY, false, null, null, null, null, null);
+        MapMessage stateRequest = newMapMessage(MapMessage.MSG_STATE_COPY, null);
         Serializable reply = map.replyRequest(stateRequest, new MemberImpl("localhost", 4022, -1));
 
         Assert.assertTrue(reply instanceof MapMessage);
@@ -745,16 +719,44 @@ public class TestAbstractReplicatedMap {
 
     @Test
     public void testBackupRequestSkipsUnserializableValue() throws Exception {
-        LazyReplicatedMap<String,Object> map = new LazyReplicatedMap<>((key, value) -> {
-            // Not made primary here
-        }, new TestChannel(), 1000, "TestAbstractReplicatedMap", null);
+        LazyReplicatedMap<String,Object> map = newLazyReplicatedMap(new TestChannel());
         map.put("key", new FailingObject());
 
-        MapMessage backupRequest = new MapMessage("TestAbstractReplicatedMap".getBytes(StandardCharsets.UTF_8),
-                MapMessage.MSG_RETRIEVE_BACKUP, false, "key", null, null, null, null);
+        MapMessage backupRequest = newMapMessage(MapMessage.MSG_RETRIEVE_BACKUP, "key");
 
         Assert.assertNull(map.replyRequest(backupRequest, new MemberImpl("localhost", 4023, -1)));
     }
+
+    private static <K, V> ReplicatedMap<K,V> newReplicatedMap(TestChannel channel) {
+        return new ReplicatedMap<>((key, value) -> {
+            // Not made primary here
+        }, channel, 1000, MAP_NAME, null);
+    }
+
+
+    private static <K, V> LazyReplicatedMap<K,V> newLazyReplicatedMap(TestChannel channel) {
+        return new LazyReplicatedMap<>((key, value) -> {
+            // Not made primary here
+        }, channel, 1000, MAP_NAME, null);
+    }
+
+
+    /*
+     * Creates a message that has a key but no value, such as a remove or a request.
+     */
+    private static MapMessage newMapMessage(int type, Serializable key) {
+        return new MapMessage(MAP_NAME.getBytes(StandardCharsets.UTF_8), type, false, key, null, null, null, null);
+    }
+
+
+    /*
+     * Creates a message for an entry of the given primary node, which is also the only backup node.
+     */
+    private static MapMessage newMapMessage(int type, Serializable key, Serializable value, Member primary) {
+        return new MapMessage(MAP_NAME.getBytes(StandardCharsets.UTF_8), type, false, key, value, null, primary,
+                new Member[] { primary });
+    }
+
 
     private static final class FailingObject implements Serializable {
 
