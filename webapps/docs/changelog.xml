@@ -1857,6 +1857,11 @@
   </subsection>
   <subsection name="jdbc-pool">
     <changelog>
+      <fix>
+        Fix a race in <code>SlowQueryReport</code> that could discard new
+        statistics for a SQL statement when evicting an older entry for the
+        same statement. Patch submitted by Jongha Park.
+      </fix>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
       <fix>
         Fix a <code>ClassCastException</code> from
