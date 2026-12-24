@@ -1227,6 +1227,12 @@
         connector is stopped while it is processing a connection. This affected
         connections using sendfile and, with Java 8, all connections. (dsoumis)
       </fix>
+      <fix>
+        Stop a TLS renegotiation with the NIO connector if the thread that is
+        waiting for the client is interrupted. Previously the thread continued
+        to wait for the client, using CPU time as it did so, until the client
+        responded or closed the connection. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">

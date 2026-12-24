@@ -86,11 +86,23 @@ public class TesterSslEnginePair {
      */
     public SecureNioChannel newServerChannel(SocketBufferHandler bufferHandler, SocketChannel socket) {
         SecureNioChannel channel = new SecureNioChannel(bufferHandler, new NioEndpoint());
+        initServerChannel(channel, socket);
+        return channel;
+    }
+
+
+    /**
+     * Configures a channel as the server end of a connection that uses the server engine, as if the handshake had just
+     * completed.
+     *
+     * @param channel The channel to configure
+     * @param socket  The server end of the connection
+     */
+    public void initServerChannel(SecureNioChannel channel, SocketChannel socket) {
         channel.sc = socket;
         channel.sslEngine = server;
         channel.sniComplete = true;
         channel.handshakeComplete = true;
-        return channel;
     }
 
 
