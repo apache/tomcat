@@ -608,6 +608,11 @@
         <code>MD5, SHA-256</code> was rejected and the previous value was
         kept. (abernal)
       </fix>
+      <fix>
+        Include the name of the web application in the warning logged when a
+        resource returned by <code>WebResourceRoot.getResources()</code> could
+        not be added to the cache. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
