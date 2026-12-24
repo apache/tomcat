@@ -85,6 +85,26 @@ public final class RequestUtil {
     }
 
 
+    /**
+     * Obtain the value of the host header for the provided request object. HTTP/2 requests use
+     * <code>:authority</code> rather than a host header, so for an HTTP/2 request that has no host header the value is
+     * built from the server name and port of the request. Those normally come from <code>:authority</code> but they
+     * are the effective values, so they reflect a <code>proxyName</code> or <code>proxyPort</code> configured for
+     * the Connector and any change made by the <code>RemoteIpValve</code> or the <code>RemoteIpFilter</code>.
+     *
+     * @param request The request object for which the value of the host header should be obtained
+     *
+     * @return The value of the host header, or {@code null} if the request has neither a host header nor an equivalent
+     */
+    public static String getHostHeader(HttpServletRequest request) {
+        String host = request.getHeader("host");
+        if (host == null && "HTTP/2.0".equals(request.getProtocol())) {
+            host = getHost(request);
+        }
+        return host;
+    }
+
+
     private static int getNonDefaultPort(HttpServletRequest request) {
         String scheme = request.getScheme();
         int port = request.getServerPort();

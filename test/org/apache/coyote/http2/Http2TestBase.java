@@ -536,6 +536,31 @@ public abstract class Http2TestBase extends TomcatBaseTest {
     }
 
 
+    /**
+     * Connects, sends a GET request for the given path on stream 3 and reads the whole response.
+     *
+     * @param path The path to request
+     *
+     * @return The trace, including the response body, once the response is complete
+     *
+     * @throws Exception If the request fails
+     */
+    protected String connectAndGet(String path) throws Exception {
+        http2Connect();
+        output.setTraceBody(true);
+
+        byte[] frameHeader = new byte[9];
+        ByteBuffer headersPayload = ByteBuffer.allocate(128);
+        buildGetRequest(frameHeader, headersPayload, null, 3, path);
+        writeFrame(frameHeader, headersPayload);
+
+        while (!output.getTrace().contains("3-EndOfStream")) {
+            parser.readFrame();
+        }
+        return output.getTrace();
+    }
+
+
     protected void readSimpleGetResponse() throws Http2Exception, IOException {
         // Headers
         parser.readFrame();
