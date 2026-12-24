@@ -20,6 +20,7 @@ import org.apache.catalina.Context;
 import org.apache.tomcat.util.IntrospectionUtils;
 import org.apache.tomcat.util.descriptor.web.NamingResources;
 import org.apache.tomcat.util.digester.Rule;
+import org.apache.tomcat.util.res.StringManager;
 
 
 /**
@@ -31,6 +32,8 @@ import org.apache.tomcat.util.digester.Rule;
  */
 
 public class SetNextNamingRule extends Rule {
+
+    protected static final StringManager sm = StringManager.getManager(SetNextNamingRule.class);
 
 
     // ----------------------------------------------------------- Constructors
