@@ -170,7 +170,7 @@ public class CoyoteAdapter implements Adapter {
                     try {
                         oldCL = context.bind(null);
                         res.onWritePossible();
-                        if (request.isFinished() && req.sendAllDataReadEvent() && readListener != null) {
+                        if (readListener != null && request.isFinished() && req.sendAllDataReadEvent()) {
                             readListener.onAllDataRead();
                         }
                         // User code may have swallowed an IOException
