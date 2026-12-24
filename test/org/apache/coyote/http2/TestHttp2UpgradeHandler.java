@@ -194,7 +194,10 @@ public class TestHttp2UpgradeHandler extends Http2TestBase {
              * test parser (correctly) rejects any frame other than a CONTINUATION at that point, having read only the
              * frame header. Read the GOAWAY payload directly to check the last stream ID and the error code.
              */
-            Assert.assertTrue(ce.getMessage(), ce.getMessage().contains("headers in progress for stream [3]"));
+            Assert.assertEquals(Http2Error.PROTOCOL_ERROR, ce.getError());
+            Assert.assertEquals(
+                    Http2Parser.sm.getString("http2Parser.headers.wrongStream", parser.connectionId, "3", "0"),
+                    ce.getMessage());
             Assert.assertEquals(3, in.readInt());
             Assert.assertEquals(Http2Error.INTERNAL_ERROR.getCode(), in.readInt() & 0xFFFFFFFFL);
         }
