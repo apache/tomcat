@@ -658,6 +658,10 @@
         <code>tomcat-users.xsd</code> so that a saved file validates against
         the schema. (abernal)
       </fix>
+      <fix>
+        Mark the MBean attributes that have no setter as read-only, so that JMX
+        clients no longer offer to change them. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
