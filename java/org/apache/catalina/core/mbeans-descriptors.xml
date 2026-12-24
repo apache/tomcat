@@ -674,21 +674,6 @@
                returnType="[Ljava.lang.String;">
     </operation>
 
-    <operation name="findStatusPage"
-               description="Return the context-relative URI of the error page for the specified HTTP status code."
-               impact="ACTION"
-               returnType="java.lang.String">
-      <parameter name="status"
-                 description="HTTP status code to look up"
-                 type="int"/>
-    </operation>
-
-    <operation name="findStatusPages"
-               description="Return the set of HTTP status codes for which error pages have been specified."
-               impact="ACTION"
-               returnType="[Lint">
-    </operation>
-
     <operation name="findWatchedResources"
                description="Return the set of watched resources for this Context."
                impact="ACTION"
@@ -1684,12 +1669,6 @@
                description="Return the mappings associated with this wrapper"
                impact="INFO"
                returnType="[Ljava.lang.String;">
-    </operation>
-
-    <operation name="findMappingObject"
-               description="Return an object which may be utilized for mapping to this component"
-               impact="INFO"
-               returnType="org.apache.catalina.Wrapper">
     </operation>
 
     <operation name="findSecurityReference"

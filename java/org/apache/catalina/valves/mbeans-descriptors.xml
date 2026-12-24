@@ -543,11 +543,11 @@
 
     <attribute name="httpServerPort"
                description="Value returned by ServletRequest.getServerPort() when the protocolHeader indicates http protocol"
-               type="java.lang.String"/>
+               type="int"/>
 
     <attribute name="httpsServerPort"
                description="Value returned by ServletRequest.getServerPort() when the protocolHeader indicates https protocol"
-               type="java.lang.String"/>
+               type="int"/>
 
     <attribute name="hostHeader"
                description="The host header (e.g. &quot;X-Forwarded-Host&quot;)"
