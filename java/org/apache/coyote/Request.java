@@ -232,7 +232,13 @@ public final class Request {
         // Must call isFinished() first as a call to isReady() if the request
         // has been finished will register the socket for read interest and that
         // is not required.
-        if (!isFinished() && isReady()) {
+        if (isFinished()) {
+            if (!isRequestThread()) {
+                // The container only fires onAllDataRead() itself for a listener set on the request thread
+                action(ActionCode.DISPATCH_READ, null);
+                action(ActionCode.DISPATCH_EXECUTE, null);
+            }
+        } else if (isReady()) {
             synchronized (nonBlockingStateLock) {
                 // Ensure we don't get multiple read registrations
                 registeredForRead = true;
@@ -246,6 +252,10 @@ public final class Request {
                 // Not on a container thread so need to execute the dispatch
                 action(ActionCode.DISPATCH_EXECUTE, null);
             }
+        } else if (!isRequestThread() && this.listener == listener && isFinished()) {
+            // isReady() found the end of the body and did not register for read (AJP)
+            action(ActionCode.DISPATCH_READ, null);
+            action(ActionCode.DISPATCH_EXECUTE, null);
         }
     }
 

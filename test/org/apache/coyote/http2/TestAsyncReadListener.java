@@ -207,6 +207,40 @@ public class TestAsyncReadListener extends Http2TestBase {
     }
 
 
+    /*
+     * A ReadListener set on a non-container thread after service() has returned must be notified that all the data
+     * has been read when the request has no body.
+     */
+    @Test
+    public void testListenerSetOnNonContainerThreadNoBody() throws Exception {
+        doTestListenerSetOnNonContainerThreadNoBody("/start");
+    }
+
+
+    @Test
+    public void testListenerSetOnNonContainerThreadNoBodyNoPause() throws Exception {
+        doTestListenerSetOnNonContainerThreadNoBody("/startnopause");
+    }
+
+
+    private void doTestListenerSetOnNonContainerThreadNoBody(String path) throws Exception {
+        http2Connect();
+        s.setSoTimeout(10000);
+
+        byte[] frameHeader = new byte[9];
+        ByteBuffer headersPayload = ByteBuffer.allocate(128);
+        buildGetRequest(frameHeader, headersPayload, null, 3, path);
+        writeFrame(frameHeader, headersPayload);
+
+        while (!output.getTrace().contains("3-EndOfStream") && !output.getTrace().contains("3-RST")) {
+            parser.readFrame();
+        }
+
+        String trace = output.getTrace();
+        Assert.assertTrue(trace, trace.contains("3-Header-[:status]-[204]"));
+    }
+
+
     private void awaitListenerWaiting() throws InterruptedException {
         Assert.assertTrue("The listener is not waiting for data",
                 countingServlet.waiting.tryAcquire(10, TimeUnit.SECONDS));
@@ -227,6 +261,12 @@ public class TestAsyncReadListener extends Http2TestBase {
         w.setAsyncSupported(true);
         ctxt.addServletMapping("/count", "count");
         ctxt.setThreadBindingListener(countingServlet);
+        w = Tomcat.addServlet(ctxt, "start", new ListenerOnStartServlet(true));
+        w.setAsyncSupported(true);
+        ctxt.addServletMapping("/start", "start");
+        w = Tomcat.addServlet(ctxt, "startnopause", new ListenerOnStartServlet(false));
+        w.setAsyncSupported(true);
+        ctxt.addServletMapping("/startnopause", "startnopause");
         tomcat.getService().addExecutor(executor);
         tomcat.getConnector().getProtocolHandler().setExecutor(executor);
         tomcat.start();
@@ -287,6 +327,54 @@ public class TestAsyncReadListener extends Http2TestBase {
                 }
             });
             System.out.println("setAsyncListener");
+        }
+    }
+
+
+    /*
+     * Sets the ReadListener on a non-container thread, optionally once service() has returned.
+     */
+    public static class ListenerOnStartServlet extends HttpServlet {
+        private static final long serialVersionUID = 1L;
+
+        private final boolean pause;
+
+        public ListenerOnStartServlet(boolean pause) {
+            this.pause = pause;
+        }
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+            final AsyncContext asyncContext = req.startAsync();
+            // Fail fast with an error response if onAllDataRead() is not called
+            asyncContext.setTimeout(5000);
+            final ServletInputStream in = req.getInputStream();
+            asyncContext.start(() -> {
+                if (pause) {
+                    try {
+                        Thread.sleep(500);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                in.setReadListener(new ReadListener() {
+                    @Override
+                    public void onDataAvailable() throws IOException {
+                        // NO-OP
+                    }
+
+                    @Override
+                    public void onAllDataRead() throws IOException {
+                        resp.setStatus(HttpServletResponse.SC_NO_CONTENT);
+                        asyncContext.complete();
+                    }
+
+                    @Override
+                    public void onError(Throwable throwable) {
+                        asyncContext.complete();
+                    }
+                });
+            });
         }
     }
 
