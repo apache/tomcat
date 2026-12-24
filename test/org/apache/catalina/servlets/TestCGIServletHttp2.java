@@ -21,7 +21,6 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStreamWriter;
 import java.io.Writer;
-import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 
 import org.junit.Assert;
@@ -31,6 +30,7 @@ import org.junit.Test;
 import org.apache.catalina.Context;
 import org.apache.catalina.LifecycleException;
 import org.apache.catalina.Wrapper;
+import org.apache.catalina.startup.SimpleHttpClient;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.coyote.http2.Http2TestBase;
 import org.apache.tomcat.util.compat.JrePlatform;
@@ -38,6 +38,7 @@ import org.apache.tomcat.util.compat.JrePlatform;
 public class TestCGIServletHttp2 extends Http2TestBase {
 
     private String configuredHttpHost = null;
+    private String envHttpHeaders = null;
 
     @Override
     protected void configureAndStartWebApplication() throws LifecycleException {
@@ -66,6 +67,9 @@ public class TestCGIServletHttp2 extends Http2TestBase {
         if (configuredHttpHost != null) {
             w.addInitParameter("environment-variable-HTTP_HOST", configuredHttpHost);
         }
+        if (envHttpHeaders != null) {
+            w.addInitParameter("envHttpHeaders", envHttpHeaders);
+        }
         ctx.addServletMapping("/cgi-bin/*", "cgi");
 
         tomcat.start();
@@ -74,7 +78,7 @@ public class TestCGIServletHttp2 extends Http2TestBase {
 
     @Test
     public void testHttpHost() throws Exception {
-        doTestHttpHost();
+        doTestHttpHost(true);
     }
 
 
@@ -82,28 +86,49 @@ public class TestCGIServletHttp2 extends Http2TestBase {
     public void testHttpHostOverridesConfiguredValue() throws Exception {
         // As for HTTP/1.1, the host of the request replaces a value from the configured environment
         configuredHttpHost = "configured.invalid";
-        doTestHttpHost();
+        doTestHttpHost(true);
     }
 
 
-    private void doTestHttpHost() throws Exception {
+    @Test
+    public void testHttpHostNotSelected() throws Exception {
+        // As for HTTP/1.1, the host of the request is only provided if the host header is one of those selected
+        envHttpHeaders = "ACCEPT|USER-AGENT";
+        doTestHttpHost(false);
+    }
+
+
+    @Test
+    public void testHttpHostHttp10WithoutHostHeader() throws Exception {
         Assume.assumeFalse("The test uses a shell script", JrePlatform.IS_WINDOWS);
 
-        http2Connect();
-        output.setTraceBody(true);
+        enableHttp2();
+        configureAndStartWebApplication();
 
-        byte[] frameHeader = new byte[9];
-        ByteBuffer headersPayload = ByteBuffer.allocate(128);
-        buildGetRequest(frameHeader, headersPayload, null, 3, "/cgi-bin/host.sh");
-        writeFrame(frameHeader, headersPayload);
+        // HTTP/1.0 does not require a host header and none is invented
+        SimpleHttpClient client = new SimpleHttpClient() {
+            @Override
+            public boolean isResponseBodyOK() {
+                return true;
+            }
+        };
+        client.setPort(getPort());
+        client.setRequest(
+                new String[] { "GET /cgi-bin/host.sh HTTP/1.0" + SimpleHttpClient.CRLF + SimpleHttpClient.CRLF });
+        client.connect();
+        client.processRequest();
+        Assert.assertTrue(client.getResponseLine(), client.isResponse200());
+        Assert.assertEquals("HTTP_HOST=[]", client.getResponseBody());
+    }
 
-        while (!output.getTrace().contains("3-EndOfStream")) {
-            parser.readFrame();
-        }
 
-        String trace = output.getTrace();
+    private void doTestHttpHost(boolean expectHost) throws Exception {
+        Assume.assumeFalse("The test uses a shell script", JrePlatform.IS_WINDOWS);
+
+        String trace = connectAndGet("/cgi-bin/host.sh");
+
         Assert.assertTrue(trace, trace.contains("3-Header-[:status]-[200]\n"));
-        Assert.assertTrue(trace, trace.contains("3-Body-HTTP_HOST=[localhost:" + getPort() + "]"));
-        Assert.assertTrue(trace, trace.contains("3-EndOfStream\n"));
+        String expected = expectHost ? "localhost:" + getPort() : "";
+        Assert.assertTrue(trace, trace.contains("3-Body-HTTP_HOST=[" + expected + "]"));
     }
 }
