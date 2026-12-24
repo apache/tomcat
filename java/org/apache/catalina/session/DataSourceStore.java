@@ -282,7 +282,8 @@ public class DataSourceStore extends JDBCStore {
                     Context envCtx = (Context) (new InitialContext()).lookup("java:comp/env");
                     this.dataSource = (DataSource) envCtx.lookup(this.dataSourceName);
                 } catch (NamingException e) {
-                    context.getLogger().error(sm.getString("dataSourceStore.wrongDataSource", this.dataSourceName), e);
+                    context.getLogger().error(sm.getString(getStoreName() + ".wrongDataSource", this.dataSourceName),
+                            e);
                 } finally {
                     context.unbind(Globals.IS_SECURITY_ENABLED, oldThreadContextCL);
                 }
@@ -305,7 +306,8 @@ public class DataSourceStore extends JDBCStore {
                         Context envCtx = (Context) (new InitialContext()).lookup("java:comp/env");
                         this.dataSource = (DataSource) envCtx.lookup(this.dataSourceName);
                     } catch (NamingException e) {
-                        context.getLogger().error(sm.getString("dataSourceStore.wrongDataSource", this.dataSourceName),
+                        context.getLogger().error(
+                                sm.getString(getStoreName() + ".wrongDataSource", this.dataSourceName),
                                 e);
                     }
                 }
