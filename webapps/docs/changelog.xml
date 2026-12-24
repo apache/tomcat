@@ -613,6 +613,11 @@
         resource returned by <code>WebResourceRoot.getResources()</code> could
         not be added to the cache. (abernal)
       </fix>
+      <fix>
+        Correct the MBean descriptor of the DIGEST authenticator so that the
+        <code>nonceCacheSize</code> and <code>validateUri</code> attributes
+        can be read over JMX. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
