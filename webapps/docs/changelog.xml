@@ -1448,6 +1448,11 @@
         with a <code>null</code> name on a <code>ReplicatedContext</code>, as
         required by the Servlet API and as the standard context does. (markt)
       </fix>
+      <fix>
+        Remove the <code>duplicates</code> attribute, which no longer exists,
+        from the MBean descriptors of <code>DeltaManager</code> and
+        <code>BackupManager</code>. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="WebSocket">
