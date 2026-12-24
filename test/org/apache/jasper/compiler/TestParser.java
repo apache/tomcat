@@ -100,6 +100,18 @@ public class TestParser extends TomcatBaseTest {
     }
 
     @Test
+    public void testBadBodyContentType() throws Exception {
+        getTomcatInstanceTestWebapp(false, true);
+
+        ByteChunk res = new ByteChunk();
+        int sc = getUrl("http://localhost:" + getPort() + "/test/jsp/parsing/taglib-bad-body-content.jsp", res, null);
+
+        Assert.assertEquals(500, sc);
+        String body = res.toString();
+        Assert.assertTrue(body, body.contains("The body content type [bogus] of the tag [b:x] is not valid"));
+    }
+
+    @Test
     public void testBug49297DuplicateAttr() throws Exception {
         getTomcatInstanceTestWebapp(false, true);
 
