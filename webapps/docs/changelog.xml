@@ -1815,6 +1815,11 @@
         Previously, only the key of the message or no message at all was
         reported. (dsoumis)
       </fix>
+      <fix>
+        Pass the missing argument to several log and exception messages that
+        showed a literal placeholder such as <code>[{0}]</code> rather than the
+        value. (abernal)
+      </fix>
     </changelog>
   </subsection>
 </section>

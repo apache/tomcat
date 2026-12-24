@@ -780,7 +780,7 @@ public class MBeanFactory {
                 try {
                     context.destroy();
                 } catch (Exception e) {
-                    log.warn(sm.getString("mBeanFactory.contextDestroyError"), e);
+                    log.warn(sm.getString("mBeanFactory.contextDestroyError", pathStr), e);
                 }
             }
 

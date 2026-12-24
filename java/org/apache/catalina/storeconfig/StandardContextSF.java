@@ -336,7 +336,7 @@ public class StandardContextSF extends StoreFactoryBase {
             try {
                 file = file.getCanonicalFile();
             } catch (IOException ioe) {
-                log.error(sm.getString("standardContextSF.canonicalPathError"), ioe);
+                log.error(sm.getString("standardContextSF.canonicalPathError", file), ioe);
             }
         }
         return file;

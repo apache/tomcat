@@ -565,13 +565,13 @@ public abstract class PersistentManagerBase extends ManagerBase implements Store
                 try {
                     AccessController.doPrivileged(new PrivilegedStoreRemove(id));
                 } catch (PrivilegedActionException e) {
-                    log.error(sm.getString("persistentManager.removeError"), e.getException());
+                    log.error(sm.getString("persistentManager.removeError", id), e.getException());
                 }
             } else {
                 store.remove(id);
             }
         } catch (IOException ioe) {
-            log.error(sm.getString("persistentManager.removeError"), ioe);
+            log.error(sm.getString("persistentManager.removeError", id), ioe);
         }
     }
 
