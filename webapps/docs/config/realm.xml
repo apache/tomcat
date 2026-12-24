@@ -485,7 +485,7 @@
         control, you can specify the <code>SSLSocketFactory</code> to use.</p>
       </attribute>
 
-      <attribute name="sslSocketFactory" required="false">
+      <attribute name="sslSocketFactoryClassName" required="false">
         <p>Specifies which <code>SSLSocketFactory</code> to use when connecting
         to the ldap server using StartTLS. An instance of the class will be
         constructed using the default constructor. If none class name is given
