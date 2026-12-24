@@ -1981,7 +1981,7 @@ public abstract class Node implements TagConstants {
                     break;
                 default:
                     throw new IllegalArgumentException(
-                            Localizer.getMessage("jsp.error.page.invalid.varscope", Integer.valueOf(scope)));
+                            Localizer.getMessage("jsp.error.invalid.varscope", Integer.valueOf(scope)));
             }
         }
 
@@ -1998,7 +1998,7 @@ public abstract class Node implements TagConstants {
                 case VariableInfo.AT_END -> this.atEndScriptingVars;
                 case VariableInfo.NESTED -> this.nestedScriptingVars;
                 default -> throw new IllegalArgumentException(
-                        Localizer.getMessage("jsp.error.page.invalid.varscope", Integer.valueOf(scope)));
+                        Localizer.getMessage("jsp.error.invalid.varscope", Integer.valueOf(scope)));
             };
         }
 
