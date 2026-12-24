@@ -28,6 +28,11 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Iterator;
 
+import javax.xml.XMLConstants;
+import javax.xml.transform.stream.StreamSource;
+import javax.xml.validation.SchemaFactory;
+import javax.xml.validation.Validator;
+
 import org.junit.AfterClass;
 import org.junit.Assert;
 import org.junit.BeforeClass;
@@ -281,5 +286,26 @@ public class TestMemoryUserDatabase {
                           xml.contains("<group groupname=\"grou&lt;p\" roles=\"role&quot;name,role2\""));
         Assert.assertTrue("User is not properly-escaped",
                           xml.contains("<user username=\"xml&lt;breaker\" password=\"&quot;bobby\" fullName=\"tab&apos;les\" groups=\"grou&lt;p\" roles=\"role&quot;name,role2\""));
+    }
+
+    @Test
+    public void testSavedFileMatchesSchema() throws Exception {
+        File file = File.createTempFile("tomcat-users", ".xml");
+        file.deleteOnExit();
+
+        MemoryUserDatabase mud = new MemoryUserDatabase();
+        Role role = mud.createRole("role1", "description");
+        Group group = mud.createGroup("group1", "description");
+        group.addRole(role);
+        User user = mud.createUser("user1", "password", "Full Name");
+        user.addRole(role);
+        user.addGroup(group);
+        mud.setPathname(file.getAbsolutePath());
+        mud.setReadonly(false);
+        mud.save();
+
+        SchemaFactory factory = SchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI);
+        Validator validator = factory.newSchema(new File("conf/tomcat-users.xsd")).newValidator();
+        validator.validate(new StreamSource(file));
     }
 }
