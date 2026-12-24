@@ -163,16 +163,16 @@
    the following user properties must be set:
    </p>
    <ul>
-     <li><code>org.apache.tomcat.websocket.WS_PROXY_AUTHENTICATION_USER_NAME
+     <li><code>org.apache.tomcat.websocket.WS_AUTHENTICATION_PROXY_USER_NAME
      </code></li>
-     <li><code>org.apache.tomcat.websocket.WS_PROXY_AUTHENTICATION_PASSWORD
+     <li><code>org.apache.tomcat.websocket.WS_AUTHENTICATION_PROXY_PASSWORD
      </code></li>
    </ul>
    <p>Optionally, the WebSocket client can be configured only to send
    credentials if the server authentication challenge includes a specific realm
    by defining that realm in the optional user property:</p>
    <ul>
-     <li><code>org.apache.tomcat.websocket.WS_PROXY_AUTHENTICATION_REALM</code>
+     <li><code>org.apache.tomcat.websocket.WS_AUTHENTICATION_PROXY_REALM</code>
      </li>
    </ul>
 
