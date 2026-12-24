@@ -625,7 +625,8 @@ public class Util {
                         // more decoders can be matched
                         break;
                     } else {
-                        throw new IllegalArgumentException(sm.getString("util.unknownDecoderType"));
+                        throw new IllegalArgumentException(
+                                sm.getString("util.unknownDecoderType", decoderEntry.getDecoderClazz().getName()));
                     }
                 }
             }

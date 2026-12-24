@@ -556,7 +556,7 @@ class Validator {
             }
 
             if (beanInfo.checkVariable(name)) {
-                err.jspError(n, "jsp.error.usebean.duplicate");
+                err.jspError(n, "jsp.error.usebean.duplicate", name);
             }
 
             if ("session".equals(scope) && !pageInfo.isSession()) {
