@@ -476,9 +476,6 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
                 log.trace(sm.getString("opensslconf.resultCommand", name, value, Boolean.TRUE));
             }
         }
-        if (!result) {
-            log.error(sm.getString("opensslconf.checkFailed"));
-        }
         return result;
     }
 
