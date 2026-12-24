@@ -57,17 +57,16 @@ public class KubernetesMembershipProvider extends CloudMembershipProvider {
 
     private static final Log log = LogFactory.getLog(KubernetesMembershipProvider.class);
 
-    private static final String SERVICE_ACCOUNT_NAMESPACE_FILE =
-            "/var/run/secrets/kubernetes.io/serviceaccount/namespace";
+    private static final String SERVICE_ACCOUNT_DIR = "/var/run/secrets/kubernetes.io/serviceaccount/";
 
     private Path saTokenPath;
     private FileTime saTokenLastModifiedTime;
 
     /*
-     * The file Kubernetes mounts with the service account credentials of every pod, holding the namespace of the pod.
-     * Package private so that tests can point it at another file.
+     * The file that holds the namespace of the pod. Kubernetes mounts it with the service account credentials, unless
+     * the pod has opted out of that mount. Package private so that tests can point it at another file.
      */
-    Path serviceAccountNamespacePath = FileSystems.getDefault().getPath(SERVICE_ACCOUNT_NAMESPACE_FILE);
+    Path serviceAccountNamespacePath = FileSystems.getDefault().getPath(SERVICE_ACCOUNT_DIR + "namespace");
 
 
     @Override
@@ -94,13 +93,13 @@ public class KubernetesMembershipProvider extends CloudMembershipProvider {
                 getEnv(CUSTOM_ENV_PREFIX + "CLIENT_CERT_FILE", "KUBERNETES_CLIENT_CERTIFICATE_FILE");
         String caCertFile = getEnv(CUSTOM_ENV_PREFIX + "CA_CERT_FILE", "KUBERNETES_CA_CERTIFICATE_FILE");
         if (caCertFile == null) {
-            caCertFile = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt";
+            caCertFile = SERVICE_ACCOUNT_DIR + "ca.crt";
         }
 
         if (clientCertificateFile == null) {
             String saTokenFile = getEnv(CUSTOM_ENV_PREFIX + "SA_TOKEN_FILE", "SA_TOKEN_FILE");
             if (saTokenFile == null) {
-                saTokenFile = "/var/run/secrets/kubernetes.io/serviceaccount/token";
+                saTokenFile = SERVICE_ACCOUNT_DIR + "token";
             }
             try {
                 saTokenPath = FileSystems.getDefault().getPath(saTokenFile);
@@ -164,7 +163,8 @@ public class KubernetesMembershipProvider extends CloudMembershipProvider {
      * {@inheritDoc}
      * <p>
      * When no namespace is set in the environment, the namespace of the pod is read from the service account namespace
-     * file that Kubernetes mounts in every pod, before falling back to the default namespace.
+     * file, if Kubernetes has mounted it in the pod, before falling back to the default namespace. A pod can opt out
+     * of that mount.
      */
     @Override
     protected String getNamespace() {
