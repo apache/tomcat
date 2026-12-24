@@ -356,10 +356,13 @@ public class ChunkedInputFilter implements InputFilter, ApplicationBufferHandler
     /**
      * Parse the header of a chunk. A chunk header can look like one of the following:<br>
      * A10CRLF<br>
-     * F23;chunk-extension to be ignoredCRLF
+     * F23;chunk-extension to be ignoredCRLF<br>
+     * F23 ;chunk-extension to be ignoredCRLF
      * <p>
      * The letters before CRLF or ';' (whatever comes first) must be valid hex digits. We should not parse
-     * F23IAMGONNAMESSTHISUP34CRLF as a valid header according to the spec.
+     * F23IAMGONNAMESSTHISUP34CRLF as a valid header according to the spec. The only exception is that spaces and tabs
+     * may appear between the last hex digit and the ';' that starts the first chunk extension. They are not permitted
+     * before a CRLF, before the first hex digit or between hex digits.
      *
      * @return {@code true} if the read is complete or {@code false if incomplete}. In complete reads can only happen
      *             with non-blocking I/O.
@@ -402,16 +405,14 @@ public class ChunkedInputFilter implements InputFilter, ApplicationBufferHandler
                     eol = true;
                 } else {
                     // Check the size
-                    long extSize = extensionSize.incrementAndGet();
-                    if (maxExtensionSize > -1 && extSize > maxExtensionSize) {
+                    if (!countExtensionByte()) {
                         throwBadRequestException(sm.getString("chunkedInputFilter.maxExtension"));
                     }
                 }
             } else if ((chr == Constants.SP || chr == Constants.HT) && chunkSizeDigitsRead > 0) {
                 // RFC 9112, section 7.1.1: BWS is permitted between the chunk size and the first chunk extension
                 chunkSizeBws = true;
-                long extSize = extensionSize.incrementAndGet();
-                if (maxExtensionSize > -1 && extSize > maxExtensionSize) {
+                if (!countExtensionByte()) {
                     throwBadRequestException(sm.getString("chunkedInputFilter.maxExtension"));
                 }
             } else if (chunkSizeBws && chr != Constants.SEMI_COLON) {
@@ -428,8 +429,7 @@ public class ChunkedInputFilter implements InputFilter, ApplicationBufferHandler
                  */
                 chunkSizeBws = false;
                 extensionState = State.PRE_NAME;
-                long extSize = extensionSize.incrementAndGet();
-                if (maxExtensionSize > -1 && extSize > maxExtensionSize) {
+                if (!countExtensionByte()) {
                     throwBadRequestException(sm.getString("chunkedInputFilter.maxExtension"));
                 }
             } else {
@@ -506,16 +506,14 @@ public class ChunkedInputFilter implements InputFilter, ApplicationBufferHandler
                     eol = true;
                 } else {
                     // Check the size
-                    long extSize = extensionSize.incrementAndGet();
-                    if (maxExtensionSize > -1 && extSize > maxExtensionSize) {
+                    if (!countExtensionByte()) {
                         return false;
                     }
                 }
             } else if ((chr == Constants.SP || chr == Constants.HT) && chunkSizeDigitsRead > 0) {
                 // RFC 9112, section 7.1.1: BWS is permitted between the chunk size and the first chunk extension
                 chunkSizeBws = true;
-                long extSize = extensionSize.incrementAndGet();
-                if (maxExtensionSize > -1 && extSize > maxExtensionSize) {
+                if (!countExtensionByte()) {
                     return false;
                 }
             } else if (chunkSizeBws && chr != Constants.SEMI_COLON) {
@@ -532,8 +530,7 @@ public class ChunkedInputFilter implements InputFilter, ApplicationBufferHandler
                  */
                 chunkSizeBws = false;
                 extensionState = State.PRE_NAME;
-                long extSize = extensionSize.incrementAndGet();
-                if (maxExtensionSize > -1 && extSize > maxExtensionSize) {
+                if (!countExtensionByte()) {
                     return false;
                 }
             } else {
@@ -711,6 +708,16 @@ public class ChunkedInputFilter implements InputFilter, ApplicationBufferHandler
         } else {
             return false;
         }
+    }
+
+
+    /*
+     * Counts a byte of the chunk extensions, or of the BWS that precedes the first chunk extension, towards the limit
+     * for the request. Returns false if the limit has been exceeded.
+     */
+    private boolean countExtensionByte() {
+        long extSize = extensionSize.incrementAndGet();
+        return maxExtensionSize < 0 || extSize <= maxExtensionSize;
     }
 
 
