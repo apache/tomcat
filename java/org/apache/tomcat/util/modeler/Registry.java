@@ -250,7 +250,7 @@ public class Registry implements RegistryMBean, MBeanRegistration {
                 if (failFirst) {
                     throw e;
                 }
-                log.info(sm.getString("registry.initError"), e);
+                log.info(sm.getString("registry.initError", current), e);
             }
         }
     }

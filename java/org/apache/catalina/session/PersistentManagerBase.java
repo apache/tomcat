@@ -474,7 +474,7 @@ public abstract class PersistentManagerBase extends ManagerBase implements Store
         try {
             store.remove(id);
         } catch (IOException ioe) {
-            log.error(sm.getString("persistentManager.removeError"), ioe);
+            log.error(sm.getString("persistentManager.removeError", id), ioe);
         }
     }
 
