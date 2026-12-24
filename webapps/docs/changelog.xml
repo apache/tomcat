@@ -625,6 +625,12 @@
         an operation that no longer exists from the MBean descriptor of
         <code>StandardWrapper</code>. (abernal)
       </fix>
+      <fix>
+        Add the <code>fullName</code> attribute, which is written when a
+        <code>MemoryUserDatabase</code> is saved, to
+        <code>tomcat-users.xsd</code> so that a saved file validates against
+        the schema. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
