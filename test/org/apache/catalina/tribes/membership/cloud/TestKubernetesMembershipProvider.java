@@ -21,12 +21,16 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.logging.Level;
+import java.util.logging.LogManager;
 
 import org.junit.Assert;
 import org.junit.Assume;
 import org.junit.Test;
 
 import org.apache.catalina.tribes.group.GroupChannel;
+import org.apache.tomcat.unittest.TesterLogValidationFilter;
+import org.apache.tomcat.util.res.StringManager;
 
 public class TestKubernetesMembershipProvider {
 
@@ -131,25 +135,51 @@ public class TestKubernetesMembershipProvider {
         }
     }
 
+    /*
+     * Outside Kubernetes there is no namespace file. That is not a failure to read it, so it must not be logged as one.
+     */
     @Test
     public void testDefaultNamespaceWithoutServiceAccountNamespace() throws Exception {
-        assumeNoNamespaceInEnvironment();
-        KubernetesMembershipProvider provider = new KubernetesMembershipProvider();
-        provider.serviceAccountNamespacePath =
-                FileSystems.getDefault().getPath("does-not-exist-" + System.nanoTime(), "namespace");
-        Assert.assertEquals("tomcat", provider.getNamespace());
+        doTestDefaultNamespace(FileSystems.getDefault().getPath("does-not-exist-" + System.nanoTime(), "namespace"), 0);
     }
 
     @Test
     public void testDefaultNamespaceWithEmptyServiceAccountNamespace() throws Exception {
-        assumeNoNamespaceInEnvironment();
         Path file = Files.createTempFile("namespace", null);
         try {
-            KubernetesMembershipProvider provider = new KubernetesMembershipProvider();
-            provider.serviceAccountNamespacePath = file;
-            Assert.assertEquals("tomcat", provider.getNamespace());
+            doTestDefaultNamespace(file, 0);
         } finally {
             Files.delete(file);
+        }
+    }
+
+    /*
+     * A directory is readable but it cannot be read as a file, so the read fails.
+     */
+    @Test
+    public void testDefaultNamespaceWithUnreadableServiceAccountNamespace() throws Exception {
+        Path directory = Files.createTempDirectory("namespace");
+        try {
+            doTestDefaultNamespace(directory, 1);
+        } finally {
+            Files.delete(directory);
+        }
+    }
+
+    private void doTestDefaultNamespace(Path namespacePath, int expectedReadFailures) {
+        assumeNoNamespaceInEnvironment();
+        KubernetesMembershipProvider provider = new KubernetesMembershipProvider();
+        provider.serviceAccountNamespacePath = namespacePath;
+
+        String loggerName = KubernetesMembershipProvider.class.getName();
+        String readFailed = StringManager.getManager(KubernetesMembershipProvider.class)
+                .getString("kubernetesMembershipProvider.serviceAccountNamespaceReadFailed", namespacePath);
+        TesterLogValidationFilter filter = TesterLogValidationFilter.add(Level.WARNING, readFailed, null, loggerName);
+        try {
+            Assert.assertEquals("tomcat", provider.getNamespace());
+            Assert.assertEquals(expectedReadFailures, filter.getMessageCount());
+        } finally {
+            LogManager.getLogManager().getLogger(loggerName).setFilter(null);
         }
     }
 
