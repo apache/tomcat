@@ -100,6 +100,18 @@ public class TestParser extends TomcatBaseTest {
     }
 
     @Test
+    public void testUseBeanDuplicateId() throws Exception {
+        getTomcatInstanceTestWebapp(false, true);
+
+        ByteChunk res = new ByteChunk();
+        int sc = getUrl("http://localhost:" + getPort() + "/test/jsp/usebean-duplicate.jsp", res, null);
+
+        Assert.assertEquals(500, sc);
+        String body = res.toString();
+        Assert.assertTrue(body, body.contains("Duplicate bean name: [b]"));
+    }
+
+    @Test
     public void testBadBodyContentType() throws Exception {
         getTomcatInstanceTestWebapp(false, true);
 
