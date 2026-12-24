@@ -288,6 +288,20 @@ public class TestRfc9218 extends Http2TestBase {
     }
 
 
+    @Test
+    public void testPriorityUpdateStreamZero() throws Exception {
+        http2Connect();
+
+        sendPriorityUpdate(0, 3, false);
+
+        parser.readFrame();
+
+        String trace = output.getTrace();
+        Assert.assertTrue(trace, trace.startsWith("0-Goaway-[1]-[1]-[Connection ["));
+        Assert.assertFalse(trace, trace.contains("{0}"));
+    }
+
+
     /*
      * Opens the connection and leaves streams 17, 19 and 21 blocked because the connection window is zero.
      *
