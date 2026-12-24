@@ -17,11 +17,16 @@
 package org.apache.tomcat.util.net;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.net.InetSocketAddress;
 import java.net.SocketTimeoutException;
 import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.After;
 import org.junit.Assert;
@@ -30,7 +35,7 @@ import org.junit.Test;
 
 /*
  * The server requests a renegotiation and the client never responds, so the server waits for the client until the
- * wait is ended by a timeout.
+ * wait is ended by a timeout or by an interrupt.
  */
 public class TestSecureNioChannelRehandshake {
 
@@ -67,7 +72,7 @@ public class TestSecureNioChannelRehandshake {
 
     @Test(timeout = TEST_TIMEOUT_MS)
     public void testTimeout() throws Exception {
-        SecureNioChannel ch = newChannel();
+        WaitingChannel ch = newChannel();
 
         long start = System.nanoTime();
         try {
@@ -84,8 +89,87 @@ public class TestSecureNioChannelRehandshake {
     }
 
 
-    private SecureNioChannel newChannel() {
+    @Test(timeout = TEST_TIMEOUT_MS)
+    public void testInterruptWithTimeout() throws Exception {
+        // Longer than the test so the wait is not ended by the timeout
+        doTestInterrupt(2 * TEST_TIMEOUT_MS);
+    }
+
+
+    @Test(timeout = TEST_TIMEOUT_MS)
+    public void testInterruptWithZeroTimeout() throws Exception {
+        doTestInterrupt(0);
+    }
+
+
+    @Test(timeout = TEST_TIMEOUT_MS)
+    public void testInterruptWithoutTimeout() throws Exception {
+        doTestInterrupt(-1);
+    }
+
+
+    /*
+     * Once a thread has been interrupted, Selector.select() returns at once every time it is called. The renegotiation
+     * must fail rather than call it again.
+     */
+    private void doTestInterrupt(long timeout) throws Exception {
+        WaitingChannel ch = newChannel();
+
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        AtomicBoolean interruptStatus = new AtomicBoolean();
+        Thread handshaker = new Thread(() -> {
+            try {
+                ch.rehandshake(timeout);
+            } catch (Throwable t) {
+                failure.set(t);
+            }
+            interruptStatus.set(Thread.currentThread().isInterrupted());
+        });
+        handshaker.start();
+
+        // The request to renegotiate has been sent. The next thing the thread does is wait for the client.
+        Assert.assertTrue(ch.waiting.await(10, TimeUnit.SECONDS));
+        handshaker.interrupt();
+        handshaker.join(5000);
+
+        Assert.assertFalse("The renegotiation continued after the thread was interrupted", handshaker.isAlive());
+        Assert.assertNotNull("The renegotiation completed without a response from the client", failure.get());
+        Assert.assertEquals(InterruptedIOException.class, failure.get().getClass());
+        Assert.assertTrue("The interrupt status of the thread was cleared", interruptStatus.get());
+        Assert.assertEquals("The handshake was retried after the thread was interrupted", 1, ch.handshakeCalls.get());
+        Assert.assertFalse(serverSock.isOpen());
+    }
+
+
+    private WaitingChannel newChannel() {
         int appSize = engines.getApplicationBufferSize();
-        return engines.newServerChannel(new SocketBufferHandler(appSize, appSize, false), serverSock);
+        WaitingChannel ch = new WaitingChannel(new SocketBufferHandler(appSize, appSize, false));
+        engines.initServerChannel(ch, serverSock);
+        return ch;
+    }
+
+
+    /*
+     * Records the attempts to progress the handshake. Each attempt that does not complete the handshake is followed
+     * by a wait for the client.
+     */
+    private static class WaitingChannel extends SecureNioChannel {
+
+        private final AtomicInteger handshakeCalls = new AtomicInteger();
+        private final CountDownLatch waiting = new CountDownLatch(1);
+
+        WaitingChannel(SocketBufferHandler bufferHandler) {
+            super(bufferHandler, new NioEndpoint());
+        }
+
+        @Override
+        public int handshake(boolean read, boolean write) throws IOException {
+            try {
+                return super.handshake(read, write);
+            } finally {
+                handshakeCalls.incrementAndGet();
+                waiting.countDown();
+            }
+        }
     }
 }

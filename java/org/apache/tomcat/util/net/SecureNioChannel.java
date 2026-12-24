@@ -18,6 +18,7 @@ package org.apache.tomcat.util.net;
 
 import java.io.EOFException;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
 import java.nio.channels.SelectionKey;
@@ -404,6 +405,7 @@ public class SecureNioChannel extends NioChannel {
      * @param timeout - timeout in milliseconds for each socket operation, zero or less means no timeout
      *
      * @throws IOException            - if an IO exception occurs or if application or network buffers contain data
+     * @throws InterruptedIOException - if the thread is interrupted while waiting for a socket operation
      * @throws SocketTimeoutException - if a socket operation timed out
      */
     @SuppressWarnings("null") // key cannot be null
@@ -447,6 +449,14 @@ public class SecureNioChannel extends NioChannel {
                             key.interestOps(hsStatus); // null warning suppressed
                         }
                         int keyCount = timeout > 0 ? selector.select(timeout) : selector.select();
+                        if (Thread.currentThread().isInterrupted()) {
+                            /*
+                             * Once the thread has been interrupted, every call to select() returns at once. If the
+                             * handshake were to continue, this loop would spin until the client responded.
+                             */
+                            throw new InterruptedIOException(
+                                    sm.getString("channel.nio.ssl.interruptedDuringHandshake"));
+                        }
                         if (keyCount == 0 && timeout > 0 &&
                                 ((System.nanoTime() - now) >= TimeUnit.MILLISECONDS.toNanos(timeout))) {
                             throw new SocketTimeoutException(sm.getString("channel.nio.ssl.timeoutDuringHandshake"));
