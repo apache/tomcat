@@ -879,8 +879,8 @@ public abstract class AbstractReplicatedMap<K, V>
         }
 
         if (mapmsg.getMsgType() == MapMessage.MSG_REMOVE) {
-            // A primary entry that does not implement Serializable is never replicated, so the removal is not for it
-            innerMap.computeIfPresent((K) mapmsg.getKey(), (k, e) -> !e.isPrimary() || e.isSerializable() ? null : e);
+            // A local only entry is not known to the other nodes, so the removal is not for it
+            innerMap.computeIfPresent((K) mapmsg.getKey(), (k, e) -> e.isLocalOnly() ? e : null);
         }
 
         if (mapmsg.getMsgType() == MapMessage.MSG_BACKUP || mapmsg.getMsgType() == MapMessage.MSG_COPY) {
@@ -1300,9 +1300,9 @@ public abstract class AbstractReplicatedMap<K, V>
         MapEntry<K,V> entry = innerMap.remove(key);
 
         try {
-            // A primary entry that does not implement Serializable is never replicated, so there is nothing to remove
+            // A local only entry is not known to the other nodes, so there is nothing for them to remove
             if (getMapMembers().length > 0 && notify && entry != null && entry.isKeySerializable() &&
-                    (!entry.isPrimary() || entry.isValueSerializable())) {
+                    !entry.isLocalOnly()) {
                 MapMessage msg = createMapMessage(MapMessage.MSG_REMOVE, false, (Serializable) entry.getKey(), null,
                         null, null, null);
                 if (msg == null) {
@@ -1767,6 +1767,17 @@ public abstract class AbstractReplicatedMap<K, V>
          */
         public boolean isSerializable() {
             return isKeySerializable() && isValueSerializable();
+        }
+
+        /**
+         * Checks if this entry is only held by this node. An entry is never replicated if its key or its value does
+         * not implement {@link Serializable}. Once another node becomes the primary node for the key, the entry is no
+         * longer local only, even if it still holds the value that was not replicated.
+         *
+         * @return {@code true} if this node is the primary node for the entry and the entry is not serializable
+         */
+        public boolean isLocalOnly() {
+            return isPrimary() && !isSerializable();
         }
 
         /**
