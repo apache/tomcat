@@ -459,7 +459,7 @@
     <li><b>c-ip</b> - Remote IP address</li>
     <li><b>cs-method</b> - Request method (GET, POST, etc.)</li>
     <li><b>cs-uri</b> - Request URI</li>
-    <li><b>cs-uri-query</b> - Query string (prepended with a '?' if it exists)</li>
+    <li><b>cs-uri-query</b> - Query string, or '-' if there is none</li>
     <li><b>cs-uri-stem</b> - Requested URL path</li>
     <li><b>date</b> - The date in yyyy-mm-dd format for GMT</li>
     <li><b>s-dns</b> - Local host name</li>

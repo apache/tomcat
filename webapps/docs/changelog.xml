@@ -1602,6 +1602,12 @@
         <code>udpRxBufSize</code> and <code>udpTxBufSize</code> attributes of
         the cluster receiver. (abernal)
       </fix>
+      <fix>
+        Documentation: Correct the filter names in the class name sections of
+        several filters, the logger name of the Request Dumper Filter and the
+        description of <code>cs-uri-query</code> for the Extended Access Log
+        Valve. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Tribes">
