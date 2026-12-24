@@ -1582,6 +1582,11 @@
         documented as <code>ocspVerify</code>, and add the missing description
         of the <code>ocspTimeout</code> attribute. (dsoumis)
       </fix>
+      <fix>
+        Documentation: Correct the names of the user properties used to
+        configure the credentials for a WebSocket client connecting via an
+        authenticating proxy. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Tribes">
