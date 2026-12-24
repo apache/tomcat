@@ -1372,6 +1372,10 @@
         JSP is not valid. Previously, only the key of the message was reported.
         (dsoumis)
       </fix>
+      <fix>
+        Add the message for a custom tag with a body content type that is not
+        valid. Previously, only the key of the message was reported. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Cluster">
