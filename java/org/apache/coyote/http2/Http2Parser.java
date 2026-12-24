@@ -491,7 +491,8 @@ class Http2Parser {
         int prioritizedStreamID = ByteUtil.get31Bits(payload, 0);
 
         if (prioritizedStreamID == 0) {
-            throw new ConnectionException(sm.getString("http2Parser.processFramePriorityUpdate.streamZero"),
+            throw new ConnectionException(
+                    sm.getString("http2Parser.processFramePriorityUpdate.streamZero", connectionId),
                     Http2Error.PROTOCOL_ERROR);
         }
 
