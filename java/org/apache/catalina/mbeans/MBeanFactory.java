@@ -734,7 +734,7 @@ public class MBeanFactory {
                             new String[] { "java.lang.String" });
                 }
             } else {
-                throw new IllegalStateException(sm.getString("mBeanFactory.removeContext.addServicedFail", pathStr));
+                throw new IllegalStateException(sm.getString("mBeanFactory.contextRemove.addServicedFail", pathStr));
             }
         } else {
             log.warn(sm.getString("mBeanFactory.noDeployer", hostName));

@@ -357,7 +357,7 @@ public class Util {
                 } catch (ReflectiveOperationException | IllegalArgumentException | SecurityException |
                         NamingException e) {
                     throw new DeploymentException(
-                            sm.getString("pojoMethodMapping.invalidDecoder", decoderClazz.getName()), e);
+                            sm.getString("util.invalidDecoder", decoderClazz.getName()), e);
                 }
                 DecoderEntry entry = new DecoderEntry(getDecoderType(decoderClazz), decoderClazz);
                 result.add(entry);

@@ -1842,7 +1842,7 @@ public abstract class AbstractEndpoint<S, U> {
      */
     public void addNegotiatedProtocol(String negotiableProtocol) {
         if (negotiableProtocol.getBytes(StandardCharsets.UTF_8).length > 255) {
-            throw new IllegalArgumentException(sm.getString("abstractEndpoint.alpn.tooLong", negotiableProtocol));
+            throw new IllegalArgumentException(sm.getString("endpoint.alpn.tooLong", negotiableProtocol));
         }
         negotiableProtocols.add(negotiableProtocol);
     }
