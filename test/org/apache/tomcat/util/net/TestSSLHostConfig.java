@@ -1461,9 +1461,15 @@ public class TestSSLHostConfig {
 
         // It does not fix the type of the configuration
         hc = new SSLHostConfig();
+        hc.setHostName(HOST_NAME);
         hc.setTrustStore(provided);
-        Assert.assertFalse(hc.setTrustProperty("test", Type.OPENSSL));
-        Assert.assertTrue(hc.setProperty("test", Type.OPENSSL));
+        try (TesterLogCapture log = captureWarnings()) {
+            Assert.assertFalse(hc.setTrustProperty("test", Type.OPENSSL));
+            Assert.assertTrue(hc.setProperty("test", Type.OPENSSL));
+            Assert.assertEquals(Collections.singletonList(
+                    message("sslHostConfig.mismatch.trust", "test", HOST_NAME, Type.OPENSSL, Type.JSSE)),
+                    log.getMessages());
+        }
     }
 
 
