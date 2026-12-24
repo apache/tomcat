@@ -162,24 +162,11 @@ public class KubernetesMembershipProvider extends CloudMembershipProvider {
     /**
      * {@inheritDoc}
      * <p>
-     * When no namespace is set in the environment, the namespace of the pod is read from the service account namespace
-     * file, if Kubernetes has mounted it in the pod, before falling back to the default namespace. A pod can opt out
-     * of that mount.
+     * The namespace of the pod is read from the service account namespace file, if Kubernetes has mounted it in the
+     * pod. A pod can opt out of that mount.
      */
     @Override
-    protected String getNamespace() {
-        String namespace = getEnv(CUSTOM_ENV_PREFIX + "NAMESPACE", "KUBERNETES_NAMESPACE");
-        if (namespace == null || namespace.isEmpty()) {
-            namespace = readServiceAccountNamespace();
-        }
-        if (namespace == null || namespace.isEmpty()) {
-            return super.getNamespace();
-        }
-        return namespace;
-    }
-
-
-    private String readServiceAccountNamespace() {
+    protected String getDefaultNamespace() {
         if (!Files.isReadable(serviceAccountNamespacePath)) {
             return null;
         }
