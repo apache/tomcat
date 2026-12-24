@@ -1705,12 +1705,6 @@
                returnType="[Ljava.lang.String;">
     </operation>
 
-    <operation name="findMappingObject"
-               description="Return an object which may be utilized for mapping to this component"
-               impact="INFO"
-               returnType="org.apache.catalina.Wrapper">
-    </operation>
-
     <operation name="findSecurityReference"
                description="Return the security role link for the specified security role reference name."
                impact="ACTION"

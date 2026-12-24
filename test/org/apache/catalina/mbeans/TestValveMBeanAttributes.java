@@ -29,6 +29,7 @@ import org.apache.catalina.Context;
 import org.apache.catalina.authenticator.DigestAuthenticator;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.startup.TomcatBaseTest;
+import org.apache.catalina.valves.RemoteIpValve;
 import org.apache.tomcat.util.modeler.Registry;
 
 public class TestValveMBeanAttributes extends TomcatBaseTest {
@@ -51,6 +52,25 @@ public class TestValveMBeanAttributes extends TomcatBaseTest {
 
         server.setAttribute(oname, new Attribute("nonceCacheSize", Integer.valueOf(456)));
         Assert.assertEquals(456, digest.getNonceCacheSize());
+    }
+
+
+    @Test
+    public void testRemoteIpValve() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        Context ctx = getProgrammaticRootContext();
+        RemoteIpValve remoteIp = new RemoteIpValve();
+        ctx.getPipeline().addValve(remoteIp);
+        tomcat.start();
+
+        MBeanServer server = Registry.getRegistry(null).getMBeanServer();
+        ObjectName oname = findOne(server, "*:type=Valve,name=RemoteIpValve,*");
+
+        server.setAttribute(oname, new Attribute("httpServerPort", Integer.valueOf(8081)));
+        server.setAttribute(oname, new Attribute("httpsServerPort", Integer.valueOf(8444)));
+        Assert.assertEquals(8081, remoteIp.getHttpServerPort());
+        Assert.assertEquals(8444, remoteIp.getHttpsServerPort());
+        Assert.assertEquals(Integer.valueOf(8081), server.getAttribute(oname, "httpServerPort"));
     }
 
 
