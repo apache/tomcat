@@ -296,7 +296,7 @@ public abstract class AbstractProcessor extends AbstractProcessorLight implement
         } catch (Throwable t) {
             ExceptionUtils.handleThrowable(t);
             setErrorState(ErrorState.CLOSE_NOW, t);
-            getLog().error(sm.getString("http11processor.request.process"), t);
+            getLog().error(sm.getString("abstractProcessor.request.process"), t);
         }
 
         rp.setStage(Constants.STAGE_ENDED);
