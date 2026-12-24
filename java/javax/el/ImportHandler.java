@@ -456,9 +456,14 @@ public class ImportHandler {
         int replacementPosition = sb.lastIndexOf(".");
         while (replacementPosition > -1) {
             sb.setCharAt(replacementPosition, '$');
-            clazz = findClass(sb.toString(), true);
-            if (clazz != null) {
-                return clazz;
+            String binaryName = sb.toString();
+            clazz = loadClass(binaryName);
+            /*
+             * The name of a top-level class may contain '$'. The class found is only the class that was requested if
+             * it is nested as the requested name describes, which is the case if that is its canonical name.
+             */
+            if (clazz != null && name.equals(getCanonicalName(clazz))) {
+                return checkClass(clazz, binaryName, true);
             }
             replacementPosition = sb.lastIndexOf(".", replacementPosition);
         }
@@ -466,15 +471,41 @@ public class ImportHandler {
     }
 
 
+    /*
+     * The canonical name of a nested class cannot be determined if a class that encloses it cannot be loaded. With
+     * Java 8, it also cannot be determined if the binary name of the nested class is not the binary name of the class
+     * that encloses it followed by '$' and the simple name of the nested class, in which case an InternalError is
+     * thrown. It is then not known whether the class is the one that was requested, so it is treated as if it is not.
+     */
+    private static String getCanonicalName(Class<?> clazz) {
+        try {
+            return clazz.getCanonicalName();
+        } catch (LinkageError | InternalError e) {
+            return null;
+        }
+    }
+
+
     private Class<?> findClass(String name, boolean throwException) {
-        Class<?> clazz;
+        Class<?> clazz = loadClass(name);
+        if (clazz == null) {
+            return null;
+        }
+        return checkClass(clazz, name, throwException);
+    }
+
+
+    private Class<?> loadClass(String name) {
         ClassLoader cl = Util.getContextClassLoader();
         try {
-            clazz = cl.loadClass(name);
+            return cl.loadClass(name);
         } catch (ClassNotFoundException e) {
             return null;
         }
+    }
 
+
+    private Class<?> checkClass(Class<?> clazz, String name, boolean throwException) {
         // Class must be public, non-abstract, not an interface and (for
         // Java 9+) in an exported package
         JreCompat jreCompat = JreCompat.getInstance();

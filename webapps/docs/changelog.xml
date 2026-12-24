@@ -1354,6 +1354,12 @@
         Add the message for a custom tag with a body content type that is not
         valid. Previously, only the key of the message was reported. (abernal)
       </fix>
+      <fix>
+        When <code>javax.el.ImportHandler</code> searches for the nested class
+        that a canonical name refers to, only use a class that is nested as
+        the name describes. Previously, a top-level class with a name that
+        contained <code>$</code> could be used. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Cluster">

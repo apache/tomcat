@@ -16,6 +16,9 @@
  */
 package javax.el;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Locale;
 
@@ -355,5 +358,132 @@ public class TestImportHandler {
         importHandler.importClass("java.lang.ProcessBuilder.Redirect");
 
         importHandler.resolveClass("Redirect");
+    }
+
+
+    /**
+     * The name of a top-level class may contain '$'. Such a class is not the class that is nested as the canonical name
+     * describes, so it must not be used for that name.
+     */
+    @Test(expected = ELException.class)
+    public void testImportStaticCanonicalNameOfTopLevelClass() {
+        new ImportHandler().importStatic("javax.el.TesterImportHandler.Dollar.FIELD");
+    }
+
+
+    @Test
+    public void testImportStaticBinaryNameOfTopLevelClass() {
+        ImportHandler importHandler = new ImportHandler();
+
+        importHandler.importStatic("javax.el.TesterImportHandler$Dollar.FIELD");
+
+        Assert.assertEquals(TesterImportHandler$Dollar.class, importHandler.resolveStatic("FIELD"));
+    }
+
+
+    @Test
+    public void testResolveCanonicalNameOfTopLevelClass() {
+        ImportHandler importHandler = new ImportHandler();
+
+        importHandler.importClass("javax.el.TesterImportHandler.Dollar");
+
+        Assert.assertNull(importHandler.resolveClass("Dollar"));
+    }
+
+
+    @Test
+    public void testResolveBinaryNameOfTopLevelClass() {
+        ImportHandler importHandler = new ImportHandler();
+
+        importHandler.importClass("javax.el.TesterImportHandler$Dollar");
+
+        Assert.assertEquals(TesterImportHandler$Dollar.class, importHandler.resolveClass("TesterImportHandler$Dollar"));
+    }
+
+
+    /**
+     * If a class that encloses a nested class cannot be loaded, it is not known whether the nested class is the class
+     * that the canonical name refers to, so it is not used.
+     */
+    @Test(expected = ELException.class)
+    public void testImportStaticInnerClassEnclosingClassMissing() {
+        doWithoutEnclosingClass(() -> new ImportHandler().importStatic(NESTED_CANONICAL_NAME + ".FIELD"));
+    }
+
+
+    @Test
+    public void testResolveInnerClassEnclosingClassMissing() {
+        doWithoutEnclosingClass(() -> {
+            ImportHandler importHandler = new ImportHandler();
+            importHandler.importClass(NESTED_CANONICAL_NAME);
+            Assert.assertNull(importHandler.resolveClass("Nested"));
+        });
+    }
+
+
+    /**
+     * The binary name identifies the class without reference to the classes that enclose it.
+     */
+    @Test
+    public void testImportStaticInnerClassBinaryNameEnclosingClassMissing() {
+        doWithoutEnclosingClass(() -> {
+            ImportHandler importHandler = new ImportHandler();
+            importHandler.importStatic(NESTED_BINARY_NAME + ".FIELD");
+            Assert.assertEquals(NESTED_BINARY_NAME, importHandler.resolveStatic("FIELD").getName());
+        });
+    }
+
+
+    private static final String NESTED_CANONICAL_NAME = Nested.class.getCanonicalName();
+    private static final String NESTED_BINARY_NAME = Nested.class.getName();
+
+
+    public static class Nested {
+
+        public static final String FIELD = "field";
+    }
+
+
+    /*
+     * Runs the test with a class loader that has its own copy of the nested class and does not have the class that
+     * encloses it, as is the case for an incomplete library.
+     */
+    private static void doWithoutEnclosingClass(Runnable test) {
+        Thread thread = Thread.currentThread();
+        ClassLoader original = thread.getContextClassLoader();
+        thread.setContextClassLoader(new ClassLoader(TestImportHandler.class.getClassLoader()) {
+            @Override
+            protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+                if (TestImportHandler.class.getName().equals(name)) {
+                    throw new ClassNotFoundException(name);
+                }
+                if (!NESTED_BINARY_NAME.equals(name)) {
+                    return super.loadClass(name, resolve);
+                }
+                synchronized (getClassLoadingLock(name)) {
+                    Class<?> result = findLoadedClass(name);
+                    if (result == null) {
+                        try (InputStream is = getParent().getResourceAsStream(name.replace('.', '/') + ".class")) {
+                            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                            byte[] buffer = new byte[4096];
+                            int read;
+                            while ((read = is.read(buffer)) > -1) {
+                                baos.write(buffer, 0, read);
+                            }
+                            byte[] bytes = baos.toByteArray();
+                            result = defineClass(name, bytes, 0, bytes.length);
+                        } catch (IOException e) {
+                            throw new ClassNotFoundException(name, e);
+                        }
+                    }
+                    return result;
+                }
+            }
+        });
+        try {
+            test.run();
+        } finally {
+            thread.setContextClassLoader(original);
+        }
     }
 }
