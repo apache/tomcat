@@ -461,7 +461,7 @@
     <li><b>c-ip</b> - Remote IP address</li>
     <li><b>cs-method</b> - Request method (GET, POST, etc.)</li>
     <li><b>cs-uri</b> - Request URI</li>
-    <li><b>cs-uri-query</b> - Query string (prepended with a '?' if it exists)</li>
+    <li><b>cs-uri-query</b> - Query string, or '-' if there is none</li>
     <li><b>cs-uri-stem</b> - Requested URL path</li>
     <li><b>date</b> - The date in yyyy-mm-dd format for GMT</li>
     <li><b>s-dns</b> - Local host name</li>
@@ -2072,13 +2072,6 @@ RequestHeader unset SSL_CLIENT_ESCAPED_CERT</source>
         session. For an alternative solution see
         <code>noKeepAliveUserAgents</code>. If not set, the default value of
         <code>false</code> will be used.</p>
-      </attribute>
-
-      <attribute name="applyJava8u40Fix" required="false">
-        <p>This attribute is hard-coded to <code>false</code> as the work around
-        it enabled is no longer required. The attribute will be removed from
-        Tomcat 12 onwards. Any attempt to set the attribute will be ignored.
-        </p>
       </attribute>
 
       <attribute name="cache" required="false">

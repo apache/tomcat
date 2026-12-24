@@ -1078,7 +1078,7 @@ FINE: Request "/docs/config/manager.html" with response status "200"
 
   <subsection name="Filter Class Name">
 
-    <p>The filter class name for the Remote Address Filter is
+    <p>The filter class name for the Rate Limit Filter is
     <strong><code>org.apache.catalina.filters.RateLimitFilter</code>
     </strong>.</p>
 
@@ -1195,7 +1195,7 @@ FINE: Request "/docs/config/manager.html" with response status "200"
 
   <subsection name="Filter Class Name">
 
-    <p>The filter class name for the Remote Address Filter is
+    <p>The filter class name for the Remote Host Filter is
     <strong><code>org.apache.catalina.filters.RemoteHostFilter</code>
     </strong>.</p>
 
@@ -1283,7 +1283,7 @@ FINE: Request "/docs/config/manager.html" with response status "200"
 
   <subsection name="Filter Class Name">
 
-    <p>The filter class name for the Remote Address Filter is
+    <p>The filter class name for the Remote CIDR Filter is
       <strong><code>org.apache.catalina.filters.RemoteCIDRFilter</code>
       </strong>.</p>
 
@@ -1840,7 +1840,7 @@ FINE: Request "/docs/config/manager.html" with response status "200"
     <p>The Request Dumper Filter logs information from the request and response
     objects and is intended to be used for debugging purposes. When using this
     Filter, it is recommended that the
-    <code>org.apache.catalina.filter.RequestDumperFilter</code> logger is
+    <code>org.apache.catalina.filters.RequestDumperFilter</code> logger is
     directed to a dedicated file and that the
     <code>org.apache.juli.VerbatimFormatter</code> is used.</p>
 
