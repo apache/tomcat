@@ -37,23 +37,23 @@ import org.easymock.EasyMock;
 public class TestStreamInputBuffer {
 
     /*
+     * The race tests rely on the order in which the locks of the stream are taken. If that order ever allows a
+     * deadlock, the test thread never returns so fail the test rather than let it hang.
+     */
+    private static final long RACE_TEST_TIMEOUT_MS = 30000;
+
+
+    /*
      * The buffer check and the end-of-input check in isRequestBodyFullyRead() must not combine an old "buffer empty"
      * observation with a newer "input finished" observation. Otherwise a body that still has unread data can be
      * reported as fully read.
      */
-    @Test
+    @Test(timeout = RACE_TEST_TIMEOUT_MS)
     public void testRequestBodyFullyReadRace() throws Exception {
-        SocketWrapperBase<?> socket = EasyMock.createNiceMock(SocketWrapperBase.class);
-        ServletConnection connection = EasyMock.createNiceMock(ServletConnection.class);
-        EasyMock.expect(socket.getServletConnection("h2c", "")).andStubReturn(connection);
-        EasyMock.expect(connection.getConnectionId()).andStubReturn("0");
-        EasyMock.replay(socket, connection);
-
-        Http2UpgradeHandler handler = new Http2UpgradeHandler(new Http2Protocol(), null, null, socket);
+        Http2UpgradeHandler handler = createHandler(createSocket(null));
 
         for (int i = 0; i < 20; i++) {
-            Stream stream = new Stream(Integer.valueOf(3), handler);
-            stream.state.receivedStartOfHeaders();
+            Stream stream = createStream(handler);
             stream.getCoyoteRequest().setContentLength(1);
             ByteBuffer data = stream.getInputByteBuffer(true);
             Assert.assertFalse(stream.getInputBuffer().isRequestBodyFullyRead());
@@ -62,25 +62,7 @@ public class TestStreamInputBuffer {
             Thread consumer =
                     new Thread(() -> result.set(Boolean.valueOf(stream.getInputBuffer().isRequestBodyFullyRead())));
 
-            // Hold the state monitor so that the consumer blocks part way through the check
-            synchronized (stream.state) {
-                consumer.start();
-                long timeout = System.nanoTime() + 5_000_000_000L;
-                while (consumer.getState() != Thread.State.BLOCKED) {
-                    Assert.assertTrue("Consumer did not block", System.nanoTime() < timeout);
-                    Thread.sleep(1);
-                }
-                // Producer: one byte of body followed by end of stream
-                synchronized (data) {
-                    stream.receivedData(1);
-                    data.put((byte) 'A');
-                    // As Stream.receivedEndOfStream() but the consumer is notified once the state lock is released
-                    stream.state.receivedEndOfStream();
-                }
-            }
-            stream.getInputBuffer().notifyEof();
-            consumer.join(5000);
-            Assert.assertFalse(consumer.isAlive());
+            produceWhileConsumerIsBlocked(stream, data, consumer);
 
             Assert.assertEquals(1, data.position());
             Assert.assertEquals("Body reported as fully read with unread data", Boolean.FALSE, result.get());
@@ -93,41 +75,16 @@ public class TestStreamInputBuffer {
      * should report that data is available rather than registering read interest (which would trigger an unnecessary
      * dispatch).
      */
-    @Test
+    @Test(timeout = RACE_TEST_TIMEOUT_MS)
     public void testIsReadyForReadDataArrivesDuringCheck() throws Exception {
-        SocketWrapperBase<?> socket = EasyMock.createNiceMock(SocketWrapperBase.class);
-        ServletConnection connection = EasyMock.createNiceMock(ServletConnection.class);
-        EasyMock.expect(socket.getServletConnection("h2c", "")).andStubReturn(connection);
-        EasyMock.expect(connection.getConnectionId()).andStubReturn("0");
-        EasyMock.replay(socket, connection);
-
-        Http2UpgradeHandler handler = new Http2UpgradeHandler(new Http2Protocol(), null, null, socket);
-
-        Stream stream = new Stream(Integer.valueOf(3), handler);
-        stream.state.receivedStartOfHeaders();
+        Stream stream = createStream(createHandler(createSocket(null)));
         stream.getCoyoteRequest().setContentLength(1);
         ByteBuffer data = stream.getInputByteBuffer(true);
 
         AtomicReference<Boolean> result = new AtomicReference<>();
         Thread consumer = new Thread(() -> result.set(Boolean.valueOf(stream.getInputBuffer().isReadyForRead())));
 
-        synchronized (stream.state) {
-            consumer.start();
-            long timeout = System.nanoTime() + 5_000_000_000L;
-            while (consumer.getState() != Thread.State.BLOCKED) {
-                Assert.assertTrue("Consumer did not block", System.nanoTime() < timeout);
-                Thread.sleep(1);
-            }
-            synchronized (data) {
-                stream.receivedData(1);
-                data.put((byte) 'A');
-                // As Stream.receivedEndOfStream() but the consumer is notified once the state lock is released
-                stream.state.receivedEndOfStream();
-            }
-        }
-        stream.getInputBuffer().notifyEof();
-        consumer.join(5000);
-        Assert.assertFalse(consumer.isAlive());
+        produceWhileConsumerIsBlocked(stream, data, consumer);
 
         Assert.assertEquals("Data arrived during the check so the stream should be ready for read", Boolean.TRUE,
                 result.get());
@@ -153,16 +110,9 @@ public class TestStreamInputBuffer {
         byte[] saved = "xxreplayed body".getBytes(StandardCharsets.UTF_8);
         int start = 2;
 
-        SocketWrapperBase<?> socket = EasyMock.createNiceMock(SocketWrapperBase.class);
-        ServletConnection connection = EasyMock.createNiceMock(ServletConnection.class);
-        EasyMock.expect(socket.getServletConnection("h2c", "")).andStubReturn(connection);
-        EasyMock.expect(connection.getConnectionId()).andStubReturn("0");
-        EasyMock.expect(socket.getLock()).andStubReturn(new ReentrantLock());
-        EasyMock.replay(socket, connection);
-
-        Http2UpgradeHandler handler = new Http2UpgradeHandler(new Http2Protocol(), null, null, socket);
-        Stream stream = new Stream(Integer.valueOf(3), handler);
-        stream.state.receivedStartOfHeaders();
+        SocketWrapperBase<?> socket = createSocket(new ReentrantLock());
+        Http2UpgradeHandler handler = createHandler(socket);
+        Stream stream = createStream(handler);
         StreamProcessor processor = new StreamProcessor(handler, stream, null, socket);
 
         // The request that was redirected to the login page had no body
@@ -178,13 +128,9 @@ public class TestStreamInputBuffer {
 
 
     private static void readReplayedBody(byte[] saved, int start) throws Exception {
-        SocketWrapperBase<?> socket = EasyMock.createNiceMock(SocketWrapperBase.class);
-        ServletConnection connection = EasyMock.createNiceMock(ServletConnection.class);
-        EasyMock.expect(socket.getServletConnection("h2c", "")).andStubReturn(connection);
-        EasyMock.expect(connection.getConnectionId()).andStubReturn("0");
         // Window updates are written while holding the socket lock so count the lock acquisitions
         AtomicInteger lockCount = new AtomicInteger();
-        EasyMock.expect(socket.getLock()).andStubReturn(new ReentrantLock() {
+        Stream stream = createStream(createHandler(createSocket(new ReentrantLock() {
             private static final long serialVersionUID = 1L;
 
             @Override
@@ -192,12 +138,7 @@ public class TestStreamInputBuffer {
                 lockCount.incrementAndGet();
                 super.lock();
             }
-        });
-        EasyMock.replay(socket, connection);
-
-        Http2UpgradeHandler handler = new Http2UpgradeHandler(new Http2Protocol(), null, null, socket);
-        Stream stream = new Stream(Integer.valueOf(3), handler);
-        stream.state.receivedStartOfHeaders();
+        })));
 
         int expectedLength = saved.length - start;
         stream.getCoyoteRequest().setContentLength(expectedLength);
@@ -237,5 +178,65 @@ public class TestStreamInputBuffer {
         resultBuffer.get(actual);
         Assert.assertArrayEquals(Arrays.copyOfRange(saved, start, saved.length), actual);
         Assert.assertTrue(stream.getInputBuffer().isRequestBodyFullyRead());
+    }
+
+
+    /*
+     * Starts the consumer, which blocks on the state monitor part way through its check, and then acts as the
+     * producer: one byte of body followed by end of stream.
+     */
+    private static void produceWhileConsumerIsBlocked(Stream stream, ByteBuffer data, Thread consumer)
+            throws Exception {
+        // Hold the state monitor so that the consumer blocks part way through the check
+        synchronized (stream.state) {
+            consumer.start();
+            long timeout = System.nanoTime() + 5_000_000_000L;
+            while (consumer.getState() != Thread.State.BLOCKED) {
+                Assert.assertTrue("Consumer did not block", System.nanoTime() < timeout);
+                Thread.sleep(1);
+            }
+            synchronized (data) {
+                stream.receivedData(1);
+                data.put((byte) 'A');
+                // As Stream.receivedEndOfStream() but the consumer is notified once the state lock is released
+                stream.state.receivedEndOfStream();
+            }
+        }
+        // The consumer holds the lock this needs while it waits for the state monitor, so it must not be called
+        // until that monitor has been released
+        stream.getInputBuffer().notifyEof();
+        consumer.join(5000);
+        Assert.assertFalse(consumer.isAlive());
+    }
+
+
+    /*
+     * Creates the socket for a connection. If a lock is provided, it is the lock of the socket.
+     */
+    private static SocketWrapperBase<?> createSocket(ReentrantLock lock) {
+        SocketWrapperBase<?> socket = EasyMock.createNiceMock(SocketWrapperBase.class);
+        ServletConnection connection = EasyMock.createNiceMock(ServletConnection.class);
+        EasyMock.expect(socket.getServletConnection("h2c", "")).andStubReturn(connection);
+        EasyMock.expect(connection.getConnectionId()).andStubReturn("0");
+        if (lock != null) {
+            EasyMock.expect(socket.getLock()).andStubReturn(lock);
+        }
+        EasyMock.replay(socket, connection);
+        return socket;
+    }
+
+
+    private static Http2UpgradeHandler createHandler(SocketWrapperBase<?> socket) {
+        return new Http2UpgradeHandler(new Http2Protocol(), null, null, socket);
+    }
+
+
+    /*
+     * Creates a stream that has received the start of the request headers.
+     */
+    private static Stream createStream(Http2UpgradeHandler handler) {
+        Stream stream = new Stream(Integer.valueOf(3), handler);
+        stream.state.receivedStartOfHeaders();
+        return stream;
     }
 }
