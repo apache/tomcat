@@ -1326,6 +1326,11 @@
         <code>c:redirect</code> tag, apart from the parameters it provides, is
         discarded rather than written to the response. (markt)
       </fix>
+      <fix>
+        Provide the intended text for a number of the errors reported when a
+        JSP is not valid. Previously, only the key of the message was reported.
+        (dsoumis)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Cluster">

@@ -235,7 +235,7 @@ public class TagFileProcessor {
                 // must occur if specified.
                 rtexprvalue = true;
                 if (rtexprvalueString != null) {
-                    err.jspError(n, "jsp.error.frgmentwithrtexprvalue");
+                    err.jspError(n, "jsp.error.fragmentwithrtexprvalue");
                 }
             } else {
                 if (type == null) {
