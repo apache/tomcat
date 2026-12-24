@@ -298,4 +298,62 @@ public class TestImportHandler {
         Assert.assertEquals(Locale.Category.class, importHandler.resolveStatic("FORMAT"));
         Assert.assertEquals(Locale.Category.class, importHandler.resolveStatic("valueOf"));
     }
+
+
+    /**
+     * Static import from an inner class using the binary class name.
+     */
+    @Test
+    public void testImportStaticInnerClassBinaryName() {
+        ImportHandler importHandler = new ImportHandler();
+
+        importHandler.importStatic("java.util.Locale$Category.FORMAT");
+
+        Assert.assertEquals(Locale.Category.class, importHandler.resolveStatic("FORMAT"));
+    }
+
+
+    /**
+     * Static import from a class that is nested in a nested class.
+     */
+    @Test
+    public void testImportStaticInnerClassOfInnerClass() {
+        ImportHandler importHandler = new ImportHandler();
+
+        importHandler.importStatic("java.lang.ProcessBuilder.Redirect.Type.PIPE");
+
+        Assert.assertEquals(ProcessBuilder.Redirect.Type.class, importHandler.resolveStatic("PIPE"));
+    }
+
+
+    /**
+     * Support for a class that is nested in a nested class.
+     */
+    @Test
+    public void testResolveInnerClassOfInnerClass() {
+        ImportHandler importHandler = new ImportHandler();
+
+        importHandler.importClass("java.lang.ProcessBuilder.Redirect.Type");
+
+        Assert.assertEquals(ProcessBuilder.Redirect.Type.class, importHandler.resolveClass("Type"));
+    }
+
+
+    /**
+     * A nested class must meet the same requirements as any other class. Redirect is abstract.
+     */
+    @Test(expected = ELException.class)
+    public void testImportStaticInnerClassAbstract() {
+        new ImportHandler().importStatic("java.lang.ProcessBuilder.Redirect.PIPE");
+    }
+
+
+    @Test(expected = ELException.class)
+    public void testResolveInnerClassAbstract() {
+        ImportHandler importHandler = new ImportHandler();
+
+        importHandler.importClass("java.lang.ProcessBuilder.Redirect");
+
+        importHandler.resolveClass("Redirect");
+    }
 }
