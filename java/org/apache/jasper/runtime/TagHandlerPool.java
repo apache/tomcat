@@ -81,7 +81,8 @@ public class TagHandlerPool {
                 Class<?> c = Class.forName(tpClassName);
                 result = (TagHandlerPool) c.getConstructor().newInstance();
             } catch (Exception e) {
-                LogFactory.getLog(TagHandlerPool.class).info(Localizer.getMessage("jsp.error.tagHandlerPool"), e);
+                LogFactory.getLog(TagHandlerPool.class)
+                        .info(Localizer.getMessage("jsp.error.tagHandlerPool", tpClassName), e);
             }
         }
         if (result == null) {
