@@ -1636,6 +1636,11 @@
         configure the credentials for a WebSocket client connecting via an
         authenticating proxy. (abernal)
       </fix>
+      <fix>
+        Documentation: Correct the name of the
+        <code>sslSocketFactoryClassName</code> attribute of the
+        <code>JNDIRealm</code>. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Tribes">
