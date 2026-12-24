@@ -1592,6 +1592,12 @@
         <code>sslSocketFactoryClassName</code> attribute of the
         <code>JNDIRealm</code>. (abernal)
       </fix>
+      <fix>
+        Documentation: Correct the documented default values of the
+        <code>soLingerOn</code> attribute of the cluster sender and of the
+        <code>udpRxBufSize</code> and <code>udpTxBufSize</code> attributes of
+        the cluster receiver. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Tribes">

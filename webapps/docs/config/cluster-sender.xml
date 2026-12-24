@@ -139,7 +139,7 @@
       </attribute>
       <attribute name="soLingerOn" required="false">
         Boolean value to determine whether to use the SO_LINGER socket option.
-        Possible values are <code>true</code> or <code>false</code>. Default value is <code>true</code>.
+        Possible values are <code>true</code> or <code>false</code>. Default value is <code>false</code>.
       </attribute>
       <attribute name="soLingerTime" required="false">
         Sets the SO_LINGER socket option time value. The value is in seconds.
