@@ -644,6 +644,14 @@
         <code>nonceCacheSize</code> and <code>validateUri</code> attributes
         can be read over JMX. (abernal)
       </fix>
+      <fix>
+        Correct the type of the <code>httpServerPort</code> and
+        <code>httpsServerPort</code> attributes in the MBean descriptor of the
+        <code>RemoteIpValve</code> so that they can be set over JMX, and remove
+        operations that no longer exist from the MBean descriptors of
+        <code>StandardContext</code> and <code>StandardWrapper</code>.
+        (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
