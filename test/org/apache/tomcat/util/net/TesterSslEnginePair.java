@@ -41,6 +41,18 @@ public class TesterSslEnginePair {
 
 
     public TesterSslEnginePair() throws Exception {
+        this(null);
+    }
+
+
+    /**
+     * Creates a pair of engines that have completed a handshake.
+     *
+     * @param protocol The TLS protocol to use, or {@code null} to use the default
+     *
+     * @throws Exception if the handshake fails
+     */
+    public TesterSslEnginePair(String protocol) throws Exception {
         SSLContext serverCtx = SSLContext.getInstance("TLS");
         serverCtx.init(TesterSupport.getUserKeyManagers(TesterSupport.LOCALHOST_RSA_JKS), null, null);
         SSLContext clientCtx = SSLContext.getInstance("TLS");
@@ -50,6 +62,10 @@ public class TesterSslEnginePair {
         server.setUseClientMode(false);
         client = clientCtx.createSSLEngine("localhost", 443);
         client.setUseClientMode(true);
+        if (protocol != null) {
+            server.setEnabledProtocols(new String[] { protocol });
+            client.setEnabledProtocols(new String[] { protocol });
+        }
         handshake();
     }
 
@@ -72,6 +88,7 @@ public class TesterSslEnginePair {
         SecureNioChannel channel = new SecureNioChannel(bufferHandler, new NioEndpoint());
         channel.sc = socket;
         channel.sslEngine = server;
+        channel.sniComplete = true;
         channel.handshakeComplete = true;
         return channel;
     }
