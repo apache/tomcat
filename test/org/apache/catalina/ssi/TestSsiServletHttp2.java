@@ -17,12 +17,7 @@
 package org.apache.catalina.ssi;
 
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.OutputStreamWriter;
-import java.io.Writer;
-import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
 
 import org.junit.Assert;
 import org.junit.Test;
@@ -36,12 +31,9 @@ public class TestSsiServletHttp2 extends Http2TestBase {
 
     @Override
     protected void configureAndStartWebApplication() throws LifecycleException {
-        File appDir = new File(getTemporaryDirectory(), "ssi-http2");
-        Assert.assertTrue(appDir.mkdirs());
-        addDeleteOnTearDown(appDir);
-        File doc = new File(appDir, "host.shtml");
-        try (Writer writer = new OutputStreamWriter(new FileOutputStream(doc), StandardCharsets.ISO_8859_1)) {
-            writer.write("HTTP_HOST=[<!--#echo var=\"HTTP_HOST\" -->]");
+        File appDir;
+        try {
+            appDir = TestSsiServlet.createDocBase(this, "ssi-http2", "host.shtml", TestSsiServlet.HTTP_HOST_DOC);
         } catch (IOException e) {
             throw new LifecycleException(e);
         }
@@ -60,21 +52,9 @@ public class TestSsiServletHttp2 extends Http2TestBase {
 
     @Test
     public void testHttpHost() throws Exception {
-        http2Connect();
-        output.setTraceBody(true);
+        String trace = connectAndGet("/host.shtml");
 
-        byte[] frameHeader = new byte[9];
-        ByteBuffer headersPayload = ByteBuffer.allocate(128);
-        buildGetRequest(frameHeader, headersPayload, null, 3, "/host.shtml");
-        writeFrame(frameHeader, headersPayload);
-
-        while (!output.getTrace().contains("3-EndOfStream")) {
-            parser.readFrame();
-        }
-
-        String trace = output.getTrace();
         Assert.assertTrue(trace, trace.contains("3-Header-[:status]-[200]\n"));
         Assert.assertTrue(trace, trace.contains("3-Body-HTTP_HOST=[localhost:" + getPort() + "]"));
-        Assert.assertTrue(trace, trace.contains("3-EndOfStream\n"));
     }
 }

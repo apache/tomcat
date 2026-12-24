@@ -288,13 +288,7 @@ public class SSIServletExternalResolver implements SSIExternalResolver {
                     }
                 }
                 case "CONNECTION" -> retVal = req.getHeader("Connection");
-                case "HOST" -> {
-                    retVal = req.getHeader("Host");
-                    if (retVal == null && "HTTP/2.0".equals(req.getProtocol())) {
-                        // HTTP/2 uses :authority rather than a host header
-                        retVal = org.apache.catalina.util.RequestUtil.getHost(req);
-                    }
-                }
+                case "HOST" -> retVal = org.apache.catalina.util.RequestUtil.getHostHeader(req);
                 case "REFERER" -> retVal = req.getHeader("Referer");
                 case "USER" -> {
                     if (nameParts.length == 3) {
