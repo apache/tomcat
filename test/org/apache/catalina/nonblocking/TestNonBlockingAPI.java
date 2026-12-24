@@ -680,6 +680,169 @@ public class TestNonBlockingAPI extends TomcatBaseTest {
 
 
     @Test
+    public void testReadListenerOnNonContainerThreadGet() throws Exception {
+        doTestReadListenerOnNonContainerThread("GET", null, true, WriteListenerMode.NONE);
+    }
+
+
+    @Test
+    public void testReadListenerOnNonContainerThreadGetNoPause() throws Exception {
+        doTestReadListenerOnNonContainerThread("GET", null, false, WriteListenerMode.NONE);
+    }
+
+
+    @Test
+    public void testReadListenerOnNonContainerThreadGetWriteListenerFirst() throws Exception {
+        doTestReadListenerOnNonContainerThread("GET", null, true, WriteListenerMode.NON_CONTAINER_THREAD);
+    }
+
+
+    @Test
+    public void testReadListenerOnNonContainerThreadGetWriteListenerInService() throws Exception {
+        doTestReadListenerOnNonContainerThread("GET", null, true, WriteListenerMode.SERVICE);
+    }
+
+
+    @Test
+    public void testReadListenerOnNonContainerThreadEmptyPost() throws Exception {
+        doTestReadListenerOnNonContainerThread("POST", "", true, WriteListenerMode.NONE);
+    }
+
+
+    @Test
+    public void testReadListenerOnNonContainerThreadPost() throws Exception {
+        doTestReadListenerOnNonContainerThread("POST", "body", true, WriteListenerMode.NONE);
+    }
+
+
+    private void doTestReadListenerOnNonContainerThread(String method, String body, boolean pause,
+            WriteListenerMode writeListenerMode) throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        // No file system docBase required
+        Context ctx = getProgrammaticRootContext();
+
+        Wrapper wrapper =
+                Tomcat.addServlet(ctx, "servlet", new NBReadListenerOnStartServlet(pause, writeListenerMode));
+        wrapper.setAsyncSupported(true);
+        ctx.addServletMapping("/", "servlet");
+
+        tomcat.start();
+
+        StringBuilder request = new StringBuilder();
+        request.append(method).append(" / HTTP/1.1").append(CRLF);
+        request.append("Host: localhost:").append(getPort()).append(CRLF);
+        if (body != null) {
+            request.append("Content-Length: ").append(body.length()).append(CRLF);
+        }
+        request.append("Connection: close").append(CRLF);
+        request.append(CRLF);
+        if (body != null) {
+            request.append(body);
+        }
+
+        Client client = new Client();
+        client.setPort(getPort());
+        client.setRequest(new String[] { request.toString() });
+        client.setUseContentLength(true);
+        client.connect();
+        client.processRequest();
+
+        Assert.assertTrue(client.getResponseLine(), client.isResponse200());
+        Assert.assertTrue(client.getResponseBody(), client.isResponseBodyOK());
+    }
+
+
+    private enum WriteListenerMode {
+        NONE,
+        SERVICE,
+        NON_CONTAINER_THREAD
+    }
+
+
+    private static class NBReadListenerOnStartServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        private final boolean pause;
+        private final WriteListenerMode writeListenerMode;
+
+        NBReadListenerOnStartServlet(boolean pause, WriteListenerMode writeListenerMode) {
+            this.pause = pause;
+            this.writeListenerMode = writeListenerMode;
+        }
+
+        @Override
+        protected void service(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+            AsyncContext ac = req.startAsync();
+            // Fail fast with an error response if onAllDataRead() is not called
+            ac.setTimeout(5000);
+            ServletInputStream in = req.getInputStream();
+            ServletOutputStream out = resp.getOutputStream();
+            if (writeListenerMode == WriteListenerMode.SERVICE) {
+                out.setWriteListener(new NoOpWriteListener(ac));
+            }
+            ac.start(() -> {
+                if (pause) {
+                    try {
+                        // Set the listener after service() has returned
+                        Thread.sleep(WRITE_PAUSE_MS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                if (writeListenerMode == WriteListenerMode.NON_CONTAINER_THREAD) {
+                    out.setWriteListener(new NoOpWriteListener(ac));
+                }
+                in.setReadListener(new ReadListener() {
+
+                    @Override
+                    public void onDataAvailable() throws IOException {
+                        byte[] buf = new byte[8];
+                        while (in.isReady() && in.read(buf) != -1) {
+                            // Discard the body
+                        }
+                    }
+
+                    @Override
+                    public void onAllDataRead() throws IOException {
+                        if (out.isReady()) {
+                            out.write("OK".getBytes(StandardCharsets.ISO_8859_1));
+                        }
+                        ac.complete();
+                    }
+
+                    @Override
+                    public void onError(Throwable t) {
+                        ac.complete();
+                    }
+                });
+            });
+        }
+    }
+
+
+    private static class NoOpWriteListener implements WriteListener {
+
+        private final AsyncContext ac;
+
+        NoOpWriteListener(AsyncContext ac) {
+            this.ac = ac;
+        }
+
+        @Override
+        public void onWritePossible() throws IOException {
+            // NO-OP
+        }
+
+        @Override
+        public void onError(Throwable t) {
+            ac.complete();
+        }
+    }
+
+
+    @Test
     public void testNonBlockingReadChunkedContainerThreadHalfClose() throws Exception {
         Tomcat tomcat = getTomcatInstance();
 

@@ -26,8 +26,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+import jakarta.servlet.AsyncContext;
+import jakarta.servlet.ReadListener;
 import jakarta.servlet.ServletContext;
 import jakarta.servlet.ServletException;
+import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -38,6 +41,7 @@ import org.junit.Test;
 
 import org.apache.catalina.Context;
 import org.apache.catalina.Globals;
+import org.apache.catalina.Wrapper;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.tomcat.util.http.Method;
 import org.apache.tomcat.util.res.StringManager;
@@ -757,6 +761,57 @@ public class TestAbstractAjpProcessor extends AjpBaseTest {
 
 
     @Test
+    public void testReadListenerOtherThreadContentLengthZero() throws Exception {
+        doTestReadListenerOtherThreadNoBody(true);
+    }
+
+    @Test
+    public void testReadListenerOtherThreadUnknownLength() throws Exception {
+        doTestReadListenerOtherThreadNoBody(false);
+    }
+
+    private void doTestReadListenerOtherThreadNoBody(boolean contentLengthZero) throws Exception {
+
+        Tomcat tomcat = getTomcatInstance();
+
+        // No file system docBase required
+        Context ctx = getProgrammaticRootContext();
+
+        Wrapper w = Tomcat.addServlet(ctx, "ReadListener", new ReadListenerOtherThreadServlet());
+        w.setAsyncSupported(true);
+        ctx.addServletMapping("/", "ReadListener");
+
+        tomcat.start();
+
+        SimpleAjpClient ajpClient = new SimpleAjpClient();
+        ajpClient.setPort(getPort());
+        ajpClient.connect();
+
+        validateCpong(ajpClient.cping());
+
+        ajpClient.setMethod(Method.POST);
+        TesterAjpMessage forwardMessage = ajpClient.createForwardMessage();
+        if (contentLengthZero) {
+            forwardMessage.addHeader(0xA008, "0");
+        }
+        forwardMessage.end();
+
+        TesterAjpMessage response = ajpClient.sendMessage(forwardMessage, null);
+        if (!contentLengthZero) {
+            // Unknown length: the end of the body is an empty body message
+            validateGetBody(response);
+            response = ajpClient.sendMessage(ajpClient.createBodyMessage(new byte[0]));
+        }
+
+        validateResponseHeaders(response, 200, "200");
+        validateResponseBody(ajpClient.readMessage(), ReadListenerOtherThreadServlet.RESPONSE_TEXT);
+        validateResponseEnd(ajpClient.readMessage(), true);
+
+        ajpClient.disconnect();
+    }
+
+
+    @Test
     public void testLargeResponse() throws Exception {
 
         int ajpPacketSize = 16000;
@@ -1235,6 +1290,43 @@ public class TestAbstractAjpProcessor extends AjpBaseTest {
             for (int i = 0; i < responseSize; i++) {
                 pw.append('X');
             }
+        }
+    }
+
+
+    private static class ReadListenerOtherThreadServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        private static final String RESPONSE_TEXT = "onAllDataRead";
+
+        @Override
+        protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+            AsyncContext ac = req.startAsync();
+            ac.setTimeout(5000);
+            ServletInputStream sis = req.getInputStream();
+            ac.start(() -> sis.setReadListener(new ReadListener() {
+
+                @Override
+                public void onDataAvailable() throws IOException {
+                    byte[] buf = new byte[1024];
+                    while (sis.isReady() && sis.read(buf) != -1) {
+                        // Discard
+                    }
+                }
+
+                @Override
+                public void onAllDataRead() throws IOException {
+                    resp.setContentType("text/plain");
+                    resp.getWriter().print(RESPONSE_TEXT);
+                    ac.complete();
+                }
+
+                @Override
+                public void onError(Throwable t) {
+                    ac.complete();
+                }
+            }));
         }
     }
 }
