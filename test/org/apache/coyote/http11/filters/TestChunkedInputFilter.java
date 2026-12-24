@@ -407,21 +407,6 @@ public class TestChunkedInputFilter extends TomcatBaseTest {
 
         tomcat.start();
 
-        String extName = ";foo=";
-        StringBuilder extValue = new StringBuilder(len);
-        if (bws) {
-            // The BWS before the extension counts towards the limit
-            for (int i = 0; i < (len - extName.length() - 1); i++) {
-                extValue.append(' ');
-            }
-            extValue.append(extName).append('x');
-            extName = "";
-        } else {
-            for (int i = 0; i < (len - extName.length()); i++) {
-                extValue.append('x');
-            }
-        }
-
         // @formatter:off
         String[] request = new String[] {
             "POST /echo-params.jsp HTTP/1.1" + CRLF +
@@ -430,7 +415,7 @@ public class TestChunkedInputFilter extends TomcatBaseTest {
             SimpleHttpClient.HTTP_HEADER_CONTENT_TYPE_FORM_URL_ENCODING +
             "Connection: close" + CRLF +
             CRLF +
-            "3" + extName + extValue.toString() + CRLF +
+            "3" + createExtension(len, bws) + CRLF +
             "a=0" + CRLF +
             "4" + CRLF +
             "&b=1" + CRLF +
@@ -451,6 +436,28 @@ public class TestChunkedInputFilter extends TomcatBaseTest {
         } else {
             Assert.assertTrue(client.getResponseLine(), client.isResponse400());
         }
+    }
+
+
+    /*
+     * Creates a chunk extension of the given length. If BWS is requested, it is placed before the extension and is
+     * included in the length since it counts towards the limit.
+     */
+    private static String createExtension(int len, boolean bws) {
+        StringBuilder extension = new StringBuilder(len);
+        if (bws) {
+            String ext = ";foo=x";
+            for (int i = 0; i < (len - ext.length()); i++) {
+                extension.append(' ');
+            }
+            extension.append(ext);
+        } else {
+            extension.append(";foo=");
+            while (extension.length() < len) {
+                extension.append('x');
+            }
+        }
+        return extension.toString();
     }
 
     @Test
@@ -835,6 +842,76 @@ public class TestChunkedInputFilter extends TomcatBaseTest {
         doTestSecondChunkHeader("2 5;a" + CRLF, true, false);
     }
 
+    /*
+     * Processors, and the input filters they use, are reused. A chunk header that is rejected part way through must
+     * not affect the next request that uses the same filter.
+     */
+    @Test
+    public void testChunkSizeBwsWithoutExtensionThenValidRequest() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        // No file system docBase required
+        Context ctx = getProgrammaticRootContext();
+
+        AvailableBodyServlet servlet = new AvailableBodyServlet(false);
+        Tomcat.addServlet(ctx, "servlet", servlet);
+        ctx.addServletMapping("/", "servlet");
+
+        tomcat.start();
+
+        /*
+         * The client reads until the server closes the connection. The server releases the processor before it closes
+         * the connection, so the second request uses the processor that the first request used.
+         */
+        TrailerClient client = new TrailerClient(tomcat.getConnector().getLocalPort());
+        client.setRequest(new String[] { createSecondChunkHeaderRequest("25 " + CRLF) });
+        client.connect();
+        try {
+            client.processRequest();
+            client.disconnect();
+        } catch (IOException ioe) {
+            // Socket was probably closed before client had a chance to read response
+        }
+        Assert.assertTrue("Invalid chunk header was accepted", servlet.getExceptionDuringRead());
+
+        client.reset();
+        client.setRequest(new String[] { createSecondChunkHeaderRequest("25" + CRLF) });
+        client.connect();
+        client.processRequest();
+        client.disconnect();
+        Assert.assertTrue(client.getResponseLine(), client.isResponse200());
+        Assert.assertEquals(40, servlet.getCountRead());
+    }
+
+    @Test
+    public void testExtensionSizeLimitAvailableExact() throws Exception {
+        doTestExtensionSizeLimitAvailable(EXT_SIZE_LIMIT, true, false);
+    }
+
+    @Test
+    public void testExtensionSizeLimitAvailableOneOver() throws Exception {
+        doTestExtensionSizeLimitAvailable(EXT_SIZE_LIMIT + 1, false, false);
+    }
+
+    @Test
+    public void testExtensionSizeLimitBwsAvailableExact() throws Exception {
+        doTestExtensionSizeLimitAvailable(EXT_SIZE_LIMIT, true, true);
+    }
+
+    @Test
+    public void testExtensionSizeLimitBwsAvailableOneOver() throws Exception {
+        doTestExtensionSizeLimitAvailable(EXT_SIZE_LIMIT + 1, false, true);
+    }
+
+    /*
+     * The limit must also be applied when the chunk header is pre-parsed by a call to available().
+     */
+    private void doTestExtensionSizeLimitAvailable(int len, boolean ok, boolean bws) throws Exception {
+        Assert.assertTrue(
+                getTomcatInstance().getConnector().setProperty("maxExtensionSize", Integer.toString(EXT_SIZE_LIMIT)));
+        doTestSecondChunkHeader("25" + createExtension(len, bws) + CRLF, true, ok);
+    }
+
     private void doTestChunkHeaderBareCr(String secondChunkHeader, boolean callAvailable) throws Exception {
         doTestSecondChunkHeader(secondChunkHeader, callAvailable, false);
     }
@@ -852,26 +929,9 @@ public class TestChunkedInputFilter extends TomcatBaseTest {
 
         tomcat.start();
 
-        // The second chunk has a size of 0x25 (37) if its header is accepted
-        // @formatter:off
-        String request =
-                "POST / HTTP/1.1" + CRLF +
-                "Host: any" + CRLF +
-                "Transfer-encoding: chunked" + CRLF +
-                "Content-Type: text/plain" + CRLF +
-                "Connection: close" + CRLF +
-                CRLF +
-                "3" + CRLF +
-                "abc" + CRLF +
-                secondChunkHeader +
-                "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" + CRLF +
-                "0" + CRLF +
-                CRLF;
-        // @formatter:on
-
         TrailerClient client = new TrailerClient(tomcat.getConnector().getLocalPort());
         client.setUseContentLength(true);
-        client.setRequest(new String[] { request });
+        client.setRequest(new String[] { createSecondChunkHeaderRequest(secondChunkHeader) });
 
         Exception processException = null;
         client.connect();
@@ -895,6 +955,29 @@ public class TestChunkedInputFilter extends TomcatBaseTest {
         }
         Assert.assertTrue("Invalid chunk header was accepted", servlet.getExceptionDuringRead());
         Assert.assertEquals("Data from the invalid chunk was read", 3, servlet.getCountRead());
+    }
+
+
+    /*
+     * Creates a request with a three byte first chunk and a second chunk that has a size of 0x25 (37) if its header
+     * is accepted.
+     */
+    private static String createSecondChunkHeaderRequest(String secondChunkHeader) {
+        // @formatter:off
+        return
+                "POST / HTTP/1.1" + CRLF +
+                "Host: any" + CRLF +
+                "Transfer-encoding: chunked" + CRLF +
+                "Content-Type: text/plain" + CRLF +
+                "Connection: close" + CRLF +
+                CRLF +
+                "3" + CRLF +
+                "abc" + CRLF +
+                secondChunkHeader +
+                "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" + CRLF +
+                "0" + CRLF +
+                CRLF;
+        // @formatter:on
     }
 
 
