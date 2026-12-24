@@ -1820,6 +1820,10 @@
         showed a literal placeholder such as <code>[{0}]</code> rather than the
         value. (abernal)
       </fix>
+      <fix>
+        Correct the single quotes in several messages so that the quoted text
+        and the arguments are shown. (abernal)
+      </fix>
     </changelog>
   </subsection>
 </section>
