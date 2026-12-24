@@ -390,7 +390,7 @@ public class EncryptInterceptor extends ChannelInterceptorBase implements Encryp
 
         if ((input.length() & 1) == 1) {
             // Odd number of characters
-            throw new IllegalArgumentException(sm.getString("hexUtils.fromHex.oddDigits"));
+            throw new IllegalArgumentException(sm.getString("encryptInterceptor.fromHex.oddDigits"));
         }
 
         char[] inputChars = input.toCharArray();
@@ -400,7 +400,7 @@ public class EncryptInterceptor extends ChannelInterceptorBase implements Encryp
             int lowerNibble = getDec(inputChars[2 * i + 1]);
             if (upperNibble < 0 || lowerNibble < 0) {
                 // Non hex character
-                throw new IllegalArgumentException(sm.getString("hexUtils.fromHex.nonHex"));
+                throw new IllegalArgumentException(sm.getString("encryptInterceptor.fromHex.nonHex"));
             }
             result[i] = (byte) ((upperNibble << 4) + lowerNibble);
         }
