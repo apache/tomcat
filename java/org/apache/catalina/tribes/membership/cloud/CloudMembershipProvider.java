@@ -154,18 +154,43 @@ public abstract class CloudMembershipProvider extends MembershipProviderBase imp
 
 
     /**
-     * Get the Kubernetes namespace, or "tomcat" if the Kubernetes environment variable cannot be found (with a warning
-     * log about the missing namespace).
+     * Get the Kubernetes namespace. It is taken from the first of the Kubernetes environment variables that is set to
+     * a value that is not empty, then from {@link #getDefaultNamespace()}. If neither provides a namespace, "tomcat"
+     * is used (with a warning log about the missing namespace).
      *
      * @return the namespace
      */
     protected String getNamespace() {
-        String namespace = getEnv(CUSTOM_ENV_PREFIX + "NAMESPACE", "KUBERNETES_NAMESPACE");
+        return resolveNamespace(getEnv(CUSTOM_ENV_PREFIX + "NAMESPACE"), getEnv("KUBERNETES_NAMESPACE"));
+    }
+
+
+    /*
+     * Package private so that tests can provide the values of the environment variables.
+     */
+    String resolveNamespace(String... configuredNamespaces) {
+        // A variable that is set to an empty value must not hide the variables that follow it
+        for (String configuredNamespace : configuredNamespaces) {
+            if (configuredNamespace != null && !configuredNamespace.isEmpty()) {
+                return configuredNamespace;
+            }
+        }
+        String namespace = getDefaultNamespace();
         if (namespace == null || namespace.isEmpty()) {
             log.warn(sm.getString("kubernetesMembershipProvider.noNamespace"));
             namespace = "tomcat";
         }
         return namespace;
+    }
+
+
+    /**
+     * Get the namespace to use when no namespace is set in the environment.
+     *
+     * @return the namespace, or {@code null} if the provider has no other source for it
+     */
+    protected String getDefaultNamespace() {
+        return null;
     }
 
     @Override

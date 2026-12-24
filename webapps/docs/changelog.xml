@@ -1870,6 +1870,13 @@
         ordered with the new entry, so a node that applied it last lost the
         entry. (abernal)
       </fix>
+      <fix>
+        Treat a namespace environment variable that is set to an empty value
+        as not set when the cloud membership providers determine the Kubernetes
+        namespace. Previously, an empty
+        <code>OPENSHIFT_KUBE_PING_NAMESPACE</code> caused
+        <code>KUBERNETES_NAMESPACE</code> to be ignored. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="jdbc-pool">
