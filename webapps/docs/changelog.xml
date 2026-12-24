@@ -1248,6 +1248,12 @@
         processing is in progress. This is consistent with all other streams
         created by the client. (dsoumis)
       </fix>
+      <fix>
+        Stop a TLS renegotiation with the NIO connector if the thread that is
+        waiting for the client is interrupted. Previously the thread continued
+        to wait for the client, using CPU time as it did so, until the client
+        responded or closed the connection. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
