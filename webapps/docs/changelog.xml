@@ -1646,6 +1646,12 @@
         to a system property that no longer exists. Session activity tracking
         is enabled automatically when session swapping is enabled. (abernal)
       </fix>
+      <fix>
+        Documentation: Correct the documented default values of the
+        <code>soLingerOn</code> attribute of the cluster sender and of the
+        <code>udpRxBufSize</code> and <code>udpTxBufSize</code> attributes of
+        the cluster receiver. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Tribes">
