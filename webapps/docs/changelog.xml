@@ -1270,6 +1270,10 @@
         when an <code>OpenSSLConf</code> command fails the check with the FFM
         OpenSSL implementation. (abernal)
       </fix>
+      <fix>
+        Include the client address and port in the debug message for a failed
+        TLS handshake with the APR/native connector. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">

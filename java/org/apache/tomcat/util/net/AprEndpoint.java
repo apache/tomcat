@@ -945,7 +945,8 @@ public class AprEndpoint extends AbstractEndpoint<Long,Long> implements SNICallB
                     localWrapper.set(socketWrapper);
                     if (SSLSocket.handshake(socket) != 0) {
                         if (log.isDebugEnabled()) {
-                            log.debug(sm.getString("endpoint.err.handshake") + ": " + SSL.getLastError());
+                            log.debug(sm.getString("endpoint.err.handshake", socketWrapper.getRemoteAddr(),
+                                    Integer.toString(socketWrapper.getRemotePort())) + ": " + SSL.getLastError());
                         }
                         return false;
                     }
