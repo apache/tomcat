@@ -1066,10 +1066,16 @@ public final class CGIServlet extends HttpServlet {
                     envp.put("HTTP_" + header.replace('-', '_'), req.getHeader(header));
                 }
             }
-            // HTTP/2 uses :authority rather than a host header
-            if (req.getHeader("host") == null && "HTTP/2.0".equals(req.getProtocol()) &&
-                    envHttpHeadersPattern.matcher("HOST").matches()) {
-                envp.put("HTTP_HOST", RequestUtil.getHost(req));
+            /*
+             * HTTP/2 uses :authority rather than a host header, so the loop above may not have seen a host. The value
+             * used for such a request is built from the effective server name and port, which normally come from
+             * :authority but reflect any proxy configuration.
+             */
+            if (envHttpHeadersPattern.matcher("HOST").matches()) {
+                String host = RequestUtil.getHostHeader(req);
+                if (host != null) {
+                    envp.put("HTTP_HOST", host);
+                }
             }
 
             File fCGIFullPath = new File(sCGIFullPath);

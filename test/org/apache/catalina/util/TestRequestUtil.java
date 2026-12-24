@@ -17,6 +17,7 @@
 package org.apache.catalina.util;
 
 import javax.servlet.ServletContext;
+import javax.servlet.http.HttpServletRequest;
 
 import org.junit.Assert;
 import org.junit.Test;
@@ -324,4 +325,97 @@ public class TestRequestUtil {
         Assert.assertEquals(requestUri, expected, RequestUtil.getContextPathEncoded(request));
     }
 
+
+
+    @Test
+    public void testGetHostHttpDefaultPort() {
+        doTestGetHost("http", 80, "example.com");
+    }
+
+
+    @Test
+    public void testGetHostHttpNonDefaultPort() {
+        doTestGetHost("http", 8080, "example.com:8080");
+    }
+
+
+    @Test
+    public void testGetHostHttpWithHttpsDefaultPort() {
+        doTestGetHost("http", 443, "example.com:443");
+    }
+
+
+    @Test
+    public void testGetHostHttpsDefaultPort() {
+        doTestGetHost("https", 443, "example.com");
+    }
+
+
+    @Test
+    public void testGetHostHttpsNonDefaultPort() {
+        doTestGetHost("https", 8443, "example.com:8443");
+    }
+
+
+    @Test
+    public void testGetHostHttpsWithHttpDefaultPort() {
+        doTestGetHost("https", 80, "example.com:80");
+    }
+
+
+    private void doTestGetHost(String scheme, int port, String expected) {
+        HttpServletRequest request = createRequest(scheme, port, "HTTP/1.1", null);
+        Assert.assertEquals(expected, RequestUtil.getHost(request));
+        Assert.assertEquals(scheme + "://" + expected + "/test", RequestUtil.getRequestURL(request).toString());
+    }
+
+
+    @Test
+    public void testGetHostHeaderHttp11() {
+        // The header is used as it was sent
+        HttpServletRequest request = createRequest("http", 8080, "HTTP/1.1", "other.example.com:80");
+        Assert.assertEquals("other.example.com:80", RequestUtil.getHostHeader(request));
+    }
+
+
+    @Test
+    public void testGetHostHeaderHttp10WithoutHostHeader() {
+        // HTTP/1.0 does not require a host header and none is invented
+        HttpServletRequest request = createRequest("http", 8080, "HTTP/1.0", null);
+        Assert.assertNull(RequestUtil.getHostHeader(request));
+    }
+
+
+    @Test
+    public void testGetHostHeaderHttp2WithoutHostHeader() {
+        HttpServletRequest request = createRequest("https", 8443, "HTTP/2.0", null);
+        Assert.assertEquals("example.com:8443", RequestUtil.getHostHeader(request));
+    }
+
+
+    @Test
+    public void testGetHostHeaderHttp2WithoutHostHeaderDefaultPort() {
+        HttpServletRequest request = createRequest("https", 443, "HTTP/2.0", null);
+        Assert.assertEquals("example.com", RequestUtil.getHostHeader(request));
+    }
+
+
+    @Test
+    public void testGetHostHeaderHttp2WithHostHeader() {
+        HttpServletRequest request = createRequest("https", 8443, "HTTP/2.0", "other.example.com");
+        Assert.assertEquals("other.example.com", RequestUtil.getHostHeader(request));
+    }
+
+
+    private static HttpServletRequest createRequest(String scheme, int port, String protocol, String hostHeader) {
+        HttpServletRequest request = EasyMock.createNiceMock(HttpServletRequest.class);
+        EasyMock.expect(request.getScheme()).andStubReturn(scheme);
+        EasyMock.expect(request.getServerName()).andStubReturn("example.com");
+        EasyMock.expect(Integer.valueOf(request.getServerPort())).andStubReturn(Integer.valueOf(port));
+        EasyMock.expect(request.getRequestURI()).andStubReturn("/test");
+        EasyMock.expect(request.getProtocol()).andStubReturn(protocol);
+        EasyMock.expect(request.getHeader("host")).andStubReturn(hostHeader);
+        EasyMock.replay(request);
+        return request;
+    }
 }

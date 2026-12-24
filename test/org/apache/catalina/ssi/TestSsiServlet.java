@@ -18,6 +18,7 @@ package org.apache.catalina.ssi;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
@@ -33,12 +34,43 @@ import org.junit.Test;
 import org.apache.catalina.Context;
 import org.apache.catalina.Wrapper;
 import org.apache.catalina.servlets.DefaultServlet;
+import org.apache.catalina.startup.LoggingBaseTest;
 import org.apache.catalina.startup.SimpleHttpClient;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.startup.TomcatBaseTest;
 import org.apache.tomcat.util.buf.ByteChunk;
 
 public class TestSsiServlet extends TomcatBaseTest {
+
+    static final String HTTP_HOST_DOC = "HTTP_HOST=[<!--#echo var=\"HTTP_HOST\" -->]";
+
+    /*
+     * Creates a document base, which is deleted when the test ends, that holds a single document.
+     */
+    static File createDocBase(LoggingBaseTest test, String name, String docName, String content) throws IOException {
+        File appDir = new File(getTemporaryDirectory(), name);
+        Assert.assertTrue(appDir.mkdirs() || appDir.isDirectory());
+        test.addDeleteOnTearDown(appDir);
+        File doc = new File(appDir, docName);
+        try (Writer writer = new OutputStreamWriter(new FileOutputStream(doc), StandardCharsets.ISO_8859_1)) {
+            writer.write(content);
+        }
+        return appDir;
+    }
+
+
+    /*
+     * Starts Tomcat with a web application that holds a single document and maps *.shtml to the SSI servlet.
+     */
+    private void startWithDoc(String name, String docName, String content) throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        File appDir = createDocBase(this, name, docName, content);
+        Context ctxt = tomcat.addContext("", appDir.getAbsolutePath());
+        Tomcat.addServlet(ctxt, "ssi", new SSIServlet());
+        ctxt.addServletMapping("*.shtml", "ssi");
+        tomcat.start();
+    }
+
 
     @Test
     public void testServlet() throws Exception {
@@ -83,23 +115,8 @@ public class TestSsiServlet extends TomcatBaseTest {
         // A conditional directive with an expression that cannot be parsed
         // stops processing of the document, but it must report the default
         // error message rather than truncating the response silently.
-        Tomcat tomcat = getTomcatInstance();
-
-        File appDir = new File(getTemporaryDirectory(), "ssi-badif");
-        Assert.assertTrue(appDir.mkdirs() || appDir.isDirectory());
-        addDeleteOnTearDown(appDir);
-        File doc = new File(appDir, "badif.shtml");
-        try (Writer writer = new OutputStreamWriter(new FileOutputStream(doc), StandardCharsets.ISO_8859_1)) {
-            writer.write("BEFORE-CONTENT\n");
-            writer.write("<!--#if expr=\"this is not valid (\"-->\n");
-            writer.write("AFTER-CONTENT\n");
-        }
-
-        Context ctxt = tomcat.addContext("", appDir.getAbsolutePath());
-        Tomcat.addServlet(ctxt, "ssi", new SSIServlet());
-        ctxt.addServletMapping("*.shtml", "ssi");
-
-        tomcat.start();
+        startWithDoc("ssi-badif", "badif.shtml",
+                "BEFORE-CONTENT\n" + "<!--#if expr=\"this is not valid (\"-->\n" + "AFTER-CONTENT\n");
 
         Map<String,List<String>> resHeaders = new HashMap<>();
         String path = "http://localhost:" + getPort() + "/badif.shtml";
@@ -117,21 +134,7 @@ public class TestSsiServlet extends TomcatBaseTest {
 
     @Test
     public void testHttpHostHttp10WithoutHostHeader() throws Exception {
-        Tomcat tomcat = getTomcatInstance();
-
-        File appDir = new File(getTemporaryDirectory(), "ssi-host");
-        Assert.assertTrue(appDir.mkdirs());
-        addDeleteOnTearDown(appDir);
-        File doc = new File(appDir, "host.shtml");
-        try (Writer writer = new OutputStreamWriter(new FileOutputStream(doc), StandardCharsets.ISO_8859_1)) {
-            writer.write("HTTP_HOST=[<!--#echo var=\"HTTP_HOST\" -->]");
-        }
-
-        Context ctxt = tomcat.addContext("", appDir.getAbsolutePath());
-        Tomcat.addServlet(ctxt, "ssi", new SSIServlet());
-        ctxt.addServletMapping("*.shtml", "ssi");
-
-        tomcat.start();
+        startWithDoc("ssi-host", "host.shtml", HTTP_HOST_DOC);
 
         // HTTP/1.0 does not require a host header and none is invented
         SimpleHttpClient client = new SimpleHttpClient() {
