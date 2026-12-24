@@ -1238,6 +1238,11 @@
         to wait for the client, using CPU time as it did so, until the client
         responded or closed the connection. (markt)
       </fix>
+      <fix>
+        Include the connection ID in the error reported when an HTTP/2
+        <code>PRIORITY_UPDATE</code> frame tries to prioritize stream zero.
+        (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
