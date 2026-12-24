@@ -143,7 +143,7 @@ public class TestAsyncReadListener extends Http2TestBase {
         }
 
         String trace = output.getTrace();
-        Assert.assertTrue(trace, trace.contains("3-Header-[:status]-[200]"));
+        Assert.assertTrue(trace, trace.contains("3-Header-[:status]-[204]"));
         Assert.assertEquals("onDataAvailable() called with nothing to read", 0, countingServlet.notReadyCalls.get());
         Assert.assertEquals(128, countingServlet.bytesRead.get());
     }
@@ -202,7 +202,7 @@ public class TestAsyncReadListener extends Http2TestBase {
 
         String trace = output.getTrace();
         Assert.assertFalse(trace, trace.contains("3-RST"));
-        Assert.assertTrue(trace, trace.contains("3-Header-[:status]-[200]"));
+        Assert.assertTrue(trace, trace.contains("3-Header-[:status]-[204]"));
         Assert.assertEquals(128, countingServlet.bytesRead.get());
     }
 
@@ -351,7 +351,7 @@ public class TestAsyncReadListener extends Http2TestBase {
 
                 @Override
                 public void onAllDataRead() throws IOException {
-                    resp.setStatus(HttpServletResponse.SC_OK);
+                    resp.setStatus(HttpServletResponse.SC_NO_CONTENT);
                     asyncContext.complete();
                 }
 
