@@ -536,7 +536,7 @@
     <attribute name="connectionTimeout" required="false">
       <p>The number of milliseconds this <strong>Connector</strong> will wait,
       after accepting a connection, for the request URI line to be
-      presented. Use a value of -1 to indicate no (i.e. infinite) timeout.
+      presented. Use a value of 0 or -1 to indicate no (i.e. infinite) timeout.
       The default value is 60000 (i.e. 60 seconds) but note that the standard
       server.xml that ships with Tomcat sets this to 20000 (i.e. 20 seconds).
       Unless <strong>disableUploadTimeout</strong> is set to <code>false</code>,
