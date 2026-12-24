@@ -1309,6 +1309,11 @@
         <code>PRIORITY_UPDATE</code> frame tries to prioritize stream zero.
         (abernal)
       </fix>
+      <fix>
+        Remove a duplicate error message, which showed a literal placeholder,
+        when an <code>OpenSSLConf</code> command fails the check with the FFM
+        OpenSSL implementation. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
