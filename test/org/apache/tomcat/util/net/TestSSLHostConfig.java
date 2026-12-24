@@ -908,10 +908,16 @@ public class TestSSLHostConfig {
             }
         }
 
-        // One placeholder certificate holds all of the attributes
+        /*
+         * One placeholder certificate holds all of the attributes. The attributes for PEM files are set first, so the
+         * certificate reports each of the five attributes for a key store.
+         */
         SSLHostConfig hc = new SSLHostConfig();
-        for (CertificateAttribute attribute : attributes) {
-            attribute.setter.accept(hc, attribute.value);
+        try (TesterLogCapture log = new TesterLogCapture(SSLHostConfigCertificate.class, Level.WARNING)) {
+            for (CertificateAttribute attribute : attributes) {
+                attribute.setter.accept(hc, attribute.value);
+            }
+            Assert.assertEquals(5, log.getMessages().size());
         }
         Set<SSLHostConfigCertificate> certificates = hc.getCertificates();
         Assert.assertEquals(1, certificates.size());
@@ -1543,9 +1549,15 @@ public class TestSSLHostConfig {
 
         // It does not fix the type of the configuration
         hc = new SSLHostConfig();
+        hc.setHostName(HOST_NAME);
         hc.setTrustStore(provided);
-        Assert.assertFalse(hc.setTrustProperty("test", Type.OPENSSL));
-        Assert.assertTrue(hc.setProperty("test", Type.OPENSSL));
+        try (TesterLogCapture log = captureWarnings()) {
+            Assert.assertFalse(hc.setTrustProperty("test", Type.OPENSSL));
+            Assert.assertTrue(hc.setProperty("test", Type.OPENSSL));
+            Assert.assertEquals(Collections.singletonList(
+                    message("sslHostConfig.mismatch.trust", "test", HOST_NAME, Type.OPENSSL, Type.JSSE)),
+                    log.getMessages());
+        }
     }
 
 
