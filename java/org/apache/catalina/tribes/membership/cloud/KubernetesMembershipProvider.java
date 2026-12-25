@@ -20,7 +20,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.Reader;
+import java.net.InetAddress;
 import java.net.URLEncoder;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
@@ -244,6 +246,27 @@ public class KubernetesMembershipProvider extends CloudMembershipProvider {
     }
 
 
+    /*
+     * The Kubernetes API returns IPv6 addresses in their compressed form (fd00:10:244:1::5) while the local IP comes
+     * from InetAddress.getHostAddress(), which does not compress them (fd00:10:244:1:0:0:0:5). Compare IPv6
+     * addresses rather than their text, so that the pod of this node is recognised. Parsing an address literal does
+     * not use DNS. Package private for tests.
+     */
+    boolean isLocalAddress(String ip) {
+        if (ip.equals(localIp)) {
+            return true;
+        }
+        if (localIp == null || ip.indexOf(':') == -1 || localIp.indexOf(':') == -1) {
+            return false;
+        }
+        try {
+            return InetAddress.getByName(ip).equals(InetAddress.getByName(localIp));
+        } catch (UnknownHostException e) {
+            return false;
+        }
+    }
+
+
     /**
      * Parses the pod data from the given reader and populates the members list.
      *
@@ -310,10 +333,10 @@ public class KubernetesMembershipProvider extends CloudMembershipProvider {
                 String uid = (objectUid == null) ? podIP : objectUid.toString();
 
                 // We found ourselves, ignore
-                if (podIP.equals(localIp)) {
+                if (isLocalAddress(podIP)) {
                     // Update the UID on initial lookup
                     Member localMember = service.getLocalMember(false);
-                    if (localMember.getUniqueId() == CloudMembershipService.INITIAL_ID &&
+                    if (localMember != null && localMember.getUniqueId() == CloudMembershipService.INITIAL_ID &&
                             localMember instanceof MemberImpl) {
                         byte[] id = digest(uid.getBytes(StandardCharsets.US_ASCII));
                         ((MemberImpl) localMember).setUniqueId(id);
