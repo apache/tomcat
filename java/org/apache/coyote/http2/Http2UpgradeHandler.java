@@ -2119,7 +2119,14 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
             }
         }
 
-        AbstractNonZeroStream abstractNonZeroStream = getAbstractNonZeroStream(streamId, true);
+        AbstractNonZeroStream abstractNonZeroStream =
+                getAbstractNonZeroStream(streamId, !isIgnoredAfterGoAway(streamId));
+        if (abstractNonZeroStream == null) {
+            // The connection is closing and this stream is newer than the last
+            // stream that will be processed. The DATA payload still counts
+            // towards the connection flow-control window.
+            return null;
+        }
         abstractNonZeroStream.checkState(FrameType.DATA);
         abstractNonZeroStream.receivedData(dataLength);
         ByteBuffer result = abstractNonZeroStream.getInputByteBuffer(true);
@@ -2130,6 +2137,15 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
         }
 
         return result;
+    }
+
+
+    /*
+     * RFC 9113 section 6.8 only allows frames to be ignored for client initiated streams that are newer than the last
+     * stream ID sent in the final GOAWAY frame. Frames for any other unknown stream must still be treated as an error.
+     */
+    private boolean isIgnoredAfterGoAway(int streamId) {
+        return !connectionState.get().isNewStreamAllowed() && streamId % 2 == 1 && streamId > maxProcessedStreamId;
     }
 
 
@@ -2315,7 +2331,11 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
                     Long.toString(errorCode)));
         }
         increaseOverheadCount(FrameType.RST, getProtocol().getOverheadResetFactor());
-        AbstractNonZeroStream abstractNonZeroStream = getAbstractNonZeroStream(streamId, true);
+        AbstractNonZeroStream abstractNonZeroStream = getAbstractNonZeroStream(streamId, !isIgnoredAfterGoAway(streamId));
+        if (abstractNonZeroStream == null) {
+            // New stream ignored after the final GOAWAY
+            return;
+        }
         abstractNonZeroStream.checkState(FrameType.RST);
         if (abstractNonZeroStream instanceof Stream stream) {
             boolean active = stream.isActive();
