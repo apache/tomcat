@@ -1709,6 +1709,16 @@
         description of <code>cs-uri-query</code> for the Extended Access Log
         Valve. (abernal)
       </fix>
+      <fix>
+        Examples: Escape the values displayed by the composite expression
+        language example. Previously, a session attribute created with the
+        session example could be used to inject markup into the page. (markt)
+      </fix>
+      <fix>
+        Examples: Ensure that the panel tag file only uses the attributes
+        passed to the tag and escape control characters in the attribute names
+        and values logged by the session listener. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Tribes">
