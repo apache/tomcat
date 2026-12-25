@@ -23,6 +23,8 @@ import javax.servlet.jsp.JspTagException;
 import javax.servlet.jsp.JspWriter;
 import javax.servlet.jsp.tagext.TagSupport;
 
+import util.HTMLFilter;
+
 /**
  * Accept and display a value.
  */
@@ -61,9 +63,9 @@ public class ValuesTag extends TagSupport {
 
         try {
             if (!"-1".equals(objectValue)) {
-                out.print(objectValue);
+                out.print(HTMLFilter.filter(String.valueOf(objectValue)));
             } else if (!"-1".equals(stringValue)) {
-                out.print(stringValue);
+                out.print(HTMLFilter.filter(stringValue));
             } else if (longValue != -1) {
                 out.print(longValue);
             } else if (doubleValue != -1) {

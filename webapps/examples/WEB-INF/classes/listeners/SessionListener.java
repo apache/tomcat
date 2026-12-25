@@ -24,6 +24,8 @@ import javax.servlet.http.HttpSessionBindingEvent;
 import javax.servlet.http.HttpSessionEvent;
 import javax.servlet.http.HttpSessionListener;
 
+import org.apache.juli.LogUtil;
+
 /**
  * Example listener for context-related application events, which were
  * introduced in the 2.3 version of the Servlet API. This listener merely
@@ -51,8 +53,8 @@ public final class SessionListener implements ServletContextListener,
     @Override
     public void attributeAdded(HttpSessionBindingEvent event) {
 
-        log("attributeAdded('" + event.getSession().getId() + "', '"
-                + event.getName() + "', '" + event.getValue() + "')");
+        log("attributeAdded('" + event.getSession().getId() + "', '" + LogUtil.escape(event.getName()) + "', '" +
+                LogUtil.escape(String.valueOf(event.getValue())) + "')");
 
     }
 
@@ -65,8 +67,8 @@ public final class SessionListener implements ServletContextListener,
     @Override
     public void attributeRemoved(HttpSessionBindingEvent event) {
 
-        log("attributeRemoved('" + event.getSession().getId() + "', '"
-                + event.getName() + "', '" + event.getValue() + "')");
+        log("attributeRemoved('" + event.getSession().getId() + "', '" + LogUtil.escape(event.getName()) + "', '" +
+                LogUtil.escape(String.valueOf(event.getValue())) + "')");
 
     }
 
@@ -79,8 +81,8 @@ public final class SessionListener implements ServletContextListener,
     @Override
     public void attributeReplaced(HttpSessionBindingEvent event) {
 
-        log("attributeReplaced('" + event.getSession().getId() + "', '"
-                + event.getName() + "', '" + event.getValue() + "')");
+        log("attributeReplaced('" + event.getSession().getId() + "', '" + LogUtil.escape(event.getName()) + "', '" +
+                LogUtil.escape(String.valueOf(event.getValue())) + "')");
 
     }
 
