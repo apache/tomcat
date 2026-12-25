@@ -285,6 +285,10 @@ public class NioSender extends AbstractSender {
 
     @Override
     public void connect() throws IOException {
+        if ((connecting || isConnected()) && (isUdpBased() ? dataChannel == null : socketChannel == null)) {
+            // The kept-alive connection uses the other transport
+            disconnect();
+        }
         if (connecting || isConnected()) {
             return;
         }

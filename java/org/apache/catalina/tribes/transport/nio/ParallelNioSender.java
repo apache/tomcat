@@ -541,6 +541,12 @@ public class ParallelNioSender extends AbstractSender implements MultiPointSende
             }
             iter.remove();
         }
+        // A closed DatagramChannel keeps its socket until its key is removed from the selector
+        try {
+            state.selector.selectNow();
+        } catch (IOException ignore) {
+            // Ignore
+        }
         if (x != null) {
             throw x;
         }
