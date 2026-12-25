@@ -167,10 +167,13 @@ public abstract class AbstractStreamProvider implements StreamProvider {
                 trustStore.load(null);
 
                 Collection<? extends Certificate> c = certFactory.generateCertificates(pemInputStream);
+                // Use a unique alias for each certificate. A bundle may hold several CA certificates with the same
+                // subject, for example the old and the new CA while the Kubernetes CA is being rotated, and an alias
+                // based on the subject would keep only the last of them.
+                int index = 0;
                 for (Certificate certificate : c) {
                     X509Certificate cert = (X509Certificate) certificate;
-                    String alias = cert.getSubjectX500Principal().getName();
-                    trustStore.setCertificateEntry(alias, cert);
+                    trustStore.setCertificateEntry("ca-" + index++, cert);
                 }
 
                 TrustManagerFactory trustManagerFactory =
