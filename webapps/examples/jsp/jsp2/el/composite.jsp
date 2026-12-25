@@ -14,6 +14,7 @@
   See the License for the specific language governing permissions and
   limitations under the License.
 --%>
+<%@ taglib prefix="fn" uri="http://java.sun.com/jsp/jstl/functions" %>
 <%@ taglib prefix="my" uri="http://tomcat.apache.org/example-taglib" %>
 
 <html>
@@ -41,7 +42,7 @@
       <tr>
         <td>\${'hello'} wo\${'rld'}</td>
         <td>String</td>
-        <td><jsp:setProperty name="values" property="stringValue" value="${'hello'} wo${'rld'}"/>${values.stringValue}</td>
+        <td><jsp:setProperty name="values" property="stringValue" value="${'hello'} wo${'rld'}"/>${fn:escapeXml(values.stringValue)}</td>
       </tr>
       <tr>
         <td>\${'hello'} wo\${'rld'}</td>
@@ -75,7 +76,7 @@
       <tr>
         <td>\${undefinedFoo}hello world\${undefinedBar}</td>
         <td>String</td>
-        <td><jsp:setProperty name="values" property="stringValue" value="${undefinedFoo}hello world${undefinedBar}"/>${values.stringValue}</td>
+        <td><jsp:setProperty name="values" property="stringValue" value="${undefinedFoo}hello world${undefinedBar}"/>${fn:escapeXml(values.stringValue)}</td>
       </tr>
       <tr>
         <td>\${undefinedFoo}hello world\${undefinedBar}</td>
