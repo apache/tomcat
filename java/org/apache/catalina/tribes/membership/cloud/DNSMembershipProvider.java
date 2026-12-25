@@ -212,16 +212,15 @@ public class DNSMembershipProvider extends CloudMembershipProvider {
             member.setHost(sender.getHost());
             member.setPort(sender.getPort());
             member.setSecurePort(sender.getSecurePort());
-            byte[] host = sender.getHost();
-            int i = 0;
-            StringBuilder buf = new StringBuilder();
-            if (host.length > 0) {
-                buf.append(host[i++] & 0xff);
-                for (; i < host.length; i++) {
-                    buf.append('.').append(host[i] & 0xff);
-                }
+            // Derive the id from the address text exactly as fetchMembers() does, so that the member found here
+            // and the same member found in DNS are equal. Writing the bytes in dotted form only matches for IPv4.
+            String ip;
+            try {
+                ip = InetAddress.getByAddress(sender.getHost()).getHostAddress();
+            } catch (UnknownHostException e) {
+                return false;
             }
-            byte[] id = digest(buf.toString().getBytes(StandardCharsets.US_ASCII));
+            byte[] id = digest(ip.getBytes(StandardCharsets.US_ASCII));
             member.setUniqueId(id);
             member.setMemberAliveTime(-1);
             updateMember(member, true);
