@@ -17,12 +17,12 @@
 <%@ attribute name="color" %>
 <%@ attribute name="bgcolor" %>
 <%@ attribute name="title" %>
-<table border="1" bgcolor="${color}">
+<table border="1" bgcolor="${pageScope.color}">
   <tr>
-    <td><b>${title}</b></td>
+    <td><b>${pageScope.title}</b></td>
   </tr>
   <tr>
-    <td bgcolor="${bgcolor}">
+    <td bgcolor="${pageScope.bgcolor}">
       <jsp:doBody/>
     </td>
   </tr>
