@@ -18,6 +18,7 @@ package org.apache.catalina.tribes.membership.cloud;
 
 import java.io.StringReader;
 import java.net.InetAddress;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -60,19 +61,27 @@ public class TestKubernetesLocalMember extends KubernetesMembershipProvider {
 
     @Test
     public void testOwnIPv6PodIsNotAMember() throws Exception {
+        String localPodUid = "1a1a1a1a-0000-0000-0000-000000000001";
         startTime = Instant.now();
-        service = new CloudMembershipService();
+        CloudMembershipService cloudService = new CloudMembershipService();
+        cloudService.setLocalMemberProperties("fd00:10:244:1::5", 4000, -1, -1);
+        service = cloudService;
         localIp = InetAddress.getByName("fd00:10:244:1::5").getHostAddress();
+        Assert.assertSame(CloudMembershipService.INITIAL_ID, service.getLocalMember(false).getUniqueId());
 
         String json = "{\"kind\": \"PodList\", \"items\": [" +
-                pod("tomcat-0", "1a1a1a1a-0000-0000-0000-000000000001", "fd00:10:244:1::5") + ", " +
+                pod("tomcat-0", localPodUid, "fd00:10:244:1::5") + ", " +
                 pod("tomcat-1", "1a1a1a1a-0000-0000-0000-000000000002", "fd00:10:244:1::6") + "]}";
 
         List<MemberImpl> members = new ArrayList<>();
         Assert.assertTrue(parsePods(new StringReader(json), members));
 
+        // The local pod is not a member
         Assert.assertEquals(1, members.size());
         Assert.assertEquals(InetAddress.getByName("fd00:10:244:1::6"),
                 InetAddress.getByAddress(members.get(0).getHost()));
+        // and the local member now has the unique id the other nodes derive from its pod UID
+        Assert.assertArrayEquals(digest(localPodUid.getBytes(StandardCharsets.US_ASCII)),
+                service.getLocalMember(false).getUniqueId());
     }
 }
