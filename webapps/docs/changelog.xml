@@ -1292,6 +1292,25 @@
         when an <code>OpenSSLConf</code> command fails the check with the FFM
         OpenSSL implementation. (abernal)
       </fix>
+      <fix>
+        Do not lose part of the HTTP/2 connection flow control window when a
+        window update that clears the back log is processed before a stream has
+        used an allocation it was granted by an earlier window update. (markt)
+      </fix>
+      <fix>
+        Do not treat the notification for an allocation from the HTTP/2
+        connection flow control window as a write timeout, and close the
+        connection, if the notification is delivered after the stream has used
+        that allocation and has started to wait for the next one. (markt)
+      </fix>
+      <fix>
+        Correct the synchronization used when a stream uses its allocation from
+        the HTTP/2 connection flow control window so that an allocation made
+        concurrently is neither lost nor used twice. Ensure that a stream never
+        uses more of the connection flow control window than it requested and
+        that an HTTP/2 <code>DATA</code> frame header is never written without
+        the data it describes. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
