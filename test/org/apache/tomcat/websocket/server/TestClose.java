@@ -494,6 +494,13 @@ public class TestClose extends WebSocketBaseTest {
 
             // No close frame was received and none could be sent
             awaitOnClose(CloseCodes.CLOSED_ABNORMALLY);
+
+            // The session is closed after the end point's onClose method returns
+            count = 0;
+            while (session.isOpen() && count < 50) {
+                Thread.sleep(100);
+                count++;
+            }
             Assert.assertFalse(session.isOpen());
 
             count = 0;
