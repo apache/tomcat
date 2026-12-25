@@ -20,6 +20,7 @@ package org.apache.catalina.valves;
 import java.io.CharArrayWriter;
 import java.io.IOException;
 import java.net.InetAddress;
+import java.text.DecimalFormatSymbols;
 import java.text.SimpleDateFormat;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -536,6 +537,9 @@ public abstract class AbstractAccessLogValve extends ValveBase implements Access
      */
     protected Locale locale = Locale.getDefault();
 
+    private char localeZeroDigit = DecimalFormatSymbols.getInstance(locale).getZeroDigit();
+    private volatile Locale zeroDigitLocale = locale;
+
     /**
      * Array of AccessLogElement, they will be used to make log message.
      */
@@ -764,6 +768,22 @@ public abstract class AbstractAccessLogValve extends ValveBase implements Access
     public void setLocale(String localeName) {
         this.localeName = localeName;
         locale = findLocale(localeName, locale);
+        localeZeroDigit = DecimalFormatSymbols.getInstance(locale).getZeroDigit();
+        zeroDigitLocale = locale;
+    }
+
+    private char getLocaleZeroDigit() {
+        Locale loc = this.locale;
+        if (loc == null) {
+            return '0';
+        }
+        if (loc == zeroDigitLocale) {
+            return localeZeroDigit;
+        }
+        char zeroDigit = DecimalFormatSymbols.getInstance(loc).getZeroDigit();
+        localeZeroDigit = zeroDigit;
+        zeroDigitLocale = loc;
+        return zeroDigit;
     }
 
     // --------------------------------------------------------- Public Methods
@@ -1189,10 +1209,11 @@ public abstract class AbstractAccessLogValve extends ValveBase implements Access
         private static final String msecFractionFormat = "msec_frac";
 
         /**
-         * The patterns we use to replace "S", "SS" and "SSS" millisecond formatting of SimpleDateFormat by our own
-         * handling.
+         * The patterns we use to replace "S", "SS", "SSS" and extra leading zero millisecond formatting of
+         * SimpleDateFormat by our own handling.
          */
         private static final String msecPattern = "{#}";
+        private static final String extraZeroPattern = "{#0}";
         private static final String doubleMsecPattern = msecPattern + msecPattern;
         private static final String tripleMsecPattern = msecPattern + msecPattern + msecPattern;
 
@@ -1206,6 +1227,7 @@ public abstract class AbstractAccessLogValve extends ValveBase implements Access
         private final FormatType type;
         /* Whether we need to postprocess by adding milliseconds */
         private boolean usesMsecs = false;
+        private boolean usesExtraZeros = false;
         private boolean usesSingleMsec = false;
         private boolean usesDoubleMsec = false;
         private boolean usesTripleMsec = false;
@@ -1251,7 +1273,8 @@ public abstract class AbstractAccessLogValve extends ValveBase implements Access
                         usesDoubleMsec = true;
                     } else {
                         for (int j = 3; j < count; j++) {
-                            result.append('0');
+                            result.append(extraZeroPattern);
+                            usesExtraZeros = true;
                         }
                         result.append(tripleMsecPattern);
                         usesTripleMsec = true;
@@ -1359,27 +1382,24 @@ public abstract class AbstractAccessLogValve extends ValveBase implements Access
                     String temp = localDateCache.get().getFormat(format, locale, timestamp);
                     if (usesMsecs) {
                         frac = timestamp % 1000;
+                        char zeroDigit = getLocaleZeroDigit();
+                        if (usesExtraZeros) {
+                            temp = temp.replace(extraZeroPattern, Character.toString(zeroDigit));
+                        }
                         if (usesTripleMsec) {
                             StringBuilder tripleMsec = new StringBuilder(3);
-                            if (frac < 100) {
-                                tripleMsec.append('0');
-                                if (frac < 10) {
-                                    tripleMsec.append('0');
-                                }
-                            }
-                            tripleMsec.append(frac);
+                            appendDigits(tripleMsec, frac, 3, zeroDigit);
                             temp = temp.replace(tripleMsecPattern, tripleMsec);
                         }
                         if (usesDoubleMsec) {
                             StringBuilder doubleMsec = new StringBuilder(3);
-                            if (frac < 10) {
-                                doubleMsec.append('0');
-                            }
-                            doubleMsec.append(frac);
+                            appendDigits(doubleMsec, frac, 2, zeroDigit);
                             temp = temp.replace(doubleMsecPattern, doubleMsec);
                         }
                         if (usesSingleMsec) {
-                            temp = temp.replace(msecPattern, Long.toString(frac));
+                            StringBuilder singleMsec = new StringBuilder(3);
+                            appendDigits(singleMsec, frac, 1, zeroDigit);
+                            temp = temp.replace(msecPattern, singleMsec);
                         }
                     }
                     if (needsEscaping) {
@@ -1389,6 +1409,19 @@ public abstract class AbstractAccessLogValve extends ValveBase implements Access
                     }
                     break;
             }
+        }
+
+        private static void appendDigits(StringBuilder sb, long value, int minDigits, char zeroDigit) {
+            int hundreds = (int) (value / 100);
+            int tens = (int) ((value / 10) % 10);
+            int ones = (int) (value % 10);
+            if (minDigits >= 3 || hundreds > 0) {
+                sb.append((char) (zeroDigit + hundreds));
+            }
+            if (minDigits >= 2 || hundreds > 0 || tens > 0) {
+                sb.append((char) (zeroDigit + tens));
+            }
+            sb.append((char) (zeroDigit + ones));
         }
     }
 
