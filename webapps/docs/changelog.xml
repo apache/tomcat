@@ -1616,6 +1616,13 @@
         from the MBean descriptors of <code>DeltaManager</code> and
         <code>BackupManager</code>. (abernal)
       </fix>
+      <fix>
+        Trust every certificate in the CA bundle used by the Kubernetes
+        membership provider. Certificates with the same subject, such as the
+        old and the new CA during a CA rotation, replaced each other, so only
+        the last one was trusted. Pull request <pr>1382</pr> provided by
+        Rajendra Alahari.
+      </fix>
     </changelog>
   </subsection>
   <subsection name="WebSocket">
