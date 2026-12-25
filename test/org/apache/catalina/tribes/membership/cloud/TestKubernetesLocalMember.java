@@ -57,6 +57,9 @@ public class TestKubernetesLocalMember extends KubernetesMembershipProvider {
         Assert.assertTrue(isLocalAddress("10.244.1.5"));
         Assert.assertFalse(isLocalAddress("10.244.1.6"));
         Assert.assertFalse(isLocalAddress("fd00:10:244:1::5"));
+        // IPv4-mapped IPv6 form of the local address
+        Assert.assertTrue(isLocalAddress("::ffff:10.244.1.5"));
+        Assert.assertFalse(isLocalAddress("::ffff:10.244.1.6"));
     }
 
     @Test
