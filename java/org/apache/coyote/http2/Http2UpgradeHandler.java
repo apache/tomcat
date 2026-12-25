@@ -1291,6 +1291,8 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
                     Integer.toString(len), Boolean.valueOf(finished)));
         }
 
+        validateBodyLength(stream, data, len);
+
         reduceOverheadCount(FrameType.DATA);
 
         // Need to check this now since sending end of stream will change this.
@@ -1319,6 +1321,18 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
             }
         }
         return writable;
+    }
+
+
+    /*
+     * The frame header is written before, or with, the data. Check the data is available before anything is written or
+     * any state is changed so a frame header can never be written without the payload it describes.
+     */
+    void validateBodyLength(Stream stream, ByteBuffer data, int len) {
+        if (len < 0 || len > data.remaining()) {
+            throw new IllegalArgumentException(sm.getString("upgradeHandler.writeBody.invalidLength", connectionId,
+                    stream.getIdAsString(), Integer.toString(len), Integer.toString(data.remaining())));
+        }
     }
 
 
@@ -1447,8 +1461,7 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
                 long windowSize = getWindowSize();
                 if (stream.getConnectionAllocationMade() > 0) {
                     // The stream is/was in the backlog and has been granted an allocation - use it.
-                    allocation = stream.getConnectionAllocationMade();
-                    stream.setConnectionAllocationMade(0);
+                    allocation = useConnectionAllocation(stream, reservation);
                 } else if (windowSize < 1) {
                     /*
                      * The connection window has no capacity. If the stream has not been granted an allocation, and the
@@ -1490,12 +1503,55 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
                         // request is for a stream, use the connection
                         // timeout
                         long writeTimeout = protocol.getWriteTimeout();
-                        stream.waitForConnectionAllocation(writeTimeout);
-                        // Has this stream been granted an allocation
-                        if (stream.getConnectionAllocationMade() == 0) {
-                            String msg;
-                            Http2Error error;
-                            if (stream.isActive()) {
+                        long timeoutRemaining = writeTimeout;
+                        long startNanos = System.nanoTime();
+                        while (allocation == 0) {
+                            stream.waitForConnectionAllocation(timeoutRemaining);
+                            /*
+                             * Allocations are made by the thread processing the window update which holds the
+                             * connection allocation lock but not the stream lock. Hold the connection allocation lock
+                             * while checking for, and using, an allocation so that a further allocation made
+                             * concurrently is neither lost nor used twice.
+                             */
+                            boolean allocationMade;
+                            boolean writable;
+                            windowAllocationLock.lock();
+                            try {
+                                allocationMade = stream.getConnectionAllocationMade() > 0;
+                                writable = stream.canWrite();
+                                // Don't consume the allocation if the stream can no longer use it.
+                                if (allocationMade && writable) {
+                                    allocation = useConnectionAllocation(stream, reservation);
+                                }
+                            } finally {
+                                windowAllocationLock.unlock();
+                            }
+                            if (allocation > 0) {
+                                break;
+                            }
+                            if (allocationMade ? !writable : !stream.isActive()) {
+                                // Close the stream
+                                // This thread is in application code so need
+                                // to signal to the application that the
+                                // stream is closing
+                                stream.doStreamCancel(sm.getString("upgradeHandler.clientCancel"),
+                                        Http2Error.STREAM_CLOSED);
+                            }
+                            /*
+                             * No allocation. A wait that ends without a notification has timed out. A wait that was
+                             * ended by a notification is not a timeout. The notification for an allocation is issued
+                             * after the allocation is made and without holding the connection allocation lock so it can
+                             * be delivered after this stream has used that allocation and started to wait for the next
+                             * one. Wait again, for what is left of the timeout, for the allocation the stream is still
+                             * due.
+                             */
+                            boolean timedOut = stream.isWaitingForConnectionAllocation();
+                            if (!timedOut && writeTimeout >= 0) {
+                                timeoutRemaining =
+                                        writeTimeout - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+                                timedOut = timeoutRemaining <= 0;
+                            }
+                            if (timedOut) {
                                 if (log.isDebugEnabled()) {
                                     log.debug(sm.getString("upgradeHandler.noAllocation", connectionId,
                                             stream.getIdAsString()));
@@ -1504,25 +1560,8 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
                                 // Close the connection. Do this first since
                                 // closing the stream will raise an exception.
                                 close();
-                                msg = sm.getString("stream.writeTimeout");
-                                error = Http2Error.ENHANCE_YOUR_CALM;
-                            } else {
-                                msg = sm.getString("upgradeHandler.clientCancel");
-                                error = Http2Error.STREAM_CLOSED;
-                            }
-                            // Close the stream
-                            // This thread is in application code so need
-                            // to signal to the application that the
-                            // stream is closing
-                            stream.doStreamCancel(msg, error);
-                        } else {
-                            // Don't consume the allocation if the stream can no longer use it.
-                            if (stream.canWrite()) {
-                                allocation = stream.getConnectionAllocationMade();
-                                stream.setConnectionAllocationMade(0);
-                            } else {
-                                stream.doStreamCancel(sm.getString("upgradeHandler.clientCancel"),
-                                        Http2Error.STREAM_CLOSED);
+                                stream.doStreamCancel(sm.getString("stream.writeTimeout"),
+                                        Http2Error.ENHANCE_YOUR_CALM);
                             }
                         }
                     } catch (InterruptedException e) {
@@ -1538,6 +1577,31 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
             stream.windowAllocationLock.unlock();
         }
         return allocation;
+    }
+
+
+    /*
+     * Uses the allocation the stream has been granted from the connection window. The allocation is updated by the
+     * threads processing window updates while holding the connection allocation lock, but not the stream lock, so the
+     * allocation must be read and updated while holding the connection allocation lock.
+     *
+     * A stream is never granted more than it requested. As a precaution, since the caller frames the data to write
+     * using the returned value, never return more than the reservation. Anything over that remains allocated to the
+     * stream and is returned to the connection window when the stream is replaced.
+     */
+    private int useConnectionAllocation(Stream stream, int reservation) {
+        windowAllocationLock.lock();
+        try {
+            int made = stream.getConnectionAllocationMade();
+            int allocation = Math.min(made, reservation);
+            if (allocation < 0) {
+                allocation = 0;
+            }
+            stream.setConnectionAllocationMade(made - allocation);
+            return allocation;
+        } finally {
+            windowAllocationLock.unlock();
+        }
     }
 
 
@@ -1597,7 +1661,12 @@ class Http2UpgradeHandler extends AbstractStream implements InternalHttpUpgradeH
                 // Can clear the whole backlog
                 for (AbstractStream stream : backLogStreams) {
                     if (stream.getConnectionAllocationRequested() > 0) {
-                        stream.setConnectionAllocationMade(stream.getConnectionAllocationRequested());
+                        /*
+                         * Add to any allocation the stream has been granted but has not used yet. That allocation is
+                         * the only record of the part of the connection window it represents.
+                         */
+                        stream.setConnectionAllocationMade(
+                                stream.getConnectionAllocationMade() + stream.getConnectionAllocationRequested());
                         stream.setConnectionAllocationRequested(0);
                         result.add(stream);
                     }

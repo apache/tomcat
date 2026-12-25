@@ -334,6 +334,11 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
     }
 
 
+    boolean isWaitingForConnectionAllocation() {
+        return allocationManager.isWaitingForConnection();
+    }
+
+
     @Override
     public final void emitHeader(String name, String value) throws HpackException {
         if (log.isTraceEnabled()) {
