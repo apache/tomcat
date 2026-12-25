@@ -16,9 +16,11 @@
  */
 package org.apache.catalina.tribes.membership.cloud;
 
+import java.lang.reflect.Field;
 import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.After;
 import org.junit.Assert;
@@ -86,5 +88,69 @@ public class TestDNSMembershipProvider extends DNSMembershipProvider {
         fromDns.setUniqueId(dnsId);
         updateMember(fromDns, true);
         Assert.assertEquals(1, membership.getMembers().length);
+    }
+
+    /*
+     * The lifecycle through heartbeat(): a member first seen through a message stays a single member when DNS
+     * returns it, is not reported as gone while DNS still lists it, and is reported as gone once when it leaves DNS.
+     * The DNS service name is an address literal, so the lookup in fetchMembers() does not need a DNS server.
+     */
+    @Test
+    public void testIPv6MemberLifecycle() throws Exception {
+        AtomicInteger added = new AtomicInteger();
+        AtomicInteger disappeared = new AtomicInteger();
+        membershipListener = new MembershipListener() {
+            @Override
+            public void memberAdded(Member member) {
+                added.incrementAndGet();
+            }
+
+            @Override
+            public void memberDisappeared(Member member) {
+                disappeared.incrementAndGet();
+            }
+        };
+        CloudMembershipService cloudService = new CloudMembershipService();
+        cloudService.setLocalMemberProperties("fd00:10:244:1::5", PORT, -1, -1);
+        service = cloudService;
+        localIp = InetAddress.getByName("fd00:10:244:1::5").getHostAddress();
+        expirationTime = 200;
+
+        // A message arrives from the remote member before DNS lists it
+        setDnsServiceName("fd00:10:244:1::6");
+        accept(null, new MemberImpl("fd00:10:244:1::6", PORT, 0));
+        drainEvents();
+        Assert.assertEquals(1, added.get());
+
+        // DNS now lists it; the entry is older than expirationTime, so only a refresh keeps it
+        Thread.sleep(2 * expirationTime);
+        heartbeat();
+        drainEvents();
+        Assert.assertEquals(1, membership.getMembers().length);
+        Assert.assertEquals(1, added.get());
+        Assert.assertEquals(0, disappeared.get());
+
+        // The member leaves DNS (only the local address is returned)
+        setDnsServiceName("fd00:10:244:1::5");
+        Thread.sleep(2 * expirationTime);
+        heartbeat();
+        drainEvents();
+        Assert.assertEquals(0, membership.getMembers().length);
+        Assert.assertEquals(1, disappeared.get());
+
+        heartbeat();
+        drainEvents();
+        Assert.assertEquals(1, disappeared.get());
+    }
+
+    private void setDnsServiceName(String name) throws Exception {
+        Field field = DNSMembershipProvider.class.getDeclaredField("dnsServiceName");
+        field.setAccessible(true);
+        field.set(this, name);
+    }
+
+    private void drainEvents() throws Exception {
+        executor.submit(() -> {
+        }).get();
     }
 }
