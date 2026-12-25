@@ -33,10 +33,15 @@ import org.apache.tomcat.util.res.StringManager;
  * this class tracks the type of allocation that the stream is waiting for to ensure that notifications are correctly
  * triggered.
  * <p>
- * With the implementation at the time of writing, it is not possible for a stream to receive an unexpected connection
- * notification as these are only issued to streams in the backlog and a stream must be waiting for a connection
- * allocation in order to be placed on the backlog. However, as a precaution, this class protects against unexpected
- * connection notifications.
+ * Connection notifications are issued to streams in the backlog after an allocation has been made and without holding
+ * the lock that protects the allocation. A stream does not have to be waiting to be in the backlog. A stream that
+ * obtains part of its request from the connection window is added to the backlog for the remainder without waiting, and
+ * a stream that is in the backlog uses any allocation it has been granted as soon as it requests more of the connection
+ * window, which may be before the notification for that allocation is delivered. A connection notification may
+ * therefore be delivered when the stream is not waiting, in which case this class ignores it, or after the stream has
+ * used the allocation the notification is for and has started to wait for the next one. In the latter case the stream
+ * is notified although there is no allocation for it to use so a notification must not be taken to mean that an
+ * allocation is available.
  * <p>
  * It is important for asynchronous processing not to notify unless a notification is expected else a dispatch will be
  * performed unnecessarily which may lead to unexpected results.
