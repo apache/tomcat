@@ -1442,6 +1442,13 @@
         with a <code>null</code> name on a <code>ReplicatedContext</code>, as
         required by the Servlet API and as the standard context does. (markt)
       </fix>
+      <fix>
+        <code>KubernetesMembershipProvider</code> recognises the pod of the
+        local node when pod addresses are IPv6. The Kubernetes API returns
+        them in compressed form, which did not match the local address, so
+        the node added itself to the membership as another member. Pull request
+        <pr>1380</pr> provided by Rajendra Alahari.
+      </fix>
     </changelog>
   </subsection>
   <subsection name="WebSocket">
