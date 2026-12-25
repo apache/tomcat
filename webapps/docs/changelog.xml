@@ -1616,6 +1616,13 @@
         from the MBean descriptors of <code>DeltaManager</code> and
         <code>BackupManager</code>. (abernal)
       </fix>
+      <fix>
+        <code>DNSMembershipProvider</code> gives a member that is first seen
+        through a message the same unique id as when DNS returns it. The id
+        was built from the address bytes in dotted form, which only matches for
+        IPv4, so an IPv6 member was held twice and its first copy later
+        reported as gone.
+      </fix>
     </changelog>
   </subsection>
   <subsection name="WebSocket">
