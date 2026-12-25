@@ -279,6 +279,8 @@ public class Http2AsyncUpgradeHandler extends Http2UpgradeHandler {
                     Integer.toString(len), Boolean.valueOf(finished)));
         }
 
+        validateBodyLength(stream, data, len);
+
         reduceOverheadCount(FrameType.DATA);
 
         // Need to check this now since sending end of stream will change this.
