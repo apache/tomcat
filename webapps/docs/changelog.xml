@@ -1621,7 +1621,8 @@
         through a message the same unique id as when DNS returns it. The id
         was built from the address bytes in dotted form, which only matches for
         IPv4, so an IPv6 member was held twice and its first copy later
-        reported as gone.
+        reported as gone. Pull request <pr>1381</pr> provided by Rajendra
+        Alahari.
       </fix>
     </changelog>
   </subsection>
