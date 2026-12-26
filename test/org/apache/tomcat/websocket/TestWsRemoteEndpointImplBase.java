@@ -608,6 +608,89 @@ public class TestWsRemoteEndpointImplBase {
     }
 
     /*
+     * A control frame is not held back by batching. It is written at once, after any batched messages.
+     */
+    @Test
+    public void testBatchingDoesNotDelayPong() throws Exception {
+        doTestBatchingDoesNotDelayControlFrame(false, false);
+    }
+
+    @Test
+    public void testBatchingDoesNotDelayPing() throws Exception {
+        doTestBatchingDoesNotDelayControlFrame(true, false);
+    }
+
+    @Test
+    public void testBatchingDoesNotDelayPongMasked() throws Exception {
+        doTestBatchingDoesNotDelayControlFrame(false, true);
+    }
+
+    @Test
+    public void testBatchingDoesNotDelayPingMasked() throws Exception {
+        doTestBatchingDoesNotDelayControlFrame(true, true);
+    }
+
+    private void doTestBatchingDoesNotDelayControlFrame(boolean ping, boolean masked) throws Exception {
+        WireEndpoint endpoint = new WireEndpoint();
+        endpoint.masked = masked;
+        endpoint.setTransformation(new PassthroughTransformation());
+        endpoint.setSession(newSession());
+        endpoint.setBatchingAllowed(true);
+
+        // With nothing batched
+        sendControl(endpoint, ping);
+        Assert.assertArrayEquals(new byte[] { (byte) (ping ? 0x89 : 0x8A), 2, 'h', 'i' }, unmask(endpoint, masked));
+
+        // With a batched message, which has to be written first
+        endpoint.wire.reset();
+        endpoint.sendBytes(ByteBuffer.wrap(new byte[] { 1, 2, 3 }));
+        Assert.assertEquals(0, endpoint.wire.size());
+        sendControl(endpoint, ping);
+        Assert.assertArrayEquals(new byte[] { (byte) 0x82, 3, 1, 2, 3, (byte) (ping ? 0x89 : 0x8A), 2, 'h', 'i' },
+                unmask(endpoint, masked));
+
+        // Data messages are still batched and nothing is written twice
+        endpoint.wire.reset();
+        endpoint.sendBytes(ByteBuffer.wrap(new byte[] { 4, 5 }));
+        Assert.assertEquals(0, endpoint.wire.size());
+        endpoint.flushBatch();
+        Assert.assertArrayEquals(new byte[] { (byte) 0x82, 2, 4, 5 }, unmask(endpoint, masked));
+    }
+
+    private static void sendControl(WireEndpoint endpoint, boolean ping) throws IOException {
+        ByteBuffer data = ByteBuffer.wrap(new byte[] { 'h', 'i' });
+        if (ping) {
+            endpoint.sendPing(data);
+        } else {
+            endpoint.sendPong(data);
+        }
+    }
+
+    /*
+     * Returns the frames written with the mask bit, the masking key and the masking removed. Only for frames with a
+     * payload of less than 126 bytes.
+     */
+    private static byte[] unmask(WireEndpoint endpoint, boolean masked) {
+        byte[] wire = endpoint.wire.toByteArray();
+        if (!masked) {
+            return wire;
+        }
+        ByteArrayOutputStream result = new ByteArrayOutputStream();
+        int pos = 0;
+        while (pos < wire.length) {
+            Assert.assertEquals(0x80, wire[pos + 1] & 0x80);
+            int length = wire[pos + 1] & 0x7F;
+            result.write(wire[pos]);
+            result.write(length);
+            for (int i = 0; i < length; i++) {
+                result.write(wire[pos + 6 + i] ^ wire[pos + 2 + i % 4]);
+            }
+            pos += 6 + length;
+        }
+        return result.toByteArray();
+    }
+
+    /*
      * A write that fails part way through a frame must not be followed by a close frame. The remote endpoint would read
      * the start of the close frame as the rest of the incomplete frame.
      */
