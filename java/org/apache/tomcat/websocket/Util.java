@@ -420,17 +420,20 @@ public class Util {
             DecoderMatch decoderMatch =
                     matchDecoders(target, endpointConfig, ((WsSession) session).getInstanceManager());
             Method m = getOnMessageMethod(listener);
+            // A decoder is required unless the handler accepts the message as received
             if (!decoderMatch.getBinaryDecoders().isEmpty()) {
                 MessageHandlerResult result = new MessageHandlerResult(
                         new PojoMessageHandlerWholeBinary(listener, m, session, endpointConfig,
-                                decoderMatch.getBinaryDecoders(), new Object[1], 0, false, -1, false, -1),
+                                decoderMatch.getBinaryDecoders(), new Object[1], 0, false, -1, false, -1,
+                                !target.isAssignableFrom(ByteBuffer.class)),
                         MessageHandlerResultType.BINARY);
                 results.add(result);
             }
             if (!decoderMatch.getTextDecoders().isEmpty()) {
                 MessageHandlerResult result = new MessageHandlerResult(
                         new PojoMessageHandlerWholeText(listener, m, session, endpointConfig,
-                                decoderMatch.getTextDecoders(), new Object[1], 0, false, -1, -1),
+                                decoderMatch.getTextDecoders(), new Object[1], 0, false, -1, -1,
+                                !target.isAssignableFrom(String.class)),
                         MessageHandlerResultType.TEXT);
                 results.add(result);
             }
