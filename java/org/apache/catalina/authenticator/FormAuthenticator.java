@@ -340,10 +340,11 @@ public class FormAuthenticator extends AuthenticatorBase {
             // use.
             Response internalResponse = request.getResponse();
             String location = response.encodeRedirectURL(requestURI);
-            if ("HTTP/1.1".equals(request.getProtocol())) {
-                internalResponse.sendRedirect(location, HttpServletResponse.SC_SEE_OTHER);
-            } else {
+            // HTTP/1.0 user agents may not understand 303
+            if ("HTTP/1.0".equals(request.getProtocol())) {
                 internalResponse.sendRedirect(location, HttpServletResponse.SC_FOUND);
+            } else {
+                internalResponse.sendRedirect(location, HttpServletResponse.SC_SEE_OTHER);
             }
         }
         return AuthenticationResult.FAILED;
