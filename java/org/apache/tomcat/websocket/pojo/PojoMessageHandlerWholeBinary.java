@@ -40,6 +40,7 @@ public class PojoMessageHandlerWholeBinary extends PojoMessageHandlerWholeBase<B
     private static final StringManager sm = StringManager.getManager(PojoMessageHandlerWholeBinary.class);
 
     private final boolean isForInputStream;
+    private final boolean decoderRequired;
 
     /**
      * Create a whole binary message handler.
@@ -59,7 +60,32 @@ public class PojoMessageHandlerWholeBinary extends PojoMessageHandlerWholeBase<B
     public PojoMessageHandlerWholeBinary(Object pojo, Method method, Session session, EndpointConfig config,
             List<Class<? extends Decoder>> decoderClazzes, Object[] params, int indexPayload, boolean convert,
             int indexSession, boolean isForInputStream, long maxMessageSize) {
+        this(pojo, method, session, config, decoderClazzes, params, indexPayload, convert, indexSession,
+                isForInputStream, maxMessageSize, false);
+    }
+
+
+    /**
+     * Create a whole binary message handler.
+     *
+     * @param pojo            POJO instance
+     * @param method          Method to invoke
+     * @param session         WebSocket session
+     * @param config          Endpoint configuration
+     * @param decoderClazzes  List of decoder classes
+     * @param params          Pre-populated parameter array
+     * @param indexPayload    Index of the payload parameter
+     * @param convert         Convert the message before passing to the method
+     * @param indexSession    Index of the session parameter
+     * @param isForInputStream True if the payload is an InputStream
+     * @param maxMessageSize  Maximum message size
+     * @param decoderRequired {@code true} if the method can only be passed a message produced by a decoder
+     */
+    public PojoMessageHandlerWholeBinary(Object pojo, Method method, Session session, EndpointConfig config,
+            List<Class<? extends Decoder>> decoderClazzes, Object[] params, int indexPayload, boolean convert,
+            int indexSession, boolean isForInputStream, long maxMessageSize, boolean decoderRequired) {
         super(pojo, method, session, params, indexPayload, convert, indexSession, maxMessageSize);
+        this.decoderRequired = decoderRequired;
 
         // Update binary text size handled by session
         if (maxMessageSize > -1 && maxMessageSize > session.getMaxBinaryMessageBufferSize()) {
@@ -94,23 +120,30 @@ public class PojoMessageHandlerWholeBinary extends PojoMessageHandlerWholeBase<B
 
     @Override
     protected Object decode(ByteBuffer message) throws DecodeException {
+        Object result = null;
         for (Decoder decoder : decoders) {
             if (decoder instanceof Binary) {
                 if (((Binary<?>) decoder).willDecode(message)) {
-                    return ((Binary<?>) decoder).decode(message);
+                    result = ((Binary<?>) decoder).decode(message);
+                    break;
                 }
             } else {
                 byte[] array = new byte[message.limit() - message.position()];
                 message.get(array);
                 ByteArrayInputStream bais = new ByteArrayInputStream(array);
                 try {
-                    return ((BinaryStream<?>) decoder).decode(bais);
+                    result = ((BinaryStream<?>) decoder).decode(bais);
+                    break;
                 } catch (IOException ioe) {
                     throw new DecodeException(message, sm.getString("pojoMessageHandlerWhole.decodeIoFail"), ioe);
                 }
             }
         }
-        return null;
+        if (result == null && decoderRequired) {
+            // The message cannot be passed to the method as is
+            throw new DecodeException(message, sm.getString("pojoMessageHandlerWhole.noDecoder"));
+        }
+        return result;
     }
 
 

@@ -41,6 +41,7 @@ public class PojoMessageHandlerWholeText extends PojoMessageHandlerWholeBase<Str
     private static final StringManager sm = StringManager.getManager(PojoMessageHandlerWholeText.class);
 
     private final Class<?> primitiveType;
+    private final boolean decoderRequired;
 
     /**
      * Create a whole text message handler.
@@ -59,7 +60,31 @@ public class PojoMessageHandlerWholeText extends PojoMessageHandlerWholeBase<Str
     public PojoMessageHandlerWholeText(Object pojo, Method method, Session session, EndpointConfig config,
             List<Class<? extends Decoder>> decoderClazzes, Object[] params, int indexPayload, boolean convert,
             int indexSession, long maxMessageSize) {
+        this(pojo, method, session, config, decoderClazzes, params, indexPayload, convert, indexSession,
+                maxMessageSize, false);
+    }
+
+
+    /**
+     * Create a whole text message handler.
+     *
+     * @param pojo            POJO instance
+     * @param method          Method to invoke
+     * @param session         WebSocket session
+     * @param config          Endpoint configuration
+     * @param decoderClazzes  List of decoder classes
+     * @param params          Pre-populated parameter array
+     * @param indexPayload    Index of the payload parameter
+     * @param convert         Convert the message before passing to the method
+     * @param indexSession    Index of the session parameter
+     * @param maxMessageSize  Maximum message size
+     * @param decoderRequired {@code true} if the method can only be passed a message produced by a decoder
+     */
+    public PojoMessageHandlerWholeText(Object pojo, Method method, Session session, EndpointConfig config,
+            List<Class<? extends Decoder>> decoderClazzes, Object[] params, int indexPayload, boolean convert,
+            int indexSession, long maxMessageSize, boolean decoderRequired) {
         super(pojo, method, session, params, indexPayload, convert, indexSession, maxMessageSize);
+        this.decoderRequired = decoderRequired;
 
         // Update max text size handled by session
         if (maxMessageSize > -1 && maxMessageSize > session.getMaxTextMessageBufferSize()) {
@@ -113,21 +138,28 @@ public class PojoMessageHandlerWholeText extends PojoMessageHandlerWholeBase<Str
             }
         }
         // Handle full decoders
+        Object result = null;
         for (Decoder decoder : decoders) {
             if (decoder instanceof Text) {
                 if (((Text<?>) decoder).willDecode(message)) {
-                    return ((Text<?>) decoder).decode(message);
+                    result = ((Text<?>) decoder).decode(message);
+                    break;
                 }
             } else {
                 StringReader r = new StringReader(message);
                 try {
-                    return ((TextStream<?>) decoder).decode(r);
+                    result = ((TextStream<?>) decoder).decode(r);
+                    break;
                 } catch (IOException ioe) {
                     throw new DecodeException(message, sm.getString("pojoMessageHandlerWhole.decodeIoFail"), ioe);
                 }
             }
         }
-        return null;
+        if (result == null && decoderRequired) {
+            // The message cannot be passed to the method as is
+            throw new DecodeException(message, sm.getString("pojoMessageHandlerWhole.noDecoder"));
+        }
+        return result;
     }
 
 

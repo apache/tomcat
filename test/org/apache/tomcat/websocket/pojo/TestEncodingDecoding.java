@@ -17,6 +17,7 @@
 package org.apache.tomcat.websocket.pojo;
 
 import java.io.IOException;
+import java.io.Reader;
 import java.net.URI;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -30,6 +31,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 
 import javax.servlet.ServletContextEvent;
 import javax.websocket.ClientEndpoint;
+import javax.websocket.ClientEndpointConfig;
 import javax.websocket.ContainerProvider;
 import javax.websocket.DecodeException;
 import javax.websocket.Decoder;
@@ -68,6 +70,8 @@ public class TestEncodingDecoding extends TomcatBaseTest {
     private static final String PATH_GENERICS_EP = "/echoGenericsEP";
     private static final String PATH_MESSAGES_EP = "/echoMessagesEP";
     private static final String PATH_BATCHED_EP = "/echoBatchedEP";
+    private static final String PATH_NO_DECODER_EP = "/noDecoderEP";
+    private static final String PATH_OBJECT_EP = "/objectEP";
 
     private static final int WAIT_LOOPS = 100;
     private static final int WAIT_DELAY = 100;
@@ -311,6 +315,170 @@ public class TestEncodingDecoding extends TomcatBaseTest {
     }
 
 
+    @Test
+    public void testAnnotatedNoDecoderWillDecode() throws Exception {
+        NoDecoderServer server = new NoDecoderServer();
+        SingletonConfigurator.setInstance(server);
+        ServerConfigListener.setPojoClazz(NoDecoderServer.class);
+
+        Tomcat tomcat = getTomcatInstance();
+        // No file system docBase required
+        Context ctx = getProgrammaticRootContext();
+        ctx.addApplicationListener(ServerConfigListener.class.getName());
+        Tomcat.addServlet(ctx, "default", new DefaultServlet());
+        ctx.addServletMapping("/", "default");
+
+        WebSocketContainer wsContainer = ContainerProvider.getWebSocketContainer();
+
+        tomcat.start();
+
+        URI uri = new URI("ws://localhost:" + getPort() + PATH_NO_DECODER_EP);
+        Session session = wsContainer.connectToServer(new StringClient(), uri);
+
+        // No text decoder accepts this message
+        session.getBasicRemote().sendText(MESSAGE_ONE);
+        waitFor(server.errors, 1);
+        Assert.assertEquals(1, server.errors.size());
+        Assert.assertTrue(String.valueOf(server.errors.peek()), server.errors.poll() instanceof DecodeException);
+
+        // The connection must still be usable
+        session.getBasicRemote().sendText("MsgString:" + MESSAGE_TWO);
+        waitFor(server.received, 1);
+        Assert.assertEquals(1, server.received.size());
+        Assert.assertEquals(MESSAGE_TWO, ((MsgString) server.received.poll()).getData());
+
+        // No binary decoder accepts this message
+        session.getBasicRemote().sendBinary(ByteBuffer.wrap(new byte[] { 0x00, 0x00, 0x41 }));
+        waitFor(server.errors, 1);
+        Assert.assertEquals(1, server.errors.size());
+        Assert.assertTrue(String.valueOf(server.errors.peek()), server.errors.poll() instanceof DecodeException);
+
+        session.getBasicRemote().sendBinary(ByteBuffer.wrap(new byte[] { 0x12, 0x34, 0x41 }));
+        waitFor(server.received, 1);
+        Assert.assertEquals(1, server.received.size());
+        Assert.assertArrayEquals(new byte[] { 0x41 }, ((MsgByte) server.received.poll()).getData());
+
+        session.close();
+    }
+
+
+    @Test
+    public void testProgrammaticNoDecoderWillDecode() throws Exception {
+        MsgStringMessageHandler.received.clear();
+        ProgrammaticEndpoint.errors.clear();
+
+        Tomcat tomcat = getTomcatInstance();
+        // No file system docBase required
+        Context ctx = getProgrammaticRootContext();
+        ctx.addApplicationListener(ProgrammaticServerEndpointConfig.class.getName());
+        Tomcat.addServlet(ctx, "default", new DefaultServlet());
+        ctx.addServletMapping("/", "default");
+
+        WebSocketContainer wsContainer = ContainerProvider.getWebSocketContainer();
+
+        tomcat.start();
+
+        URI uri = new URI("ws://localhost:" + getPort() + PATH_PROGRAMMATIC_EP);
+        Session session = wsContainer.connectToServer(new Client(), uri);
+
+        try {
+            // No text decoder accepts this message
+            session.getBasicRemote().sendText(MESSAGE_ONE);
+            waitFor(ProgrammaticEndpoint.errors, 1);
+            Assert.assertEquals(1, ProgrammaticEndpoint.errors.size());
+            Assert.assertTrue(String.valueOf(ProgrammaticEndpoint.errors.peek()),
+                    ProgrammaticEndpoint.errors.peek() instanceof DecodeException);
+
+            // The connection must still be usable
+            session.getBasicRemote().sendText("MsgString:" + MESSAGE_TWO);
+            waitFor(MsgStringMessageHandler.received, 1);
+            Assert.assertEquals(1, MsgStringMessageHandler.received.size());
+            Assert.assertEquals(MESSAGE_TWO, ((MsgString) MsgStringMessageHandler.received.peek()).getData());
+
+            session.close();
+        } finally {
+            // Shared with the other tests that use the programmatic end point
+            MsgStringMessageHandler.received.clear();
+            ProgrammaticEndpoint.errors.clear();
+        }
+    }
+
+
+    @Test
+    public void testAnnotatedObjectNoDecoderWillDecode() throws Exception {
+        ObjectServer server = new ObjectServer();
+        SingletonConfigurator.setInstance(server);
+        ServerConfigListener.setPojoClazz(ObjectServer.class);
+
+        Tomcat tomcat = getTomcatInstance();
+        // No file system docBase required
+        Context ctx = getProgrammaticRootContext();
+        ctx.addApplicationListener(ServerConfigListener.class.getName());
+        Tomcat.addServlet(ctx, "default", new DefaultServlet());
+        ctx.addServletMapping("/", "default");
+
+        WebSocketContainer wsContainer = ContainerProvider.getWebSocketContainer();
+
+        tomcat.start();
+
+        URI uri = new URI("ws://localhost:" + getPort() + PATH_OBJECT_EP);
+        Session session = wsContainer.connectToServer(new StringClient(), uri);
+
+        // The method accepts the converted message so no decoder is required
+        session.getBasicRemote().sendText(MESSAGE_ONE);
+        waitFor(server.received, 1);
+        Assert.assertEquals(1, server.received.size());
+        Assert.assertTrue(String.valueOf(server.received.peek()), server.received.peek() instanceof Reader);
+        Assert.assertTrue(String.valueOf(server.errors.peek()), server.errors.isEmpty());
+
+        session.close();
+    }
+
+
+    @Test
+    public void testProgrammaticObjectNoDecoderWillDecode() throws Exception {
+        MessagesServer server = new MessagesServer();
+        SingletonConfigurator.setInstance(server);
+        ServerConfigListener.setPojoClazz(MessagesServer.class);
+
+        Tomcat tomcat = getTomcatInstance();
+        // No file system docBase required
+        Context ctx = getProgrammaticRootContext();
+        ctx.addApplicationListener(ServerConfigListener.class.getName());
+        Tomcat.addServlet(ctx, "default", new DefaultServlet());
+        ctx.addServletMapping("/", "default");
+
+        WebSocketContainer wsContainer = ContainerProvider.getWebSocketContainer();
+
+        tomcat.start();
+
+        ObjectEndpoint client = new ObjectEndpoint();
+        ClientEndpointConfig config = ClientEndpointConfig.Builder.create()
+                .decoders(Collections.singletonList(RefusingObjectDecoder.class)).build();
+        URI uri = new URI("ws://localhost:" + getPort() + PATH_MESSAGES_EP);
+        Session session = wsContainer.connectToServer(client, config, uri);
+
+        // The handler accepts the message as received so no decoder is required
+        session.getBasicRemote().sendText(MESSAGE_TWO);
+        waitFor(client.received, 2);
+        Assert.assertEquals(2, client.received.size());
+        Assert.assertEquals(MESSAGE_ONE, client.received.poll());
+        Assert.assertEquals(MESSAGE_TWO, client.received.poll());
+        Assert.assertTrue(String.valueOf(client.errors.peek()), client.errors.isEmpty());
+
+        session.close();
+    }
+
+
+    private static void waitFor(Queue<?> queue, int size) throws InterruptedException {
+        int i = 0;
+        while (queue.size() < size && i < WAIT_LOOPS) {
+            i++;
+            Thread.sleep(WAIT_DELAY);
+        }
+    }
+
+
     private int testEvent(String name, int count) throws InterruptedException {
         int i = count;
         while (i < WAIT_LOOPS * 3) {
@@ -456,6 +624,105 @@ public class TestEncodingDecoding extends TomcatBaseTest {
     }
 
 
+    @ServerEndpoint(value = PATH_NO_DECODER_EP, decoders = { MsgStringDecoder.class,
+            MsgByteDecoder.class }, configurator = SingletonConfigurator.class)
+    public static class NoDecoderServer {
+
+        private final Queue<Object> received = new ConcurrentLinkedQueue<>();
+        private final Queue<Throwable> errors = new ConcurrentLinkedQueue<>();
+
+        @OnMessage
+        public void rx(MsgString in) {
+            received.add(in);
+        }
+
+        @OnMessage
+        public void rx(MsgByte in) {
+            received.add(in);
+        }
+
+        @OnError
+        public void onError(Throwable t) {
+            errors.add(t);
+        }
+    }
+
+
+    @ServerEndpoint(value = PATH_OBJECT_EP, decoders = RefusingObjectDecoder.class,
+            configurator = SingletonConfigurator.class)
+    public static class ObjectServer {
+
+        private final Queue<Object> received = new ConcurrentLinkedQueue<>();
+        private final Queue<Throwable> errors = new ConcurrentLinkedQueue<>();
+
+        @OnMessage
+        public void rx(Object in) {
+            received.add(in);
+        }
+
+        @OnError
+        public void onError(Throwable t) {
+            errors.add(t);
+        }
+    }
+
+
+    public static class ObjectEndpoint extends Endpoint {
+
+        private final Queue<Object> received = new ConcurrentLinkedQueue<>();
+        private final Queue<Throwable> errors = new ConcurrentLinkedQueue<>();
+
+        @Override
+        public void onOpen(Session session, EndpointConfig config) {
+            session.addMessageHandler(new ObjectMessageHandler(received));
+        }
+
+        @Override
+        public void onError(Session session, Throwable throwable) {
+            errors.add(throwable);
+        }
+    }
+
+
+    public static class ObjectMessageHandler implements MessageHandler.Whole<Object> {
+
+        private final Queue<Object> received;
+
+        public ObjectMessageHandler(Queue<Object> received) {
+            this.received = received;
+        }
+
+        @Override
+        public void onMessage(Object in) {
+            received.add(in);
+        }
+    }
+
+
+    public static class RefusingObjectDecoder implements Decoder.Text<Object> {
+
+        @Override
+        public void init(EndpointConfig endpointConfig) {
+            // NO-OP
+        }
+
+        @Override
+        public void destroy() {
+            // NO-OP
+        }
+
+        @Override
+        public Object decode(String s) throws DecodeException {
+            return s;
+        }
+
+        @Override
+        public boolean willDecode(String s) {
+            return false;
+        }
+    }
+
+
     public static class MsgByteMessageHandler implements MessageHandler.Whole<MsgByte> {
 
         public static final Queue<Object> received = new ConcurrentLinkedQueue<>();
@@ -504,9 +771,17 @@ public class TestEncodingDecoding extends TomcatBaseTest {
 
 
     public static class ProgrammaticEndpoint extends Endpoint {
+
+        public static final Queue<Throwable> errors = new ConcurrentLinkedQueue<>();
+
         @Override
         public void onOpen(Session session, EndpointConfig config) {
             session.addMessageHandler(new MsgStringMessageHandler(session));
+        }
+
+        @Override
+        public void onError(Session session, Throwable throwable) {
+            errors.add(throwable);
         }
     }
 

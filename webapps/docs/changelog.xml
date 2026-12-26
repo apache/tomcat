@@ -1599,6 +1599,10 @@
         <code>@OnOpen</code>, <code>@OnClose</code> or <code>@OnError</code>
         parameter without <code>@PathParam</code>. (abernal)
       </fix>
+      <fix>
+        Report a message that no configured decoder can decode with a
+        <code>DecodeException</code> and keep the connection open. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">

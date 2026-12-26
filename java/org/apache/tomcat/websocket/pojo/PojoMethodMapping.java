@@ -16,8 +16,10 @@
  */
 package org.apache.tomcat.websocket.pojo;
 
+import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.io.Reader;
+import java.io.StringReader;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -715,16 +717,18 @@ public class PojoMethodMapping {
                             indexInputStream, true, indexSession, true, maxMessageSize);
                     results.add(mh);
                 } else if (decoderMatch != null && decoderMatch.hasMatches()) {
+                    // A decoder is required unless the method accepts the converted message
+                    Class<?> payloadType = m.getParameterTypes()[indexPayload];
                     if (!decoderMatch.getBinaryDecoders().isEmpty()) {
                         MessageHandler mh = new PojoMessageHandlerWholeBinary(pojo, m, session, config,
                                 decoderMatch.getBinaryDecoders(), params, indexPayload, true, indexSession, true,
-                                maxMessageSize);
+                                maxMessageSize, !payloadType.isAssignableFrom(ByteArrayInputStream.class));
                         results.add(mh);
                     }
                     if (!decoderMatch.getTextDecoders().isEmpty()) {
                         MessageHandler mh = new PojoMessageHandlerWholeText(pojo, m, session, config,
                                 decoderMatch.getTextDecoders(), params, indexPayload, true, indexSession,
-                                maxMessageSize);
+                                maxMessageSize, !payloadType.isAssignableFrom(StringReader.class));
                         results.add(mh);
                     }
                 } else {
