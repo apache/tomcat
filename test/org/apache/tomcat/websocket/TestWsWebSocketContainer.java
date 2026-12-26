@@ -28,6 +28,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.IntConsumer;
 
 import javax.servlet.ServletContextEvent;
+import javax.servlet.http.HttpServlet;
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
 import javax.websocket.ClientEndpointConfig;
 import javax.websocket.ContainerProvider;
 import javax.websocket.DeploymentException;
@@ -47,6 +50,7 @@ import org.junit.Test;
 import org.apache.catalina.Context;
 import org.apache.catalina.servlets.DefaultServlet;
 import org.apache.catalina.startup.Tomcat;
+import org.apache.tomcat.util.res.StringManager;
 import org.apache.tomcat.websocket.TesterMessageCountClient.BasicBinary;
 import org.apache.tomcat.websocket.TesterMessageCountClient.BasicHandler;
 import org.apache.tomcat.websocket.TesterMessageCountClient.BasicText;
@@ -55,6 +59,8 @@ import org.apache.tomcat.websocket.TesterMessageCountClient.TesterProgrammaticEn
 import org.apache.tomcat.websocket.server.WsContextListener;
 
 public class TestWsWebSocketContainer extends WsWebSocketContainerBaseTest {
+
+    private static final StringManager sm = StringManager.getManager(WsWebSocketContainer.class);
 
     private static final String MESSAGE_EMPTY = "";
     private static final String MESSAGE_STRING_1 = "qwerty";
@@ -180,6 +186,53 @@ public class TestWsWebSocketContainer extends WsWebSocketContainerBaseTest {
         WebSocketContainer wsContainer = ContainerProvider.getWebSocketContainer();
         wsContainer.connectToServer(TesterProgrammaticEndpoint.class, ClientEndpointConfig.Builder.create().build(),
                 new URI("ws://" + TesterEchoServer.Config.PATH_ASYNC));
+    }
+
+
+    @Test
+    public void testConnectToServerEndpointInvalidPort() throws Exception {
+        WebSocketContainer wsContainer = ContainerProvider.getWebSocketContainer();
+        try {
+            wsContainer.connectToServer(TesterProgrammaticEndpoint.class,
+                    ClientEndpointConfig.Builder.create().build(), new URI("ws://localhost:65536/"));
+            Assert.fail("The connection was established");
+        } catch (DeploymentException e) {
+            Assert.assertEquals(sm.getString("wsWebSocketContainer.pathInvalidPort", "65536"), e.getMessage());
+        }
+    }
+
+
+    /*
+     * A Location header that is not a valid URI.
+     */
+    @Test
+    public void testConnectToServerEndpointInvalidRedirect() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        // No file system docBase required
+        Context ctx = getProgrammaticRootContext();
+        Tomcat.addServlet(ctx, "redirect", new HttpServlet() {
+
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+                resp.setStatus(HttpServletResponse.SC_FOUND);
+                resp.setHeader("Location", "/not a uri");
+            }
+        });
+        ctx.addServletMapping("/redirect", "redirect");
+
+        tomcat.start();
+
+        URI uri = new URI("ws://" + getHostName() + ":" + getPort() + "/redirect");
+        WebSocketContainer wsContainer = ContainerProvider.getWebSocketContainer();
+        try {
+            wsContainer.connectToServer(TesterProgrammaticEndpoint.class,
+                    ClientEndpointConfig.Builder.create().build(), uri);
+            Assert.fail("The connection was established");
+        } catch (DeploymentException e) {
+            Assert.assertEquals(sm.getString("wsWebSocketContainer.httpRequestFailed", uri), e.getMessage());
+        }
     }
 
 

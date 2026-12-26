@@ -1585,6 +1585,10 @@
         11.6.1, so that the WebSocket client can use the first one it supports.
         Ignore any such headers that are empty. (markt)
       </fix>
+      <fix>
+        Report an unknown host, an invalid port or an invalid redirect location
+        in the WebSocket client with a <code>DeploymentException</code>. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">
