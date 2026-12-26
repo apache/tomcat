@@ -1817,6 +1817,11 @@
         Report an unknown host, an invalid port or an invalid redirect location
         in the WebSocket client with a <code>DeploymentException</code>. (abernal)
       </fix>
+      <fix>
+        Send ping and pong messages, including the automatic pong, without
+        delay when batching is enabled. Any messages already batched are sent
+        first. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">

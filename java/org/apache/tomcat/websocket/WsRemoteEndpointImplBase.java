@@ -785,11 +785,14 @@ public abstract class WsRemoteEndpointImplBase implements RemoteEndpoint {
         headerBuffer.flip();
 
         SendHandler writeHandler = new WriteResultHandler(this, mp.getEndHandler());
-        if (getBatchingAllowed() || isMasked()) {
-            // Need to write via output buffer
+        boolean batchingAllowed = getBatchingAllowed();
+        if (batchingAllowed || isMasked()) {
+            // Need to write via output buffer. Ping and pong frames are never held back in the batch.
+            boolean flushRequired = !batchingAllowed || mp.getOpCode() == Constants.OPCODE_PING ||
+                    mp.getOpCode() == Constants.OPCODE_PONG;
             OutputBufferSendHandler obsh =
                     new OutputBufferSendHandler(writeHandler, mp.isBlocking(), mp.getWriteTimeoutExpiry(),
-                            headerBuffer, mp.getPayload(), mask, outputBuffer, !getBatchingAllowed(), this);
+                            headerBuffer, mp.getPayload(), mask, outputBuffer, flushRequired, this);
             obsh.write();
         } else {
             // Can write directly
