@@ -376,7 +376,7 @@ public class PojoMethodMapping {
                 // Parameters without annotations are not permitted
                 if (result[i] == null) {
                     throw new DeploymentException(sm.getString("pojoMethodMapping.paramWithoutAnnotation", type,
-                            m.getName(), m.getClass().getName()));
+                            m.getName(), m.getDeclaringClass().getName()));
                 }
             }
         }

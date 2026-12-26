@@ -125,6 +125,30 @@ public class TestPojoMethodMapping extends TomcatBaseTest {
     }
 
 
+    @Test
+    public void testParameterWithoutAnnotation() throws Exception {
+        try {
+            @SuppressWarnings("unused")
+            PojoMethodMapping mapping = new PojoMethodMapping(ParameterWithoutAnnotationServer.class,
+                    new ArrayList<>(), "/parameterWithoutAnnotation", null);
+            Assert.fail("Expected a DeploymentException");
+        } catch (DeploymentException de) {
+            Assert.assertTrue("Unexpected message: " + de.getMessage(),
+                    de.getMessage().contains("[" + ParameterWithoutAnnotationServer.class.getName() + "]"));
+        }
+    }
+
+
+    @ServerEndpoint("/parameterWithoutAnnotation")
+    public static final class ParameterWithoutAnnotationServer {
+
+        @OnOpen
+        public void onOpen(@SuppressWarnings("unused") Integer param) {
+            // No-Op
+        }
+    }
+
+
     /*
      * A sub-class method that overrides an annotated super class method using a covariant return type is still an
      * override. Re-declaring the annotation on the override must not be treated as a duplicate annotation and the
