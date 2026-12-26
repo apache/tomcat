@@ -21,6 +21,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.Reader;
 import java.io.Writer;
+import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.Charset;
@@ -51,6 +52,25 @@ import org.apache.tomcat.util.buf.TestUtf8;
 import org.apache.tomcat.util.buf.TestUtf8.Utf8TestCase;
 
 public class TestInputBuffer extends TomcatBaseTest {
+
+    @Test
+    public void testCharBufferNotAllocatedUntilReaderUsed() throws Exception {
+        InputBuffer ib = new InputBuffer(1024, new org.apache.coyote.Request());
+        Assert.assertEquals(0, getCharBufferCapacity(ib));
+        ib.checkConverter();
+        Assert.assertEquals(1024, getCharBufferCapacity(ib));
+        // Retained for re-use once allocated
+        ib.recycle();
+        Assert.assertEquals(1024, getCharBufferCapacity(ib));
+    }
+
+
+    private static int getCharBufferCapacity(InputBuffer ib) throws ReflectiveOperationException {
+        Field f = InputBuffer.class.getDeclaredField("cb");
+        f.setAccessible(true);
+        return ((CharBuffer) f.get(ib)).capacity();
+    }
+
 
     @Test
     public void testUtf8Body() throws Exception {
