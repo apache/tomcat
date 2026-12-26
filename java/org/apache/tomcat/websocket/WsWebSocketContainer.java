@@ -223,6 +223,10 @@ public class WsWebSocketContainer implements WebSocketContainer, BackgroundProce
             throw new DeploymentException(sm.getString("wsWebSocketContainer.pathNoHost"));
         }
         int serverEndpointPort = serverEndpointUri.getPort();
+        if (serverEndpointPort > 65535) {
+            throw new DeploymentException(
+                    sm.getString("wsWebSocketContainer.pathInvalidPort", Integer.toString(serverEndpointPort)));
+        }
 
         SocketAddress sa = null;
 
@@ -307,6 +311,12 @@ public class WsWebSocketContainer implements WebSocketContainer, BackgroundProce
         }
 
         try {
+            // An unresolved address is rejected with an unchecked exception that has no message
+            if (sa instanceof InetSocketAddress inet && inet.isUnresolved()) {
+                throw new DeploymentException(sm.getString("wsWebSocketContainer.unresolvedAddress",
+                        inet.getHostString(), Integer.toString(inet.getPort())));
+            }
+
             // Open the connection
             Future<Void> fConnect = socketChannel.connect(sa);
 
@@ -381,7 +391,7 @@ public class WsWebSocketContainer implements WebSocketContainer, BackgroundProce
                                 Integer.toString(httpResponse.status)));
                     }
 
-                    URI redirectLocation = URI.create(locationHeader.get(0)).normalize();
+                    URI redirectLocation = new URI(locationHeader.get(0)).normalize();
 
                     if (!redirectLocation.isAbsolute()) {
                         redirectLocation = serverEndpointUri.resolve(redirectLocation);
