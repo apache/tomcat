@@ -20,6 +20,7 @@ package org.apache.catalina.valves;
 import java.io.CharArrayWriter;
 import java.io.IOException;
 import java.net.InetAddress;
+import java.text.DecimalFormatSymbols;
 import java.text.SimpleDateFormat;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -536,6 +537,9 @@ public abstract class AbstractAccessLogValve extends ValveBase implements Access
      */
     protected Locale locale = Locale.getDefault();
 
+    private char localeZeroDigit = DecimalFormatSymbols.getInstance(locale).getZeroDigit();
+    private volatile Locale zeroDigitLocale = locale;
+
     /**
      * Array of AccessLogElement, they will be used to make log message.
      */
@@ -764,6 +768,22 @@ public abstract class AbstractAccessLogValve extends ValveBase implements Access
     public void setLocale(String localeName) {
         this.localeName = localeName;
         locale = findLocale(localeName, locale);
+        localeZeroDigit = DecimalFormatSymbols.getInstance(locale).getZeroDigit();
+        zeroDigitLocale = locale;
+    }
+
+    private char getLocaleZeroDigit() {
+        Locale loc = this.locale;
+        if (loc == null) {
+            return '0';
+        }
+        if (loc == zeroDigitLocale) {
+            return localeZeroDigit;
+        }
+        char zeroDigit = DecimalFormatSymbols.getInstance(loc).getZeroDigit();
+        localeZeroDigit = zeroDigit;
+        zeroDigitLocale = loc;
+        return zeroDigit;
     }
 
     // --------------------------------------------------------- Public Methods
@@ -1189,9 +1209,12 @@ public abstract class AbstractAccessLogValve extends ValveBase implements Access
         private static final String msecFractionFormat = "msec_frac";
 
         /**
-         * The patterns we use to replace "S" and "SSS" millisecond formatting of SimpleDateFormat by our own handling.
+         * The patterns we use to replace "S", "SS", "SSS" and extra leading zero millisecond formatting of
+         * SimpleDateFormat by our own handling.
          */
         private static final String msecPattern = "{#}";
+        private static final String extraZeroPattern = "{#0}";
+        private static final String doubleMsecPattern = msecPattern + msecPattern;
         private static final String tripleMsecPattern = msecPattern + msecPattern + msecPattern;
 
         /* Our format description string, null if CLF */
@@ -1204,6 +1227,10 @@ public abstract class AbstractAccessLogValve extends ValveBase implements Access
         private final FormatType type;
         /* Whether we need to postprocess by adding milliseconds */
         private boolean usesMsecs = false;
+        private boolean usesExtraZeros = false;
+        private boolean usesSingleMsec = false;
+        private boolean usesDoubleMsec = false;
+        private boolean usesTripleMsec = false;
 
         /**
          * Creates a new date and time element using CLF format.
@@ -1225,17 +1252,34 @@ public abstract class AbstractAccessLogValve extends ValveBase implements Access
             boolean escape = false;
             StringBuilder result = new StringBuilder();
             int len = format.length();
-            char x;
             for (int i = 0; i < len; i++) {
-                x = format.charAt(i);
+                char x = format.charAt(i);
                 if (escape || x != 'S') {
                     result.append(x);
+                    if (x == '\'') {
+                        escape = !escape;
+                    }
                 } else {
-                    result.append(msecPattern);
+                    int count = 1;
+                    while (i + 1 < len && format.charAt(i + 1) == 'S') {
+                        count++;
+                        i++;
+                    }
+                    if (count == 1) {
+                        result.append(msecPattern);
+                        usesSingleMsec = true;
+                    } else if (count == 2) {
+                        result.append(doubleMsecPattern);
+                        usesDoubleMsec = true;
+                    } else {
+                        for (int j = 3; j < count; j++) {
+                            result.append(extraZeroPattern);
+                            usesExtraZeros = true;
+                        }
+                        result.append(tripleMsecPattern);
+                        usesTripleMsec = true;
+                    }
                     usesMsecs = true;
-                }
-                if (x == '\'') {
-                    escape = !escape;
                 }
             }
             return result.toString();
@@ -1338,16 +1382,25 @@ public abstract class AbstractAccessLogValve extends ValveBase implements Access
                     String temp = localDateCache.get().getFormat(format, locale, timestamp);
                     if (usesMsecs) {
                         frac = timestamp % 1000;
-                        StringBuilder tripleMsec = new StringBuilder(4);
-                        if (frac < 100) {
-                            tripleMsec.append('0');
-                            if (frac < 10) {
-                                tripleMsec.append('0');
-                            }
+                        char zeroDigit = getLocaleZeroDigit();
+                        if (usesExtraZeros) {
+                            temp = temp.replace(extraZeroPattern, Character.toString(zeroDigit));
                         }
-                        tripleMsec.append(frac);
-                        temp = temp.replace(tripleMsecPattern, tripleMsec);
-                        temp = temp.replace(msecPattern, Long.toString(frac));
+                        if (usesTripleMsec) {
+                            StringBuilder tripleMsec = new StringBuilder(3);
+                            appendDigits(tripleMsec, frac, 3, zeroDigit);
+                            temp = temp.replace(tripleMsecPattern, tripleMsec);
+                        }
+                        if (usesDoubleMsec) {
+                            StringBuilder doubleMsec = new StringBuilder(3);
+                            appendDigits(doubleMsec, frac, 2, zeroDigit);
+                            temp = temp.replace(doubleMsecPattern, doubleMsec);
+                        }
+                        if (usesSingleMsec) {
+                            StringBuilder singleMsec = new StringBuilder(3);
+                            appendDigits(singleMsec, frac, 1, zeroDigit);
+                            temp = temp.replace(msecPattern, singleMsec);
+                        }
                     }
                     if (needsEscaping) {
                         escapeAndAppend(temp, buf);
@@ -1356,6 +1409,19 @@ public abstract class AbstractAccessLogValve extends ValveBase implements Access
                     }
                     break;
             }
+        }
+
+        private static void appendDigits(StringBuilder sb, long value, int minDigits, char zeroDigit) {
+            int hundreds = (int) (value / 100);
+            int tens = (int) ((value / 10) % 10);
+            int ones = (int) (value % 10);
+            if (minDigits >= 3 || hundreds > 0) {
+                sb.append((char) (zeroDigit + hundreds));
+            }
+            if (minDigits >= 2 || hundreds > 0 || tens > 0) {
+                sb.append((char) (zeroDigit + tens));
+            }
+            sb.append((char) (zeroDigit + ones));
         }
     }
 
