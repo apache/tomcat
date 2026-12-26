@@ -752,6 +752,11 @@
         Mark the MBean attributes that have no setter as read-only, so that JMX
         clients no longer offer to change them. (abernal)
       </fix>
+      <fix>
+        Use a 303 redirect to the original request after a successful FORM
+        login for every protocol other than HTTP/1.0, including HTTP/2.
+        (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
