@@ -1448,6 +1448,11 @@
         that an HTTP/2 <code>DATA</code> frame header is never written without
         the data it describes. (markt)
       </fix>
+      <fix>
+        Send an HTTP/1.1 <code>103</code> Early Hints response to the client
+        when it is generated rather than together with the final response.
+        (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
