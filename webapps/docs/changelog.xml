@@ -661,6 +661,10 @@
         memory after the <code>PersistentManager</code> has written a backup of
         it. (abernal)
       </fix>
+      <fix>
+        Use the content type of a static error page served by the default
+        servlet rather than the content type set before the error. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">

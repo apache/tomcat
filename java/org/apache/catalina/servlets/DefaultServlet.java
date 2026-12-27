@@ -1184,8 +1184,8 @@ public class DefaultServlet extends HttpServlet {
                 if (debug > 0) {
                     log("DefaultServlet.serveFile:  contentType='" + contentType + "'");
                 }
-                // Don't override a previously set content type
-                if (response.getContentType() == null) {
+                // Don't override a previously set content type unless this is an error page
+                if (isError || response.getContentType() == null) {
                     response.setContentType(contentType);
                 }
             }
