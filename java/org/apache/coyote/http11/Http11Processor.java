@@ -987,8 +987,8 @@ public class Http11Processor extends AbstractProcessor {
 
         long contentLength = response.getContentLengthLong();
         boolean connectionClosePresent = isConnectionToken(headers, Constants.CLOSE);
-        if (http11 && entityBody && response.getTrailerFields() != null) {
-            // If trailer fields are set, always use chunking
+        if (http11 && entityBody && sendfileData == null && response.getTrailerFields() != null) {
+            // If trailer fields are set, always use chunking. Sendfile writes the body without chunk framing.
             outputBuffer.addActiveFilter(outputFilters[Constants.CHUNKED_FILTER]);
             contentDelimitation = true;
             headers.addValue(Constants.TRANSFERENCODING).setString(Constants.CHUNKED);
