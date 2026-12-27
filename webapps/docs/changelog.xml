@@ -645,6 +645,11 @@
         for <code>POST</code>. A script that does not read the whole request
         body no longer causes an error. (abernal)
       </fix>
+      <fix>
+        Throw an <code>IllegalStateException</code> from <code>getPart()</code>
+        and <code>getParts()</code> when there is no multipart configuration,
+        also after <code>getParameter()</code>. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
