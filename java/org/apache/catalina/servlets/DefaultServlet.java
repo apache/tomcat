@@ -2356,7 +2356,8 @@ public class DefaultServlet extends HttpServlet {
                 (Boolean.TRUE.equals(request.getAttribute(Globals.SENDFILE_SUPPORTED_ATTR))) &&
                 (request.getClass().getName().equals("org.apache.catalina.connector.RequestFacade")) &&
                 (response.getClass().getName().equals("org.apache.catalina.connector.ResponseFacade")) &&
-                resource.isFile() && ((canonicalPath = resource.getCanonicalPath()) != null)) {
+                response.getTrailerFields() == null && resource.isFile() &&
+                ((canonicalPath = resource.getCanonicalPath()) != null)) {
             request.setAttribute(Globals.SENDFILE_FILENAME_ATTR, canonicalPath);
             if (range == null) {
                 request.setAttribute(Globals.SENDFILE_FILE_START_ATTR, Long.valueOf(0L));
