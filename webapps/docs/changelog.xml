@@ -757,6 +757,11 @@
         login for every protocol other than HTTP/1.0, including HTTP/2.
         (abernal)
       </fix>
+      <fix>
+        Pass the request body to the CGI script for every HTTP method, not only
+        for <code>POST</code>. A script that does not read the whole request
+        body no longer causes an error. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">

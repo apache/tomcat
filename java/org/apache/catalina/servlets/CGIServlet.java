@@ -55,7 +55,6 @@ import org.apache.catalina.Globals;
 import org.apache.catalina.WebResource;
 import org.apache.catalina.WebResourceRoot;
 import org.apache.catalina.connector.RequestFacade;
-import org.apache.catalina.util.IOTools;
 import org.apache.catalina.util.RequestUtil;
 import org.apache.juli.logging.Log;
 import org.apache.juli.logging.LogFactory;
@@ -560,9 +559,7 @@ public final class CGIServlet extends HttpServlet {
             CGIRunner cgi = new CGIRunner(cgiEnv.getCommand(), cgiEnv.getEnvironment(), cgiEnv.getWorkingDirectory(),
                     cgiEnv.getParameters());
 
-            if (Method.POST.equals(req.getMethod())) {
-                cgi.setInput(req.getInputStream());
-            }
+            cgi.setInput(req.getInputStream());
             cgi.setResponse(res);
             cgi.run();
         } else {
@@ -1447,9 +1444,15 @@ public final class CGIServlet extends HttpServlet {
 
                 commandsStdIn = new BufferedOutputStream(proc.getOutputStream());
                 if (stdin != null) {
-                    IOTools.flow(stdin, commandsStdIn);
+                    sendInput(commandsStdIn);
                 }
-                commandsStdIn.close();
+                try {
+                    commandsStdIn.close();
+                } catch (IOException ioe) {
+                    if (log.isDebugEnabled()) {
+                        log.debug(sm.getString("cgiServlet.runInputIncomplete"), ioe);
+                    }
+                }
                 commandsStdIn = null;
 
                 /*
@@ -1574,20 +1577,20 @@ public final class CGIServlet extends HttpServlet {
                         log.warn(sm.getString("cgiServlet.commandsStdInFail"), ioe);
                     }
                 }
+                // Let the error stream reader finish before closing its stream
+                if (errReaderThread != null) {
+                    try {
+                        errReaderThread.join(stderrTimeout);
+                    } catch (InterruptedException e) {
+                        log.warn(sm.getString("cgiServlet.runReaderInterrupt"), e);
+                    }
+                }
                 // Close the error stream reader if used
                 if (commandsStdErr != null) {
                     try {
                         commandsStdErr.close();
                     } catch (IOException ioe) {
                         log.warn(sm.getString("cgiServlet.runStdErrReaderFail"), ioe);
-                    }
-                }
-                // Make sure the error stream reader has finished
-                if (errReaderThread != null) {
-                    try {
-                        errReaderThread.join(stderrTimeout);
-                    } catch (InterruptedException e) {
-                        log.warn(sm.getString("cgiServlet.runReaderInterrupt"), e);
                     }
                 }
                 if (proc != null) {
@@ -1655,6 +1658,24 @@ public final class CGIServlet extends HttpServlet {
             }
 
             return statusCode;
+        }
+
+        /*
+         * The script may exit, or close its input, without reading the whole request body.
+         */
+        private void sendInput(OutputStream out) throws IOException {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = stdin.read(buf)) >= 0) {
+                try {
+                    out.write(buf, 0, n);
+                } catch (IOException ioe) {
+                    if (log.isDebugEnabled()) {
+                        log.debug(sm.getString("cgiServlet.runInputIncomplete"), ioe);
+                    }
+                    return;
+                }
+            }
         }
 
         private void sendToLog(BufferedReader rdr) {
