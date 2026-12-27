@@ -797,6 +797,7 @@ public abstract class PersistentManagerBase extends ManagerBase implements Store
 
         ((StandardSession) session).passivate();
         writeSession(session);
+        ((StandardSession) session).removeNotSerializedAttributes();
         super.remove(session, false);
         session.recycle();
 
