@@ -1326,6 +1326,11 @@
         when it is generated rather than together with the final response.
         (abernal)
       </fix>
+      <fix>
+        Do not use chunked encoding for an HTTP/1.1 response that is written
+        with sendfile when trailer fields are set, and do not use sendfile in
+        the default servlet when trailer fields are already set. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">

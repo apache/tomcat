@@ -77,7 +77,8 @@
 
   <p>
     Note that the use of sendfile will disable any compression that Tomcat may
-    otherwise have performed on the response.
+    otherwise have performed on the response. With HTTP/1.1, any trailer fields
+    are not sent when sendfile is used.
   </p>
 
   </section>
