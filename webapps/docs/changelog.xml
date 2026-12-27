@@ -774,6 +774,10 @@
         <code>jsp-property-group</code> URL pattern ending in <code>/*</code>.
         (abernal)
       </fix>
+      <fix>
+        Allow EL expressions to read the properties of the
+        <code>HttpServletMapping</code> of a request. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">

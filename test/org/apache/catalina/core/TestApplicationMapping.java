@@ -20,6 +20,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.PrintWriter;
 
+import jakarta.el.ELProcessor;
 import jakarta.servlet.AsyncContext;
 import jakarta.servlet.RequestDispatcher;
 import jakarta.servlet.ServletException;
@@ -27,17 +28,34 @@ import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletMapping;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.MappingMatch;
 
 import org.junit.Assert;
 import org.junit.Test;
 
 import org.apache.catalina.Context;
 import org.apache.catalina.Wrapper;
+import org.apache.catalina.mapper.MappingData;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.startup.TomcatBaseTest;
 import org.apache.tomcat.util.buf.ByteChunk;
 
 public class TestApplicationMapping extends TomcatBaseTest {
+
+    @Test
+    public void testExpressionLanguage() {
+        MappingData mappingData = new MappingData();
+        mappingData.matchType = MappingMatch.EXACT;
+        mappingData.wrapperPath.setString("/foo");
+        HttpServletMapping mapping = new ApplicationMapping(mappingData).getHttpServletMapping();
+
+        ELProcessor processor = new ELProcessor();
+        processor.defineBean("mapping", mapping);
+        Assert.assertEquals("foo", processor.eval("mapping.matchValue"));
+        Assert.assertEquals("/foo", processor.eval("mapping.pattern"));
+        Assert.assertEquals("", processor.eval("mapping.servletName"));
+        Assert.assertEquals(MappingMatch.EXACT, processor.eval("mapping.mappingMatch"));
+    }
 
     @Test
     public void testContextNonRootMappingContextRoot() throws Exception {

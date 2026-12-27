@@ -104,8 +104,22 @@ public class ApplicationMapping {
         mapping = null;
     }
 
-    private record MappingImpl(String matchValue, String pattern, MappingMatch mappingType, String servletName)
-            implements HttpServletMapping {
+    /*
+     * Not a record. The record accessors would be found by EL first and they are not accessible.
+     */
+    private static class MappingImpl implements HttpServletMapping {
+
+        private final String matchValue;
+        private final String pattern;
+        private final MappingMatch mappingType;
+        private final String servletName;
+
+        MappingImpl(String matchValue, String pattern, MappingMatch mappingType, String servletName) {
+            this.matchValue = matchValue;
+            this.pattern = pattern;
+            this.mappingType = mappingType;
+            this.servletName = servletName;
+        }
 
         @Override
         public String getMatchValue() {
