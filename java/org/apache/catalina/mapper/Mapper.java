@@ -906,6 +906,7 @@ public final class Mapper {
                     checkJspWelcomeFiles = true;
                 } else {
                     // See Bugzilla 27704
+                    mappingData.jspWildCardPath = mappingData.wrapperPath.toString();
                     mappingData.wrapperPath.setChars(buf, path.getStart(), path.getLength());
                     mappingData.pathInfo.recycle();
                 }
