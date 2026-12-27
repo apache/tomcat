@@ -52,6 +52,7 @@ import org.apache.catalina.Wrapper;
 import org.apache.catalina.startup.SimpleHttpClient;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.startup.TomcatBaseTest;
+import org.apache.catalina.webresources.StandardRoot;
 import org.apache.coyote.http11.AbstractHttp11Protocol;
 import org.apache.tomcat.util.buf.ByteChunk;
 import org.apache.tomcat.util.descriptor.web.ErrorPage;
@@ -1178,6 +1179,40 @@ public class TestDefaultServlet extends TomcatBaseTest {
         client.connect();
         client.processRequest(true);
         Assert.assertEquals(HttpServletResponse.SC_OK, client.getStatusCode());
+    }
+
+    @Test
+    public void testDirectoryListingSubDirectoryLinkCacheEnabled() throws Exception {
+        doTestDirectoryListingSubDirectoryLink(true);
+    }
+
+    @Test
+    public void testDirectoryListingSubDirectoryLinkCacheDisabled() throws Exception {
+        doTestDirectoryListingSubDirectoryLink(false);
+    }
+
+    private void doTestDirectoryListingSubDirectoryLink(boolean cachingAllowed) throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        File appDir = new File("test/webapp");
+        Context ctxt = tomcat.addContext("", appDir.getAbsolutePath());
+        StandardRoot resources = new StandardRoot(ctxt);
+        resources.setCachingAllowed(cachingAllowed);
+        ctxt.setResources(resources);
+
+        Wrapper defaultServlet = Tomcat.addServlet(ctxt, "default", new DefaultServlet());
+        defaultServlet.addInitParameter("listings", "true");
+
+        ctxt.addServletMapping("/", "default");
+
+        tomcat.start();
+
+        ByteChunk out = getUrl("http://localhost:" + getPort() + "/");
+        String body = out.toString();
+        Assert.assertTrue(body, body.contains("<a href=\"/bug43nnn/\">"));
+        Assert.assertFalse(body, body.contains("<a href=\"/bug43nnn//\">"));
+        // Files must not gain a trailing slash
+        Assert.assertTrue(body, body.contains("<a href=\"/index.html\">"));
     }
 
     @Test
