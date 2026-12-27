@@ -768,6 +768,12 @@
         also after <code>getParameter()</code>, and allow
         <code>getParameter()</code> after such a failure. (abernal)
       </fix>
+      <fix>
+        Return the mapped pattern and match value from
+        <code>HttpServletMapping</code> for a JSP that is mapped by a
+        <code>jsp-property-group</code> URL pattern ending in <code>/*</code>.
+        (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">

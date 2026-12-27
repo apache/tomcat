@@ -73,14 +73,22 @@ public class ApplicationMapping {
                                 mappingData.matchType, servletName);
                         break;
                     case PATH:
+                        String wrapperPath = mappingData.wrapperPath.toString();
+                        String pathInfo = mappingData.pathInfo.toString();
+                        if (mappingData.jspWildCardPath != null) {
+                            // The wrapper path holds the full path for a JSP wildcard mapping
+                            if (wrapperPath.length() > mappingData.jspWildCardPath.length()) {
+                                pathInfo = wrapperPath.substring(mappingData.jspWildCardPath.length());
+                            }
+                            wrapperPath = mappingData.jspWildCardPath;
+                        }
                         String matchValue;
-                        if (mappingData.pathInfo.isNull()) {
+                        if (pathInfo == null) {
                             matchValue = null;
                         } else {
-                            matchValue = mappingData.pathInfo.toString().substring(1);
+                            matchValue = pathInfo.substring(1);
                         }
-                        mapping = new MappingImpl(matchValue, mappingData.wrapperPath.toString() + "/*",
-                                mappingData.matchType, servletName);
+                        mapping = new MappingImpl(matchValue, wrapperPath + "/*", mappingData.matchType, servletName);
                         break;
                 }
             }
