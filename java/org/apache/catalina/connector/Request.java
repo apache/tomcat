@@ -2660,10 +2660,9 @@ public class Request implements HttpServletRequest {
                 mce = new MultipartConfigElement(null, connector.getMaxPostSize(), connector.getMaxPostSize(),
                         connector.getMaxPostSize());
             } else {
+                // Not cached so the result does not depend on the order of the getPart() and getParameter() calls
                 if (explicit) {
-                    partsParseException = new IllegalStateException(sm.getString("coyoteRequest.noMultipartConfig"));
-                } else {
-                    parts = Collections.emptyList();
+                    throw new IllegalStateException(sm.getString("coyoteRequest.noMultipartConfig"));
                 }
                 return;
             }

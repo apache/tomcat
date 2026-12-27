@@ -1084,4 +1084,146 @@ public class TestRequest extends TomcatBaseTest {
             }
         }
     }
+
+
+    /*
+     * getParameter should work with a multipart/form-data request if there is no multipart config.
+     */
+    @Test
+    public void testBug69690a() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        Context ctx = getProgrammaticRootContext();
+        Tomcat.addServlet(ctx, "Bug69690", new Bug69690Servlet());
+        ctx.addServletMapping("/", "Bug69690");
+        tomcat.start();
+
+        HttpURLConnection conn = getConnection("http://localhost:" + getPort() + "/parameter?a=b");
+
+        prepareRequestBug54984(conn);
+
+        List<String> response = new ArrayList<>();
+        int status = conn.getResponseCode();
+        if (status == HttpURLConnection.HTTP_OK) {
+            try (InputStreamReader isr = new InputStreamReader(conn.getInputStream(), "UTF-8");
+                    BufferedReader reader = new BufferedReader(isr)) {
+                String line = null;
+                while ((line = reader.readLine()) != null) {
+                    response.add(line);
+                }
+                Assert.assertTrue(response.contains("OK"));
+            }
+        } else {
+            Assert.fail("OK status was expected: " + status);
+        }
+
+        conn.disconnect();
+    }
+
+
+    /*
+     * getPart should not work with a multipart/form-data request if there is no multipart config.
+     */
+    @Test
+    public void testBug69690b() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        Context ctx = getProgrammaticRootContext();
+        Tomcat.addServlet(ctx, "Bug69690", new Bug69690Servlet());
+        ctx.addServletMapping("/", "Bug69690");
+        tomcat.start();
+
+        HttpURLConnection conn = getConnection("http://localhost:" + getPort() + "/part?a=b");
+
+        prepareRequestBug54984(conn);
+
+        Assert.assertEquals(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, conn.getResponseCode());
+
+        conn.disconnect();
+    }
+
+
+    /*
+     * getPart should not work if there is no multipart config, even after getParameter.
+     */
+    @Test
+    public void testBug69690c() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        Context ctx = getProgrammaticRootContext();
+        Tomcat.addServlet(ctx, "Bug69690", new Bug69690Servlet());
+        ctx.addServletMapping("/", "Bug69690");
+        tomcat.start();
+
+        HttpURLConnection conn = getConnection("http://localhost:" + getPort() + "/parameterThenPart?a=b");
+
+        prepareRequestBug54984(conn);
+
+        Assert.assertEquals(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, conn.getResponseCode());
+
+        conn.disconnect();
+    }
+
+
+    /*
+     * getParameter should work if there is no multipart config, even after getPart failed.
+     */
+    @Test
+    public void testBug69690d() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        Context ctx = getProgrammaticRootContext();
+        Tomcat.addServlet(ctx, "Bug69690", new Bug69690Servlet());
+        ctx.addServletMapping("/", "Bug69690");
+        tomcat.start();
+
+        HttpURLConnection conn = getConnection("http://localhost:" + getPort() + "/partThenParameter?a=b");
+
+        prepareRequestBug54984(conn);
+
+        Assert.assertEquals(HttpServletResponse.SC_OK, conn.getResponseCode());
+        Assert.assertEquals("OK", new String(conn.getInputStream().readAllBytes(), StandardCharsets.UTF_8));
+
+        conn.disconnect();
+    }
+
+
+    private class Bug69690Servlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+            resp.setCharacterEncoding("UTF-8");
+            resp.setContentType("text/plain");
+            PrintWriter pw = resp.getWriter();
+
+            if (req.getRequestURI().endsWith("/parameterThenPart")) {
+                if (!"b".equals(req.getParameter("a"))) {
+                    pw.print("FAIL - Parameter 'a' not set to 'b'");
+                    return;
+                }
+                // This should trigger an error since the servlet does not have a multi-part configuration.
+                req.getPart("any");
+            } else if (req.getRequestURI().endsWith("/partThenParameter")) {
+                try {
+                    req.getPart("any");
+                    pw.print("FAIL - No exception from getPart()");
+                    return;
+                } catch (IllegalStateException expected) {
+                    // Expected since the servlet does not have a multi-part configuration
+                }
+                if ("b".equals(req.getParameter("a"))) {
+                    pw.print("OK");
+                } else {
+                    pw.print("FAIL - Parameter 'a' not set to 'b'");
+                }
+            } else if (req.getRequestURI().endsWith("/parameter")) {
+                if ("b".equals(req.getParameter("a"))) {
+                    pw.print("OK");
+                } else {
+                    pw.print("FAIL - Parameter 'a' not set to 'b'");
+                }
+            } else {
+                // This should trigger an error since the servlet does not have a multi-part configuration.
+                req.getPart("any");
+            }
+        }
+    }
 }
