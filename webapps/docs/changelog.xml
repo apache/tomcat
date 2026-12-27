@@ -1345,6 +1345,13 @@
         Return the names of HTTP/1.1 request trailer fields in lower case from
         <code>getTrailerFields()</code>. (abernal)
       </fix>
+      <fix>
+        <bug>70425</bug>: Release a thread that is waiting for the poller in a
+        blocking read or write of an HTTP/1.1 or AJP request or response, or of
+        the input or output stream of an upgraded connection, when the socket
+        of an NIO connection is closed, for example when the connector is
+        stopped. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
