@@ -41,6 +41,7 @@ import org.apache.catalina.Store;
 import org.apache.catalina.StoreManager;
 import org.apache.catalina.connector.Request;
 import org.apache.catalina.connector.Response;
+import org.apache.catalina.session.StandardSession;
 import org.apache.juli.logging.Log;
 import org.apache.juli.logging.LogFactory;
 
@@ -306,6 +307,9 @@ public class PersistentValve extends ValveBase {
                                 if (store != null && session.isValid() &&
                                         !isSessionStale(session, System.currentTimeMillis())) {
                                     store.save(session);
+                                    if (session instanceof StandardSession standardSession) {
+                                        standardSession.removeNotSerializedAttributes();
+                                    }
                                     ((StoreManager) manager).removeSuper(session);
                                     session.recycle();
                                     stored = true;

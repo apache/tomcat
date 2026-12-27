@@ -84,6 +84,9 @@ public class TestStandardSession {
 
         StandardSession s2 = serializeThenDeserialize(s1);
 
+        // Serialization does not change the session in memory
+        Assert.assertNotNull(s1.getAttribute("attr01"));
+        s1.removeNotSerializedAttributes();
         validateSame(s1, s2, 0);
     }
 
@@ -98,6 +101,9 @@ public class TestStandardSession {
 
         StandardSession s2 = serializeThenDeserialize(s1);
 
+        // Serialization does not change the session in memory
+        Assert.assertNotNull(s1.getAttribute("attr02"));
+        s1.removeNotSerializedAttributes();
         validateSame(s1, s2, 1);
     }
 

@@ -778,6 +778,11 @@
         Allow EL expressions to read the properties of the
         <code>HttpServletMapping</code> of a request. (abernal)
       </fix>
+      <fix>
+        Keep the attributes that are not serializable in a session that stays in
+        memory after the <code>PersistentManager</code> has written a backup of
+        it. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
