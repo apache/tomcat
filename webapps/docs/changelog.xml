@@ -677,6 +677,12 @@
         and <code>getParts()</code> when there is no multipart configuration,
         also after <code>getParameter()</code>. (abernal)
       </fix>
+      <fix>
+        Return the mapped pattern and match value from
+        <code>HttpServletMapping</code> for a JSP that is mapped by a
+        <code>jsp-property-group</code> URL pattern ending in <code>/*</code>.
+        (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
