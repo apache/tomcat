@@ -2087,8 +2087,10 @@ public class DefaultServlet extends HttpServlet {
             sb.append("<td align=\"left\">&nbsp;&nbsp;\r\n");
             sb.append("<a href=\"");
             sb.append(rewrittenContextPath);
-            sb.append(rewriteUrl(childResource.getWebappPath()));
-            if (childResource.isDirectory()) {
+            String childWebappPath = childResource.getWebappPath();
+            sb.append(rewriteUrl(childWebappPath));
+            // Only cached resources lack the trailing '/' for a directory
+            if (childResource.isDirectory() && !childWebappPath.endsWith("/")) {
                 sb.append('/');
             }
             sb.append("\"><tt>");
