@@ -39,6 +39,8 @@ import java.util.TimeZone;
 
 import jakarta.servlet.ServletOutputStream;
 import jakarta.servlet.WriteListener;
+import jakarta.servlet.http.HttpServlet;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 import org.junit.Assert;
@@ -910,6 +912,45 @@ public class TestDefaultServlet extends TomcatBaseTest {
         client.processRequest();
         Assert.assertTrue(client.isResponse404());
         Assert.assertEquals("It is 404.html", client.getResponseBody());
+    }
+
+    @Test
+    public void testCustomErrorPageContentType() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        File appDir = new File("test/webapp");
+        Context ctxt = tomcat.addContext("", appDir.getAbsolutePath());
+        Tomcat.addServlet(ctxt, "default", DefaultServlet.class.getName());
+        ctxt.addServletMapping("/", "default");
+        Tomcat.addServlet(ctxt, "json", new JsonErrorServlet());
+        ctxt.addServletMapping("/json", "json");
+        ctxt.addMimeMapping("html", "text/html");
+        ErrorPage ep = new ErrorPage();
+        ep.setErrorCode(404);
+        ep.setLocation("/404.html");
+        ctxt.addErrorPage(ep);
+
+        tomcat.start();
+
+        ByteChunk out = new ByteChunk();
+        Map<String,List<String>> resHeaders = new HashMap<>();
+        int rc = getUrl("http://localhost:" + getPort() + "/json", out, resHeaders);
+        Assert.assertEquals(HttpServletResponse.SC_NOT_FOUND, rc);
+        Assert.assertEquals("It is 404.html", out.toString());
+        // The type of the error page, not the type set for the response that failed
+        Assert.assertTrue(getSingleHeader("Content-Type", resHeaders), getSingleHeader("Content-Type", resHeaders)
+                .startsWith("text/html"));
+    }
+
+    private static class JsonErrorServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+            resp.setContentType("application/json");
+            resp.sendError(HttpServletResponse.SC_NOT_FOUND);
+        }
     }
 
     /*
