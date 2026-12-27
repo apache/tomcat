@@ -402,10 +402,10 @@ public class WsWebSocketContainer implements WebSocketContainer, BackgroundProce
 
                     String redirectScheme = redirectLocation.getScheme().toLowerCase(Locale.ENGLISH);
 
-                    if (redirectScheme.startsWith("http")) {
-                        redirectLocation = new URI(redirectScheme.replace("http", "ws"), redirectLocation.getUserInfo(),
-                                redirectLocation.getHost(), redirectLocation.getPort(), redirectLocation.getPath(),
-                                redirectLocation.getQuery(), redirectLocation.getFragment());
+                    if ("http".equals(redirectScheme) || "https".equals(redirectScheme)) {
+                        // Only the scheme changes. Building the URI from its components would decode them.
+                        redirectLocation = new URI(redirectScheme.replace("http", "ws") +
+                                redirectLocation.toString().substring(redirectScheme.length()));
                     }
 
                     // Do not allow a redirect to silently downgrade from TLS to cleartext
