@@ -29,6 +29,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
+import javax.servlet.ServletContextEvent;
 import javax.servlet.ServletException;
 import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
@@ -38,8 +39,11 @@ import javax.websocket.ClientEndpointConfig.Configurator;
 import javax.websocket.ContainerProvider;
 import javax.websocket.DeploymentException;
 import javax.websocket.HandshakeResponse;
+import javax.websocket.OnMessage;
 import javax.websocket.Session;
 import javax.websocket.WebSocketContainer;
+import javax.websocket.server.ServerContainer;
+import javax.websocket.server.ServerEndpoint;
 
 import org.junit.Assert;
 import org.junit.Test;
@@ -59,6 +63,7 @@ import org.apache.tomcat.util.res.StringManager;
 import org.apache.tomcat.websocket.TesterMessageCountClient.BasicText;
 import org.apache.tomcat.websocket.TesterMessageCountClient.TesterEndpoint;
 import org.apache.tomcat.websocket.TesterMessageCountClient.TesterProgrammaticEndpoint;
+import org.apache.tomcat.websocket.server.WsContextListener;
 
 public class TestWebSocketFrameClient extends WebSocketBaseTest {
 
@@ -535,6 +540,101 @@ public class TestWebSocketFrameClient extends WebSocketBaseTest {
         clientEndpointConfig.getUserProperties().put(Constants.WS_AUTHENTICATION_PASSWORD, PWD);
 
         return clientEndpointConfig;
+    }
+
+
+    /*
+     * RFC 3986, section 2.4. The components of the target of a redirect must not be decoded and encoded again.
+     */
+    @Test
+    public void testRedirectHttpLocationKeepsEncoding() throws Exception {
+        doTestRedirectKeepsEncoding("http", "/info/q?token=a%2Bb%26c%3D1");
+    }
+
+
+    @Test
+    public void testRedirectWsLocationKeepsEncoding() throws Exception {
+        doTestRedirectKeepsEncoding("ws", "/info/q?token=a%2Bb%26c%3D1");
+    }
+
+
+    @Test
+    public void testRedirectHttpLocationKeepsPathEncoding() throws Exception {
+        doTestRedirectKeepsEncoding("http", "/info/a%2Fb?x=1");
+    }
+
+
+    @Test
+    public void testRedirectWsLocationKeepsPathEncoding() throws Exception {
+        doTestRedirectKeepsEncoding("ws", "/info/a%2Fb?x=1");
+    }
+
+
+    private void doTestRedirectKeepsEncoding(String locationScheme, String target) throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        // Accept an encoded solidus in the path of the redirect target
+        tomcat.getConnector().setEncodedSolidusHandling("passthrough");
+        // No file system docBase required
+        Context ctx = getProgrammaticRootContext();
+        ctx.addApplicationListener(RequestInfoConfig.class.getName());
+        Tomcat.addServlet(ctx, "redirect", new HttpServlet() {
+
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+                resp.setStatus(HttpServletResponse.SC_FOUND);
+                resp.setHeader("Location", locationScheme + "://localhost:" + getPort() + target);
+            }
+        });
+        ctx.addServletMapping("/redirect", "redirect");
+        // The WebSocket filter only applies to mapped requests
+        Tomcat.addServlet(ctx, "default", new DefaultServlet());
+        ctx.addServletMapping("/", "default");
+
+        tomcat.start();
+
+        WebSocketContainer wsContainer = ContainerProvider.getWebSocketContainer();
+        Session wsSession = wsContainer.connectToServer(TesterProgrammaticEndpoint.class,
+                ClientEndpointConfig.Builder.create().build(), new URI("ws://localhost:" + getPort() + "/redirect"));
+        CountDownLatch latch = new CountDownLatch(1);
+        BasicText handler = new BasicText(latch);
+        wsSession.addMessageHandler(handler);
+        wsSession.getBasicRemote().sendText("Hello");
+
+        Assert.assertTrue(latch.await(10, TimeUnit.SECONDS));
+        Assert.assertEquals(target, handler.getMessages().poll());
+        wsSession.close();
+    }
+
+
+    public static class RequestInfoConfig extends WsContextListener {
+
+        @Override
+        public void contextInitialized(ServletContextEvent sce) {
+            super.contextInitialized(sce);
+            ServerContainer sc = (ServerContainer) sce.getServletContext().getAttribute(
+                    org.apache.tomcat.websocket.server.Constants.SERVER_CONTAINER_SERVLET_CONTEXT_ATTRIBUTE);
+            try {
+                sc.addEndpoint(RequestInfo.class);
+            } catch (DeploymentException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+    }
+
+
+    /*
+     * Replies with the path and query of the URI the connection was opened with, as sent.
+     */
+    @ServerEndpoint("/info/{p}")
+    public static class RequestInfo {
+
+        @OnMessage
+        public String onMessage(Session session, @SuppressWarnings("unused") String msg) {
+            URI uri = session.getRequestURI();
+            return uri.getRawPath() + "?" + uri.getRawQuery();
+        }
     }
 
 

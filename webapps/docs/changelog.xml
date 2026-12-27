@@ -1647,6 +1647,11 @@
         Report a message that no configured decoder can decode with a
         <code>DecodeException</code> and keep the connection open. (abernal)
       </fix>
+      <fix>
+        Keep the percent-encoding of the path and query when the WebSocket
+        client follows a redirect to an <code>http</code> or <code>https</code>
+        location. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">
