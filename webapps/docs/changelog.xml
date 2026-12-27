@@ -692,6 +692,10 @@
         Use the content type of a static error page served by the default
         servlet rather than the content type set before the error. (abernal)
       </fix>
+      <fix>
+        Remove the double slash at the end of the links to sub-directories in a
+        directory listing when resource caching is disabled. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
