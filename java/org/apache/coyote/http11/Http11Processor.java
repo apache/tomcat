@@ -1408,6 +1408,10 @@ public class Http11Processor extends AbstractProcessor {
         writeHeaders(103, response.getMimeHeaders());
         outputBuffer.writeHeaders();
         outputBuffer.resetHeaderBuffer();
+        // Send the hints now rather than with the final response
+        if (outputBuffer.flushBuffer(true)) {
+            throw new IOException(sm.getString("iob.failedwrite"));
+        }
     }
 
 

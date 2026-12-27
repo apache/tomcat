@@ -2499,6 +2499,41 @@ public class TestHttp11Processor extends TomcatBaseTest {
     }
 
     @Test
+    public void testEarlyHintsSentBeforeFinalResponse() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        // No file system docBase required
+        Context ctx = getProgrammaticRootContext();
+
+        // Add servlet
+        CountDownLatch hintsRead = new CountDownLatch(1);
+        Tomcat.addServlet(ctx, "EarlyHintsServlet", new EarlyHintsServlet(false, null, hintsRead));
+        ctx.addServletMapping("/ehs", "EarlyHintsServlet");
+
+        tomcat.start();
+
+        // @formatter:off
+        String request =
+                "GET /ehs HTTP/1.1" + CRLF +
+                "Host: localhost:" + getPort() + CRLF +
+                CRLF;
+        // @formatter:on
+
+        Client client = new Client(tomcat.getConnector().getLocalPort());
+        client.setRequest(new String[] { request });
+
+        // The servlet waits for the client to read the hints before it sends the final response
+        client.connect(5000, 5000);
+        client.processRequest(false);
+
+        Assert.assertEquals(103, client.getStatusCode());
+        hintsRead.countDown();
+
+        client.readResponse(false);
+        Assert.assertEquals(HttpServletResponse.SC_OK, client.getStatusCode());
+    }
+
+    @Test
     public void testEarlyHintsSendError() throws Exception {
         Tomcat tomcat = getTomcatInstance();
 
@@ -2604,14 +2639,20 @@ public class TestHttp11Processor extends TomcatBaseTest {
 
         private final boolean useSendError;
         private final String errorString;
+        private final transient CountDownLatch hintsRead;
 
         EarlyHintsServlet() {
             this(false, null);
         }
 
         EarlyHintsServlet(boolean useSendError, String errorString) {
+            this(useSendError, errorString, null);
+        }
+
+        EarlyHintsServlet(boolean useSendError, String errorString, CountDownLatch hintsRead) {
             this.useSendError = useSendError;
             this.errorString = errorString;
+            this.hintsRead = hintsRead;
         }
 
         @Override
@@ -2626,6 +2667,14 @@ public class TestHttp11Processor extends TomcatBaseTest {
                 }
             } else {
                 ((ResponseFacade) resp).sendEarlyHints();
+            }
+
+            if (hintsRead != null) {
+                try {
+                    hintsRead.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    throw new ServletException(e);
+                }
             }
 
             resp.setCharacterEncoding("UTF-8");
