@@ -228,6 +228,7 @@ public class StandardManager extends ManagerBase {
                     list.add(session);
                     session.passivate();
                     session.writeObjectData(oos);
+                    session.removeNotSerializedAttributes();
                 }
             }
         }
