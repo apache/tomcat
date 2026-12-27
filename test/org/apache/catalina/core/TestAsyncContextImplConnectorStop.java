@@ -24,7 +24,10 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicIntegerArray;
 import java.util.concurrent.atomic.AtomicLong;
 
 import jakarta.servlet.AsyncContext;
@@ -315,6 +318,62 @@ public class TestAsyncContextImplConnectorStop extends TomcatBaseTest {
 
 
     @Test
+    public void testTimeoutsOnConnectorStopWithMultipleRequests() throws Exception {
+        final int requestCount = 4;
+
+        Tomcat tomcat = getTomcatInstance();
+        Connector connector = tomcat.getConnector();
+        // A single container thread so that the timeouts are processed one after the other
+        Assert.assertTrue(connector.setProperty("maxThreads", "1"));
+        Assert.assertTrue(connector.setProperty("minSpareThreads", "1"));
+        Assert.assertTrue(connector.setProperty("executorTerminationTimeoutMillis", "10000"));
+
+        Context ctx = getProgrammaticRootContext();
+        MultipleAsyncServlet servlet = new MultipleAsyncServlet(requestCount);
+        Wrapper wrapper = Tomcat.addServlet(ctx, "multiple", servlet);
+        wrapper.setAsyncSupported(true);
+        ctx.addServletMapping("/multiple", "multiple");
+
+        tomcat.start();
+
+        ExecutorService stopper = Executors.newSingleThreadExecutor();
+        try {
+            for (int i = 0; i < requestCount; i++) {
+                startRequest("/multiple");
+            }
+            AbstractProtocol<?> protocol = (AbstractProtocol<?>) connector.getProtocolHandler();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (protocol.getWaitingProcessorCount() < requestCount && System.nanoTime() < deadline) {
+                Thread.sleep(10);
+            }
+            Assert.assertEquals(requestCount, protocol.getWaitingProcessorCount());
+
+            Future<?> stop = stopper.submit(() -> {
+                connector.stop();
+                return null;
+            });
+            for (int i = 0; i < requestCount; i++) {
+                Assert.assertTrue("Only [" + i + "] timeouts were processed",
+                        servlet.timeoutStarted.tryAcquire(10, TimeUnit.SECONDS));
+                // Block the container thread for long enough that the timeouts still queued are discarded if stopping
+                // does not wait for all of them
+                Thread.sleep(500);
+                servlet.timeoutRelease.release();
+            }
+            stop.get(20, TimeUnit.SECONDS);
+        } finally {
+            servlet.timeoutRelease.release(requestCount);
+            stopper.shutdownNow();
+        }
+
+        for (int i = 0; i < requestCount; i++) {
+            Assert.assertEquals("onTimeout() calls for request [" + i + "]", 1, servlet.timeouts.get(i));
+            Assert.assertEquals("onComplete() calls for request [" + i + "]", 1, servlet.completes.get(i));
+        }
+    }
+
+
+    @Test
     public void testConnectorStopWithoutWaitingProcessors() throws Exception {
         Tomcat tomcat = getTomcatInstance();
         Connector connector = tomcat.getConnector();
@@ -436,6 +495,55 @@ public class TestAsyncContextImplConnectorStop extends TomcatBaseTest {
             resp.getWriter().write("OK");
             resp.flushBuffer();
             started.countDown();
+        }
+    }
+
+
+    private static class MultipleAsyncServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        private final transient AtomicInteger requests = new AtomicInteger();
+        private final transient AtomicIntegerArray timeouts;
+        private final transient AtomicIntegerArray completes;
+        private final transient Semaphore timeoutStarted = new Semaphore(0);
+        private final transient Semaphore timeoutRelease = new Semaphore(0);
+
+        MultipleAsyncServlet(int requestCount) {
+            timeouts = new AtomicIntegerArray(requestCount);
+            completes = new AtomicIntegerArray(requestCount);
+        }
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+            int index = requests.getAndIncrement();
+            AsyncContext asyncContext = req.startAsync();
+            asyncContext.setTimeout(TimeUnit.MINUTES.toMillis(1));
+            asyncContext.addListener(new AsyncListener() {
+
+                @Override
+                public void onTimeout(AsyncEvent event) throws IOException {
+                    timeouts.incrementAndGet(index);
+                    timeoutStarted.release();
+                    timeoutRelease.acquireUninterruptibly();
+                    event.getAsyncContext().complete();
+                }
+
+                @Override
+                public void onComplete(AsyncEvent event) throws IOException {
+                    completes.incrementAndGet(index);
+                }
+
+                @Override
+                public void onError(AsyncEvent event) throws IOException {
+                    // NO-OP
+                }
+
+                @Override
+                public void onStartAsync(AsyncEvent event) throws IOException {
+                    // NO-OP
+                }
+            });
         }
     }
 
