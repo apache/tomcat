@@ -92,6 +92,10 @@ public class MappingData {
      * The match type.
      */
     public MappingMatch matchType = null;
+    /**
+     * The path of the matched JSP wildcard mapping, set when the wrapper path has been replaced by the full path.
+     */
+    public String jspWildCardPath = null;
 
     /**
      * Recycle this mapping data for reuse.
@@ -110,6 +114,7 @@ public class MappingData {
         pathInfo.recycle();
         redirectPath.recycle();
         matchType = null;
+        jspWildCardPath = null;
     }
 
     @Override
