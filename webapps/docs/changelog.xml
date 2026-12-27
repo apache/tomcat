@@ -656,6 +656,11 @@
         <code>jsp-property-group</code> URL pattern ending in <code>/*</code>.
         (abernal)
       </fix>
+      <fix>
+        Keep the attributes that are not serializable in a session that stays in
+        memory after the <code>PersistentManager</code> has written a backup of
+        it. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">

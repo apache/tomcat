@@ -24,6 +24,8 @@ import java.security.Principal;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.servlet.http.HttpSessionActivationListener;
+import javax.servlet.http.HttpSessionBindingEvent;
+import javax.servlet.http.HttpSessionBindingListener;
 import javax.servlet.http.HttpSessionEvent;
 import javax.servlet.http.HttpSessionListener;
 
@@ -204,6 +206,40 @@ public class TestStandardManager {
             Session loaded = manager.findSession(VALID_ID);
             Assert.assertNotNull(loaded);
             Assert.assertNull(loaded.getPrincipal());
+        } finally {
+            ExpandWar.delete(dir);
+        }
+    }
+
+    @Test
+    public void testUnloadUnbindsAttributesNotSerialized() throws Exception {
+        File dir = new File("SESS_TEMP_STANDARD_UNBIND");
+        ExpandWar.delete(dir);
+        Assert.assertTrue(dir.mkdirs());
+        File file = new File(dir, "TEST_SESSIONS.ser");
+        try {
+            StandardManager manager = new StandardManager();
+
+            TesterContext context = new TesterContext();
+            context.setServletContext(new TesterServletContext());
+            context.setParent(new TesterHost());
+            manager.setContext(context);
+
+            manager.setPathname(file.getAbsolutePath());
+            manager.start();
+
+            Session session = manager.createSession(VALID_ID);
+            AtomicInteger unbound = new AtomicInteger();
+            ((StandardSession) session).setAttribute("notSerializable", new HttpSessionBindingListener() {
+                @Override
+                public void valueUnbound(HttpSessionBindingEvent event) {
+                    unbound.incrementAndGet();
+                }
+            });
+
+            manager.unload();
+
+            Assert.assertEquals(1, unbound.get());
         } finally {
             ExpandWar.delete(dir);
         }
