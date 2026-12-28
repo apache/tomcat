@@ -638,6 +638,16 @@ public class ExpiresFilter extends FilterBase {
         }
 
         @Override
+        public void flushBuffer() throws IOException {
+            // Flushing commits the response so this is the last chance to add the headers
+            if (!writeResponseBodyStarted) {
+                writeResponseBodyStarted = true;
+                onBeforeWriteResponseBody(request, this);
+            }
+            super.flushBuffer();
+        }
+
+        @Override
         public ServletOutputStream getOutputStream() throws IOException {
             if (servletOutputStream == null) {
                 servletOutputStream = new XServletOutputStream(super.getOutputStream(), request, this);
@@ -678,6 +688,7 @@ public class ExpiresFilter extends FilterBase {
             this.lastModifiedHeaderSet = false;
             this.cacheControlHeader = null;
             this.wrappedCacheControlHeaderRead = false;
+            this.writeResponseBodyStarted = false;
         }
 
         @Override
@@ -1291,7 +1302,10 @@ public class ExpiresFilter extends FilterBase {
             } else {
                 XHttpServletResponse xResponse = new XHttpServletResponse(httpRequest, httpResponse);
                 chain.doFilter(request, xResponse);
-                if (!xResponse.isWriteResponseBodyStarted()) {
+                // If async processing uses the wrapped response, the status and content type may not have been set yet.
+                // The headers are added when the response is first written to.
+                if (!xResponse.isWriteResponseBodyStarted() && !(httpRequest.isAsyncStarted() &&
+                        !httpRequest.getAsyncContext().hasOriginalRequestAndResponse())) {
                     // Empty response, manually trigger
                     // onBeforeWriteResponseBody()
                     onBeforeWriteResponseBody(httpRequest, xResponse);

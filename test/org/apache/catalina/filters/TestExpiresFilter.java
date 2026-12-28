@@ -26,6 +26,7 @@ import java.util.Map.Entry;
 import java.util.StringTokenizer;
 import java.util.TimeZone;
 
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
@@ -438,6 +439,85 @@ public class TestExpiresFilter extends TomcatBaseTest {
         }
     }
 
+    @Test
+    public void testResetAfterWrite() throws Exception {
+        HttpServlet servlet = new HttpServlet() {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            protected void service(HttpServletRequest request, HttpServletResponse response)
+                    throws ServletException, IOException {
+                response.setContentType("text/plain");
+                response.getWriter().print("Discarded");
+                response.reset();
+                response.setContentType("text/xml");
+                response.getWriter().print("Hello world");
+            }
+        };
+
+        validate(servlet, Integer.valueOf(5 * 60));
+    }
+
+    @Test
+    public void testFlushBufferBeforeWrite() throws Exception {
+        HttpServlet servlet = new HttpServlet() {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            protected void service(HttpServletRequest request, HttpServletResponse response)
+                    throws ServletException, IOException {
+                response.setContentType("text/xml");
+                response.flushBuffer();
+                response.getWriter().print("Hello world");
+            }
+        };
+
+        validate(servlet, Integer.valueOf(5 * 60));
+    }
+
+    @Test
+    public void testAsyncUsesContentType() throws Exception {
+        validate(new AsyncServlet(HttpServletResponse.SC_OK, false), Integer.valueOf(5 * 60));
+    }
+
+    @Test
+    public void testAsyncExcludedResponseStatusCode() throws Exception {
+        validate(new AsyncServlet(HttpServletResponse.SC_SERVICE_UNAVAILABLE, false), null, null,
+                HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+    }
+
+    @Test
+    public void testAsyncWithOriginalResponse() throws Exception {
+        // The filter does not see the writes so the default configuration is applied when the filter chain returns
+        validate(new AsyncServlet(HttpServletResponse.SC_OK, true), Integer.valueOf(1 * 60));
+    }
+
+    private static class AsyncServlet extends HttpServlet {
+        private static final long serialVersionUID = 1L;
+
+        private final int status;
+        private final boolean useOriginalResponse;
+
+        AsyncServlet(int status, boolean useOriginalResponse) {
+            this.status = status;
+            this.useOriginalResponse = useOriginalResponse;
+        }
+
+        @Override
+        protected void service(HttpServletRequest request, HttpServletResponse response)
+                throws ServletException, IOException {
+            if (request.getDispatcherType() == DispatcherType.ASYNC) {
+                response.setStatus(status);
+                response.setContentType("text/xml");
+                response.getWriter().print("Hello world");
+            } else if (useOriginalResponse) {
+                request.startAsync().dispatch();
+            } else {
+                request.startAsync(request, response).dispatch();
+            }
+        }
+    }
+
     protected void validate(HttpServlet servlet, Integer expectedMaxAgeInSeconds) throws Exception {
         validate(servlet, expectedMaxAgeInSeconds, null, HttpServletResponse.SC_OK);
     }
@@ -459,6 +539,7 @@ public class TestExpiresFilter extends TomcatBaseTest {
 
         filterDef.setFilterClass(ExpiresFilter.class.getName());
         filterDef.setFilterName(ExpiresFilter.class.getName());
+        filterDef.setAsyncSupported("true");
 
         root.addFilterDef(filterDef);
 
@@ -467,7 +548,7 @@ public class TestExpiresFilter extends TomcatBaseTest {
         filterMap.addURLPattern("*");
         root.addFilterMap(filterMap);
 
-        Tomcat.addServlet(root, servlet.getClass().getName(), servlet);
+        Tomcat.addServlet(root, servlet.getClass().getName(), servlet).setAsyncSupported(true);
         root.addServletMapping("/test", servlet.getClass().getName());
 
         tomcat.start();
