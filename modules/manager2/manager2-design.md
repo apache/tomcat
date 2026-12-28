@@ -4,7 +4,7 @@ Status: implemented as the experimental module `modules/manager2`. This
 document began as the proposal and is kept in step with the code: it
 describes the module as it is, and says so where something is planned and
 not implemented.
-Date: 2026-09-11 (proposal), last revised 2026-11-21
+Date: 2026-09-11 (proposal), last revised 2026-12-27
 
 ## 1. Overview
 
@@ -162,6 +162,11 @@ Key decisions:
 4. **No new Java dependencies** (JDK + existing Tomcat/Jakarta APIs only)
    and **no JS dependencies** (hand-written ES modules), so the Ant build
    stays self-contained and the attack surface stays minimal.
+   The browser modules are separated into transport (`api.js`), shared
+   configuration (`config.js`), localization (`i18n.js`), formatting
+   (`format.js`), page lifecycle (`page.js`), accessible components (`ui.js`),
+   routing (`router.js`) and shell boot (`main.js`). Pages own only their
+   feature-specific state and rendering; see `FRONTEND.md`.
  5. **i18n** — every user-visible string lives in the
     `org.apache.tomcat.manager2` `LocalStrings` bundle. A request-scoped
     `LocaleFilter` resolves the browser's `Accept-Language` to the messages
@@ -468,15 +473,18 @@ pages print a dash for a figure that is not there.
   the phone layout): Dashboard,
   Applications, Hosts, Configuration, Users, Monitoring, Cluster,
   Diagnostics,
-  Logs, Access log. Each item has a single-path 24×24 icon (holes — server
-  LEDs/slots, the gear bore, beetle seam/spots, file text lines, the cluster
-  node links — filled
-  with `fill-rule: evenodd`); the active item takes a per-tab accent hue
-  (dashboard blue, apps violet, hosts teal, configuration slate, users
+  Logs, Access log. Each item has a multi-shape 24×24 icon built from
+  small shapes (charts, app tiles, server units with LEDs/slots, a toothed
+  gear, people, an activity pulse, connected nodes, a beetle, log lines
+  and an access-log document with an arrow). Every icon uses one accent
+  hue — the associated tab colour (dashboard blue, apps violet, hosts
+  teal, configuration slate, users
   pink, monitoring green, cluster olive, diagnostics amber, logs cyan,
   access log indigo,
-  with lighter values in the dark theme) on icon, label and soft
-  background. The navigation is always an icons-only 60 px rail (the
+  with lighter values in the dark theme), with a softer tint of the same
+  hue for overlapping background shapes; the active item uses that hue on
+  its label and soft background as well. The navigation is always an
+  icons-only 60 px rail (the
   labels are kept as `aria-label`): a 220 px rail of text is too costly at
   every width, and ten labels are not legible at phone widths. In
   landscape viewports, hovering the rail — or landing keyboard focus in
@@ -488,18 +496,15 @@ pages print a dash for a figure that is not there.
 - History-API routing (deep links work), one `index.html`, no full page
   reloads. `login.html` is the FORM-login page (see §7); it POSTs to
   `j_security_check` and redirects back to the original URL.
-- A page is a handler that fills the view and returns a cleanup, which
-  stops its polling when the user leaves. A handler works across several
-  requests, and the user can navigate again before it is done (a second
-  click on the same item, two quick clicks). Every navigation therefore
-  has a number and a view element of its own: a handler that finishes
-  after a later navigation has started has its cleanup run at once
-  instead of kept (keeping it would lose the cleanup of the page that is
-  shown, and with it a poller that never stops), does not move the
-  highlight of the navigation or the focus, and whatever it still adds
-  goes to its own view element, which is no longer in the page. An
-  address inside the application that is no page starts a navigation in
-  the same way.
+- A page handler receives a `PageLifecycle` as its fourth argument. The
+  lifecycle owns the page's listeners, timers, polling and in-flight request
+  signal. The router disposes the previous lifecycle before starting the next
+  page and aborts its requests. Every navigation has a number and a view
+  element of its own: a handler that finishes after a later navigation has
+  started is disposed immediately, cannot move the navigation highlight or
+  focus, and can only write to its detached view. An address inside the
+  application that is no page starts a navigation in the same way. The
+  feature inventory and the page/module contract are in `FRONTEND.md`.
 
 ### 5.2 Pages
 
@@ -1309,9 +1314,10 @@ pages print a dash for a figure that is not there.
   charts cannot be operated: there is no window switcher, no readout under
   the pointer and no log scale. No external chart library.
 - **Data integrity:** every sample carries `ts`. The server collects the
-  samples and serves the whole window, so a poll that the page misses
-  leaves no gap in a chart. A counter that goes backwards (a connector
-  that was restarted) gives a rate of 0 instead of a negative rate.
+  samples and retains the whole window. The Dashboard requests that window
+  once and then uses `since=` for new samples, so a poll that the page misses
+  leaves no gap in a chart. A counter that goes backwards (a connector that
+  was restarted) gives a rate of 0 instead of a negative rate.
 
 ## 7. Security
 

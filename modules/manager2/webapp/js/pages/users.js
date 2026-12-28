@@ -1,38 +1,40 @@
 /*
  * Licensed to the Apache Software Foundation (ASF) under one or more
- *  contributor license agreements.  See the NOTICE file distributed with
- *  this work for additional information regarding copyright ownership.
- *  The ASF licenses this file to You under the Apache License, Version 2.0
- *  (the "License"); you may not use this file except in compliance with
- *  the License.  You may obtain a copy of the License at
+ * contributor license agreements.  See the NOTICE file distributed with
+ * this work for additional information regarding copyright ownership.
+ * The ASF licenses this file to You under the Apache License, Version 2.0
+ * (the "License"); you may not use this file except in compliance with
+ * the License.  You may obtain a copy of the License at
  *
  *      http://www.apache.org/licenses/LICENSE-2.0
  *
- *  Unless required by applicable law or agreed to in writing, software
- *  distributed under the License is distributed on an "AS IS" BASIS,
- *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- *  See the License for the specific language governing permissions and
- *  limitations under the License.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
-import { api, get } from '../api.js';
-import { el, clear, toast, table, modal, confirm, icon, actionMenu, labelled, hintFor, focusPlace,
-    focusAgain } from '../ui.js';
+import { api, get, isAuthError } from '../api.js';
+import { el, clear, toast, table, modal, confirm, actionMenu, labelFor, focusPlace,
+    focusAgain, closeMenus, filterInput, applyRowFilter, searchText } from '../ui.js';
+import { parseList } from '../format.js';
 import { t } from '../i18n.js';
 
-// Build a localized message with inline code spans: the {0}, {1}, ...
-// placeholders of the message are replaced by the given code values.
+// Build a localized message with inline code spans. Values are always added as
+// text nodes; neither a database value nor an error is ever parsed as HTML.
 function codeNodes(key, codes) {
   const message = t(key);
   const nodes = [];
   const regex = /\{(\d+)\}/g;
   let last = 0;
-  let m;
-  while ((m = regex.exec(message))) {
-    if (m.index > last) {
-      nodes.push(document.createTextNode(message.substring(last, m.index)));
+  let match;
+  while ((match = regex.exec(message))) {
+    if (match.index > last) {
+      nodes.push(document.createTextNode(message.substring(last, match.index)));
     }
-    nodes.push(el('code', {}, codes[Number(m[1])]));
+    const value = codes[Number(match[1])];
+    nodes.push(el('code', {}, value === undefined || value === null ? '' : value));
     last = regex.lastIndex;
   }
   if (last < message.length) {
@@ -41,76 +43,181 @@ function codeNodes(key, codes) {
   return nodes;
 }
 
-export async function users(container) {
-  let data = null;
-  let dbName = null;
-  let loading = false;
+function errorText(error) {
+  return error && error.message ? error.message : String(error);
+}
 
-  const view = el('div', { class: 'users-page' });
+function responseText(response, key) {
+  return response && response.message ? response.message : t(key);
+}
+
+export async function users(container, params, path, lifecycle) {
+  // All state belongs to this render. In particular, a response belonging to
+  // an earlier database selection must not be allowed to replace this state.
+  const state = {
+    data: null,
+    database: null,
+    loadPromise: null,
+    loadRevision: 0,
+    reloadQueued: false,
+    mutating: false,
+    confirming: false,
+    formOpen: false,
+    nextId: 0,
+    filter: '',
+  };
+  const tableNodes = {};
+  const tableIndexes = {};
+
+  const pageHead = el('div', { class: 'page-head' },
+      el('h1', {}, t('manager2.ui.nav.users')));
+  const view = el('div', { class: 'users-page' }, pageHead);
+  clear(container);
   container.append(view);
 
-  const canEdit = () => data && !data.readonly && data.writable;
+  function active() {
+    if (!lifecycle) return true;
+    if (typeof lifecycle.active === 'function') return Boolean(lifecycle.active());
+    return !lifecycle.signal || !lifecycle.signal.aborted;
+  }
 
-  // Every change names the user database that is shown. Without the name the
-  // server would have to guess, and with several databases the default one is
-  // not the one the administrator is looking at.
-  function change(method, path, body) {
+  function requestOptions() {
+    return lifecycle && lifecycle.signal ? { signal: lifecycle.signal } : {};
+  }
+
+  function ignoredError(error) {
+    return !active() || Boolean(error && error.name === 'AbortError') || isAuthError(error);
+  }
+
+  function localId(prefix) {
+    state.nextId += 1;
+    return prefix + '-' + state.nextId;
+  }
+
+  const canEdit = () => Boolean(state.data && !state.data.readonly && state.data.writable);
+
+  // Every change names the database whose rows are displayed. DELETE uses the
+  // query parameter required by the API; POST uses the JSON field instead.
+  function change(method, pathName, body) {
+    const name = state.data && state.data.name ? state.data.name : state.database;
+    if (!name) throw new Error(t('manager2.ui.users.dbSelect'));
     if (method === 'DELETE') {
-      return api(method, path + '?name=' + encodeURIComponent(data.name));
+      return api(method, pathName + '?name=' + encodeURIComponent(name), undefined, requestOptions());
     }
-    return api(method, path, Object.assign({}, body, { name: data.name }));
+    return api(method, pathName, Object.assign({}, body || {}, { name }), requestOptions());
   }
 
-  // One request for the list at a time. A list that is asked for while another one is on its way is not dropped:
-  // it is asked for once more when that one is there. Dropped, the table showed the state before the change that
-  // had asked for it.
-  let again = false;
-
-  async function load() {
-    if (loading) {
-      again = true;
-      return;
+  // Serialize list requests and coalesce requests made while one is running.
+  // The revision and database checks make an older response harmless, even if
+  // the administrator changed the selected database while it was in flight.
+  function load() {
+    state.loadRevision += 1;
+    if (!active()) return Promise.resolve();
+    if (state.loadPromise) {
+      state.reloadQueued = true;
+      return state.loadPromise;
     }
-    loading = true;
+
+    // Defer the first step so loadPromise is assigned before the loop can
+    // finish (including when a page is disposed immediately).
+    const promise = Promise.resolve().then(async () => {
+      try {
+        while (active()) {
+          state.reloadQueued = false;
+          const revision = state.loadRevision;
+          const database = state.database;
+          const query = database ? '?name=' + encodeURIComponent(database) : '';
+          let result;
+          try {
+            result = await get('/api/users' + query, requestOptions());
+          } catch (error) {
+            if (!active()) return;
+            // A failed request for an obsolete selection is not a failure of
+            // the selection now shown. Fetch the newest requested list.
+            if (revision !== state.loadRevision || database !== state.database) {
+              state.reloadQueued = true;
+              continue;
+            }
+            throw error;
+          }
+
+          if (!active()) return;
+          if (revision !== state.loadRevision || database !== state.database) {
+            state.reloadQueued = true;
+            continue;
+          }
+
+          state.data = result;
+          render();
+          if (!state.reloadQueued && revision === state.loadRevision) break;
+        }
+      } finally {
+        state.loadPromise = null;
+      }
+    });
+    state.loadPromise = promise;
+    return promise;
+  }
+
+  // Reloads are best-effort event work: report a failure without creating an
+  // unhandled rejection. If a selection could not be loaded, put the selector
+  // back on the database whose rows are still visible.
+  async function reload() {
+    if (!active()) return;
     try {
-      do {
-        again = false;
-        const query = dbName ? '?name=' + encodeURIComponent(dbName) : '';
-        data = await get('/api/users' + query);
+      await load();
+    } catch (error) {
+      if (ignoredError(error)) return;
+      toast(errorText(error), 'error');
+      if (!state.data) {
+        showError(error);
+      } else if (state.database && state.database !== state.data.name) {
+        state.database = state.data.name;
         render();
-      } while (again);
-    } finally {
-      loading = false;
+      }
     }
   }
 
-  // Show the lists as they are now, after a change and after a change that failed: what failed may have failed
-  // because the page was out of date (a user that somebody else removed stayed in the table). A list that cannot
-  // be loaded says so, where it failed without a word.
-  function reload() {
-    load().catch((err) => toast(err.message, 'error'));
+  function showError(error) {
+    if (!active()) return;
+    clear(view);
+    view.append(pageHead, el('div', { class: 'card empty', role: 'alert' }, el('p', {}, errorText(error))));
+  }
+
+  function applyFilter() {
+    for (const key of Object.keys(tableNodes)) {
+      applyRowFilter(tableNodes[key], state.filter, tableIndexes[key]);
+    }
   }
 
   function render() {
-    // The page is drawn again after every change: the keyboard stays on the row and the button it was on, and
-    // goes to the row that takes the place of one that was removed.
+    if (!active() || !state.data) return;
+    // Keep the keyboard on the same row and action whenever a deliberate
+    // redraw replaces the table DOM.
     const place = focusPlace(view);
+    closeMenus();
     clear(view);
-
-    view.append(header());
-    if (data.readonly) {
-      view.append(el('div', { class: 'banner warn' },
+    view.append(pageHead, header());
+    view.append(filterInput(t('manager2.ui.common.filter'), state.filter, 'users-filter', (value) => {
+      state.filter = value;
+      applyFilter();
+    }));
+    if (state.data.readonly) {
+      view.append(el('div', { class: 'banner warn', role: 'status' },
           el('p', {}, codeNodes('manager2.ui.users.readonlyBanner',
               ['readonly="false"', 'Resource', 'server.xml']))));
     }
     view.append(usersCard());
     view.append(groupsCard());
     view.append(rolesCard());
+    applyFilter();
     focusAgain(view, place);
   }
 
   function header() {
-    const db = (data.databases || []).find((d) => d.name === data.name) || {};
+    const data = state.data;
+    const databases = Array.isArray(data.databases) ? data.databases : [];
+    const db = databases.find((item) => item.name === data.name) || {};
     const badges = el('div', { class: 'row-actions' },
         el('span', { class: 'badge plain' }, db.type || 'UserDatabase'));
     if (data.readonly) {
@@ -121,456 +228,593 @@ export async function users(container) {
       badges.append(el('span', { class: 'badge ok' }, t('manager2.ui.users.badgeWritable')));
     }
     const title = el('div', { class: 'card-title-row' },
-        el('h2', {}, t('manager2.ui.nav.users')),
-        badges);
+        el('h2', {}, t('manager2.ui.nav.users')), badges);
+    const description = el('p', { class: 'muted' },
+        codeNodes('manager2.ui.users.jndiResource', [data.name]),
+        db.id ? t('manager2.ui.users.jndiId', db.id) : '');
 
-    if ((data.databases || []).length > 1) {
+    if (databases.length > 1) {
       const select = el('select', {
         class: 'log-field',
         'aria-label': t('manager2.ui.users.dbSelect'),
         onchange: () => {
-          dbName = select.value;
+          if (!active() || select.value === state.database) return;
+          state.database = select.value;
           reload();
         },
-      }, data.databases.map((d) => el('option', { value: d.name, selected: d.name === data.name || null },
-          d.name)));
-      return el('div', { class: 'card' }, title, select);
+      }, databases.map((item) => el('option', {
+        value: item.name,
+        selected: item.name === data.name,
+      }, item.name)));
+      return el('div', { class: 'card' }, title,
+          el('div', { class: 'field' }, labelFor(select, t('manager2.ui.users.dbSelect')), select),
+          description);
     }
-    const sub = el('p', { class: 'muted' },
-        codeNodes('manager2.ui.users.jndiResource', [data.name]),
-        db.id ? t('manager2.ui.users.jndiId', db.id) : '');
-    return el('div', { class: 'card' }, title, sub);
+    return el('div', { class: 'card' }, title, description);
   }
 
   function rolesBadges(roles, inherited) {
+    const direct = Array.isArray(roles) ? roles : [];
     const node = el('div', { class: 'chips' });
-    for (const role of roles || []) {
+    for (const role of direct) {
       node.append(el('span', { class: 'badge plain' }, role));
     }
-    const extra = (inherited || []).filter((r) => !(roles || []).includes(r));
+    const extra = (Array.isArray(inherited) ? inherited : []).filter((role) => !direct.includes(role));
     if (extra.length > 0) {
-      node.append(el('span', { class: 'inherited', title: t('manager2.ui.users.inheritedTitle') },
-          '+ ' + extra.join(', ')));
+      node.append(el('span', {
+        class: 'inherited',
+        title: t('manager2.ui.users.inheritedTitle'),
+      }, '+ ' + extra.join(', ')));
     }
     return node;
   }
 
   function nameBadges(names) {
+    const values = Array.isArray(names) ? names : [];
     const node = el('div', { class: 'chips' });
-    for (const name of names || []) {
+    for (const name of values) {
       node.append(el('span', { class: 'badge plain' }, name));
     }
-    if (!(names || []).length) {
+    if (values.length === 0) {
       node.append(el('span', { class: 'muted' }, '-'));
     }
     return node;
   }
 
-  function usersCard() {
-    const addBtn = el('button', {
+  function dataTable(options, label) {
+    const wrap = table(options);
+    const element = wrap && wrap.tagName === 'TABLE' ? wrap
+        : wrap && typeof wrap.querySelector === 'function' ? wrap.querySelector('table') : null;
+    if (element) {
+      element.setAttribute('aria-label', label);
+      for (const heading of element.querySelectorAll('th')) {
+        heading.setAttribute('scope', 'col');
+      }
+    }
+    return wrap;
+  }
+
+  function addButton(label, action) {
+    return el('button', {
       type: 'button',
       class: 'btn btn-primary btn-sm',
       disabled: canEdit() ? null : true,
-      onclick: addUserModal,
-    }, icon('plus', 14), document.createTextNode(' ' + t('manager2.ui.users.addUser')));
+      onclick: action,
+    }, label);
+  }
 
-    const tbl = table({
+  function usersCard() {
+    const data = state.data;
+    const tbl = dataTable({
       columns: [
-        { key: 'username', label: t('manager2.ui.col.user'), render: (u) => el('span', { class: 'user-cell' },
-            el('span', {}, u.username),
-            u.fullName ? el('span', { class: 'muted' }, '  ' + u.fullName) : null) },
-        { key: 'roles', label: t('manager2.ui.col.roles'), render: (u) => rolesBadges(u.roles, u.effectiveRoles) },
-        { key: 'groups', label: t('manager2.ui.col.groups'), render: (u) => nameBadges(u.groups) },
         {
-          key: 'actions', label: t('manager2.ui.col.actions'),
-          render: (u) => actionMenu([
-              { label: t('manager2.ui.col.roles'), disabled: !canEdit(), onclick: () => rolesModal('user', u) },
-              { label: t('manager2.ui.col.password'), disabled: !canEdit(), onclick: () => passwordModal(u) },
-              { label: t('manager2.ui.common.remove'), class: 'btn-danger', disabled: !canEdit(), onclick: () => removeUser(u) },
+          key: 'username',
+          label: t('manager2.ui.col.user'),
+          render: (user) => el('span', { class: 'user-cell' },
+              el('span', {}, user.username),
+              user.fullName ? el('span', { class: 'muted' }, '  ' + user.fullName) : null),
+        },
+        {
+          key: 'roles',
+          label: t('manager2.ui.col.roles'),
+          render: (user) => rolesBadges(user.roles, user.effectiveRoles),
+        },
+        {
+          key: 'groups',
+          label: t('manager2.ui.col.groups'),
+          render: (user) => nameBadges(user.groups),
+        },
+        {
+          key: 'actions',
+          label: t('manager2.ui.col.actions'),
+          render: (user) => actionMenu([
+              {
+                label: t('manager2.ui.col.roles'),
+                title: t('manager2.ui.users.rolesFor', user.username),
+                disabled: !canEdit(),
+                onclick: () => rolesModal('user', user),
+              },
+              {
+                label: t('manager2.ui.col.password'),
+                title: t('manager2.ui.users.passwordFor', user.username),
+                disabled: !canEdit(),
+                onclick: () => passwordModal(user),
+              },
+              {
+                label: t('manager2.ui.common.remove'),
+                class: 'btn-danger',
+                title: t('manager2.ui.users.removeUserTitle'),
+                disabled: !canEdit(),
+                onclick: () => removeUser(user),
+              },
           ]),
         },
       ],
       rows: data.users || [],
-      rowKey: (u) => 'user ' + u.username,
+      rowKey: (user) => 'user ' + user.username,
       empty: t('manager2.ui.users.noUsers'),
       stackable: true,
-    });
+    }, t('manager2.ui.nav.users'));
 
-    const card = el('div', { class: 'card' },
-        el('div', { class: 'card-title-row' }, el('h3', {}, t('manager2.ui.nav.users')), addBtn),
+    tableNodes.users = tbl;
+    tableIndexes.users = new Map((data.users || []).map((user) => ['user ' + user.username,
+      searchText(user.username, user.fullName, user.roles, user.effectiveRoles, user.groups)]));
+    return el('div', { class: 'card' },
+        el('div', { class: 'card-title-row' },
+            el('h3', {}, t('manager2.ui.nav.users')), addButton(t('manager2.ui.users.addUser'), addUserModal)),
         tbl);
-    return card;
   }
 
   function groupsCard() {
-    const addBtn = el('button', {
-      type: 'button',
-      class: 'btn btn-primary btn-sm',
-      disabled: canEdit() ? null : true,
-      onclick: addGroupModal,
-    }, icon('plus', 14), document.createTextNode(' ' + t('manager2.ui.users.addGroup')));
-
-    const tbl = table({
+    const data = state.data;
+    const tbl = dataTable({
       columns: [
-        { key: 'groupname', label: t('manager2.ui.users.groupColumn'), render: (g) => el('span', {}, g.groupname) },
-        { key: 'roles', label: t('manager2.ui.col.roles'), render: (g) => rolesBadges(g.roles, null) },
-        { key: 'members', label: t('manager2.ui.col.members'), render: (g) => nameBadges(g.members) },
         {
-          key: 'actions', label: t('manager2.ui.col.actions'),
-          render: (g) => actionMenu([
-              { label: t('manager2.ui.col.members'), disabled: !canEdit(), onclick: () => membersModal(g) },
-              { label: t('manager2.ui.col.roles'), disabled: !canEdit(), onclick: () => rolesModal('group', g) },
-              { label: t('manager2.ui.common.remove'), class: 'btn-danger', disabled: !canEdit(), onclick: () => removeGroup(g) },
+          key: 'groupname',
+          label: t('manager2.ui.users.groupColumn'),
+          render: (group) => el('span', {}, group.groupname),
+        },
+        {
+          key: 'roles',
+          label: t('manager2.ui.col.roles'),
+          render: (group) => rolesBadges(group.roles, null),
+        },
+        {
+          key: 'members',
+          label: t('manager2.ui.col.members'),
+          render: (group) => nameBadges(group.members),
+        },
+        {
+          key: 'actions',
+          label: t('manager2.ui.col.actions'),
+          render: (group) => actionMenu([
+              {
+                label: t('manager2.ui.col.members'),
+                title: t('manager2.ui.users.membersOf', group.groupname),
+                disabled: !canEdit(),
+                onclick: () => membersModal(group),
+              },
+              {
+                label: t('manager2.ui.col.roles'),
+                title: t('manager2.ui.users.rolesFor', group.groupname),
+                disabled: !canEdit(),
+                onclick: () => rolesModal('group', group),
+              },
+              {
+                label: t('manager2.ui.common.remove'),
+                class: 'btn-danger',
+                title: t('manager2.ui.users.removeGroupTitle'),
+                disabled: !canEdit(),
+                onclick: () => removeGroup(group),
+              },
           ]),
         },
       ],
       rows: data.groups || [],
-      rowKey: (g) => 'group ' + g.groupname,
+      rowKey: (group) => 'group ' + group.groupname,
       empty: t('manager2.ui.users.noGroups'),
       stackable: true,
-    });
+    }, t('manager2.ui.users.groupsHeading'));
 
+    tableNodes.groups = tbl;
+    tableIndexes.groups = new Map((data.groups || []).map((group) => ['group ' + group.groupname,
+      searchText(group.groupname, group.roles, group.members)]));
     return el('div', { class: 'card' },
-        el('div', { class: 'card-title-row' }, el('h3', {}, t('manager2.ui.users.groupsHeading')), addBtn),
+        el('div', { class: 'card-title-row' },
+            el('h3', {}, t('manager2.ui.users.groupsHeading')),
+            addButton(t('manager2.ui.users.addGroup'), addGroupModal)),
         tbl);
   }
 
   function rolesCard() {
-    const addBtn = el('button', {
-      type: 'button',
-      class: 'btn btn-primary btn-sm',
-      disabled: canEdit() ? null : true,
-      onclick: addRoleModal,
-    }, icon('plus', 14), document.createTextNode(' ' + t('manager2.ui.users.addRole')));
-
-    const tbl = table({
+    const data = state.data;
+    // Index role membership once instead of scanning every user and group for
+    // every role row.
+    const usersByRole = new Map();
+    for (const user of data.users || []) {
+      const roles = user.effectiveRoles || user.roles || [];
+      for (const role of roles) {
+        if (!usersByRole.has(role)) usersByRole.set(role, []);
+        usersByRole.get(role).push(user.username);
+      }
+    }
+    const groupsByRole = new Map();
+    for (const group of data.groups || []) {
+      for (const role of group.roles || []) {
+        if (!groupsByRole.has(role)) groupsByRole.set(role, []);
+        groupsByRole.get(role).push(group.groupname);
+      }
+    }
+    const tbl = dataTable({
       columns: [
-        { key: 'rolename', label: t('manager2.ui.users.roleColumn'), render: (r) => el('span', { class: 'badge plain' }, r.rolename) },
-        { key: 'description', label: t('manager2.ui.col.description'), render: (r) => r.description
-            ? el('span', {}, r.description)
-            : el('span', { class: 'muted' }, '-') },
-        { key: 'users', label: t('manager2.ui.nav.users'), render: (r) => nameBadges((data.users || [])
-            .filter((u) => (u.roles || []).includes(r.rolename))
-            .map((u) => u.username)) },
-        { key: 'groups', label: t('manager2.ui.users.groupsHeading'), render: (r) => nameBadges((data.groups || [])
-            .filter((g) => (g.roles || []).includes(r.rolename))
-            .map((g) => g.groupname)) },
         {
-          key: 'actions', label: t('manager2.ui.col.actions'), render: (r) => el('div', { class: 'row-actions' },
-              el('button', { type: 'button', class: 'btn btn-sm btn-danger', disabled: canEdit() ? null : true,
-                  onclick: (e) => { e.stopPropagation(); removeRole(r); } }, t('manager2.ui.common.remove'))),
+          key: 'rolename',
+          label: t('manager2.ui.users.roleColumn'),
+          render: (role) => el('span', { class: 'badge plain' }, role.rolename),
+        },
+        {
+          key: 'description',
+          label: t('manager2.ui.col.description'),
+          render: (role) => role.description
+              ? el('span', {}, role.description)
+              : el('span', { class: 'muted' }, '-'),
+        },
+        {
+          key: 'users',
+          label: t('manager2.ui.nav.users'),
+          render: (role) => nameBadges(usersByRole.get(role.rolename) || []),
+        },
+        {
+          key: 'groups',
+          label: t('manager2.ui.users.groupsHeading'),
+          render: (role) => nameBadges(groupsByRole.get(role.rolename) || []),
+        },
+        {
+          key: 'actions',
+          label: t('manager2.ui.col.actions'),
+          render: (role) => el('div', { class: 'row-actions' },
+              el('button', {
+                type: 'button',
+                class: 'btn btn-sm btn-danger',
+                disabled: canEdit() ? null : true,
+                title: t('manager2.ui.users.removeRoleTitle'),
+                'aria-label': t('manager2.ui.users.removeRoleTitle') + ' ' + role.rolename,
+                onclick: (event) => {
+                  event.stopPropagation();
+                  return removeRole(role);
+                },
+              }, t('manager2.ui.common.remove'))),
         },
       ],
       rows: data.roles || [],
-      rowKey: (r) => 'role ' + r.rolename,
+      rowKey: (role) => 'role ' + role.rolename,
       empty: t('manager2.ui.users.noRoles'),
       stackable: true,
-    });
+    }, t('manager2.ui.users.rolesHeading'));
 
+    tableNodes.roles = tbl;
+    tableIndexes.roles = new Map((data.roles || []).map((role) => ['role ' + role.rolename,
+      searchText(role.rolename, role.description, usersByRole.get(role.rolename), groupsByRole.get(role.rolename))]));
     return el('div', { class: 'card' },
-        el('div', { class: 'card-title-row' }, el('h3', {}, t('manager2.ui.users.rolesHeading')), addBtn),
+        el('div', { class: 'card-title-row' },
+            el('h3', {}, t('manager2.ui.users.rolesHeading')),
+            addButton(t('manager2.ui.users.addRole'), addRoleModal)),
         el('p', { class: 'muted' }, t('manager2.ui.users.rolesHint')),
         tbl);
   }
 
-  // ------------------------------- Modals ---------------------------------
+  // ------------------------------- Forms ---------------------------------
 
-  function listInput(label, id, values, suggestions, placeholder) {
-    const list = el('datalist', { id });
-    for (const s of (suggestions || [])) {
-      list.append(el('option', { value: s }));
-    }
-    const input = el('input', { type: 'text', list: id, placeholder: placeholder || '' });
-    input.value = (values || []).join(', ');
-    return el('div', { class: 'field' }, labelled(label, input), list);
+  function field(label, control, ...extra) {
+    return el('div', { class: 'field' }, labelFor(control, label), control, ...extra);
   }
 
-  function parseList(value) {
-    return String(value || '')
-        .split(',')
-        .map((s) => s.trim())
-        .filter((s) => s.length > 0);
+  function listInput(label, values, suggestions, placeholder) {
+    const listId = localId('users-list');
+    const list = el('datalist', { id: listId },
+        (Array.isArray(suggestions) ? suggestions : []).map((value) => el('option', { value })));
+    const input = el('input', {
+      type: 'text',
+      list: listId,
+      placeholder: placeholder || '',
+      autocomplete: 'off',
+    });
+    input.value = (Array.isArray(values) ? values : []).join(', ');
+    return {
+      node: el('div', { class: 'field' }, labelFor(input, label), input, list),
+      input,
+    };
+  }
+
+  function localHint(control, text) {
+    if (!control.id) control.id = localId('users-field');
+    const hint = el('span', { class: 'hint', id: control.id + '-hint' }, text);
+    control.setAttribute('aria-describedby', hint.id);
+    return hint;
   }
 
   function roleNames() {
-    return (data.roles || []).map((r) => r.rolename);
+    return state.data && Array.isArray(state.data.roles)
+        ? state.data.roles.map((role) => role.rolename)
+        : [];
   }
 
   function userNames() {
-    return (data.users || []).map((u) => u.username);
+    return state.data && Array.isArray(state.data.users)
+        ? state.data.users.map((user) => user.username)
+        : [];
+  }
+
+  // A form owns its submit state as well as the page owning its mutation
+  // state. The hidden submit button makes Enter work without adding a second
+  // visible save button to the modal.
+  function formModal({ title, fields, submitLabel, onSubmit }) {
+    if (!active() || !canEdit() || state.formOpen || state.confirming || state.mutating) return null;
+    state.formOpen = true;
+    let closeModal = null;
+    let submitting = false;
+
+    const form = el('form', {
+      class: 'modal-form',
+      onsubmit: (event) => {
+        event.preventDefault();
+        save(closeModal);
+      },
+    }, fields, el('button', { type: 'submit', hidden: true }, submitLabel));
+
+    const save = async (close) => {
+      if (submitting || !active()) return false;
+      if (typeof form.reportValidity === 'function' && !form.reportValidity()) return false;
+      submitting = true;
+      try {
+        const saved = await onSubmit(close);
+        if (saved && active() && typeof close === 'function') close();
+        return Boolean(saved);
+      } catch (error) {
+        if (!ignoredError(error)) toast(errorText(error), 'error');
+        return false;
+      } finally {
+        submitting = false;
+      }
+    };
+
+    try {
+      closeModal = modal({
+        title,
+        content: form,
+        actions: [
+          { label: t('manager2.ui.common.cancel') },
+          { label: submitLabel, class: 'btn-primary', onClick: save },
+        ],
+        onClose: () => {
+          state.formOpen = false;
+        },
+      });
+    } catch (error) {
+      state.formOpen = false;
+      throw error;
+    }
+    const first = form.querySelector('input, select, textarea');
+    if (first) first.focus();
+    return closeModal;
+  }
+
+  // Run one mutation at a time. Both the form and row action guards also
+  // prevent a second click while the request is pending; this page-level guard
+  // covers two different dialogs or row actions as well.
+  async function mutate(method, pathName, body, successKey, close) {
+    if (!active() || !canEdit() || state.mutating) return false;
+    state.mutating = true;
+    let response;
+    let failure = null;
+    try {
+      response = await change(method, pathName, body);
+    } catch (error) {
+      failure = error;
+    }
+    state.mutating = false;
+
+    if (!active()) return false;
+    if (failure) {
+      if (!ignoredError(failure)) {
+        toast(errorText(failure), 'error');
+        // The failed change may have been based on stale rows. Always ask for
+        // the current lists after a real API failure.
+        reload();
+      }
+      return false;
+    }
+
+    if (typeof close === 'function') close();
+    toast(responseText(response, successKey));
+    reload();
+    return true;
   }
 
   function addUserModal() {
-    const username = el('input', { type: 'text', autocomplete: 'off' });
-    const password = el('input', { type: 'password', autocomplete: 'new-password' });
+    const username = el('input', { type: 'text', autocomplete: 'off', required: true });
+    const password = el('input', { type: 'password', autocomplete: 'new-password', required: true });
     const fullName = el('input', { type: 'text', autocomplete: 'off' });
-    const roles = listInput(t('manager2.ui.users.rolesField'), 'ud-roles', [], roleNames());
-    const rolesInput = roles.querySelector('input');
+    const roles = listInput(t('manager2.ui.users.rolesField'), [], roleNames());
 
-    modal({
+    formModal({
       title: t('manager2.ui.users.addUser'),
-      content: el('div', {},
-          el('div', { class: 'field' }, labelled(t('manager2.ui.col.username'), username)),
-          el('div', { class: 'field' }, labelled(t('manager2.ui.col.password'), password)),
-          el('div', { class: 'field' }, labelled(t('manager2.ui.users.fullNameField'), fullName)),
-          roles),
-      actions: [
-        { label: t('manager2.ui.common.cancel') },
-        {
-          label: t('manager2.ui.users.addUser'),
-          class: 'btn-primary',
-          onClick: async (close) => {
-            const body = {
-              username: username.value.trim(),
-              password: password.value,
-            };
-            if (fullName.value.trim()) body.fullName = fullName.value.trim();
-            const r = parseList(rolesInput.value);
-            if (r.length) body.roles = r;
-            try {
-              const res = await change('POST', '/api/users', body);
-              close();
-              toast(res.message || t('manager2.ui.users.userAdded'));
-              reload();
-            } catch (err) {
-              toast(err.message, 'error');
-              reload();
-            }
-          },
-        },
+      fields: [
+        field(t('manager2.ui.col.username'), username),
+        field(t('manager2.ui.col.password'), password),
+        field(t('manager2.ui.users.fullNameField'), fullName),
+        roles.node,
       ],
+      submitLabel: t('manager2.ui.users.addUser'),
+      onSubmit: (close) => {
+        const body = {
+          username: username.value.trim(),
+          password: password.value,
+        };
+        if (fullName.value.trim()) body.fullName = fullName.value.trim();
+        const selectedRoles = parseList(roles.input.value);
+        if (selectedRoles.length) body.roles = selectedRoles;
+        return mutate('POST', '/api/users', body, 'manager2.ui.users.userAdded', close);
+      },
     });
-    username.focus();
   }
 
   function rolesModal(kind, item) {
     const name = kind === 'user' ? item.username : item.groupname;
-    const field = kind === 'user' ? '/api/users/' + encodeURIComponent(name) : '/api/groups/' + encodeURIComponent(name);
-    const list = listInput(t('manager2.ui.users.rolesField'), 'roles-edit', item.roles, roleNames());
-    const input = list.querySelector('input');
+    const endpoint = kind === 'user' ? '/api/users/' : '/api/groups/';
+    const fieldPath = endpoint + encodeURIComponent(name);
+    const roles = listInput(t('manager2.ui.users.rolesField'), item.roles, roleNames());
 
-    modal({
+    formModal({
       title: t('manager2.ui.users.rolesFor', name),
-      content: el('div', {}, list),
-      actions: [
-        { label: t('manager2.ui.common.cancel') },
-        {
-          label: t('manager2.ui.common.save'),
-          class: 'btn-primary',
-          onClick: async (close) => {
-            try {
-              const res = await change('POST', field + '/roles', { roles: parseList(input.value) });
-              close();
-              toast(res.message || t('manager2.ui.users.rolesSaved'));
-              reload();
-            } catch (err) {
-              toast(err.message, 'error');
-              reload();
-            }
-          },
-        },
-      ],
+      fields: [roles.node],
+      submitLabel: t('manager2.ui.common.save'),
+      onSubmit: (close) => mutate('POST', fieldPath + '/roles',
+          { roles: parseList(roles.input.value) }, 'manager2.ui.users.rolesSaved', close),
     });
-    input.focus();
   }
 
   function passwordModal(user) {
-    const password = el('input', { type: 'password', autocomplete: 'new-password' });
-    modal({
-      title: t('manager2.ui.users.passwordFor', user.username),
-      content: el('div', {},
-          el('div', { class: 'field' },
-              labelled(t('manager2.ui.users.newPassword'), password),
-              hintFor(password, el('span', { class: 'hint' }, t('manager2.ui.users.passwordHint'))))),
-      actions: [
-        { label: t('manager2.ui.common.cancel') },
-        {
-          label: t('manager2.ui.common.save'),
-          class: 'btn-primary',
-          onClick: async (close) => {
-            try {
-              const res = await change('POST', '/api/users/' + encodeURIComponent(user.username) + '/password',
-                  { password: password.value });
-              close();
-              toast(res.message || t('manager2.ui.users.passwordSaved'));
-              reload();
-            } catch (err) {
-              toast(err.message, 'error');
-              reload();
-            }
-          },
-        },
-      ],
-    });
-    password.focus();
-  }
+    const password = el('input', { type: 'password', autocomplete: 'new-password', required: true });
+    const hint = localHint(password, t('manager2.ui.users.passwordHint'));
 
-  async function removeUser(user) {
-    const ok = await confirm({
-      title: t('manager2.ui.users.removeUserTitle'),
-      message: t('manager2.ui.users.removeUserConfirm', user.username),
-      confirmLabel: t('manager2.ui.users.removeUserTitle'),
-      danger: true,
-      requireText: user.username,
+    formModal({
+      title: t('manager2.ui.users.passwordFor', user.username),
+      fields: [field(t('manager2.ui.users.newPassword'), password, hint)],
+      submitLabel: t('manager2.ui.common.save'),
+      onSubmit: (close) => mutate('POST',
+          '/api/users/' + encodeURIComponent(user.username) + '/password',
+          { password: password.value }, 'manager2.ui.users.passwordSaved', close),
     });
-    if (!ok) return;
-    try {
-      const res = await change('DELETE', '/api/users/' + encodeURIComponent(user.username));
-      toast(res.message || t('manager2.ui.users.userRemoved'));
-      reload();
-    } catch (err) {
-      toast(err.message, 'error');
-      reload();
-    }
   }
 
   function addGroupModal() {
-    const groupname = el('input', { type: 'text', autocomplete: 'off' });
+    const groupname = el('input', { type: 'text', autocomplete: 'off', required: true });
     const description = el('input', { type: 'text', autocomplete: 'off' });
-    const roles = listInput(t('manager2.ui.users.rolesField'), 'ug-roles', [], roleNames());
-    const rolesInput = roles.querySelector('input');
+    const roles = listInput(t('manager2.ui.users.rolesField'), [], roleNames());
 
-    modal({
+    formModal({
       title: t('manager2.ui.users.addGroup'),
-      content: el('div', {},
-          el('div', { class: 'field' }, labelled(t('manager2.ui.users.groupNameField'), groupname)),
-          el('div', { class: 'field' }, labelled(t('manager2.ui.users.descriptionField'), description)),
-          roles),
-      actions: [
-        { label: t('manager2.ui.common.cancel') },
-        {
-          label: t('manager2.ui.users.addGroup'),
-          class: 'btn-primary',
-          onClick: async (close) => {
-            const body = { groupname: groupname.value.trim() };
-            if (description.value.trim()) body.description = description.value.trim();
-            const r = parseList(rolesInput.value);
-            if (r.length) body.roles = r;
-            try {
-              const res = await change('POST', '/api/groups', body);
-              close();
-              toast(res.message || t('manager2.ui.users.groupAdded'));
-              reload();
-            } catch (err) {
-              toast(err.message, 'error');
-              reload();
-            }
-          },
-        },
+      fields: [
+        field(t('manager2.ui.users.groupNameField'), groupname),
+        field(t('manager2.ui.users.descriptionField'), description),
+        roles.node,
       ],
+      submitLabel: t('manager2.ui.users.addGroup'),
+      onSubmit: (close) => {
+        const body = { groupname: groupname.value.trim() };
+        if (description.value.trim()) body.description = description.value.trim();
+        const selectedRoles = parseList(roles.input.value);
+        if (selectedRoles.length) body.roles = selectedRoles;
+        return mutate('POST', '/api/groups', body, 'manager2.ui.users.groupAdded', close);
+      },
     });
-    groupname.focus();
   }
 
   function membersModal(group) {
-    const list = listInput(t('manager2.ui.users.membersField'), 'members-edit', group.members, userNames());
-    const input = list.querySelector('input');
+    const members = listInput(t('manager2.ui.users.membersField'), group.members, userNames());
 
-    modal({
+    formModal({
       title: t('manager2.ui.users.membersOf', group.groupname),
-      content: el('div', {}, list),
-      actions: [
-        { label: t('manager2.ui.common.cancel') },
-        {
-          label: t('manager2.ui.common.save'),
-          class: 'btn-primary',
-          onClick: async (close) => {
-            try {
-              const res = await change('POST', '/api/groups/' + encodeURIComponent(group.groupname) + '/members',
-                  { members: parseList(input.value) });
-              close();
-              toast(res.message || t('manager2.ui.users.membersSaved'));
-              reload();
-            } catch (err) {
-              toast(err.message, 'error');
-              reload();
-            }
-          },
-        },
-      ],
+      fields: [members.node],
+      submitLabel: t('manager2.ui.common.save'),
+      onSubmit: (close) => mutate('POST',
+          '/api/groups/' + encodeURIComponent(group.groupname) + '/members',
+          { members: parseList(members.input.value) }, 'manager2.ui.users.membersSaved', close),
     });
-    input.focus();
-  }
-
-  async function removeGroup(group) {
-    const ok = await confirm({
-      title: t('manager2.ui.users.removeGroupTitle'),
-      message: t('manager2.ui.users.removeGroupConfirm', group.groupname),
-      confirmLabel: t('manager2.ui.users.removeGroupTitle'),
-      danger: true,
-      requireText: group.groupname,
-    });
-    if (!ok) return;
-    try {
-      const res = await change('DELETE', '/api/groups/' + encodeURIComponent(group.groupname));
-      toast(res.message || t('manager2.ui.users.groupRemoved'));
-      reload();
-    } catch (err) {
-      toast(err.message, 'error');
-      reload();
-    }
   }
 
   function addRoleModal() {
-    const rolename = el('input', { type: 'text', autocomplete: 'off' });
+    const rolename = el('input', { type: 'text', autocomplete: 'off', required: true });
     const description = el('input', { type: 'text', autocomplete: 'off' });
 
-    modal({
+    formModal({
       title: t('manager2.ui.users.addRole'),
-      content: el('div', {},
-          el('div', { class: 'field' }, labelled(t('manager2.ui.users.roleNameField'), rolename)),
-          el('div', { class: 'field' }, labelled(t('manager2.ui.users.descriptionField'), description))),
-      actions: [
-        { label: t('manager2.ui.common.cancel') },
-        {
-          label: t('manager2.ui.users.addRole'),
-          class: 'btn-primary',
-          onClick: async (close) => {
-            const body = { rolename: rolename.value.trim() };
-            if (description.value.trim()) body.description = description.value.trim();
-            try {
-              const res = await change('POST', '/api/roles', body);
-              close();
-              toast(res.message || t('manager2.ui.users.roleAdded'));
-              reload();
-            } catch (err) {
-              toast(err.message, 'error');
-              reload();
-            }
-          },
-        },
+      fields: [
+        field(t('manager2.ui.users.roleNameField'), rolename),
+        field(t('manager2.ui.users.descriptionField'), description),
       ],
+      submitLabel: t('manager2.ui.users.addRole'),
+      onSubmit: (close) => {
+        const body = { rolename: rolename.value.trim() };
+        if (description.value.trim()) body.description = description.value.trim();
+        return mutate('POST', '/api/roles', body, 'manager2.ui.users.roleAdded', close);
+      },
     });
-    rolename.focus();
   }
 
-  async function removeRole(role) {
-    const ok = await confirm({
+  // ------------------------------ Removals --------------------------------
+
+  async function remove({ title, message, confirmLabel, requireText, pathName, successKey }) {
+    if (!active() || !canEdit() || state.formOpen || state.confirming || state.mutating) return false;
+    state.confirming = true;
+    let ok = false;
+    try {
+      ok = await confirm({
+        title,
+        message,
+        confirmLabel,
+        danger: true,
+        requireText,
+      });
+    } catch (error) {
+      if (!ignoredError(error)) toast(errorText(error), 'error');
+      return false;
+    } finally {
+      state.confirming = false;
+    }
+    if (!ok || !active()) return false;
+    return mutate('DELETE', pathName, undefined, successKey);
+  }
+
+  function removeUser(user) {
+    return remove({
+      title: t('manager2.ui.users.removeUserTitle'),
+      message: t('manager2.ui.users.removeUserConfirm', user.username),
+      confirmLabel: t('manager2.ui.users.removeUserTitle'),
+      requireText: user.username,
+      pathName: '/api/users/' + encodeURIComponent(user.username),
+      successKey: 'manager2.ui.users.userRemoved',
+    });
+  }
+
+  function removeGroup(group) {
+    return remove({
+      title: t('manager2.ui.users.removeGroupTitle'),
+      message: t('manager2.ui.users.removeGroupConfirm', group.groupname),
+      confirmLabel: t('manager2.ui.users.removeGroupTitle'),
+      requireText: group.groupname,
+      pathName: '/api/groups/' + encodeURIComponent(group.groupname),
+      successKey: 'manager2.ui.users.groupRemoved',
+    });
+  }
+
+  function removeRole(role) {
+    return remove({
       title: t('manager2.ui.users.removeRoleTitle'),
       message: t('manager2.ui.users.removeRoleConfirm', role.rolename),
       confirmLabel: t('manager2.ui.users.removeRoleTitle'),
-      danger: true,
       requireText: role.rolename,
+      pathName: '/api/roles/' + encodeURIComponent(role.rolename),
+      successKey: 'manager2.ui.users.roleRemoved',
     });
-    if (!ok) return;
-    try {
-      const res = await change('DELETE', '/api/roles/' + encodeURIComponent(role.rolename));
-      toast(res.message || t('manager2.ui.users.roleRemoved'));
-      reload();
-    } catch (err) {
-      toast(err.message, 'error');
-      reload();
-    }
   }
+
+  lifecycle.listen(document, 'visibilitychange', () => {
+    if (!document.hidden) reload();
+  });
 
   try {
     await load();
-  } catch (err) {
-    if (err.code === 'USER_DATABASE_MISSING') {
-      clear(view);
-      view.append(el('div', { class: 'card empty' }, el('p', {}, err.message)));
+  } catch (error) {
+    if (!active()) return;
+    // Let the router handle authentication and abort errors. Other initial
+    // failures still get the page's missing-database presentation.
+    if (isAuthError(error) || (error && error.name === 'AbortError')) throw error;
+    if (error && error.code === 'USER_DATABASE_MISSING') {
+      showError(error);
       return;
     }
-    throw err;
+    throw error;
   }
 }

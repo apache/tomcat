@@ -107,8 +107,8 @@ modules/manager2/
     css/manager2.css        Design system (light/dark, responsive)
     images/                 Icon and logo
     js/*.js                 SPA (vanilla ES modules, no dependencies):
-                            main, router, api, i18n, ui, charts, logviewer,
-                            logconfig
+                            config, api, i18n, format, page, router, main,
+                            ui, charts, logviewer, logconfig
     js/pages/*.js           One module per page
     WEB-INF/web.xml         Servlets, filters, constraints, login-config
     META-INF/context.xml    Privileged context + hardened cookie processor
