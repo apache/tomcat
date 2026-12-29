@@ -718,6 +718,10 @@
         Remove the double slash at the end of the links to sub-directories in a
         directory listing when resource caching is disabled. (abernal)
       </fix>
+      <fix>
+        Include the query string in the <code>THE_REQUEST</code> variable of the
+        rewrite valve. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">

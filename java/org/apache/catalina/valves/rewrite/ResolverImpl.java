@@ -140,7 +140,9 @@ public class ResolverImpl extends Resolver {
             case "SERVER_PORT" -> String.valueOf(request.getLocalPort());
             case "SERVER_PROTOCOL" -> request.getProtocol();
             case "SERVER_SOFTWARE" -> "tomcat";
-            case "THE_REQUEST" -> request.getMethod() + " " + request.getRequestURI() + " " + request.getProtocol();
+            case "THE_REQUEST" -> request.getMethod() + " " + request.getRequestURI() +
+                    (request.getQueryString() == null ? "" : "?" + request.getQueryString()) + " " +
+                    request.getProtocol();
             case "REQUEST_URI" -> request.getRequestURI();
             case "REQUEST_FILENAME" -> request.getPathTranslated();
             case "HTTPS" -> request.isSecure() ? "on" : "off";
