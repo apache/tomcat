@@ -1445,6 +1445,13 @@
         the name describes. Previously, a top-level class with a name that
         contained <code>$</code> could be used. (markt)
       </fix>
+      <fix>
+        Allow the method of an EL function declared in a TLD to be a public
+        static method inherited from a public superclass. Report a translation
+        error, rather than a request time error, when the method is not static
+        or not public, and a specific translation error when the class, or the
+        class that declares the method, is not public. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Cluster">
