@@ -1622,20 +1622,26 @@ public class WebXml extends XmlEncodingBase implements DocumentProperties.Charse
             sb.append('\n');
         }
 
-        if (sessionConfig.getSessionTimeout() != null || sessionConfig.getCookieName() != null ||
+        boolean hasCookieConfig = sessionConfig.getCookieName() != null || sessionConfig.getCookieDomain() != null ||
+                sessionConfig.getCookiePath() != null || sessionConfig.getCookieComment() != null ||
+                sessionConfig.getCookieHttpOnly() != null || sessionConfig.getCookieSecure() != null ||
+                sessionConfig.getCookieMaxAge() != null;
+        if (sessionConfig.getSessionTimeout() != null || hasCookieConfig ||
                 !sessionConfig.getSessionTrackingModes().isEmpty()) {
             sb.append("  <session-config>\n");
             appendElement(sb, INDENT4, "session-timeout", sessionConfig.getSessionTimeout());
             if (majorVersion >= 3) {
-                sb.append("    <cookie-config>\n");
-                appendElement(sb, INDENT6, "name", sessionConfig.getCookieName());
-                appendElement(sb, INDENT6, "domain", sessionConfig.getCookieDomain());
-                appendElement(sb, INDENT6, "path", sessionConfig.getCookiePath());
-                appendElement(sb, INDENT6, "comment", sessionConfig.getCookieComment());
-                appendElement(sb, INDENT6, "http-only", sessionConfig.getCookieHttpOnly());
-                appendElement(sb, INDENT6, "secure", sessionConfig.getCookieSecure());
-                appendElement(sb, INDENT6, "max-age", sessionConfig.getCookieMaxAge());
-                sb.append("    </cookie-config>\n");
+                if (hasCookieConfig) {
+                    sb.append("    <cookie-config>\n");
+                    appendElement(sb, INDENT6, "name", sessionConfig.getCookieName());
+                    appendElement(sb, INDENT6, "domain", sessionConfig.getCookieDomain());
+                    appendElement(sb, INDENT6, "path", sessionConfig.getCookiePath());
+                    appendElement(sb, INDENT6, "comment", sessionConfig.getCookieComment());
+                    appendElement(sb, INDENT6, "http-only", sessionConfig.getCookieHttpOnly());
+                    appendElement(sb, INDENT6, "secure", sessionConfig.getCookieSecure());
+                    appendElement(sb, INDENT6, "max-age", sessionConfig.getCookieMaxAge());
+                    sb.append("    </cookie-config>\n");
+                }
                 for (SessionTrackingMode stm : sessionConfig.getSessionTrackingModes()) {
                     appendElement(sb, INDENT4, "tracking-mode", stm.name());
                 }
