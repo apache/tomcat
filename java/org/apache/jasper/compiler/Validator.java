@@ -17,6 +17,7 @@
 package org.apache.jasper.compiler;
 
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Hashtable;
@@ -1570,12 +1571,20 @@ class Validator {
                         for (i = 0; i < size; i++) {
                             params[i] = JspUtil.toClass(paramTypes[i], loader);
                         }
-                        method = c.getDeclaredMethod(n.getMethodName(), params);
+                        method = c.getMethod(n.getMethodName(), params);
                     } catch (ClassNotFoundException e) {
                         err.jspError("jsp.error.signature.classnotfound", paramTypes[i],
                                 n.getPrefix() + ':' + n.getName(), e.getMessage());
                     } catch (NoSuchMethodException e) {
                         err.jspError("jsp.error.noFunctionMethod", n.getMethodName(), n.getName(), c.getName());
+                    }
+                    if (!Modifier.isStatic(method.getModifiers())) {
+                        err.jspError("jsp.error.nonStaticFunctionMethod", n.getMethodName(), n.getName(),
+                                c.getName());
+                    }
+                    if (!Modifier.isPublic(c.getModifiers()) ||
+                            !Modifier.isPublic(method.getDeclaringClass().getModifiers())) {
+                        err.jspError("jsp.error.nonPublicFunctionClass", n.getMethodName(), n.getName(), c.getName());
                     }
                     fmapper.mapFunction(n.getPrefix(), n.getName(), method);
                 }
