@@ -125,6 +125,21 @@ class ApplicationHttpResponse extends HttpServletResponseWrapper {
 
 
     /**
+     * Disallow <code>setCharacterEncoding()</code> calls on an included response.
+     *
+     * @param encoding The new character encoding
+     */
+    @Override
+    public void setCharacterEncoding(String encoding) {
+
+        if (!included) {
+            getResponse().setCharacterEncoding(encoding);
+        }
+
+    }
+
+
+    /**
      * Disallow <code>setLocale()</code> calls on an included response.
      *
      * @param loc The new locale
