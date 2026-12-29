@@ -226,11 +226,12 @@ public class DeltaSession extends StandardSession implements Externalizable, Clu
     /**
      * {@inheritDoc}
      * <p>
-     * This implementation is a NO-OP. The diff is reset in {@link #getDiff()}.
+     * This implementation is a NO-OP. The diff is reset in {@link #getDiff()}. Changes made by other requests since
+     * then have not been replicated yet and must not be discarded.
      */
     @Override
     public void resetDiff() {
-        resetDeltaRequest();
+        // NO-OP
     }
 
     /**
