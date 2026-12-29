@@ -137,7 +137,8 @@ public class MimeHeaders {
 
 
     /**
-     * Convert headers to a map.
+     * Convert headers to a map. The keys are the header names in lower case and the values of headers with the same
+     * name are joined with a comma.
      * @return the map of headers
      */
     public Map<String,String> toMap() {
@@ -147,7 +148,7 @@ public class MimeHeaders {
         Map<String,String> result = new HashMap<>();
 
         for (int i = 0; i < count; i++) {
-            String name = headers[i].getName().toStringType();
+            String name = headers[i].getName().toStringType().toLowerCase(Locale.ENGLISH);
             String value = headers[i].getValue().toStringType();
             result.merge(name, value, StringUtils::join);
         }

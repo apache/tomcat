@@ -1491,6 +1491,10 @@
         with sendfile when trailer fields are set, and do not use sendfile in
         the default servlet when trailer fields are already set. (abernal)
       </fix>
+      <fix>
+        Return the names of HTTP/1.1 request trailer fields in lower case from
+        <code>getTrailerFields()</code>. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
