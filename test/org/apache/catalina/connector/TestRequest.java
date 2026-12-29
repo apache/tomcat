@@ -1189,4 +1189,26 @@ public class TestRequest extends TomcatBaseTest {
             }
         }
     }
+
+    @Test
+    public void testProtocolRequestIdHttp11() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        Context ctx = getProgrammaticRootContext();
+        Tomcat.addServlet(ctx, "protocolRequestId", new HttpServlet() {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+                resp.setContentType("text/plain");
+                resp.getWriter().print("[" + req.getProtocolRequestId() + "]");
+            }
+        });
+        ctx.addServletMapping("/", "protocolRequestId");
+        tomcat.start();
+
+        ByteChunk body = getUrl("http://localhost:" + getPort() + "/");
+
+        // HTTP/1.1 does not define a request identifier so the empty string is required
+        Assert.assertEquals("[]", body.toString());
+    }
 }
