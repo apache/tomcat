@@ -20,6 +20,9 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 
+import javax.websocket.MessageHandler;
+import javax.websocket.PongMessage;
+
 import org.apache.coyote.http11.upgrade.UpgradeInfo;
 import org.apache.juli.logging.Log;
 import org.apache.juli.logging.LogFactory;
@@ -153,6 +156,19 @@ public class WsFrameServer extends WsFrameBase {
         try {
             currentThread.setContextClassLoader(applicationClassLoader);
             super.sendMessageBinary(msg, last);
+        } finally {
+            currentThread.setContextClassLoader(cl);
+        }
+    }
+
+
+    @Override
+    protected void sendMessagePong(MessageHandler.Whole<PongMessage> mhPong) throws WsIOException {
+        Thread currentThread = Thread.currentThread();
+        ClassLoader cl = currentThread.getContextClassLoader();
+        try {
+            currentThread.setContextClassLoader(applicationClassLoader);
+            super.sendMessagePong(mhPong);
         } finally {
             currentThread.setContextClassLoader(cl);
         }

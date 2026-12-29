@@ -18,12 +18,14 @@ package org.apache.tomcat.websocket.server;
 
 import java.io.IOException;
 import java.net.URI;
+import java.nio.ByteBuffer;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.websocket.ClientEndpoint;
 import javax.websocket.ContainerProvider;
 import javax.websocket.OnMessage;
 import javax.websocket.OnOpen;
+import javax.websocket.PongMessage;
 import javax.websocket.Session;
 import javax.websocket.WebSocketContainer;
 import javax.websocket.server.ServerEndpoint;
@@ -93,6 +95,49 @@ public class TestClassLoader extends WebSocketBaseTest {
         wsSession.close();
     }
 
+    /*
+     * Checks class loader for the server endpoint during the processing of a pong message
+     */
+    @Test
+    public void testPong() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        // No file system docBase required
+        Context ctx = getProgrammaticRootContext();
+        ctx.addApplicationListener(Config.class.getName());
+
+        Tomcat.addServlet(ctx, "default", new DefaultServlet());
+        ctx.addServletMapping("/", "default");
+
+        tomcat.start();
+
+        WebSocketContainer wsContainer = ContainerProvider.getWebSocketContainer();
+
+        Client client = new Client();
+
+        Session wsSession = wsContainer.connectToServer(client, new URI("ws://localhost:" + getPort() + "/test"));
+
+        // Wait for the message sent by onOpen
+        int count = 0;
+        while (count < 50 && client.getMsgCount() < 1) {
+            Thread.sleep(100);
+            count++;
+        }
+        Assert.assertEquals(1, client.getMsgCount());
+
+        wsSession.getBasicRemote().sendPong(ByteBuffer.wrap(new byte[] { 1 }));
+
+        count = 0;
+        while (count < 50 && client.getMsgCount() < 2) {
+            Thread.sleep(100);
+            count++;
+        }
+
+        Assert.assertEquals(2, client.getMsgCount());
+        Assert.assertFalse(client.hasFailed());
+
+        wsSession.close();
+    }
+
     @ClientEndpoint
     public static class Client {
 
@@ -122,6 +167,15 @@ public class TestClassLoader extends WebSocketBaseTest {
 
         @OnOpen
         public void onOpen(Session session) throws IOException {
+            if (Thread.currentThread().getContextClassLoader() instanceof WebappClassLoaderBase) {
+                session.getBasicRemote().sendText(PASS);
+            } else {
+                session.getBasicRemote().sendText(FAIL);
+            }
+        }
+
+        @OnMessage
+        public void onPong(@SuppressWarnings("unused") PongMessage msg, Session session) throws IOException {
             if (Thread.currentThread().getContextClassLoader() instanceof WebappClassLoaderBase) {
                 session.getBasicRemote().sendText(PASS);
             } else {
