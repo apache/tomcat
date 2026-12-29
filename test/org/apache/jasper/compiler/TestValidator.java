@@ -63,6 +63,57 @@ public class TestValidator extends TomcatBaseTest {
     }
 
     @Test
+    public void testFunctionInstanceMethod() throws Exception {
+        doTestFunctionMethod("function-instance-method.jsp", "is not static");
+    }
+
+
+    @Test
+    public void testFunctionPrivateMethod() throws Exception {
+        doTestFunctionMethod("function-private-method.jsp", "not found in class");
+    }
+
+
+    @Test
+    public void testFunctionInheritedFromNonPublicClass() throws Exception {
+        doTestFunctionMethod("function-hidden-method.jsp", "cannot be used because");
+    }
+
+
+    @Test
+    public void testFunctionNonPublicClass() throws Exception {
+        doTestFunctionMethod("function-non-public-class.jsp", "cannot be used because");
+    }
+
+
+    @Test
+    public void testFunctionInheritedStaticMethod() throws Exception {
+        getTomcatInstanceTestWebapp(false, true);
+
+        ByteChunk res = new ByteChunk();
+
+        int rc = getUrl("http://localhost:" + getPort() + "/test/jsp/parsing/function-inherited-static-method.jsp",
+                res, null);
+
+        Assert.assertEquals(HttpServletResponse.SC_OK, rc);
+        Assert.assertEquals("a", res.toString().trim());
+    }
+
+
+    private void doTestFunctionMethod(String jsp, String expected) throws Exception {
+        getTomcatInstanceTestWebapp(false, true);
+
+        ByteChunk res = new ByteChunk();
+
+        int rc = getUrl("http://localhost:" + getPort() + "/test/jsp/parsing/" + jsp, res, null);
+
+        Assert.assertEquals(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, rc);
+        String result = res.toString();
+        Assert.assertTrue(result, result.contains(expected));
+    }
+
+
+    @Test
     public void testNullIdTlv() throws Exception {
         getTomcatInstanceTestWebapp(false, true);
 
@@ -374,6 +425,47 @@ public class TestValidator extends TomcatBaseTest {
                     new ValidationMessage("123", "message with an id") };
         }
     }
+
+    public static class Functions {
+
+        public String instanceMethod(String s) {
+            return s;
+        }
+
+        public static String staticMethod(String s) {
+            return s;
+        }
+
+        @SuppressWarnings("unused")
+        private static String privateMethod(String s) {
+            return s;
+        }
+    }
+
+
+    public static class Functions2 extends Functions {
+    }
+
+
+    static class HiddenFunctions {
+
+        public static String hidden(String s) {
+            return s;
+        }
+    }
+
+
+    public static class Functions3 extends HiddenFunctions {
+    }
+
+
+    static class Functions4 {
+
+        public static String visible(String s) {
+            return s;
+        }
+    }
+
 
     public static class Echo extends TagSupport {
 
