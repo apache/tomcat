@@ -482,7 +482,7 @@ public class TestExpiresFilter extends TomcatBaseTest {
 
     @Test
     public void testAsyncExcludedResponseStatusCode() throws Exception {
-        validate(new AsyncServlet(HttpServletResponse.SC_SERVICE_UNAVAILABLE, false), null, null,
+        validate(new AsyncServlet(HttpServletResponse.SC_SERVICE_UNAVAILABLE, false), null, Boolean.FALSE,
                 HttpServletResponse.SC_SERVICE_UNAVAILABLE);
     }
 
@@ -595,17 +595,6 @@ public class TestExpiresFilter extends TomcatBaseTest {
                 }
             }
 
-            if (expectedMaxAgeInSeconds == null) {
-                Assert.assertTrue(
-                        "actualMaxAgeInSeconds [" + actualMaxAgeInSeconds +
-                                "] should be null or 'no-store' should be set",
-                        actualMaxAgeInSeconds == null ||
-                                (cacheControlHeader != null && cacheControlHeader.contains("no-store")));
-                return;
-            }
-
-            Assert.assertNotNull(actualMaxAgeInSeconds);
-
             if (expectedExpires != null) {
                 if (expectedExpires.booleanValue()) {
                     // Expires is expected and should be greater than date
@@ -619,6 +608,17 @@ public class TestExpiresFilter extends TomcatBaseTest {
                     Assert.assertNull(responseHeaders.get("Expires"));
                 }
             }
+
+            if (expectedMaxAgeInSeconds == null) {
+                Assert.assertTrue(
+                        "actualMaxAgeInSeconds [" + actualMaxAgeInSeconds +
+                                "] should be null or 'no-store' should be set",
+                        actualMaxAgeInSeconds == null ||
+                                (cacheControlHeader != null && cacheControlHeader.contains("no-store")));
+                return;
+            }
+
+            Assert.assertNotNull(actualMaxAgeInSeconds);
 
             String contentType = getSingleHeader("Content-Type", responseHeaders);
 
