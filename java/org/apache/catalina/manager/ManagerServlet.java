@@ -1116,7 +1116,12 @@ public class ManagerServlet extends HttpServlet implements ContainerServlet {
                         return;
                     }
                     context.reload();
-                    writer.println(smClient.getString("managerServlet.reloaded", cn.getDisplayName()));
+                    // A failed restart is logged by the context rather than thrown
+                    if (context.getState().isAvailable()) {
+                        writer.println(smClient.getString("managerServlet.reloaded", cn.getDisplayName()));
+                    } else {
+                        writer.println(smClient.getString("managerServlet.startFailed", cn.getDisplayName()));
+                    }
                 } finally {
                     removeServiced(name);
                 }
