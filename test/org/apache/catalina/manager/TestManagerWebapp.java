@@ -27,6 +27,7 @@ import java.io.StringWriter;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
@@ -683,6 +684,47 @@ public class TestManagerWebapp extends TomcatBaseTest {
         Assert.assertTrue(result, result.startsWith("OK - "));
         result = managerRequest(base + "deploy?path=/tagged&tag=v1", "GET", authorization, null);
         Assert.assertTrue(result, result.startsWith("OK - "));
+
+        tomcat.stop();
+    }
+
+
+    @Test
+    public void testReloadFailure() throws Exception {
+        ignoreTearDown = true;
+        Tomcat tomcat = getTomcatInstance();
+        tomcat.setAddDefaultWebXmlToWebapp(false);
+        tomcat.addUser("admin", "sekr3t");
+        tomcat.addRole("admin", "manager-script");
+
+        File webappDir = new File(getBuildDirectory(), "webapps");
+        File appDir = new File(webappDir, "manager");
+        Context managerCtx = tomcat.addWebapp(null, "/manager", appDir.getAbsolutePath());
+
+        // Add host config otherwise there's no JMX deployer bean
+        managerCtx.getParent().addLifecycleListener(new HostConfig());
+        ((Host) managerCtx.getParent()).setAutoDeploy(false);
+
+        Context ctx = tomcat.addContext("/failreload", null);
+        AtomicBoolean fail = new AtomicBoolean();
+        // Fail the configuration of the context, as an invalid web.xml would
+        ctx.addLifecycleListener(event -> {
+            if (fail.get() && Lifecycle.CONFIGURE_START_EVENT.equals(event.getType())) {
+                ((Context) event.getLifecycle()).setConfigured(false);
+            }
+        });
+
+        tomcat.start();
+
+        String authorization = (new BasicAuthHeader("Basic", "admin", "sekr3t")).getHeader().toString();
+        String url = "http://localhost:" + getPort() + "/manager/text/reload?path=/failreload";
+
+        String result = managerRequest(url, "GET", authorization, null);
+        Assert.assertTrue(result, result.startsWith("OK - "));
+
+        fail.set(true);
+        result = managerRequest(url, "GET", authorization, null);
+        Assert.assertTrue(result, result.startsWith("FAIL - "));
 
         tomcat.stop();
     }
