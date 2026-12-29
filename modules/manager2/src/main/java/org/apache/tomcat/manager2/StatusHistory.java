@@ -59,13 +59,23 @@ public final class StatusHistory {
     public static final long DEFAULT_WINDOW_MS = 10 * 60 * 1000;
 
 
+    /**
+     * For how long a pool has to be without a free thread, in milliseconds, before that is a problem and not only a
+     * moment with many requests.
+     */
+    private static final long BUSY_MS = 10000;
+
+
     private final long tickMs;
 
     private final long windowMs;
 
     private final Deque<Sample> samples = new ArrayDeque<>();
 
-    private List<Map<String, Object>> latestApps = List.of();
+    /**
+     * The thread pools without a free thread in the last sample, by the pool.
+     */
+    private Map<Object, BusyPool> busyPools = Map.of();
 
     private long previousTs = -1;
 
@@ -137,6 +147,7 @@ public final class StatusHistory {
         long threadsMax = 0;
         boolean threadsCounted = false;
         Set<Object> pools = new HashSet<>();
+        Map<Object, BusyPool> busy = new LinkedHashMap<>();
         long count = 0;
         long errors = 0;
         long bytesSent = 0;
@@ -147,11 +158,19 @@ public final class StatusHistory {
                 if (connector == null) {
                     continue;
                 }
-                if (connector.get("threads") instanceof Map<?, ?> threads &&
-                        (threads.get("pool") == null || pools.add(threads.get("pool")))) {
-                    threadsMax += asLong(threads.get("max"));
-                    threadsBusy += asLong(threads.get("busy"));
-                    threadsCounted = threadsCounted || threads.get("busy") != null;
+                if (connector.get("threads") instanceof Map<?, ?> threads) {
+                    if (threads.get("pool") == null || pools.add(threads.get("pool"))) {
+                        threadsMax += asLong(threads.get("max"));
+                        threadsBusy += asLong(threads.get("busy"));
+                        threadsCounted = threadsCounted || threads.get("busy") != null;
+                    }
+                    long max = asLong(threads.get("max"));
+                    if (max > 0 && asLong(threads.get("busy")) >= max) {
+                        Object pool = threads.get("pool") != null ? threads.get("pool") : connector.get("name");
+                        BusyPool before = busyPools.get(pool);
+                        busy.computeIfAbsent(pool, p -> new BusyPool(max, before != null ? before.since : ts,
+                                new ArrayList<>())).connectors.add(String.valueOf(connector.get("name")));
+                    }
                 }
                 if (connector.get("requests") instanceof Map<?, ?> requests) {
                     count += asLong(requests.get("count"));
@@ -162,14 +181,14 @@ public final class StatusHistory {
             }
         }
 
+        busyPools = busy;
+
         long sessions = 0;
-        List<Map<String, Object>> apps = new ArrayList<>();
         if (snap.get("apps") instanceof List<?> appList) {
             for (Object app : appList) {
                 Map<String, Object> appMap = asMap(app);
                 if (appMap != null) {
                     sessions += asLong(appMap.get("activeSessions"));
-                    apps.add(appMap);
                 }
             }
         }
@@ -223,13 +242,31 @@ public final class StatusHistory {
             previousBytesSent = bytesSent;
             previousBytesReceived = bytesReceived;
         }
-        latestApps = apps;
     }
 
 
     /**
-     * Build the JSON payload served by {@code GET /api/status/history}: the configuration ({@code windowMs},
-     * {@code tickMs}), the samples of the current window (oldest first) and the application list of the latest sample.
+     * The pools of threads that have had no free thread for at least ten seconds: new requests have to wait.
+     *
+     * @return for each of them the names of its {@code connectors} and how many threads it can have ({@code max})
+     */
+    synchronized List<Map<String, Object>> busyPools() {
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (BusyPool pool : busyPools.values()) {
+            if (samples.peekLast().ts - pool.since >= BUSY_MS) {
+                Map<String, Object> json = new LinkedHashMap<>();
+                json.put("connectors", List.copyOf(pool.connectors));
+                json.put("max", Long.valueOf(pool.max));
+                result.add(json);
+            }
+        }
+        return result;
+    }
+
+
+    /**
+     * Build the JSON of the samples for {@code GET /api/status/history}: the configuration ({@code windowMs},
+     * {@code tickMs}) and the samples of the current window (oldest first).
      *
      * @return the payload
      */
@@ -245,7 +282,7 @@ public final class StatusHistory {
      *
      * @param since the time of the last sample that the client has, or 0 for all samples of the window
      *
-     * @return the settings of the history, the samples and the applications
+     * @return the settings of the history and the samples
      */
     public synchronized Map<String, Object> payload(long since) {
         Map<String, Object> result = new LinkedHashMap<>();
@@ -258,8 +295,18 @@ public final class StatusHistory {
             }
         }
         result.put("samples", json);
-        result.put("apps", latestApps);
         return result;
+    }
+
+
+    /**
+     * A pool of threads that has no free thread.
+     *
+     * @param max        how many threads it can have
+     * @param since      the time of the first sample in a row that found it so
+     * @param connectors the names of the connectors that use it
+     */
+    private record BusyPool(long max, long since, List<String> connectors) {
     }
 
 

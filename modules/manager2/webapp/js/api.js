@@ -1,376 +1,246 @@
 /*
  * Licensed to the Apache Software Foundation (ASF) under one or more
- * contributor license agreements.  See the NOTICE file distributed with
- * this work for additional information regarding copyright ownership.
- * The ASF licenses this file to You under the Apache License, Version 2.0
- * (the "License"); you may not use this file except in compliance with
- * the License.  You may obtain a copy of the License at
+ *  contributor license agreements.  See the NOTICE file distributed with
+ *  this work for additional information regarding copyright ownership.
+ *  The ASF licenses this file to You under the Apache License, Version 2.0
+ *  (the "License"); you may not use this file except in compliance with
+ *  the License.  You may obtain a copy of the License at
  *
- *     http://www.apache.org/licenses/LICENSE-2.0
+ *      http://www.apache.org/licenses/LICENSE-2.0
  *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
  */
 
-import { appUrl } from './config.js';
-import { t } from './i18n.js';
+// Base path of the web application, derived from the location of this
+// script so the webapp can be deployed under any context path.
+// e.g. this file lives at {context}/js/api.js -> BASE = {context}
+export const BASE = new URL('.', import.meta.url).pathname.replace(/js\/$/, '').replace(/\/$/, '');
 
-export { BASE } from './config.js';
+import { t } from './i18n.js';
+import { hasUnsent, pageEnd } from './page.js';
 
 let csrfToken = null;
-let redirected = false;
-let authenticationFailed = false;
 
-const BOUNCE_GUARD_MS = 8000;
-const BOUNCE_GUARD_KEY = 'manager2.authBounce';
-
-export class ApiError extends Error {
-  constructor(message, { status = 0, code = null, auth = false } = {}) {
-    super(message);
-    this.name = 'ApiError';
-    this.status = status;
-    this.code = code;
-    this.auth = auth;
-  }
-}
-
-export class AuthError extends ApiError {
-  constructor() {
-    super(t('manager2.ui.api.unauthenticated'), { status: 401, code: 'UNAUTHENTICATED', auth: true });
-    this.name = 'AuthError';
-  }
-}
-
-export function isAuthError(error) {
-  return error instanceof AuthError || Boolean(error && error.auth);
-}
-
-export function isPage(contentType, text) {
-  return (contentType || '').toLowerCase().includes('text/html')
-      || /^\s*<!DOCTYPE/i.test(text || '')
-      || /^\s*<html/i.test(text || '');
-}
-
-function rememberToken(response) {
-  const token = response.headers.get('X-CSRF-Token');
-  if (token) csrfToken = token;
-}
-
-function authenticationRequired() {
-  redirectToLogin();
-  throw new AuthError();
-}
-
-export function isAuthenticationFailed() {
-  return authenticationFailed;
-}
-
-export function resetAuthenticationState() {
-  redirected = false;
-  authenticationFailed = false;
-}
-
-async function errorFromResponse(response, text) {
-  let data = null;
-  try {
-    data = text ? JSON.parse(text) : null;
-  } catch (error) {
-    data = null;
-  }
-  let message = data && data.message ? data.message : t('manager2.ui.api.requestFailed', response.status);
-  if (response.status === 403 && !data) message = t('manager2.ui.api.forbidden');
-  return new ApiError(message, {
-    status: response.status,
-    code: data && data.error ? data.error : null,
-  });
-}
-
-function parseBody(text) {
-  if (!text) return null;
-  try {
-    return JSON.parse(text);
-  } catch (error) {
-    // A few diagnostic endpoints intentionally return text. Returning the
-    // text here keeps the client useful without weakening error handling.
-    return text;
-  }
-}
-
-function linkedRequestSignal(externalSignal, timeoutMs) {
-  const controller = new AbortController();
-  let removeExternalListener = () => {};
-  if (externalSignal) {
-    if (externalSignal.aborted) controller.abort();
-    else {
-      const abort = () => controller.abort();
-      externalSignal.addEventListener('abort', abort, { once: true });
-      removeExternalListener = () => externalSignal.removeEventListener('abort', abort);
-    }
-  }
-  const timer = timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : 0;
-  return {
-    signal: controller.signal,
-    timedOut: () => controller.signal.aborted && !(externalSignal && externalSignal.aborted),
-    cancel: () => {
-      if (timer) clearTimeout(timer);
-      removeExternalListener();
-    },
-  };
-}
+// How long a page waits for an answer. Without an end, a request that is never answered left the page empty for good.
+const ANSWER_MS = 30000;
 
 /**
- * Perform an API request. `options.signal` is normally the PageLifecycle
- * signal, so leaving a page also cancels its in-flight request.
+ * What the account can do, as far as a page has to know: `manage` is whether it can do more than look at the status
+ * of the server. What an account can never use is left out of the pages. The server decides about each request, all
+ * the same.
  */
-export async function api(method, path, body, options = {}) {
-  method = method.toUpperCase();
-  const headers = new Headers(options.headers || {});
-  headers.set('Accept', 'application/json');
-  const multipart = typeof FormData !== 'undefined' && body instanceof FormData;
-  if (body !== undefined && body !== null && !multipart) headers.set('Content-Type', 'application/json');
+export const account = { manage: false };
+
+/**
+ * Perform a JSON API request.
+ * <p>
+ * What a page asks for ends with the page: a browser has only a few connections to a server, and the next page had to
+ * wait for the answers that nobody wanted any more. Whoever asked gets no answer then, neither a result nor an error.
+ * A change is never given up. The server makes it whether or not somebody waits, and it can take long: some
+ * applications need minutes to start.
+ *
+ * @param {string} method HTTP method
+ * @param {string} path   API path, e.g. /api/apps
+ * @param {object|FormData} [body] JSON body or multipart data
+ * @param {boolean} [again] whether this is the second try with the token of a new session
+ * @returns {Promise<object|string>} parsed JSON payload (or raw text for
+ *          endpoints that return plain text)
+ */
+export async function api(method, path, body, again = false) {
+  const headers = { Accept: 'application/json' };
+
+  if (body instanceof FormData) {
+    // multipart: the browser sets the content type with the boundary
+  } else if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
   if (method !== 'GET' && method !== 'HEAD') {
-    if (!csrfToken) throw new ApiError(t('manager2.ui.api.csrfTokenMissing'));
-    headers.set('X-CSRF-Token', csrfToken);
+    if (!csrfToken) {
+      throw new Error(t('manager2.ui.api.csrfTokenMissing'));
+    }
+    headers['X-CSRF-Token'] = csrfToken;
   }
 
   let payload;
-  if (multipart) payload = body;
-  else if (body !== undefined && body !== null) payload = JSON.stringify(body);
+  if (body instanceof FormData) {
+    payload = body;
+  } else if (body !== undefined) {
+    payload = JSON.stringify(body);
+  }
 
-  const request = linkedRequestSignal(options.signal,
-      options.timeoutMs === undefined ? 30000 : options.timeoutMs);
-  let response;
+  const page = pageEnd();
+  const reads = method === 'GET';
+  let resp;
   let text;
   try {
-    response = await fetch(appUrl(path), {
+    resp = await fetch(BASE + path, {
       method,
       headers,
       body: payload,
       credentials: 'same-origin',
-      signal: request.signal,
+      signal: reads ? AbortSignal.any([page, AbortSignal.timeout(ANSWER_MS)]) : null,
     });
-    rememberToken(response);
-    text = await response.text();
-  } catch (error) {
-    if (request.timedOut()) {
-      throw new ApiError(t('manager2.ui.api.requestTimeout'), { code: 'TIMEOUT' });
-    }
-    throw error;
-  } finally {
-    request.cancel();
+    text = await resp.text();
+  } catch (err) {
+    if (reads && page.aborted) return new Promise(() => {});
+    // The browser says "Failed to fetch", or something else that is not for a reader.
+    throw new Error(err.name === 'TimeoutError' ? t('manager2.ui.api.noAnswer', ANSWER_MS / 1000)
+        : t('manager2.ui.api.unreachable'));
   }
 
-  if (response.redirected || response.status === 401) authenticationRequired();
-  const html = isPage(response.headers.get('Content-Type'), text);
-  if (!response.ok) throw await errorFromResponse(response, text);
-  // FORM authentication forwards to the login page with status 200. An API
-  // never returns HTML, so this is always an expired session, not data.
-  if (html) authenticationRequired();
-  if (options.responseType === 'text') return text;
-  return parseBody(text);
+  const token = resp.headers.get('X-CSRF-Token');
+  if (token) {
+    csrfToken = token;
+  }
+
+  // Unauthenticated: the container redirected to the login page, or the
+  // response is a 401.
+  if (resp.redirected || resp.status === 401) {
+    return signedOut();
+  }
+
+  const isHtml = isPage(resp.headers.get('Content-Type'), text);
+
+  // Error (4xx/5xx): surface the message to the page. Even when the error
+  // body is HTML (the container's error page), this is not an
+  // unauthenticated condition and must not trigger a login redirect.
+  if (!resp.ok) {
+    let data = null;
+    try {
+      data = JSON.parse(text);
+    } catch (e) {
+      data = null;
+    }
+    // The operations of the classic manager begin the reason with a mark for scripts, which is not for a reader.
+    let message = (data && data.message && data.message.replace(/^FAIL - /gm, ''))
+        || t('manager2.ui.api.requestFailed', resp.status);
+    if (resp.status === 403 && !data) {
+      // The container's HTML 403 page: the signed-in account lacks the
+      // role required for this endpoint (e.g. manager-status on a
+      // manager-gui-only API).
+      message = t('manager2.ui.api.forbidden');
+    }
+    // The session is another one than before: somebody has signed in again in another tab, to go on here (see
+    // signedOut). The answer has brought the token of that session.
+    if (!again && data && data.error === 'CSRF') return api(method, path, body, true);
+    const err = new Error(message);
+    err.code = data && data.error;
+    err.status = resp.status;
+    err.data = data;
+    throw err;
+  }
+
+  // Unauthenticated: with FORM authentication the container does not answer
+  // a 401, it forwards the request to the login page, so the response is a
+  // 200 with the login page HTML instead of JSON (the API servlets only
+  // ever produce JSON, so a 200 HTML response can only be the login page).
+  if (isHtml) {
+    return signedOut();
+  }
+
+  let data = null;
+  try {
+    data = JSON.parse(text);
+  } catch (e) {
+    data = null;
+  }
+
+  return data !== null ? data : text;
 }
 
-export function get(path, options = {}) {
-  return api('GET', path, undefined, options);
+/**
+ * Whether an answer is a page and not data. The API only ever answers with JSON, so a page that comes back with
+ * the status of a success can only be the login page, which the server shows in place of any answer when nobody is
+ * signed in.
+ *
+ * @param {string|null} contentType the Content-Type of the answer
+ * @param {string} text the body of the answer
+ * @returns {boolean} true for an HTML page
+ */
+export function isPage(contentType, text) {
+  return (contentType || '').toLowerCase().includes('text/html')
+      || /^\s*<!DOCTYPE/i.test(text)
+      || /^\s*<html/i.test(text);
+}
+
+/**
+ * Nobody is signed in any more: the browser is sent to the login page, and whoever asked gets no answer, neither
+ * a result nor an error. The page is on its way out. An error at this point was shown by every page the way it
+ * shows a request that failed, with the one word "unauthenticated" as its message, until the login page came.
+ * <p>
+ * The page stays when something on it would be lost: a text that somebody had worked on for longer than the session
+ * lasts was gone at the moment it was to be saved.
+ *
+ * @returns {Promise<never>} a promise that is never settled, or one with the error that says what to do
+ */
+export function signedOut() {
+  if (hasUnsent()) return Promise.reject(new Error(t('manager2.ui.api.signedOut')));
+  redirectToLogin();
+  return new Promise(() => {});
 }
 
 export function getCsrfToken() {
   return csrfToken;
 }
 
+/**
+ * Update the CSRF token (used by XHR-based uploads, which cannot go
+ * through fetch()).
+ */
 export function setCsrfToken(token) {
-  csrfToken = token || null;
+  csrfToken = token;
 }
 
-/** Keep the old helper available to callers which used the original client. */
-export function signedOut() {
-  authenticationFailed = true;
-  redirectToLogin();
-  return Promise.reject(new AuthError());
-}
+/**
+ * Fetch and parse a JSON API endpoint (GET).
+ */
+export const get = (path) => api('GET', path);
 
-/** Send the browser through FORM authentication without losing the deep link. */
+let redirected = false;
+
+const BOUNCE_GUARD_MS = 8000;
+const BOUNCE_GUARD_KEY = 'manager2.authBounce';
+
+/**
+ * Send the browser to the login page while preserving the current page.
+ * <p>
+ * A full navigation to the current URL is performed: the server gates every
+ * page (see HomeServlet) and shows the login page at that same URL, so a
+ * successful login returns the user to exactly the page they were on
+ * (instead of dropping them at the application root).
+ * <p>
+ * A short guard against reload loops: if authentication keeps failing
+ * (e.g. bad credentials), the second bounce within the guard window is
+ * suppressed so the browser does not spin in a reload cycle.
+ */
 export function redirectToLogin() {
-  authenticationFailed = true;
-  if (redirected) return;
+  if (redirected) {
+    return;
+  }
   redirected = true;
   let last = 0;
   try {
     last = Number(window.sessionStorage.getItem(BOUNCE_GUARD_KEY)) || 0;
-    window.sessionStorage.setItem(BOUNCE_GUARD_KEY, String(Date.now()));
-  } catch (error) {
-    // Storage can be unavailable in a locked-down browser. The in-memory
-    // guard still prevents a loop for this document.
+  } catch (e) {
+    // sessionStorage unavailable: bounce once, guarded by 'redirected'
   }
   const now = Date.now();
-  if (now - last < BOUNCE_GUARD_MS) {
-    window.location.replace(appUrl('/'));
-  } else {
-    window.location.assign(window.location.href);
-  }
-}
-
-/**
- * Download a file without ever saving an HTML login/error page as the file.
- * The caller supplies the desired filename; the server remains authoritative
- * for the actual bytes.
- */
-export async function download(path, filename, options = {}) {
-  const request = linkedRequestSignal(options.signal,
-      options.timeoutMs === undefined ? 0 : options.timeoutMs);
-  let response;
-  let blob;
   try {
-    response = await fetch(appUrl(path), { credentials: 'same-origin', signal: request.signal });
-    rememberToken(response);
-    const contentType = response.headers.get('Content-Type') || '';
-    if (response.redirected || response.status === 401) {
-      if (response.body && typeof response.body.cancel === 'function') {
-        try {
-          await response.body.cancel();
-        } catch (error) {
-          // The redirect is handled below even when the body cannot be cancelled.
-        }
-      }
-      authenticationRequired();
-    }
-    if (!response.ok) {
-      throw await errorFromResponse(response, await response.text());
-    }
-    const reader = response.body && typeof response.body.getReader === 'function'
-        ? response.body.getReader() : null;
-    if (!reader) {
-      const buffer = await response.arrayBuffer();
-      const prefix = new TextDecoder().decode(buffer.slice(0, 512));
-      if (isPage(contentType, prefix)) authenticationRequired();
-      // Keep the original bytes. Decoding and re-encoding a log as text could
-      // change a non-UTF-8 file or a file containing a BOM.
-      blob = new Blob([buffer], { type: contentType || 'application/octet-stream' });
-    } else {
-      // Read the prefix before turning the chunks into a Blob so a login or
-      // error page is never saved as a log file. The original chunks are kept
-      // intact, and no whole-file ArrayBuffer copy is needed.
-      const chunks = [];
-      let prefixBytes = new Uint8Array(0);
-      let prefixChecked = false;
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value && value.length > 0) chunks.push(value);
-        if (!prefixChecked && value && value.length > 0) {
-          const remaining = 512 - prefixBytes.length;
-          if (remaining > 0) {
-            const part = value.length > remaining ? value.subarray(0, remaining) : value;
-            const merged = new Uint8Array(prefixBytes.length + part.length);
-            merged.set(prefixBytes);
-            merged.set(part, prefixBytes.length);
-            prefixBytes = merged;
-          }
-          if (prefixBytes.length >= 512) {
-            prefixChecked = true;
-            if (isPage(contentType, new TextDecoder().decode(prefixBytes))) {
-              try {
-                await reader.cancel();
-              } catch (error) {
-                // The authentication response still takes precedence.
-              }
-              authenticationRequired();
-            }
-          }
-        }
-      }
-      if (!prefixChecked && isPage(contentType, new TextDecoder().decode(prefixBytes))) {
-        authenticationRequired();
-      }
-      blob = new Blob(chunks, { type: contentType || 'application/octet-stream' });
-    }
-  } catch (error) {
-    if (request.timedOut()) throw new ApiError(t('manager2.ui.api.requestTimeout'), { code: 'TIMEOUT' });
-    throw error;
-  } finally {
-    request.cancel();
+    window.sessionStorage.setItem(BOUNCE_GUARD_KEY, String(now));
+  } catch (e) {
+    // ignore
   }
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename || path.split('/').pop() || 'download';
-  anchor.hidden = true;
-  document.body.append(anchor);
-  anchor.click();
-  anchor.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-/**
- * Multipart upload with progress. XHR is intentionally used here: fetch does
- * not expose upload progress in all supported browsers. Authentication and
- * response parsing follow the same rules as api().
- */
-export function uploadWithProgress(path, formData, onProgress, options = {}) {
-  return new Promise((resolve, reject) => {
-    if (!csrfToken) {
-      reject(new ApiError(t('manager2.ui.api.csrfTokenMissing')));
-      return;
-    }
-    if (options.signal && options.signal.aborted) {
-      reject(new ApiError(t('manager2.ui.common.cancel'), { status: 0 }));
-      return;
-    }
-    const xhr = new XMLHttpRequest();
-    const abort = () => xhr.abort();
-    const removeAbortListener = () => {
-      if (options.signal) options.signal.removeEventListener('abort', abort);
-    };
-    xhr.open('POST', appUrl(path));
-    // Large uploads over slow links must not be cut off by a fixed total
-    // timeout. Callers can opt into one explicitly by passing timeoutMs.
-    xhr.timeout = options.timeoutMs === undefined ? 0 : options.timeoutMs;
-    xhr.responseType = 'text';
-    xhr.setRequestHeader('Accept', 'application/json');
-    xhr.setRequestHeader('X-CSRF-Token', csrfToken);
-    if (options.signal) options.signal.addEventListener('abort', abort, { once: true });
-    xhr.addEventListener('loadend', removeAbortListener);
-    xhr.upload.addEventListener('progress', (event) => {
-      if (event.lengthComputable && onProgress) onProgress(Math.round(event.loaded / event.total * 100));
-    });
-    xhr.addEventListener('load', () => {
-      const token = xhr.getResponseHeader('X-CSRF-Token');
-      if (token) csrfToken = token;
-      const text = xhr.responseText || '';
-      const html = isPage(xhr.getResponseHeader('Content-Type'), text);
-      if (xhr.status === 401 || (xhr.status >= 200 && xhr.status < 300 && html)) {
-        redirectToLogin();
-        reject(new AuthError());
-        return;
-      }
-      if (xhr.status === 403 && html) {
-        reject(new ApiError(t('manager2.ui.api.forbidden'), { status: xhr.status, code: 'FORBIDDEN' }));
-        return;
-      }
-      let data = null;
-      try {
-        data = text ? JSON.parse(text) : null;
-      } catch (error) {
-        data = null;
-      }
-      if (xhr.status < 200 || xhr.status >= 300) {
-        const message = data && data.message ? data.message : t('manager2.ui.apps.uploadFailedStatus', xhr.status);
-        reject(new ApiError(message, { status: xhr.status, code: data && data.error }));
-        return;
-      }
-      resolve(data !== null ? data : text);
-    });
-    xhr.addEventListener('timeout', () => reject(new ApiError(t('manager2.ui.api.requestTimeout'), { code: 'TIMEOUT' })));
-    xhr.addEventListener('error', () => reject(new ApiError(t('manager2.ui.apps.uploadNetworkError'))));
-    xhr.addEventListener('abort', () => reject(new ApiError(t('manager2.ui.common.cancel'), { status: 0 })));
-    try {
-      xhr.send(formData);
-    } catch (error) {
-      removeAbortListener();
-      reject(error);
-    }
-  });
+  if (now - last < BOUNCE_GUARD_MS) {
+    // Authentication failed again right after a bounce: the reload of the
+    // current page did not help. Fall back to the application root, which
+    // always renders the login page (a blank shell would otherwise leave
+    // the user without a way to sign in).
+    window.location.replace(BASE + '/');
+    return;
+  }
+  window.location.assign(window.location.href);
 }

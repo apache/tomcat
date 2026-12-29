@@ -24,6 +24,8 @@ import java.net.Socket;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.junit.Assert;
 import org.junit.Test;
@@ -37,12 +39,15 @@ import org.apache.catalina.LifecycleEvent;
 import org.apache.catalina.LifecycleListener;
 import org.apache.catalina.LifecycleState;
 import org.apache.catalina.Wrapper;
+import org.apache.catalina.connector.Connector;
 import org.apache.catalina.core.StandardContext;
 import org.apache.catalina.core.StandardHost;
 import org.apache.catalina.core.StandardThreadExecutor;
 import org.apache.catalina.realm.CombinedRealm;
 import org.apache.catalina.startup.SimpleHttpClient;
 import org.apache.catalina.startup.Tomcat;
+import org.apache.coyote.ajp.AbstractAjpProtocol;
+import org.apache.coyote.http11.Http11NioProtocol;
 
 /**
  * Structural changes through the manager2 configuration API: adding and removing child components of every
@@ -526,19 +531,78 @@ public class TestManager2ConfigChildren extends Manager2ConfigTestBase {
 
         String serviceId = (String) firstChildOfType(fetchTree(client), "service").get("id");
 
-        // An AJP connector binds its port when it is initialized and then
-        // refuses to start without a secret, which cannot be given here.
+        // This connector binds its port when it is initialized and then does not start.
         int port = freePort();
-        request(client, "POST", MANAGER2 + "/api/config/child", token, "{\"parent\":\"" + serviceId +
-                "\",\"type\":\"connector\",\"protocol\":\"AJP/1.3\",\"port\":" + port + "}", 400);
-        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"START_FAILED\""));
+        long before = countChildrenOfType(firstChildOfType(fetchTree(client), "service"), "connector");
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + serviceId + "\",\"type\":\"connector\",\"protocol\":\"" +
+                        ProtocolThatDoesNotStart.class.getName() + "\",\"port\":" + port + "}", 400);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"error\":\"START_FAILED\""));
+        Assert.assertTrue("The port was not bound: the test shows nothing", ProtocolThatDoesNotStart.wasBound);
 
         // The connector is not part of the service and does not keep the port.
-        Assert.assertNull(findChild(firstChildOfType(fetchTree(client), "service"), "connector",
-                "AJP/1.3 (port " + port + ")"));
+        Assert.assertEquals(before,
+                countChildrenOfType(firstChildOfType(fetchTree(client), "service"), "connector"));
         Assert.assertFalse("The port of the connector that was not added still accepts connections",
                 acceptsConnections(port));
 
+        client.disconnect();
+    }
+
+
+    /** A connector for this protocol is initialized, which binds its port, and does not start. */
+    public static class ProtocolThatDoesNotStart extends Http11NioProtocol {
+
+        private static volatile boolean wasBound = false;
+
+        @Override
+        public void start() throws Exception {
+            wasBound = acceptsConnections(getPort());
+            throw new IllegalStateException("This protocol does not start.");
+        }
+    }
+
+
+    @Test
+    public void testAjpConnectorNeedsASecret() throws Exception {
+        setup();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+        String serviceId = (String) firstChildOfType(fetchTree(client), "service").get("id");
+
+        // Tomcat does not start an AJP connector without a secret. The answer says what is missing, and not only that
+        // the connector could not be started.
+        int port = freePort();
+        String add = "{\"parent\":\"" + serviceId + "\",\"type\":\"connector\",\"protocol\":\"AJP/1.3\",\"port\":" + port;
+        for (String without : new String[] { "}", ",\"secret\":\"\"}" }) {
+            request(client, "POST", MANAGER2 + "/api/config/child", token, add + without, 400);
+            Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("needs a secret"));
+        }
+        Assert.assertFalse(acceptsConnections(port));
+
+        request(client, "POST", MANAGER2 + "/api/config/child", token, add + ",\"secret\":\"known-to-both\"}", 200);
+        Assert.assertFalse("The secret is in the answer", client.getResponseBody().contains("known-to-both"));
+        Assert.assertTrue(acceptsConnections(port));
+        AbstractAjpProtocol<?> ajp = null;
+        for (Connector connector : getTomcatInstance().getService().findConnectors()) {
+            if (connector.getProtocolHandler() instanceof AbstractAjpProtocol<?> found) {
+                ajp = found;
+            }
+        }
+        Assert.assertNotNull(ajp);
+        Assert.assertTrue("The connector takes requests without a secret", ajp.getSecretRequired());
+        // It is written: Tomcat does not start the connector with a file that does not have it.
+        requestRaw(client, "GET", MANAGER2 + "/api/config/store/preview", 200);
+        String xml = (String) parseObject(client.getResponseBody()).get("xml");
+        Matcher written = Pattern.compile("<Connector [^>]*port=\"" + port + "\"[^>]*>").matcher(xml);
+        Assert.assertTrue(xml, written.find());
+        Assert.assertTrue(written.group(), written.group().contains("secret=\"known-to-both\""));
+
+        remove(client, token, (String) findChild(firstChildOfType(fetchTree(client), "service"), "connector",
+                "AJP/1.3 (port " + port + ")").get("id"), 200);
         client.disconnect();
     }
 

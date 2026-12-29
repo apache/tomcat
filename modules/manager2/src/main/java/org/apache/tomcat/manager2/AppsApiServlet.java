@@ -30,12 +30,12 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import jakarta.servlet.http.Part;
 
-import org.apache.catalina.Container;
 import org.apache.catalina.Context;
 import org.apache.catalina.Session;
 import org.apache.catalina.manager.HTMLManagerServlet;
@@ -55,6 +55,26 @@ public class AppsApiServlet extends HTMLManagerServlet {
 
     @Serial
     private static final long serialVersionUID = 1L;
+
+    private transient StartFailures startFailures;
+
+
+    @Override
+    public void init() throws ServletException {
+        super.init();
+        startFailures = new StartFailures(host);
+        startFailures.watch();
+    }
+
+
+    @Override
+    public void destroy() {
+        if (startFailures != null) {
+            startFailures.unwatch();
+            startFailures = null;
+        }
+        super.destroy();
+    }
 
 
     @Override
@@ -80,11 +100,11 @@ public class AppsApiServlet extends HTMLManagerServlet {
         } else if (path.matches("/api/apps/.+/sessions/[^/]+")) {
             handleSessionDetail(request, response, contextName(request));
         } else if (path.equals("/api/ssl/ciphers")) {
-            Api.json(response, getConnectorCiphers(legacySm(request)));
+            Api.json(response, TlsConnectors.describe(host, TlsConnectors.Part.CIPHERS, legacySm(request)));
         } else if (path.equals("/api/ssl/certs")) {
-            Api.json(response, getConnectorCerts(legacySm(request)));
+            Api.json(response, TlsConnectors.describe(host, TlsConnectors.Part.CERTIFICATES, legacySm(request)));
         } else if (path.equals("/api/ssl/trusted")) {
-            Api.json(response, getConnectorTrustedCerts(legacySm(request)));
+            Api.json(response, TlsConnectors.describe(host, TlsConnectors.Part.TRUSTED, legacySm(request)));
         } else if (path.equals("/api/leaks")) {
             // Looking for leaks runs a full garbage collection: it is asked for with a POST, as in the classic
             // manager, and so with the token of the session.
@@ -238,16 +258,14 @@ public class AppsApiServlet extends HTMLManagerServlet {
 
     private List<Map<String, Object>> apps() {
         List<Map<String, Object>> result = new ArrayList<>();
-        Container[] children = host.findChildren();
-        for (Container child : children) {
-            Context context = (Context) child;
-            Map<String, Object> app = new LinkedHashMap<>();
-            app.put("host", host.getName());
-            app.put("path", context.getPath());
-            app.put("displayName", context.getDisplayName());
-            app.put("version", context.getWebappVersion());
+        for (Context context : StatusSnapshot.applications(host)) {
+            Map<String, Object> app = StatusSnapshot.nameOf(host, context);
             app.put("docBase", context.getDocBase());
             app.put("available", Boolean.valueOf(context.getState().isAvailable()));
+            app.put("state", startFailures.stateOf(context));
+            if (startFailures.isFailed(context)) {
+                app.put("log", StartFailures.log(host, context));
+            }
             org.apache.catalina.Manager manager = context.getManager();
             if (manager != null) {
                 app.put("sessions", Integer.valueOf(manager.getActiveSessions()));
@@ -264,12 +282,6 @@ public class AppsApiServlet extends HTMLManagerServlet {
             app.put("self", Boolean.valueOf(context.getName().equals(this.context.getName())));
             result.add(app);
         }
-        // By path, and the versions of an application by version: an order that does not change from one request to
-        // the next.
-        result.sort((a, b) -> {
-            int byPath = String.valueOf(a.get("path")).compareTo(String.valueOf(b.get("path")));
-            return byPath != 0 ? byPath : String.valueOf(a.get("version")).compareTo(String.valueOf(b.get("version")));
-        });
         return result;
     }
 
@@ -277,13 +289,13 @@ public class AppsApiServlet extends HTMLManagerServlet {
     private void handleLifecycle(HttpServletRequest request, HttpServletResponse response, ContextName cn,
             String action) throws IOException {
         try {
-            if (applicationOf(cn, response) == null) {
+            Context application = applicationOf(cn, response);
+            if (application == null) {
                 return;
             }
             // An application that is not running cannot be reloaded. Asked to, the inherited operation answers with
             // the exception it ran into, class name and all.
-            if ("reload".equals(action) && host.findChild(cn.getName()) instanceof Context stoppedOne &&
-                    !stoppedOne.getState().isAvailable()) {
+            if ("reload".equals(action) && !application.getState().isAvailable()) {
                 Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "NOT_RUNNING",
                         Strings.sm().getString("manager2.appNotRunning", cn.getDisplayName()));
                 return;
@@ -297,6 +309,12 @@ public class AppsApiServlet extends HTMLManagerServlet {
                     }
                 }
             });
+            // The inherited reload reports a success whether or not the application is running again afterwards.
+            if (!"stop".equals(action) && startFailures.isFailed(application)) {
+                Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "NOT_STARTED",
+                        Strings.sm().getString("manager2.appNotStarted", cn.getDisplayName()));
+                return;
+            }
             sendResult(response, message);
         } catch (IllegalArgumentException e) {
             badRequest(response, e);
@@ -584,8 +602,33 @@ public class AppsApiServlet extends HTMLManagerServlet {
             if (applicationOf(cn, response) == null) {
                 return;
             }
+            // An application can have more sessions than a page can show: with a limit only the first ones are sent.
+            int limit = number(request.getParameter("limit"), Integer.MAX_VALUE);
+            if (limit < 1) {
+                Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_VALUE",
+                        Strings.sm().getString("manager2.limitInvalid"));
+                return;
+            }
+            int idle = number(request.getParameter("idle"), 0);
+            if (idle < 0) {
+                Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_VALUE",
+                        Strings.sm().getString("manager2.idleInvalid"));
+                return;
+            }
             StringManager smClient = legacySm(request);
             List<Session> sessions = getSessionsForName(cn, smClient);
+            int all = sessions.size();
+            String find = request.getParameter("find");
+            if (find != null && !find.isBlank()) {
+                // The user, as the list shows it, or a part of the id
+                String wanted = find.strip().toLowerCase(Locale.ENGLISH);
+                sessions.removeIf(session -> !hasText(session, wanted));
+            }
+            if (idle > 0) {
+                // The sessions that handleExpire() ends for the same number of minutes, so that a client can say
+                // how many these are before it asks for that. The time is taken as ManagerServlet.sessions() does.
+                sessions.removeIf(session -> session.getIdleTimeInternal() / 1000L < idle * 60L);
+            }
 
             String sortBy = request.getParameter("sort");
             String orderBy = null;
@@ -607,6 +650,9 @@ public class AppsApiServlet extends HTMLManagerServlet {
 
             List<Map<String, Object>> result = new ArrayList<>();
             for (Session session : sessions) {
+                if (result.size() == limit) {
+                    break;
+                }
                 try {
                     result.add(sessionToJson(session));
                 } catch (IllegalStateException e) {
@@ -618,6 +664,8 @@ public class AppsApiServlet extends HTMLManagerServlet {
             payload.put("path", cn.getPath());
             payload.put("sort", sortBy);
             payload.put("order", orderBy);
+            payload.put("all", Integer.valueOf(all));
+            payload.put("total", Integer.valueOf(sessions.size()));
             payload.put("sessions", result);
             Api.json(response, payload);
         } catch (IllegalArgumentException e) {
@@ -737,20 +785,45 @@ public class AppsApiServlet extends HTMLManagerServlet {
         try {
             Map<String, Object> body = Api.readJson(request);
             String tlsHostName = string(body.get("tlsHostName"));
-            String message;
-            try {
-                message = invoke(pw -> super.sslReload(pw, tlsHostName, resultSm()));
-            } catch (RuntimeException e) {
-                // A keystore that cannot be read, for example: the connector says so with an exception.
-                log(Strings.sm().getString("manager2.error.sslReload"), e);
-                Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "OPERATION_FAILED",
-                        Strings.sm().getString("manager2.sslReloadFailed", String.valueOf(e.getMessage())));
+            if (tlsHostName != null && tlsHostName.isBlank()) {
+                tlsHostName = null;
+            }
+            if (!TlsConnectors.isUsed(host)) {
+                Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "NO_TLS",
+                        Strings.sm().getString("manager2.tlsNone"));
                 return;
             }
-            sendResult(response, message);
+            TlsConnectors.Reload reload = TlsConnectors.reload(host, tlsHostName);
+            if (reload.read().isEmpty() && reload.failed().isEmpty()) {
+                Api.error(response, HttpServletResponse.SC_NOT_FOUND, "TLS_HOST_NOT_FOUND",
+                        Strings.sm().getString("manager2.tlsHostNotFound", tlsHostName));
+                return;
+            }
+            List<String> problems = new ArrayList<>();
+            reload.failed().forEach(
+                    (name, reason) -> problems.add(
+                            Strings.sm().getString("manager2.tlsNotRead", tlsHost(name), reason)));
+            if (!problems.isEmpty()) {
+                String message = String.join(" ", problems);
+                log(message);
+                Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "OPERATION_FAILED", message);
+            } else if (tlsHostName == null) {
+                Api.ok(response, Strings.sm().getString("manager2.tlsReadAll"));
+            } else {
+                Api.ok(response, Strings.sm().getString("manager2.tlsRead", tlsHost(tlsHostName)));
+            }
         } catch (IllegalArgumentException e) {
             badRequest(response, e);
         }
+    }
+
+
+    /**
+     * A TLS host name as the page has it: the settings for no name of their own have one that nobody gave them.
+     */
+    private static String tlsHost(String name) {
+        return TlsConnectors.ANY_HOST.equalsIgnoreCase(name) ?
+                Strings.sm().getString("manager2.tlsAnyHost") : name;
     }
 
 
@@ -773,6 +846,22 @@ public class AppsApiServlet extends HTMLManagerServlet {
     }
 
 
+    /**
+     * The number that a parameter of a request gives, another one when the request does not have the parameter, and -1
+     * when what it says is no number.
+     */
+    private static int number(String value, int without) {
+        if (value == null) {
+            return without;
+        }
+        try {
+            return Integer.parseInt(value);
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+
     private Map<String, Object> sessionToJson(Session session) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("id", session.getId());
@@ -787,6 +876,12 @@ public class AppsApiServlet extends HTMLManagerServlet {
         result.put("locale", text(SessionUtils.guessLocaleFromSession(session)));
         result.put("user", text(SessionUtils.guessUserFromSession(session)));
         return result;
+    }
+
+
+    private static boolean hasText(Session session, String wanted) {
+        return session.getIdInternal().toLowerCase(Locale.ENGLISH).contains(wanted) ||
+                text(SessionUtils.guessUserFromSession(session)).toLowerCase(Locale.ENGLISH).contains(wanted);
     }
 
 

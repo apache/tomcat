@@ -15,582 +15,967 @@
  *  limitations under the License.
  */
 
-import { BASE, api, get, uploadWithProgress, isAuthError } from '../api.js';
-import {
-  el, clear, table, stateBadge, toast, modal, confirm, drawer, actionMenu,
-  labelFor, hintFor, tabList, busy, focusPlace, focusAgain, closeMenus,
-  filterInput, applyRowFilter, searchText,
-} from '../ui.js';
-import { appSegment, appOf, appLabel, formatTimestamp, formatSeconds, formatMs } from '../format.js';
-import { t } from '../i18n.js';
+import { BASE, api, getCsrfToken, setCsrfToken, isPage, signedOut } from '../api.js';
 import { navigate } from '../router.js';
+import { freshList } from '../list.js';
+import { el, clear, table, appStateBadge, toast, modal, confirm, drawer, itemActions, notice, focusPlace,
+    focusAgain, pageHead, tabList, labelled, findField, formatTimestamp, formatSeconds, formatMs, appSegment, appOf,
+    appLabel, said, marked } from '../ui.js';
+import { t } from '../i18n.js';
 
-// How often the list of applications is asked for again.
-const LIST_REFRESH_MS = 10000;
-const MAX_IDLE_MINUTES = 2147483647;
+// How many sessions are shown at first, and how many more every time more are asked for.
+const SESSIONS_STEP = 100;
+// For how many minutes nobody used the sessions that can be ended together.
+const UNUSED_FOR = [5, 15, 30, 60, 1440];
 
-function applicationRoute(app) {
-  return '/apps/' + encodeURIComponent(app.host) + '/' + appSegment(app.path || '', app.version || '');
+const WORKING = {
+  start: 'manager2.ui.apps.working.start',
+  stop: 'manager2.ui.apps.working.stop',
+  reload: 'manager2.ui.apps.working.reload',
+  undeploy: 'manager2.ui.apps.working.undeploy',
+};
+
+const DONE = {
+  start: 'manager2.ui.apps.done.start',
+  stop: 'manager2.ui.apps.done.stop',
+  reload: 'manager2.ui.apps.done.reload',
+  undeploy: 'manager2.ui.apps.done.undeploy',
+};
+
+export function appUrl(app) {
+  return '/apps/' + app.host + '/' + appSegment(app.path, app.version);
 }
 
-function applicationKey(app) {
-  return (app.host || '') + ' ' + appLabel(app.path || '', app.version || '');
+/** What an application is called: the name it gives itself, or its path when it has none. */
+export function appName(app) {
+  return app.displayName || appLabel(app.path, app.version);
 }
 
-function applicationQuery(contextPath, version) {
-  return '?path=' + encodeURIComponent(contextPath) + '&version=' + encodeURIComponent(version || '');
+/** Where an application is, for reading: its path, and its version when it has one. */
+export function appPlace(app) {
+  const path = app.path === '' ? '/' : app.path;
+  return app.version ? t('manager2.ui.apps.pathAndVersion', path, app.version) : path;
 }
 
-function request(lifecycle, method, path, body) {
-  return api(method, path, body, { signal: lifecycle.signal });
-}
-
-function read(lifecycle, path) {
-  return get(path, { signal: lifecycle.signal });
-}
-
-function messageOf(result) {
-  if (result && result.message !== null && result.message !== undefined) return String(result.message);
-  return typeof result === 'string' ? result : '';
-}
-
-function errorText(error) {
-  return error && error.message ? error.message : String(error);
-}
-
-function ignoredError(error, lifecycle) {
-  return !lifecycle.active() || isAuthError(error) || (error && error.name === 'AbortError');
-}
-
-function reportError(error, lifecycle) {
-  if (ignoredError(error, lifecycle)) return;
-  toast(errorText(error), 'error');
-}
-
-function showError(node, error) {
-  clear(node);
-  node.append(el('div', { class: 'empty', role: 'alert' }, errorText(error)));
-}
-
-function refreshAfter(lifecycle, refresh) {
-  if (!lifecycle.active()) return Promise.resolve();
-  return Promise.resolve(refresh()).catch((error) => reportError(error, lifecycle));
-}
-
-function field(labelText, control, { hint = null, wide = false } = {}) {
-  const nodes = [labelFor(control, labelText), control];
-  if (hint) {
-    const hintNode = el('span', { class: 'hint' }, hint);
-    hintFor(control, hintNode);
-    nodes.push(hintNode);
-  }
-  return el('div', { class: 'field' + (wide ? ' span-2' : '') }, nodes);
-}
-
-function checkField(labelText, control, { hint = null, wide = false } = {}) {
-  const label = labelFor(control, labelText);
-  label.classList.add('check');
-  // Keep the input inside its label as well as associating them with "for".
-  label.prepend(control);
-  const nodes = [label];
-  if (hint) {
-    const hintNode = el('span', { class: 'hint' }, hint);
-    hintFor(control, hintNode);
-    nodes.push(hintNode);
-  }
-  return el('div', { class: 'field' + (wide ? ' span-2' : '') }, nodes);
-}
-
-function keyActivates(event, action) {
-  if (event.key !== 'Enter' && event.key !== ' ') return;
-  event.preventDefault();
-  action();
-}
-
-function runWithBusy(action, control = document.activeElement) {
-  if (control && control.tagName === 'BUTTON' && control.isConnected && !control.disabled) {
-    // A confirmation must capture its opener while the control is enabled.
-    // Restore that control before busy() disables it, then let busy() put the
-    // focus back before the caller redraws the surrounding region.
-    if (document.activeElement !== control) control.focus({ preventScroll: true });
-    return busy(control, action);
-  }
-  return action();
-}
-
-function busyButton(label, className, disabled, action, title = null) {
-  return el('button', {
-    type: 'button', class: className, disabled, title,
-    onclick: () => action(),
-  }, label);
-}
-
-function busyActionMenu(actions) {
-  let running = false;
-  const wrapped = actions.map((action) => ({
-    ...action,
-    onclick: () => {
-      if (running) return undefined;
-      running = true;
-      // Do not disable the opener before confirm() has captured it. The
-      // mutation itself is wrapped by runWithBusy() after confirmation.
-      return Promise.resolve().then(action.onclick).finally(() => {
-        running = false;
-      });
+/** A link to a page of the manager. */
+export function pageLink(route, attrs, text) {
+  return el('a', {
+    ...attrs,
+    href: BASE + route,
+    onclick: (event) => {
+      // A click that asks for a new tab or window is the business of the browser.
+      if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      navigate(route);
     },
-  }));
-  return actionMenu(wrapped);
+  }, text);
 }
 
-// ============================ Application actions ============================
-
-function currentApplication(app, getCurrentApps) {
-  if (!getCurrentApps) return app;
-  return getCurrentApps().get(applicationKey(app)) || null;
+/**
+ * The entry that opens an application itself. Of several versions that run side by side, Tomcat gives the newest to
+ * whoever comes without a session: the others cannot be opened from here, and say so.
+ *
+ * @param {object} app the application
+ * @param {Array<object>} all the applications of the host, the versions of one in their order
+ */
+function openEntry(app, all) {
+  const newest = all.filter((other) => other.path === app.path && other.state === 'running').pop();
+  const older = app.state === 'running' && newest && newest.version !== app.version;
+  return {
+    label: t('manager2.ui.apps.open'),
+    disabled: app.self || app.state !== 'running' || older,
+    note: older ? t('manager2.ui.apps.openOlder', newest.version)
+        : t(app.state === 'running' ? 'manager2.ui.apps.openNote' : 'manager2.ui.apps.openNotRunning'),
+    // With the address of the server: a path that begins with two slashes would be the address of another one.
+    href: window.location.origin + app.path.split('/').map(encodeURIComponent).join('/') + '/',
+  };
 }
 
-async function applicationLifecycle(app, action, lifecycle, refresh, getCurrentApps = null) {
-  app = currentApplication(app, getCurrentApps);
-  // The server is the final authority, but the page must not offer operations
-  // which would interrupt the application hosting the manager itself.
-  if (!app || app.self) return;
-  const control = document.activeElement;
-  const ok = action === 'start'
-      ? true
-      : await confirm({
-        title: action === 'stop' ? t('manager2.ui.apps.stopConfirmTitle') : t('manager2.ui.apps.reloadConfirmTitle'),
-        message: t('manager2.ui.apps.stopOrReloadConfirm', appLabel(app.path, app.version)),
-        confirmLabel: action === 'stop' ? t('manager2.ui.common.stop') : t('manager2.ui.common.reload'),
-        danger: false,
-      });
-  if (!ok || !lifecycle.active()) return;
-  app = currentApplication(app, getCurrentApps);
-  if (!app || app.self) return;
-
-  try {
-    const result = await runWithBusy(() => request(lifecycle, 'POST',
-        '/api/apps/' + appSegment(app.path, app.version) + '/' + action +
-        applicationQuery(app.path, app.version)), control);
-    if (!lifecycle.active()) return;
-    toast(messageOf(result), 'ok');
-  } catch (error) {
-    if (ignoredError(error, lifecycle)) return;
-    reportError(error, lifecycle);
-  }
-  // A failed operation may have been attempted against an out-of-date row.
-  await refreshAfter(lifecycle, refresh);
+/** The way from an application that did not start to the errors in the log. */
+export function logLink(app) {
+  return pageLink('/logs?' + (app.log ? 'file=' + encodeURIComponent(app.log) + '&' : '') + 'level=SEVERE', {},
+      t('manager2.ui.apps.seeLog'));
 }
 
-async function undeployApplication(app, lifecycle, refresh, getCurrentApps = null) {
-  app = currentApplication(app, getCurrentApps);
-  if (!app || app.self) return;
-  const control = document.activeElement;
-  const label = appLabel(app.path, app.version);
-  const ok = await confirm({
-    title: t('manager2.ui.apps.undeployConfirmTitle'),
-    message: t('manager2.ui.apps.undeployConfirm', label),
-    confirmLabel: t('manager2.ui.apps.undeploy'),
-    danger: true,
-    requireText: label,
+// ============================ Actions ==================================
+
+/**
+ * The state of an application: what is being done to it, or else what the server says, with the way to the log when
+ * it did not start.
+ */
+function appState(app, working) {
+  if (working) return el('span', { class: 'badge info' }, t(WORKING[working]));
+  if (app.state !== 'failed') return appStateBadge(app.state);
+  return el('div', { class: 'app-failed' }, appStateBadge(app.state), logLink(app));
+}
+
+/**
+ * The buttons of an application.
+ *
+ * @param {object} app the application
+ * @param {object} opts { all: the applications of the host, working: what is being done to it right now, small,
+ *          describedBy (see itemActions),
+ *          act(action): called when a button is used }
+ */
+function appActions(app, { all, working, small, describedBy, act }) {
+  const running = app.state === 'running';
+  return itemActions({
+    shown: [
+      running
+          ? { label: t('manager2.ui.common.stop'), disabled: app.self, onclick: () => act('stop') }
+          : { label: t('manager2.ui.common.start'), disabled: app.state === 'starting', onclick: () => act('start') },
+      { label: t('manager2.ui.common.reload'), disabled: !running || app.self, onclick: () => act('reload') },
+    ],
+    more: [openEntry(app, all), {
+      label: t('manager2.ui.apps.undeploy'), class: 'btn-danger', disabled: app.self, onclick: () => act('undeploy'),
+    }],
+    busy: Boolean(working), small, describedBy,
   });
-  if (!ok || !lifecycle.active()) return;
-  app = currentApplication(app, getCurrentApps);
-  if (!app || app.self) return;
+}
 
-  try {
-    const result = await runWithBusy(() => request(lifecycle, 'DELETE',
-        '/api/apps/' + appSegment(app.path, app.version) + applicationQuery(app.path, app.version)), control);
-    if (!lifecycle.active()) return;
-    toast(messageOf(result), 'ok');
-  } catch (error) {
-    if (ignoredError(error, lifecycle)) return;
-    reportError(error, lifecycle);
+/**
+ * What a dialog about an application says: where the application is, when its title has only the name, and then one
+ * thing after the other.
+ */
+function aboutApp(app, ...sentences) {
+  return el('div', { class: 'dialog-text' },
+      app.displayName ? el('p', { class: 'app-place' }, appPlace(app)) : null,
+      sentences.map((sentence) => el('p', {}, sentence)));
+}
+
+/** What happens to the sessions of what is stopped, for el (see said). */
+export function sessionsLost(count) {
+  if (count === 0) return t('manager2.ui.apps.sessionsLostNone');
+  return count === 1 ? t('manager2.ui.apps.sessionsLostOne') : said('manager2.ui.apps.sessionsLostMany', count);
+}
+
+/**
+ * Ask before something is done to an application, by what it costs: nothing for a start, a click when its users are
+ * interrupted, and its name typed when it cannot be undone.
+ */
+function agreed(app, action) {
+  if (action === 'start') return Promise.resolve(true);
+  if (action === 'undeploy') {
+    const name = appLabel(app.path, app.version);
+    return confirm({
+      title: said('manager2.ui.apps.undeployConfirmTitle', appName(app)),
+      message: aboutApp(app, t('manager2.ui.apps.undeployConfirm')),
+      confirmLabel: t('manager2.ui.apps.undeploy'),
+      danger: true,
+      requireText: name,
+    });
   }
-  await refreshAfter(lifecycle, refresh);
+  const stop = action === 'stop';
+  return confirm({
+    title: said(stop ? 'manager2.ui.apps.stopConfirmTitle' : 'manager2.ui.apps.reloadConfirmTitle', appName(app)),
+    message: aboutApp(app, t(stop ? 'manager2.ui.apps.stopConfirm' : 'manager2.ui.apps.reloadConfirm'),
+        sessionsLost(app.sessions)),
+    confirmLabel: t(stop ? 'manager2.ui.common.stop' : 'manager2.ui.common.reload'),
+  });
+}
+
+/**
+ * Do something to an application, once whoever asked for it has agreed.
+ *
+ * @param {object} app the application
+ * @param {string} action 'start', 'stop', 'reload' or 'undeploy'
+ * @param {object} page { working(action): shows what is being done, and null that it is over,
+ *          finished(succeeded): shows the application as it is now }
+ */
+async function act(app, action, page) {
+  if (!(await agreed(app, action))) return;
+  const query = '?path=' + encodeURIComponent(app.path) + '&version=' + encodeURIComponent(app.version || '');
+  const url = '/api/apps/' + appSegment(app.path, app.version);
+  let succeeded = false;
+  page.working(action);
+  try {
+    if (action === 'undeploy') {
+      await api('DELETE', url + query);
+    } else {
+      await api('POST', url + '/' + action + query);
+    }
+    succeeded = true;
+    toast(said(DONE[action], appName(app)), 'ok');
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+  page.working(null);
+  // After a failure as well: it may have failed because the page was out of date.
+  await page.finished(succeeded);
+}
+
+// ============================ Apps list ================================
+
+export async function apps(container) {
+  const list = freshList({ ask: async () => (await api('GET', '/api/apps')).apps, draw });
+  container.append(el('div', {},
+      pageHead(t('manager2.ui.nav.apps'), t('manager2.ui.apps.subtitle'),
+          el('button', { type: 'button', class: 'btn btn-primary', onclick: () => deployModal(list.load) },
+              t('manager2.ui.apps.deployButton'))),
+      list.outOfDate, list.card));
+
+  // What is being done to which application right now
+  const working = new Map();
+
+  const keyOf = (app) => app.host + ' ' + appLabel(app.path, app.version);
+
+  function actionsCell(app, row, all) {
+    const nameId = 'app-' + row;
+    const cell = appActions(app, {
+      all,
+      working: working.get(keyOf(app)), small: true,
+      describedBy: nameId + (app.self ? ' ' + nameId + '-note' : ''),
+      act: (action) => act(app, action, {
+        working: (what) => {
+          if (what) working.set(keyOf(app), what);
+          else working.delete(keyOf(app));
+          list.redraw();
+        },
+        finished: list.load,
+      }),
+    });
+    return app.self
+        ? el('div', {}, cell, el('div', { class: 'hint', id: nameId + '-note' }, t('manager2.ui.apps.selfNote')))
+        : cell;
+  }
+
+  function draw(all, among) {
+    const rows = among(all, t('manager2.ui.apps.find'),
+        (a) => [appName(a), appPlace(a), appStateBadge(a.state).textContent].join(' '));
+    return table({
+      columns: [
+        {
+          key: 'application', label: t('manager2.ui.apps.application'), part: 'title',
+          render: (a) => el('div', { id: 'app-' + all.indexOf(a) },
+              pageLink(appUrl(a), { class: 'app-name' }, appName(a)),
+              a.displayName ? el('div', { class: 'app-place' }, appPlace(a)) : null),
+        },
+        {
+          key: 'state', label: t('manager2.ui.col.state'),
+          render: (a) => appState(a, working.get(keyOf(a))),
+        },
+        {
+          key: 'sessions', label: t('manager2.ui.col.sessions'), numeric: true,
+          // The short way to the list of the sessions
+          render: (a) => (a.sessions > 0
+              ? pageLink(appUrl(a) + '?tab=sessions',
+                  { 'aria-label': t('manager2.ui.apps.sessionsOf', a.sessions, appName(a)) }, String(a.sessions))
+              : a.sessions),
+        },
+        {
+          key: 'actions', label: t('manager2.ui.col.actions'), part: 'actions',
+          render: (a) => actionsCell(a, all.indexOf(a), all),
+        }],
+      rows,
+      rowKey: keyOf,
+      onRowClick: (a) => navigate(appUrl(a)),
+      empty: t(all.length > 0 ? 'manager2.ui.common.nothingFound' : 'manager2.ui.apps.noApps'),
+      stackable: true,
+    });
+  }
+
+  await list.start();
 }
 
 // ============================ Deploy modal =============================
 
-function deployModal(lifecycle, onDeployed) {
+/**
+ * @param {function} deployed called when an application was deployed, whether or not it started
+ */
+function deployModal(deployed) {
   let tab = 'upload';
 
-  const warInput = el('input', { type: 'file', accept: '.war', required: true, id: 'deploy-war' });
-  warInput.addEventListener('change', () => warInput.removeAttribute('aria-invalid'));
-  const uploadPath = el('input', { type: 'text', placeholder: '/myapp', id: 'deploy-path' });
-  const uploadVersion = el('input', { type: 'text', id: 'deploy-version' });
-  const uploadReplace = el('input', { type: 'checkbox', id: 'deploy-replace' });
   const uploadPane = el('div', {},
-      field(t('manager2.ui.apps.warFile'), warInput),
+      // Every label is tied to its field (for), and the hint of a field to the field: a screen reader reads both
+      // when the field gets the focus.
+      el('div', { class: 'field' },
+          el('label', { for: 'deploy-war' }, t('manager2.ui.apps.warFile')),
+          el('input', { type: 'file', accept: '.war', id: 'deploy-war' })),
       el('div', { class: 'form-grid' },
-          field(t('manager2.ui.apps.contextPathOptional'), uploadPath,
-              { hint: t('manager2.ui.apps.contextPathHint') }),
-          field(t('manager2.ui.apps.versionOptional'), uploadVersion)),
-      checkField(t('manager2.ui.apps.replaceExisting'), uploadReplace, { wide: true }));
+          el('div', { class: 'field' },
+              el('label', { for: 'deploy-path' }, t('manager2.ui.apps.contextPathOptional')),
+              el('input', { type: 'text', id: 'deploy-path', placeholder: '/myapp', 'aria-describedby': 'deploy-path-hint' }),
+              el('span', { class: 'hint', id: 'deploy-path-hint' }, t('manager2.ui.apps.contextPathHint'))),
+          el('div', { class: 'field' },
+              el('label', { for: 'deploy-version' }, t('manager2.ui.apps.versionOptional')),
+              el('input', { type: 'text', id: 'deploy-version' })),
+          replaceField('deploy-replace')));
 
-  const serverPath = el('input', { type: 'text', placeholder: '/myapp', id: 'srv-path' });
-  const serverVersion = el('input', { type: 'text', id: 'srv-version' });
-  const serverConfig = el('input', { type: 'text', placeholder: 'http://.../context.xml', id: 'srv-config' });
-  const serverWar = el('input', { type: 'text', placeholder: 'file:///.../myapp.war', id: 'srv-war' });
-  const serverReplace = el('input', { type: 'checkbox', id: 'srv-replace' });
-  const serverPane = el('div', { hidden: true },
+  const serverPane = el('div', { style: 'display:none' },
       el('div', { class: 'form-grid' },
-          field(t('manager2.ui.apps.contextPath'), serverPath),
-          field(t('manager2.ui.apps.versionOptional'), serverVersion),
-          field(t('manager2.ui.apps.xmlConfigOptional'), serverConfig, { wide: true }),
-          field(t('manager2.ui.apps.warLocationOptional'), serverWar, { wide: true })),
-      checkField(t('manager2.ui.apps.replaceExisting'), serverReplace, { wide: true }));
+          el('div', { class: 'field' },
+              el('label', { for: 'srv-path' }, t('manager2.ui.apps.contextPath')),
+              el('input', { type: 'text', id: 'srv-path', placeholder: '/myapp' })),
+          el('div', { class: 'field' },
+              el('label', { for: 'srv-version' }, t('manager2.ui.apps.versionOptional')),
+              el('input', { type: 'text', id: 'srv-version' })),
+          el('div', { class: 'field span-2' },
+              el('label', { for: 'srv-config' }, t('manager2.ui.apps.xmlConfigOptional')),
+              el('input', { type: 'text', id: 'srv-config', placeholder: 'http://.../context.xml' })),
+          el('div', { class: 'field span-2' },
+              el('label', { for: 'srv-war' }, t('manager2.ui.apps.warLocationOptional')),
+              el('input', { type: 'text', id: 'srv-war', placeholder: 'file:///.../myapp.war' })),
+          replaceField('srv-replace')));
 
-  const uploadTab = el('button', { type: 'button', class: 'tab active' }, t('manager2.ui.apps.tabUpload'));
-  const serverTab = el('button', { type: 'button', class: 'tab' }, t('manager2.ui.apps.tabServer'));
-  const tabs = el('div', { class: 'tabs' }, uploadTab, serverTab);
+  const tabs = el('div', { class: 'tabs' },
+      el('button', { type: 'button', class: 'tab active', onclick: () => switchTab('upload') }, t('manager2.ui.apps.tabUpload')),
+      el('button', { type: 'button', class: 'tab', onclick: () => switchTab('server') }, t('manager2.ui.apps.tabServer')));
+
   const markTab = tabList(tabs, [uploadPane, serverPane]);
+  markTab(0);
 
-  function selectTab(name) {
+  function switchTab(name) {
     tab = name;
-    const upload = name === 'upload';
-    uploadTab.classList.toggle('active', upload);
-    serverTab.classList.toggle('active', !upload);
-    uploadPane.hidden = !upload;
-    serverPane.hidden = upload;
-    markTab(upload ? 0 : 1);
+    tabs.querySelectorAll('.tab').forEach((tab, i) => {
+      tab.classList.toggle('active', (i === 0) === (name === 'upload'));
+    });
+    uploadPane.style.display = name === 'upload' ? '' : 'none';
+    serverPane.style.display = name === 'server' ? '' : 'none';
+    markTab(name === 'upload' ? 0 : 1);
   }
 
-  uploadTab.addEventListener('click', () => selectTab('upload'));
-  serverTab.addEventListener('click', () => selectTab('server'));
-  uploadTab.addEventListener('keydown', (event) => keyActivates(event, () => selectTab('upload')));
-  serverTab.addEventListener('keydown', (event) => keyActivates(event, () => selectTab('server')));
-  selectTab('upload');
-
-  const progressValue = el('div');
+  // The bar of the upload says how far it is to a screen reader as well.
   const progress = el('div', {
-    class: 'progress', hidden: true, role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100',
+    class: 'progress', style: 'display:none', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100',
     'aria-valuenow': '0', 'aria-label': t('manager2.ui.apps.tabUpload'),
-  }, progressValue);
+  }, el('div'));
+  let busy = false;
+  // Closing the dialog, whichever way, ends an upload that is still under way: it went on, and the application that
+  // the user had thought better of was deployed.
+  const upload = new AbortController();
 
-  function showProgress(value) {
-    if (!lifecycle.active() || !progress.isConnected) return;
-    const percentage = Math.max(0, Math.min(100, Math.round(value)));
-    progressValue.style.width = percentage + '%';
-    progress.setAttribute('aria-valuenow', String(percentage));
-    progress.setAttribute('aria-valuetext', percentage + '%');
-  }
-
-  let deploying = false;
-  let uploadCanceled = false;
-  let deployController = null;
-  let unregister = () => {};
-
-  function operationSignal() {
-    const controller = new AbortController();
-    deployController = controller;
-    const onLifecycleAbort = () => controller.abort();
-    if (lifecycle.signal) {
-      if (lifecycle.signal.aborted) controller.abort();
-      else lifecycle.signal.addEventListener('abort', onLifecycleAbort, { once: true });
-    }
-    return {
-      signal: controller.signal,
-      release: () => {
-        if (lifecycle.signal) lifecycle.signal.removeEventListener('abort', onLifecycleAbort);
-        if (deployController === controller) deployController = null;
-      },
-    };
-  }
-
-  const close = modal({
+  modal({
     title: t('manager2.ui.apps.deployTitle'),
     wide: true,
-    onClose: () => unregister(),
-    content: el('div', {}, tabs, uploadPane, serverPane, progress),
+    onClose: () => upload.abort(),
+    content: el('div', {},
+        tabs,
+        uploadPane,
+        serverPane,
+        progress),
     actions: [
-      {
-        label: t('manager2.ui.common.cancel'),
-        keepEnabled: true,
-        onClick: (closeModal) => {
-          uploadCanceled = true;
-          if (deployController) deployController.abort();
-          closeModal();
-        },
-      },
+      { label: t('manager2.ui.common.cancel') },
       {
         label: t('manager2.ui.apps.deploy'),
         class: 'btn-primary',
-        onClick: async (closeModal) => {
-          if (deploying) return;
-          deploying = true;
-          uploadCanceled = false;
-          const operation = operationSignal();
+        onClick: async (c) => {
+          if (busy) return;
+          busy = true;
           try {
-            let result;
+            let message;
             if (tab === 'upload') {
-              const file = warInput.files && warInput.files[0];
+              const fileInput = document.getElementById('deploy-war');
+              const file = fileInput.files[0];
               if (!file) {
-                warInput.setAttribute('aria-invalid', 'true');
-                warInput.focus();
                 toast(t('manager2.ui.apps.selectWarFirst'), 'warn');
                 return;
               }
-              warInput.removeAttribute('aria-invalid');
-              const form = new FormData();
-              form.append('war', file);
-              const pathValue = uploadPath.value.trim();
-              if (pathValue) form.append('path', pathValue);
-              const version = uploadVersion.value.trim();
-              if (version) form.append('version', version);
-              if (uploadReplace.checked) form.append('replace', 'true');
-              progress.hidden = false;
-              showProgress(0);
-              result = await uploadWithProgress('/api/apps/upload', form, showProgress, {
-                signal: operation.signal,
-              });
+              const fd = new FormData();
+              fd.append('war', file);
+              const pathValue = document.getElementById('deploy-path').value.trim();
+              if (pathValue) fd.append('path', pathValue);
+              const version = document.getElementById('deploy-version').value.trim();
+              if (version) fd.append('version', version);
+              if (document.getElementById('deploy-replace').checked) fd.append('replace', 'true');
+              progress.style.display = '';
+              progress.firstChild.style.width = '0%';
+              progress.setAttribute('aria-valuenow', '0');
+              message = await uploadWithProgress('/api/apps/upload', fd, (p) => {
+                progress.firstChild.style.width = p + '%';
+                progress.setAttribute('aria-valuenow', String(p));
+              }, upload.signal);
             } else {
               const body = {};
-              const pathValue = serverPath.value.trim();
+              const pathValue = document.getElementById('srv-path').value.trim();
               if (pathValue) body.path = pathValue;
-              const version = serverVersion.value.trim();
+              const version = document.getElementById('srv-version').value.trim();
               if (version) body.version = version;
-              const config = serverConfig.value.trim();
+              const config = document.getElementById('srv-config').value.trim();
               if (config) body.config = config;
-              const war = serverWar.value.trim();
+              const war = document.getElementById('srv-war').value.trim();
               if (war) body.war = war;
-              if (serverReplace.checked) body.replace = true;
-              result = await api('POST', '/api/apps/deploy', body, { signal: operation.signal });
+              if (document.getElementById('srv-replace').checked) body.replace = true;
+              const res = await api('POST', '/api/apps/deploy', body);
+              message = res.message;
             }
-            if (!lifecycle.active() || uploadCanceled) return;
-            toast(messageOf(result), 'ok');
-            closeModal();
-            if (onDeployed) await onDeployed();
-          } catch (error) {
-            if (!uploadCanceled) reportError(error, lifecycle);
+            toast(message, 'ok');
+            c();
+            await deployed();
+          } catch (err) {
+            if (err.name === 'AbortError') {
+              toast(t('manager2.ui.apps.uploadStopped'), 'info');
+              return;
+            }
+            toast(err.message, 'error');
+            // It is deployed and did not start: there is nothing left to do here, and the list has the way to the log.
+            if (err.code === 'NOT_STARTED') {
+              c();
+              await deployed();
+            }
           } finally {
-            operation.release();
-            deploying = false;
-            progress.hidden = true;
+            busy = false;
+            progress.style.display = 'none';
           }
         },
       },
     ],
   });
-  unregister = lifecycle.onCleanup(() => close());
 }
 
-// ============================ Apps list ================================
+/** The choice to deploy over an application that is there, with what it means for the application. */
+function replaceField(id) {
+  return el('div', { class: 'field span-2' },
+      el('label', { class: 'check' },
+          el('input', { type: 'checkbox', id, 'aria-describedby': id + '-hint' }),
+          t('manager2.ui.apps.replaceExisting')),
+      el('span', { class: 'hint', id: id + '-hint' }, t('manager2.ui.apps.replaceHint')));
+}
 
-export async function apps(container, params, path, lifecycle) {
-  let filterText = '';
-  let searchIndex = new Map();
-  const view = el('div', {},
-      el('div', { class: 'page-head' },
-          el('h1', {}, t('manager2.ui.nav.apps')),
-          el('p', {}, t('manager2.ui.apps.subtitle')),
-          el('span', { class: 'head-spacer' }),
-          el('button', {
-            type: 'button', class: 'btn btn-primary',
-            onclick: () => deployModal(lifecycle, load),
-          }, t('manager2.ui.apps.deployButton'))));
-  const wrap = el('div', { class: 'card' },
-      el('div', { class: 'spinner', role: 'status', 'aria-label': t('manager2.ui.common.loading') }));
-  const listFilter = filterInput(t('manager2.ui.common.filter'), filterText, 'apps-filter', (value) => {
-    filterText = value;
-    applyRowFilter(wrap, filterText, searchIndex);
-  });
-  view.append(listFilter, wrap);
-  container.append(view);
-
-  // The last rendered list is kept as a snapshot. Polling does not redraw an
-  // unchanged table, so an open menu or the keyboard's place is not lost.
-  let shown = null;
-  let loading = null;
-  let again = false;
-  let pollErrorShown = false;
-  let currentApps = new Map();
-
-  function appActions(app) {
-    return busyActionMenu([
-      app.available
-          ? {
-            label: t('manager2.ui.common.stop'), disabled: app.self,
-            onclick: () => applicationLifecycle(app, 'stop', lifecycle, load, () => currentApps),
-          }
-          : {
-            label: t('manager2.ui.common.start'), class: 'btn-primary', disabled: app.self,
-            onclick: () => applicationLifecycle(app, 'start', lifecycle, load, () => currentApps),
-          },
-      {
-        label: t('manager2.ui.common.reload'), disabled: !app.available || app.self,
-        onclick: () => applicationLifecycle(app, 'reload', lifecycle, load, () => currentApps),
-      },
-      {
-        label: t('manager2.ui.apps.tabSessions'),
-        onclick: () => navigate(applicationRoute(app) + '?tab=sessions'),
-      },
-      {
-        label: t('manager2.ui.apps.undeploy'), class: 'btn-danger', disabled: app.self,
-        title: app.self ? t('manager2.ui.apps.cannotUndeploySelf') : t('manager2.ui.apps.undeploy'),
-        onclick: () => undeployApplication(app, lifecycle, load, () => currentApps),
-      },
-    ]);
-  }
-
-  async function fetchAndRender() {
-    let data;
-    try {
-      data = await read(lifecycle, '/api/apps');
-    } catch (error) {
-      if (ignoredError(error, lifecycle)) return;
-      // Keep a previously rendered list visible during a later polling error.
-      if (shown === null) showError(wrap, error);
-      else if (!pollErrorShown) {
-        pollErrorShown = true;
-        toast(t('manager2.ui.common.staleData'), 'warn');
+/**
+ * Send a file.
+ *
+ * @param {string} path the address
+ * @param {FormData} formData what is sent
+ * @param {function} onProgress called with how much of it is sent, in percent
+ * @param {AbortSignal} signal ends the upload, but not what the server does once it has all of the file: that goes on,
+ *          and its answer is still reported
+ */
+function uploadWithProgress(path, formData, onProgress, signal) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    let sent = false;
+    xhr.upload.addEventListener('load', () => { sent = true; });
+    signal.addEventListener('abort', () => { if (!sent) xhr.abort(); });
+    xhr.addEventListener('abort', () => reject(new DOMException('', 'AbortError')));
+    xhr.open('POST', BASE + path);
+    xhr.withCredentials = true;
+    xhr.setRequestHeader('X-CSRF-Token', getCsrfToken());
+    xhr.upload.addEventListener('progress', (e) => {
+      if (e.lengthComputable) {
+        onProgress(Math.round(e.loaded / e.total * 100));
       }
-      return;
-    }
-    if (!lifecycle.active()) return;
-    pollErrorShown = false;
-    const rows = data && Array.isArray(data.apps) ? data.apps : [];
-    currentApps = new Map(rows.map((app) => [applicationKey(app), app]));
-    const snapshot = JSON.stringify(rows);
-    if (snapshot === shown) return;
-    shown = snapshot;
-
-    const place = focusPlace(wrap);
-    closeMenus();
-    clear(wrap);
-    searchIndex = new Map(rows.map((app) => [String(applicationKey(app)),
-      searchText(app.path, app.displayName, app.version, app.state, app.docBase, app.host)]));
-    wrap.append(table({
-      columns: [
-        {
-          key: 'path', label: t('manager2.ui.col.path'),
-          render: (app) => el('a', {
-            href: BASE + applicationRoute(app),
-            onclick: (event) => {
-              event.preventDefault();
-              navigate(applicationRoute(app));
-            },
-          }, app.path === '' ? '/' : app.path),
-        },
-        { key: 'displayName', label: t('manager2.ui.apps.displayName'), muted: true },
-        { key: 'version', label: t('manager2.ui.col.version'), muted: true, render: (app) => app.version || '-' },
-        {
-          key: 'state', label: t('manager2.ui.col.state'),
-          render: (app) => stateBadge(app.available ? 'RUNNABLE' : 'STOPPED'),
-        },
-        { key: 'sessions', label: t('manager2.ui.col.sessions'), numeric: true },
-        {
-          key: 'docBase', label: t('manager2.ui.apps.docBase'), muted: true,
-          render: (app) => el('code', {}, app.docBase || '-'),
-        },
-        { key: 'actions', label: t('manager2.ui.col.actions'), render: appActions },
-      ],
-      rows,
-      rowKey: applicationKey,
-      onRowClick: (app) => navigate(applicationRoute(app)),
-      empty: t('manager2.ui.apps.noApps'),
-      stackable: true,
-    }));
-    applyRowFilter(wrap, filterText, searchIndex);
-    focusAgain(wrap, place);
-  }
-
-  function load() {
-    if (!lifecycle.active()) return Promise.resolve();
-    if (loading) {
-      // Do not drop a refresh requested while another one is in flight.
-      again = true;
-      return loading;
-    }
-    loading = (async () => {
-      do {
-        again = false;
-        await fetchAndRender();
-      } while (again && lifecycle.active());
-    })().finally(() => {
-      loading = null;
     });
-    return loading;
-  }
-
-  await load();
-  if (!lifecycle.active()) return null;
-  // PageLifecycle.poll pauses while hidden and refreshes immediately when the
-  // tab becomes visible again.
-  const stopPolling = lifecycle.poll(load, LIST_REFRESH_MS, { immediate: false });
-  // Keep the old handler's optional cleanup useful to direct callers too.
-  return stopPolling;
+    xhr.addEventListener('load', () => {
+      const token = xhr.getResponseHeader('X-CSRF-Token');
+      if (token) setCsrfToken(token);
+      let data = null;
+      try {
+        data = JSON.parse(xhr.responseText);
+      } catch (e) {
+        // not JSON
+      }
+      // Nobody is signed in any more. The server says so (401) when it could not keep the upload until after the
+      // login, and for a small file that it could keep it answers with the login page, which was then shown as
+      // the message of a successful upload. Either way the next step is the login, as for any other request.
+      if (xhr.status === 401 || (xhr.status >= 200 && xhr.status < 300
+          && isPage(xhr.getResponseHeader('Content-Type'), xhr.responseText))) {
+        signedOut().catch(reject);
+        return;
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(data ? data.message : xhr.responseText);
+      } else {
+        const err = new Error((data && data.message) || t('manager2.ui.apps.uploadFailedStatus', xhr.status));
+        err.code = data && data.error;
+        err.status = xhr.status;
+        reject(err);
+      }
+    });
+    xhr.addEventListener('error', () => reject(new Error(t('manager2.ui.apps.uploadNetworkError'))));
+    xhr.send(formData);
+  });
 }
 
 // ============================ App detail ===============================
 
-export async function appDetail(container, params, path, lifecycle) {
+export async function appDetail(container, params) {
   const host = params.host;
-  // The version is part of the route: applications with the same context path
-  // but different versions must not be confused by any request on this page.
-  const { path: contextPath, version } = appOf(params.path || 'ROOT');
-  const segment = appSegment(contextPath, version);
-  const query = applicationQuery(contextPath, version);
-  const metricsQuery = query + '&host=' + encodeURIComponent(host);
-  const applicationPath = '/api/apps/' + segment;
+  // The application of this page: one of several versions of an application has the path of the others, so the
+  // version belongs to the address of the page and goes into every request that the page makes.
+  const { path: contextPath, version } = appOf(params.path);
+  const seg = appSegment(contextPath, version);
+  const query = '?path=' + encodeURIComponent(contextPath) + '&version=' + encodeURIComponent(version);
 
-  const stateElement = el('span', { id: 'app-state' });
+  // The way back to the list. The title below says which application this is.
   const view = el('div', {},
-      el('div', { class: 'breadcrumb' },
-          el('a', {
-            href: BASE + '/apps',
-            onclick: (event) => {
-              event.preventDefault();
-              navigate('/apps');
-            },
-          }, t('manager2.ui.nav.apps')),
-          ' / ',
-          document.createTextNode(appLabel(contextPath, version))),
-      el('div', { class: 'page-head' },
-          el('h1', { id: 'app-title' }, appLabel(contextPath, version)),
-          stateElement));
+      pageLink('/apps', { class: 'back-link' },
+          [el('span', { 'aria-hidden': 'true' }, '\u2190 '), t('manager2.ui.nav.apps')]));
 
-  const tabButtons = [
-    el('button', { type: 'button', class: 'tab active' }, t('manager2.ui.apps.tabOverview')),
-    el('button', { type: 'button', class: 'tab' }, t('manager2.ui.apps.tabSessions')),
-    el('button', { type: 'button', class: 'tab' }, t('manager2.ui.apps.tabMetrics')),
-  ];
-  const tabs = el('div', { class: 'tabs' }, tabButtons);
-  const paneNodes = [
-    el('div', { class: 'pane' }, el('div', { class: 'spinner', role: 'status', 'aria-label': t('manager2.ui.common.loading') })),
-    el('div', { class: 'pane', hidden: true }),
-    el('div', { class: 'pane', hidden: true }),
-  ];
-  const panes = el('div', {}, paneNodes);
+  const title = el('h1', { id: 'app-title' }, appLabel(contextPath, version));
+  const place = el('p', { id: 'app-place' });
+  const state = el('span', { id: 'app-state' });
+  const actions = el('div', { class: 'head-actions' });
+  const why = el('div', {});
+  view.append(
+      el('div', { class: 'page-head' },
+          el('div', { class: 'page-title' }, el('div', { class: 'title-state' }, title, state), place), actions),
+      why);
+
+  const tabs = el('div', { class: 'tabs' },
+      el('button', { type: 'button', class: 'tab active' }, t('manager2.ui.apps.tabOverview')),
+      el('button', { type: 'button', class: 'tab' }, t('manager2.ui.apps.tabSessions')),
+      el('button', { type: 'button', class: 'tab' }, t('manager2.ui.apps.tabMetrics')));
+  const panes = el('div', {},
+      el('div', { class: 'pane' }, el('div', { class: 'spinner' })),
+      el('div', { class: 'pane', style: 'display:none' }),
+      el('div', { class: 'pane', style: 'display:none' }));
   view.append(tabs, panes);
   container.append(view);
 
-  const markTab = tabList(tabs, paneNodes);
-  const loaded = [false, false, false];
-  let overviewRequest = 0;
-  let sessionsRequest = 0;
-  let metricsRequest = 0;
-  let sessionsHolder = null;
-  let sessionFilter = '';
-  let sessionSearchIndex = new Map();
-  const selectedSessions = new Set();
-  let sessionSortKey = 'lastAccessedTime';
-  let sessionSortAsc = false;
+  const tabButtons = tabs.querySelectorAll('.tab');
+  const paneNodes = panes.querySelectorAll('.pane');
+  let loaded = [false, false, false];
+  // After how many minutes without use a session of the application ends by itself, once the server has said so.
+  let timeoutMinutes = null;
+  let current = 0;
+  const markTab = tabList(tabs, Array.from(paneNodes));
+  markTab(0);
 
-  function showTab(index) {
-    tabButtons.forEach((button, at) => button.classList.toggle('active', at === index));
-    paneNodes.forEach((pane, at) => { pane.hidden = at !== index; });
+  function switchTab(index) {
+    current = index;
+    tabButtons.forEach((tab, i) => tab.classList.toggle('active', i === index));
+    paneNodes.forEach((p, i) => { p.style.display = i === index ? '' : 'none'; });
     markTab(index);
+    if (!loaded[index]) {
+      loaded[index] = true;
+      if (index === 0) loadOverview();
+      else if (index === 1) loadSessions();
+      else loadMetrics();
+    }
+  }
+  tabButtons.forEach((tab, i) => tab.addEventListener('click', () => switchTab(i)));
+
+  // ---------------- Head ----------------
+  // The state and the buttons are above the tabs: they are about the application, whichever tab is open.
+  function drawHead(app, all, working) {
+    title.textContent = appName(app);
+    place.textContent = app.displayName ? appPlace(app) : '';
+    const had = focusPlace(actions);
+    clear(state);
+    clear(actions);
+    clear(why);
+    state.append(working ? appState(app, working) : appStateBadge(app.state));
+    actions.append(appActions(app, {
+      all, working, describedBy: 'app-title' + (app.self ? ' app-note' : ''),
+      act: (action) => act(app, action, {
+        working: (what) => drawHead(app, all, what),
+        finished: async (succeeded) => {
+          // Whoever has gone to another page in the meantime stays there.
+          if (!view.isConnected) return;
+          if (action === 'undeploy' && succeeded) {
+            navigate('/apps');
+            return;
+          }
+          loaded = [true, false, false];
+          await loadOverview();
+          if (current > 0) switchTab(current);
+        },
+      }),
+    }));
+    if (app.self) why.append(el('p', { class: 'hint', id: 'app-note' }, t('manager2.ui.apps.selfNote')));
+    if (app.state === 'failed' && !working) {
+      why.append(notice('error', t('manager2.ui.apps.didNotStart') + ' ', logLink(app)));
+    }
+    focusAgain(actions, had);
   }
 
-  function loadingNode() {
-    return el('div', { class: 'spinner', role: 'status', 'aria-label': t('manager2.ui.common.loading') });
+  // ---------------- Overview ----------------
+  async function loadOverview() {
+    const pane = paneNodes[0];
+    let data;
+    try {
+      data = await api('GET', '/api/apps' + query);
+    } catch (err) {
+      clear(pane);
+      pane.append(el('div', { class: 'empty' }, marked(err.message)));
+      return;
+    }
+    clear(pane);
+    const app = data.apps.find((a) => a.host === host && a.path === contextPath && (a.version || '') === version);
+    if (!app) {
+      clear(state);
+      clear(actions);
+      clear(why);
+      pane.append(el('div', { class: 'empty' }, t('manager2.ui.apps.notFound')));
+      return;
+    }
+    drawHead(app, data.apps, null);
+    timeoutMinutes = app.sessionTimeout;
+
+    pane.append(el('div', { class: 'card' },
+        el('h3', {}, t('manager2.ui.apps.details')),
+        el('dl', { class: 'kv' },
+            kv(t('manager2.ui.apps.displayName'), app.displayName || '-'),
+            kv(t('manager2.ui.col.path'), contextPath === '' ? '/' : contextPath),
+            app.version ? kv(t('manager2.ui.col.version'), app.version) : null,
+            kv(t('manager2.ui.col.host'), host),
+            kv(t('manager2.ui.apps.docBase'), el('code', {}, app.docBase || '-')),
+            kv(t('manager2.ui.apps.sessionTimeout'), app.sessionTimeout != null ? timeoutText(app.sessionTimeout * 60) : '-'),
+            kv(t('manager2.ui.dashboard.kpi.activeSessions'), String(app.sessions)))));
   }
 
-  function detailItem(label, value) {
+  function kv(label, value) {
     return [
       el('dt', {}, label),
-      el('dd', {}, value && value.nodeType ? value : value === null || value === undefined ? '-' : String(value)),
+      el('dd', {}, typeof value === 'object' ? value : document.createTextNode(String(value))),
     ];
+  }
+
+  // ---------------- Sessions ----------------
+  async function loadSessions() {
+    const pane = paneNodes[1];
+    // The tab is drawn again after sessions were ended: the keyboard stays where it was, and goes to the row that
+    // takes the place of a session that is gone.
+    const place = focusPlace(pane);
+    clear(pane);
+
+    const controls = el('div', { class: 'row-actions sessions-head' },
+        el('span', { class: 'muted', id: 'sessions-count', role: 'status' }),
+        el('span', { class: 'head-spacer' }),
+        el('button', { type: 'button', class: 'btn btn-sm', onclick: () => endUnusedDialog() },
+            t('manager2.ui.apps.endUnused')),
+        el('button', {
+          type: 'button', class: 'btn btn-sm btn-danger', id: 'end-selected',
+          onclick: async () => {
+            const ids = selectedSessions();
+            const one = ids.length === 1;
+            const ok = await confirm({
+              title: one ? t('manager2.ui.apps.endSessionTitle') : said('manager2.ui.apps.endSessionsTitle', ids.length),
+              message: t(one ? 'manager2.ui.apps.endSessionConfirm' : 'manager2.ui.apps.endSessionsConfirm'),
+              confirmLabel: one ? t('manager2.ui.apps.endSession') : t('manager2.ui.apps.endSessions', ids.length),
+              danger: true,
+            });
+            if (!ok) return;
+            try {
+              const res = await api('POST', '/api/apps/' + seg + '/sessions/invalidate' + query, { ids });
+              toast(res.message, 'ok');
+              loadSessions();
+            } catch (err) {
+              toast(err.message, 'error');
+            }
+          },
+        }, t('manager2.ui.apps.endSelected')));
+    pane.addEventListener('change', showSelection);
+    showSelection();
+    pane.append(controls, find.node, el('div', { id: 'sessions-table' }));
+
+    await loadSessionTable('lastAccessedTime', false);
+    focusAgain(pane, place);
+  }
+
+  function selectedSessions() {
+    return Array.from(paneNodes[1].querySelectorAll('input.session-check:checked')).map((c) => c.dataset.id);
+  }
+
+  // The button for the selected sessions says how many these are, and cannot be used while there are none.
+  function showSelection() {
+    const button = document.getElementById('end-selected');
+    if (!button) return;
+    const count = selectedSessions().length;
+    button.disabled = count === 0;
+    button.textContent = count === 0 ? t('manager2.ui.apps.endSelected') : t('manager2.ui.apps.endSelectedCount', count);
+  }
+
+  /**
+   * End the sessions that nobody used for some time. The dialog says how many these are before they are ended: a
+   * number of minutes alone did not say what it would do, and zero ended every session.
+   */
+  function endUnusedDialog() {
+    const choice = el('select', {}, UNUSED_FOR.map((minutes) => el('option', { value: String(minutes) },
+        minutes === 1440 ? t('manager2.ui.apps.unusedDay')
+            : minutes === 60 ? t('manager2.ui.apps.unusedHour') : t('manager2.ui.apps.unusedMinutes', minutes))));
+    const effect = el('p', { role: 'status' });
+    const timeout = timeoutMinutes > 0
+        ? said('manager2.ui.apps.endUnusedTimeout', timeoutMinutes) : t('manager2.ui.apps.endUnusedNever');
+    const content = el('div', { class: 'dialog-text' },
+        timeoutMinutes === null ? null : el('p', {}, timeout),
+        el('div', { class: 'field' }, labelled(t('manager2.ui.apps.unusedFor'), choice)),
+        effect);
+    modal({
+      title: t('manager2.ui.apps.endUnusedTitle'),
+      content,
+      actions: [
+        { label: t('manager2.ui.common.cancel') },
+        {
+          label: t('manager2.ui.apps.endUnusedTitle'), class: 'btn-danger',
+          onClick: async (close) => {
+            try {
+              await api('POST', '/api/apps/' + seg + '/expire' + query, { idle: Number(choice.value) });
+            } catch (err) {
+              toast(err.message, 'error');
+              return;
+            }
+            close();
+            toast(t('manager2.ui.apps.unusedEnded'), 'ok');
+            loadSessions();
+          },
+        },
+      ],
+    });
+    const button = content.closest('.modal').querySelector('.modal-actions .btn-danger');
+
+    // The number of the last question for the count: the answer to an older one is about another choice.
+    let asked = 0;
+    async function count() {
+      const mine = ++asked;
+      button.disabled = true;
+      const url = '/api/apps/' + seg + '/sessions' + query + '&limit=1';
+      try {
+        const [all, unused] = await Promise.all([api('GET', url), api('GET', url + '&idle=' + choice.value)]);
+        if (mine !== asked) return;
+        clear(effect);
+        effect.append(...(unused.total === 0 ? [t('manager2.ui.apps.unusedNone')]
+            : unused.total === 1 ? said('manager2.ui.apps.unusedOne', all.total)
+                : said('manager2.ui.apps.unusedMany', unused.total, all.total)));
+        button.disabled = unused.total === 0;
+      } catch (err) {
+        if (mine === asked) effect.replaceChildren(el('span', {}, marked(err.message)));
+      }
+    }
+    choice.addEventListener('change', count);
+    choice.value = '15';
+    count();
+  }
+
+  // An application can have more sessions than are shown, so it is the server that looks for the ones with the text.
+  let findTimer = 0;
+  let sessionOrder = null;
+  const find = findField(() => {
+    clearTimeout(findTimer);
+    findTimer = setTimeout(() => loadSessionTable(...sessionOrder), 300);
+  });
+  // The number of the last question for the table: the answers to the ones before it are not shown.
+  let tablesAsked = 0;
+
+  async function loadSessionTable(sortKey, sortAsc, limit = SESSIONS_STEP) {
+    const holder = document.getElementById('sessions-table');
+    const mine = ++tablesAsked;
+    sessionOrder = [sortKey, sortAsc];
+    let url = '/api/apps/' + seg + '/sessions' + query + '&limit=' + limit;
+    if (find.text() !== '') url += '&find=' + encodeURIComponent(find.text());
+    if (sortKey) {
+      url += '&sort=' + encodeURIComponent(sortKey) + '&order=' + (sortAsc ? 'ASC' : 'DESC');
+    }
+    let data;
+    try {
+      data = await api('GET', url);
+      if (mine !== tablesAsked) return;
+    } catch (err) {
+      if (mine !== tablesAsked) return;
+      clear(holder);
+      holder.append(el('div', { class: 'empty' }, marked(err.message)));
+      return;
+    }
+    // The table is drawn again, by a click on a header for example: the keyboard stays on the header it was on, and
+    // the sessions that are ticked stay ticked.
+    const place = focusPlace(holder);
+    const ticked = new Set(selectedSessions());
+    clear(holder);
+    holder.append(table({
+      columns: [
+        {
+          key: 'check', label: '', part: 'title',
+          render: (s) => el('input', {
+            type: 'checkbox', class: 'session-check', 'data-id': s.id, checked: ticked.has(s.id),
+            'aria-label': t('manager2.ui.apps.selectSession', s.id),
+            style: 'accent-color:var(--accent);',
+          }),
+        },
+        {
+          key: 'id', label: t('manager2.ui.apps.colId'), sortable: true,
+          // The way of the keyboard to the details of the session, which a click on the row opens
+          rowAction: 'dialog',
+          render: (s) => el('code', {}, s.id),
+        },
+        {
+          key: 'user', label: t('manager2.ui.col.user'), sortable: true,
+          render: (s) => s.user || '-',
+        },
+        {
+          key: 'creationTime', label: t('manager2.ui.apps.colCreated'), sortable: true,
+          render: (s) => formatTimestamp(s.creationTime),
+        },
+        {
+          key: 'lastAccessedTime', label: t('manager2.ui.apps.colLastAccessed'), sortable: true,
+          render: (s) => formatTimestamp(s.lastAccessedTime),
+        },
+        {
+          key: 'maxInactiveInterval', label: t('manager2.ui.apps.colTimeout'), sortable: true, numeric: true,
+          render: (s) => timeoutText(s.maxInactiveInterval),
+        },
+        {
+          key: 'active', label: t('manager2.ui.col.state'),
+          render: (s) => el('span', { class: 'badge ' + (s.active ? 'ok' : 'stop') },
+              s.active ? t('manager2.ui.apps.sessionActive') : t('manager2.ui.apps.sessionProxy')),
+        },
+      ],
+        rows: data.sessions,
+        sortKey: data.sort || sortKey,
+        sortAsc: data.order === 'ASC',
+        // The same column again turns the order around, another column starts ascending. The order in use is
+        // the one this table was loaded with.
+        onSort: (key) => loadSessionTable(key, sortKey === key ? !sortAsc : true, limit),
+        onRowClick: (s) => sessionDrawer(s),
+        rowKey: (s) => s.id,
+        empty: t(data.all > 0 ? 'manager2.ui.common.nothingFound' : 'manager2.ui.apps.noSessions'),
+        stackable: true,
+      }));
+    document.getElementById('sessions-count').textContent = data.all === 1
+        ? t('manager2.ui.apps.sessionCountOne') : t('manager2.ui.apps.sessionCount', data.all);
+    find.show(data.all, data.total, t('manager2.ui.apps.findSession'));
+    showSelection();
+    if (data.total > data.sessions.length) {
+      holder.append(el('div', { class: 'more-rows' },
+          el('span', { class: 'hint', role: 'status' }, t('manager2.ui.apps.sessionsShown', data.sessions.length, data.total)),
+          el('button', {
+            type: 'button', class: 'btn btn-sm', onclick: () => loadSessionTable(sortKey, sortAsc, limit + SESSIONS_STEP),
+          }, t('manager2.ui.apps.showMoreSessions'))));
+    }
+    focusAgain(holder, place);
+  }
+
+  // The server gives the timeout of a session in seconds; one that is not above zero means that it has none.
+  function timeoutText(seconds) {
+    if (!(seconds > 0)) return t('manager2.ui.apps.never');
+    return seconds % 60 === 0 ? t('manager2.ui.apps.minutes', seconds / 60) : formatSeconds(seconds);
+  }
+
+  function sessionDrawer(session) {
+    const body = el('div', {},
+        el('dl', { class: 'kv', style: 'margin-bottom:20px;' },
+            el('dt', {}, t('manager2.ui.apps.colId')), el('dd', {}, el('code', {}, session.id)),
+            el('dt', {}, t('manager2.ui.col.user')), el('dd', {}, session.user || '-'),
+            el('dt', {}, t('manager2.ui.apps.colLocale')), el('dd', {}, session.locale || '-'),
+            el('dt', {}, t('manager2.ui.apps.colCreated')), el('dd', {}, formatTimestamp(session.creationTime)),
+            el('dt', {}, t('manager2.ui.apps.colLastAccessed')), el('dd', {}, formatTimestamp(session.lastAccessedTime)),
+            el('dt', {}, t('manager2.ui.apps.colTimeout')), el('dd', {}, timeoutText(session.maxInactiveInterval))));
+
+    const actions = el('div', { class: 'row-actions', style: 'margin-bottom:16px;' },
+        el('button', {
+          type: 'button', class: 'btn btn-sm btn-danger',
+          onclick: async () => {
+            const ok = await confirm({
+              title: t('manager2.ui.apps.endSessionTitle'),
+              message: t('manager2.ui.apps.endSessionConfirm'),
+              confirmLabel: t('manager2.ui.apps.endSession'),
+              danger: true,
+            });
+            if (!ok) return;
+            try {
+              const res = await api('POST', '/api/apps/' + seg + '/sessions/invalidate' + query,
+                  { ids: [session.id] });
+              toast(res.message, 'ok');
+              close();
+              loadSessions();
+            } catch (err) {
+              toast(err.message, 'error');
+            }
+          },
+        }, t('manager2.ui.apps.endSession')));
+    body.append(actions, el('h3', {}, t('manager2.ui.apps.attributes')), el('div', { id: 'attr-holder' }));
+
+    const close = drawer({ title: said('manager2.ui.apps.sessionTitle', session.id), content: body });
+
+    api('GET', '/api/apps/' + seg + '/sessions/' + encodeURIComponent(session.id) + query)
+        .then((detail) => {
+          const holder = body.querySelector('#attr-holder');
+          clear(holder);
+          if (!detail.attributes || detail.attributes.length === 0) {
+            holder.append(el('div', { class: 'empty' }, t('manager2.ui.apps.noAttributes')));
+            return;
+          }
+          holder.append(el('div', { class: 'table-wrap' },
+              el('table', { class: 'data' },
+                  el('thead', {}, el('tr', {},
+                      el('th', {}, t('manager2.ui.col.name')),
+                      el('th', {}, t('manager2.ui.apps.colClass')),
+                      el('th', {}, t('manager2.ui.apps.colValue')),
+                      el('th', {}))),
+                  el('tbody', {}, detail.attributes.map((a) => el('tr', {},
+                      el('td', {}, el('code', {}, a.name)),
+                      el('td', { class: 'muted' }, el('code', {}, a.class || '-')),
+                      el('td', {}, el('code', {}, a.value || '-')),
+                      el('td', {},
+                          el('button', {
+                            type: 'button', class: 'btn btn-sm btn-danger',
+                            onclick: async () => {
+                              const ok = await confirm({
+                                title: t('manager2.ui.apps.removeAttributeTitle'),
+                                message: said('manager2.ui.apps.removeAttributeConfirm', a.name),
+                                confirmLabel: t('manager2.ui.common.remove'),
+                                danger: true,
+                              });
+                              if (!ok) return;
+                              try {
+                                // The session id and the attribute name are free text and are
+                                // sent in the body: as part of the URL path, a name such as ".."
+                                // would turn this into a different request.
+                                await api('POST', '/api/apps/' + seg + '/sessions/attributes/remove' + query,
+                                    { id: session.id, name: a.name });
+                                toast(t('manager2.ui.apps.attributeRemoved'), 'ok');
+                                close();
+                                loadSessions();
+                              } catch (err) {
+                                toast(err.message, 'error');
+                              }
+                            },
+                          }, t('manager2.ui.common.remove')))))))));
+        })
+        .catch((err) => {
+          const holder = body.querySelector('#attr-holder');
+          clear(holder);
+          holder.append(el('div', { class: 'empty' }, marked(err.message)));
+        });
+  }
+
+  // ---------------- Metrics ----------------
+  async function loadMetrics() {
+    const pane = paneNodes[2];
+    clear(pane);
+    let data;
+    try {
+      data = await api('GET', '/api/status/apps/' + seg + '/' + host + query);
+    } catch (err) {
+      pane.append(el('div', { class: 'empty' }, marked(err.message)));
+      return;
+    }
+
+    const m = data.manager || {};
+    pane.append(el('div', { class: 'grid kpis' },
+        kpi(t('manager2.ui.dashboard.kpi.activeSessions'), m.activeSessions != null ? String(m.activeSessions) : '-'),
+        kpi(t('manager2.ui.apps.expiredSessions'), m.expiredSessions != null ? String(m.expiredSessions) : '-'),
+        // The session manager reports the two lifetimes in seconds.
+        kpi(t('manager2.ui.apps.avgSessionLifetime'), m.sessionAverageAliveTime != null ?
+            formatSeconds(m.sessionAverageAliveTime) : '-'),
+        kpi(t('manager2.ui.apps.maxSessionLife'), m.sessionMaxAliveTime != null ?
+            formatSeconds(m.sessionMaxAliveTime) : '-')));
+
+    if (data.jsp) {
+      pane.append(el('div', { class: 'card' },
+          el('h3', {}, t('manager2.ui.apps.jsps')),
+          el('dl', { class: 'kv' },
+              el('dt', {}, t('manager2.ui.apps.jspFiles')), el('dd', {}, String(data.jsp.jspCount)),
+              el('dt', {}, t('manager2.ui.apps.reloads')), el('dd', {}, String(data.jsp.jspReloadCount)))));
+    }
+
+    pane.append(el('div', { class: 'card' },
+        el('h3', {}, t('manager2.ui.apps.servlets')),
+        el('div', { class: 'table-wrap stackable' },
+            el('table', { class: 'data' },
+                el('thead', {}, el('tr', {},
+                    el('th', {}, t('manager2.ui.col.name')),
+                    el('th', {}, t('manager2.ui.apps.mappings')),
+                    el('th', { class: 'num' }, t('manager2.ui.col.requests')),
+                    el('th', { class: 'num' }, t('manager2.ui.col.errors')),
+                    el('th', { class: 'num' }, t('manager2.ui.apps.colProcessingTime')),
+                    el('th', { class: 'num' }, t('manager2.ui.apps.colMaxTime')))),
+                el('tbody', {}, (data.wrappers || []).map((w) => el('tr', {},
+                    el('td', { 'data-label': t('manager2.ui.col.name') }, el('code', {}, w.name)),
+                    el('td', { class: 'muted', 'data-label': t('manager2.ui.apps.mappings') }, (w.mappings || []).join(', ')),
+                    el('td', { class: 'num', 'data-label': t('manager2.ui.col.requests') }, String(w.requestCount)),
+                    el('td', { class: 'num', 'data-label': t('manager2.ui.col.errors') }, String(w.errorCount)),
+                    el('td', { class: 'num', 'data-label': t('manager2.ui.apps.colProcessingTime') }, formatMs(w.processingTime)),
+                    el('td', { class: 'num', 'data-label': t('manager2.ui.apps.colMaxTime') }, formatMs(w.maxTime)))))))));
   }
 
   function kpi(label, value) {
@@ -599,502 +984,9 @@ export async function appDetail(container, params, path, lifecycle) {
         el('span', { class: 'kpi-value' }, value));
   }
 
-  function refreshAfterChange() {
-    const refreshes = [loadOverview()];
-    if (loaded[1]) refreshes.push(loadSessionTable());
-    if (loaded[2]) refreshes.push(loadMetrics());
-    return Promise.all(refreshes).catch((error) => reportError(error, lifecycle));
-  }
-
-  async function changeApplication(app, action) {
-    await applicationLifecycle(app, action, lifecycle, refreshAfterChange);
-  }
-
-  async function removeApplication(app) {
-    await undeployApplication(app, lifecycle, refreshAfterChange);
-  }
-
-  // ---------------- Overview ----------------
-
-  function renderOverview(app, place) {
-    const pane = paneNodes[0];
-    clear(pane);
-    clear(stateElement);
-    stateElement.append(stateBadge(app.available ? 'RUNNABLE' : 'STOPPED'));
-
-    const actions = el('div', { class: 'row-actions app-actions' },
-        app.available
-            ? busyButton(t('manager2.ui.common.stop'), 'btn', app.self,
-                () => changeApplication(app, 'stop'))
-            : busyButton(t('manager2.ui.common.start'), 'btn btn-primary', app.self,
-                () => changeApplication(app, 'start')),
-        busyButton(t('manager2.ui.common.reload'), 'btn', !app.available || app.self,
-            () => changeApplication(app, 'reload')),
-        busyButton(t('manager2.ui.apps.undeploy'), 'btn btn-danger', app.self, () => removeApplication(app),
-            app.self ? t('manager2.ui.apps.cannotUndeploySelf') : t('manager2.ui.apps.undeploy')));
-
-    const details = el('dl', { class: 'kv' },
-        detailItem(t('manager2.ui.col.host'), host),
-        detailItem(t('manager2.ui.col.path'), contextPath === '' ? '/' : contextPath),
-        detailItem(t('manager2.ui.apps.displayName'), app.displayName || '-'),
-        detailItem(t('manager2.ui.col.version'), app.version || '-'),
-        detailItem(t('manager2.ui.apps.docBase'), el('code', {}, app.docBase || '-')),
-        detailItem(t('manager2.ui.apps.sessionTimeout'),
-            app.sessionTimeout != null ? t('manager2.ui.apps.minutes', app.sessionTimeout) : '-'),
-        detailItem(t('manager2.ui.dashboard.kpi.activeSessions'), app.sessions == null ? '-' : String(app.sessions)));
-
-    pane.append(el('div', { class: 'card' },
-        el('h3', {}, t('manager2.ui.apps.details')),
-        actions,
-        details));
-    focusAgain(pane, place);
-  }
-
-  async function loadOverview() {
-    const pane = paneNodes[0];
-    const requestNumber = ++overviewRequest;
-    if (!lifecycle.active()) return;
-    // Capture the action's focus before the loading spinner replaces it. The
-    // same place is used when the refreshed overview is drawn.
-    const place = focusPlace(pane);
-    clear(pane);
-    pane.append(loadingNode());
-    let data;
-    try {
-      data = await read(lifecycle, '/api/apps' + query);
-    } catch (error) {
-      if (requestNumber !== overviewRequest || ignoredError(error, lifecycle)) return;
-      loaded[0] = false;
-      showError(pane, error);
-      focusAgain(pane, place);
-      return;
-    }
-    if (!lifecycle.active() || requestNumber !== overviewRequest) return;
-    const appsForHost = data && Array.isArray(data.apps) ? data.apps : [];
-    const app = appsForHost.find((candidate) => candidate.host === host && candidate.path === contextPath
-        && (candidate.version || '') === version);
-    if (!app) {
-      clear(pane);
-      clear(stateElement);
-      pane.append(el('div', { class: 'empty' }, t('manager2.ui.apps.notFound')));
-      focusAgain(pane, place);
-      return;
-    }
-    loaded[0] = true;
-    renderOverview(app, place);
-  }
-
-  // ---------------- Sessions ----------------
-
-  function selectedSessionIds() {
-    return Array.from(selectedSessions);
-  }
-
-  async function expireIdle(idleInput, button) {
-    const raw = idleInput.value.trim();
-    const idle = Number(raw);
-    if (!raw || !Number.isInteger(idle) || idle < 0 || idle > MAX_IDLE_MINUTES) {
-      idleInput.setAttribute('aria-invalid', 'true');
-      idleInput.focus();
-      toast(t('manager2.ui.apps.idleTimeoutNeeded'), 'warn');
-      return;
-    }
-    idleInput.removeAttribute('aria-invalid');
-    let changed = false;
-    try {
-      const result = await runWithBusy(
-          () => request(lifecycle, 'POST', applicationPath + '/expire' + query, { idle }), button);
-      if (!lifecycle.active()) return;
-      toast(messageOf(result), 'ok');
-      idleInput.value = '';
-      selectedSessions.clear();
-      changed = true;
-    } catch (error) {
-      reportError(error, lifecycle);
-    }
-    if (changed && lifecycle.active()) await Promise.all([loadSessionTable(), loadOverview()]);
-  }
-
-  async function invalidateSelected(button) {
-    const selected = selectedSessionIds();
-    if (selected.length === 0) {
-      toast(t('manager2.ui.apps.selectSessions'), 'warn');
-      return;
-    }
-    const ok = await confirm({
-      title: t('manager2.ui.apps.invalidateSessionsTitle'),
-      message: t('manager2.ui.apps.invalidateSessionsConfirm', selected.length),
-      confirmLabel: t('manager2.ui.apps.invalidate'),
-      danger: true,
-    });
-    if (!ok || !lifecycle.active()) return;
-    let changed = false;
-    try {
-      const result = await runWithBusy(() => request(lifecycle, 'POST',
-          applicationPath + '/sessions/invalidate' + query, { ids: selected }), button);
-      if (!lifecycle.active()) return;
-      toast(messageOf(result), 'ok');
-      selectedSessions.clear();
-      changed = true;
-    } catch (error) {
-      reportError(error, lifecycle);
-    }
-    if (changed && lifecycle.active()) await Promise.all([loadSessionTable(), loadOverview()]);
-  }
-
-  function makeSessionControls() {
-    const idleInput = el('input', {
-      type: 'number', min: '0', max: String(MAX_IDLE_MINUTES), step: '1', id: 'expire-idle',
-      placeholder: t('manager2.ui.apps.idleMinutesPlaceholder'), class: 'expire-idle-input',
-    });
-    const expireButton = el('button', {
-      type: 'button', class: 'btn btn-sm',
-      onclick: () => expireIdle(idleInput, expireButton),
-    }, t('manager2.ui.apps.expireIdle'));
-    const invalidateButton = el('button', {
-      type: 'button', class: 'btn btn-sm btn-danger',
-      onclick: () => invalidateSelected(invalidateButton),
-    }, t('manager2.ui.apps.invalidateSelected'));
-    sessionsHolder = el('div', { class: 'sessions-table', id: 'sessions-table' });
-    const controls = el('div', { class: 'row-actions session-controls' },
-        el('div', { class: 'field' }, labelFor(idleInput, t('manager2.ui.apps.idleMinutesPlaceholder')), idleInput),
-        expireButton,
-        el('span', { class: 'head-spacer' }),
-        invalidateButton);
-    const filter = filterInput(t('manager2.ui.common.filter'), sessionFilter, 'session-filter', (value) => {
-      sessionFilter = value;
-      applyRowFilter(sessionsHolder, sessionFilter, sessionSearchIndex);
-    });
-    clear(paneNodes[1]);
-    paneNodes[1].append(filter, controls, sessionsHolder);
-  }
-
-  async function loadSessions() {
-    if (!sessionsHolder) makeSessionControls();
-    await loadSessionTable();
-  }
-
-  async function loadSessionTable() {
-    if (!sessionsHolder || !lifecycle.active()) return;
-    const requestNumber = ++sessionsRequest;
-    const requestedKey = sessionSortKey;
-    const requestedAsc = sessionSortAsc;
-    const url = applicationPath + '/sessions' + query +
-        '&sort=' + encodeURIComponent(requestedKey) + '&order=' + (requestedAsc ? 'ASC' : 'DESC');
-    let data;
-    try {
-      data = await read(lifecycle, url);
-    } catch (error) {
-      if (requestNumber !== sessionsRequest || ignoredError(error, lifecycle)) return;
-      loaded[1] = false;
-      showError(sessionsHolder, error);
-      return;
-    }
-    if (!lifecycle.active() || requestNumber !== sessionsRequest) return;
-    sessionSortKey = data && data.sort ? data.sort : requestedKey;
-    sessionSortAsc = data && data.order ? data.order === 'ASC' : requestedAsc;
-    const sessions = data && Array.isArray(data.sessions) ? data.sessions : [];
-    const currentSessionIds = new Set(sessions.map((session) => session.id));
-    for (const id of selectedSessions) {
-      if (!currentSessionIds.has(id)) selectedSessions.delete(id);
-    }
-
-    const place = focusPlace(sessionsHolder);
-    clear(sessionsHolder);
-    sessionSearchIndex = new Map(sessions.map((session) => [String(session.id),
-      searchText(session.id, session.user, session.active
-          ? t('manager2.ui.apps.sessionActive') : t('manager2.ui.apps.sessionProxy'))]));
-    sessionsHolder.append(table({
-      columns: [
-        {
-          key: 'check', label: '',
-          render: (session) => el('input', {
-            type: 'checkbox', class: 'session-check', dataset: { id: session.id },
-            checked: selectedSessions.has(session.id),
-            'aria-label': t('manager2.ui.apps.selectSession', session.id),
-            onchange: (event) => {
-              if (event.currentTarget.checked) selectedSessions.add(session.id);
-              else selectedSessions.delete(session.id);
-            },
-          }),
-        },
-        {
-          key: 'id', label: t('manager2.ui.apps.colId'), sortable: true, rowAction: 'dialog',
-          render: (session) => el('code', {}, session.id),
-        },
-        { key: 'user', label: t('manager2.ui.col.user'), sortable: true, render: (session) => session.user || '-' },
-        {
-          key: 'creationTime', label: t('manager2.ui.apps.colCreated'), sortable: true,
-          render: (session) => formatTimestamp(session.creationTime),
-        },
-        {
-          key: 'lastAccessedTime', label: t('manager2.ui.apps.colLastAccessed'), sortable: true,
-          render: (session) => formatTimestamp(session.lastAccessedTime),
-        },
-        {
-          key: 'maxInactiveInterval', label: t('manager2.ui.apps.colTimeout'), sortable: true, numeric: true,
-          render: (session) => session.maxInactiveInterval == null ? '-' : String(session.maxInactiveInterval),
-        },
-        {
-          key: 'active', label: t('manager2.ui.col.state'),
-          render: (session) => el('span', { class: 'badge ' + (session.active ? 'ok' : 'stop') },
-              session.active ? t('manager2.ui.apps.sessionActive') : t('manager2.ui.apps.sessionProxy')),
-        },
-      ],
-      rows: sessions,
-      sortKey: sessionSortKey,
-      sortAsc: sessionSortAsc,
-      onSort: (key) => {
-        sessionSortAsc = sessionSortKey === key ? !sessionSortAsc : true;
-        sessionSortKey = key;
-        return loadSessionTable();
-      },
-      onRowClick: (session) => sessionDrawer(session),
-      rowKey: (session) => session.id,
-      empty: t('manager2.ui.apps.noSessions'),
-      stackable: true,
-    }));
-    applyRowFilter(sessionsHolder, sessionFilter, sessionSearchIndex);
-    loaded[1] = true;
-    focusAgain(sessionsHolder, place);
-  }
-
-  function sessionDrawer(session) {
-    let open = true;
-    let close = null;
-    let unregister = () => {};
-    const attributesHolder = el('div', { id: 'attr-holder' }, loadingNode());
-
-    async function invalidateSession() {
-      const ok = await confirm({
-        title: t('manager2.ui.apps.invalidateSessionTitle'),
-        message: t('manager2.ui.apps.invalidateSessionConfirm', session.id),
-        confirmLabel: t('manager2.ui.apps.invalidate'),
-        danger: true,
-      });
-      if (!ok || !lifecycle.active() || !open) return;
-      let changed = false;
-      try {
-        const result = await runWithBusy(() => request(lifecycle, 'POST',
-            applicationPath + '/sessions/invalidate' + query, { ids: [session.id] }), invalidateButton);
-        if (!lifecycle.active()) return;
-        toast(messageOf(result), 'ok');
-        selectedSessions.delete(session.id);
-        changed = true;
-      } catch (error) {
-        reportError(error, lifecycle);
-      }
-      if (!changed || !lifecycle.active()) return;
-      if (open && close) close();
-      await Promise.all([loadSessionTable(), loadOverview()]);
-    }
-
-    const invalidateButton = el('button', {
-      type: 'button', class: 'btn btn-sm btn-danger', onclick: invalidateSession,
-    }, t('manager2.ui.apps.invalidateSession'));
-
-    const body = el('div', {},
-        el('dl', { class: 'kv session-details' },
-            el('dt', {}, t('manager2.ui.apps.colId')), el('dd', {}, el('code', {}, session.id)),
-            el('dt', {}, t('manager2.ui.col.user')), el('dd', {}, session.user || '-'),
-            el('dt', {}, t('manager2.ui.apps.colLocale')), el('dd', {}, session.locale || '-'),
-            el('dt', {}, t('manager2.ui.apps.colCreated')), el('dd', {}, formatTimestamp(session.creationTime)),
-            el('dt', {}, t('manager2.ui.apps.colLastAccessed')), el('dd', {}, formatTimestamp(session.lastAccessedTime)),
-            el('dt', {}, t('manager2.ui.apps.timeoutLabel')),
-            el('dd', {}, session.maxInactiveInterval == null ? '-' : t('manager2.ui.apps.seconds', session.maxInactiveInterval))),
-        el('div', { class: 'row-actions app-actions' }, invalidateButton),
-        el('h3', {}, t('manager2.ui.apps.attributes')),
-        attributesHolder);
-
-    close = drawer({
-      title: t('manager2.ui.apps.sessionTitle', session.id),
-      content: body,
-      onClose: () => {
-        open = false;
-        unregister();
-      },
-    });
-    unregister = lifecycle.onCleanup(() => {
-      open = false;
-      close();
-    });
-
-    async function removeAttribute(attribute, button) {
-      const ok = await confirm({
-        title: t('manager2.ui.apps.removeAttributeTitle'),
-        message: t('manager2.ui.apps.removeAttributeConfirm', attribute.name),
-        confirmLabel: t('manager2.ui.common.remove'),
-        danger: true,
-      });
-      if (!ok || !lifecycle.active() || !open) return;
-      let changed = false;
-      try {
-        // Free text belongs in the JSON body, never in a URL segment: an
-        // attribute can be named ".." or "a/b".
-        await runWithBusy(() => request(lifecycle, 'POST',
-            applicationPath + '/sessions/attributes/remove' + query,
-            { id: session.id, name: attribute.name }), button);
-        if (!lifecycle.active()) return;
-        toast(t('manager2.ui.apps.attributeRemoved'), 'ok');
-        changed = true;
-      } catch (error) {
-        reportError(error, lifecycle);
-      }
-      if (!changed || !lifecycle.active()) return;
-      if (open && close) close();
-      await Promise.all([loadSessionTable(), loadOverview()]);
-    }
-
-    async function loadAttributes() {
-      try {
-        const detail = await read(lifecycle, applicationPath + '/sessions/' + encodeURIComponent(session.id) + query);
-        if (!lifecycle.active() || !open) return;
-        clear(attributesHolder);
-        const attributes = detail && Array.isArray(detail.attributes) ? detail.attributes : [];
-        attributesHolder.append(table({
-          columns: [
-            { key: 'name', label: t('manager2.ui.col.name'), render: (attribute) => el('code', {}, attribute.name) },
-            {
-              key: 'class', label: t('manager2.ui.apps.colClass'), muted: true,
-              render: (attribute) => el('code', {}, attribute.class || '-'),
-            },
-            {
-              key: 'value', label: t('manager2.ui.apps.colValue'),
-              render: (attribute) => el('code', {}, attribute.value === null || attribute.value === undefined || attribute.value === ''
-                  ? '-' : attribute.value),
-            },
-            {
-              key: 'actions', label: t('manager2.ui.col.actions'),
-              render: (attribute) => {
-                const button = el('button', {
-                  type: 'button', class: 'btn btn-sm btn-danger',
-                  onclick: () => removeAttribute(attribute, button),
-                }, t('manager2.ui.common.remove'));
-                return button;
-              },
-            },
-          ],
-          rows: attributes,
-          rowKey: (attribute) => attribute.name,
-          empty: t('manager2.ui.apps.noAttributes'),
-        }));
-      } catch (error) {
-        if (!lifecycle.active() || !open || ignoredError(error, lifecycle)) return;
-        showError(attributesHolder, error);
-      }
-    }
-
-    loadAttributes();
-  }
-
-  // ---------------- Metrics ----------------
-
-  async function loadMetrics() {
-    const pane = paneNodes[2];
-    const requestNumber = ++metricsRequest;
-    if (!lifecycle.active()) return;
-    clear(pane);
-    pane.append(loadingNode());
-    let data;
-    try {
-      data = await read(lifecycle, '/api/status/apps/' + segment + metricsQuery);
-    } catch (error) {
-      if (requestNumber !== metricsRequest || ignoredError(error, lifecycle)) return;
-      loaded[2] = false;
-      showError(pane, error);
-      return;
-    }
-    if (!lifecycle.active() || requestNumber !== metricsRequest) return;
-
-    const manager = data && data.manager ? data.manager : {};
-    pane.replaceChildren(el('div', { class: 'grid kpis' },
-        kpi(t('manager2.ui.dashboard.kpi.activeSessions'), manager.activeSessions == null ? '-' : String(manager.activeSessions)),
-        kpi(t('manager2.ui.apps.expiredSessions'), manager.expiredSessions == null ? '-' : String(manager.expiredSessions)),
-        // The session manager reports these two lifetimes in seconds.
-        kpi(t('manager2.ui.apps.avgSessionLifetime'), manager.sessionAverageAliveTime == null
-            ? '-' : formatSeconds(manager.sessionAverageAliveTime)),
-        kpi(t('manager2.ui.apps.maxSessionLife'), manager.sessionMaxAliveTime == null
-            ? '-' : formatSeconds(manager.sessionMaxAliveTime))));
-
-    if (data && data.jsp) {
-      pane.append(el('div', { class: 'card' },
-          el('h3', {}, t('manager2.ui.apps.jsps')),
-          el('dl', { class: 'kv' },
-              el('dt', {}, t('manager2.ui.apps.jspFiles')),
-              el('dd', {}, data.jsp.jspCount == null ? '-' : String(data.jsp.jspCount)),
-              el('dt', {}, t('manager2.ui.apps.reloads')),
-              el('dd', {}, data.jsp.jspReloadCount == null ? '-' : String(data.jsp.jspReloadCount)))));
-    }
-
-    pane.append(el('div', { class: 'card' },
-        el('h3', {}, t('manager2.ui.apps.servlets')),
-        table({
-          columns: [
-            { key: 'name', label: t('manager2.ui.col.name'), render: (wrapper) => el('code', {}, wrapper.name) },
-            {
-              key: 'mappings', label: t('manager2.ui.apps.mappings'), muted: true,
-              render: (wrapper) => (wrapper.mappings || []).join(', ') || '-',
-            },
-            { key: 'requestCount', label: t('manager2.ui.col.requests'), numeric: true },
-            { key: 'errorCount', label: t('manager2.ui.col.errors'), numeric: true },
-            {
-              key: 'processingTime', label: t('manager2.ui.monitoring.col.processingTime'), numeric: true,
-              render: (wrapper) => formatMs(wrapper.processingTime),
-            },
-            {
-              key: 'maxTime', label: t('manager2.ui.apps.colMaxTime'), numeric: true,
-              render: (wrapper) => formatMs(wrapper.maxTime),
-            },
-          ],
-          rows: data && Array.isArray(data.wrappers) ? data.wrappers : [],
-          empty: t('manager2.ui.common.noData'),
-          stackable: true,
-        })));
-    loaded[2] = true;
-  }
-
-  function syncTabUrl(index) {
-    try {
-      const url = new URL(window.location.href);
-      if (index === 0) url.searchParams.delete('tab');
-      else url.searchParams.set('tab', index === 1 ? 'sessions' : 'metrics');
-      window.history.replaceState(window.history.state, '', url.pathname + url.search);
-    } catch (error) {
-      // URL state is a convenience; the tab still works without it.
-    }
-  }
-
-  function selectTab(index) {
-    showTab(index);
-    syncTabUrl(index);
-    // Revisit and reselecting a tab is also an explicit refresh request.
-    loaded[index] = true;
-    if (index === 0) loadOverview();
-    else if (index === 1) loadSessions();
-    else loadMetrics();
-  }
-
-  tabButtons.forEach((button, index) => {
-    lifecycle.listen(button, 'click', () => selectTab(index));
-    lifecycle.listen(button, 'keydown', (event) => keyActivates(event, () => selectTab(index)));
-  });
-
-  // A sessions row action can deep-link directly to this tab.
-  const requestedTab = new URLSearchParams(window.location.search).get('tab');
-  const initialTab = requestedTab === 'sessions' ? 1 : requestedTab === 'metrics' ? 2 : 0;
-  showTab(initialTab);
-  syncTabUrl(initialTab);
-  loaded[initialTab] = true;
-  if (initialTab === 0) {
-    loaded[0] = true;
-    await loadOverview();
-  } else {
-    // The header badge belongs to the page, not only to the Overview pane.
-    // Load it in the background when a deep link selects another tab.
-    loaded[0] = true;
-    loadOverview();
-    if (initialTab === 1) await loadSessions();
-    else await loadMetrics();
-  }
+  loaded[0] = true;
+  const overview = loadOverview();
+  if (new URLSearchParams(window.location.search).get('tab') === 'sessions') switchTab(1);
+  await overview;
   return null;
 }

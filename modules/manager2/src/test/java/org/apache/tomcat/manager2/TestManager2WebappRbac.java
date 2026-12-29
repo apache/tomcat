@@ -47,6 +47,12 @@ public class TestManager2WebappRbac extends Manager2WebappTestBase {
         request(client, "GET", MANAGER2 + "/api/status", null, null, 200);
         Assert.assertTrue(client.getResponseBody().contains("\"jvm\""));
 
+        // What the Dashboard shows, and what tells the pages to leave out what the account can never use.
+        request(client, "GET", MANAGER2 + "/api/status/history", null, null, 200);
+        Assert.assertTrue(client.getResponseBody().contains("\"problems\":"));
+        request(client, "GET", MANAGER2 + "/api/info", null, null, 200);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"manage\":false"));
+
         // The cluster view is read-only status data as well.
         request(client, "GET", MANAGER2 + "/api/status/cluster", null, null, 200);
         Assert.assertTrue(client.getResponseBody().contains("\"clustered\""));
@@ -89,7 +95,9 @@ public class TestManager2WebappRbac extends Manager2WebappTestBase {
         statusClient.connect();
         login(statusClient, "status1");
         request(statusClient, "GET", MANAGER2 + "/api/logs/config", null, null, 403);
-        request(statusClient, "POST", MANAGER2 + "/api/logs/config/file", null, "{\"text\":\"\"}", 403);
+        for (String operation : new String[] { "file", "level", "levels", "logs", "apply" }) {
+            request(statusClient, "POST", MANAGER2 + "/api/logs/config/" + operation, null, "{}", 403);
+        }
         statusClient.disconnect();
 
         SimpleHttpClient client = new TestClient();
@@ -97,30 +105,34 @@ public class TestManager2WebappRbac extends Manager2WebappTestBase {
         client.connect();
         login(client, "manager1");
 
+        request(client, "GET", MANAGER2 + "/api/info", null, null, 200);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"manage\":true"));
+
         // Mutations need the CSRF token like the rest of the API.
         request(client, "POST", MANAGER2 + "/api/logs/config/file", null, "{\"text\":\"x\"}", 403);
 
         String token = loginAndGetToken(client, "manager1");
 
-        // The GET payload: the file, the capability flag and at least the
-        // system class loader context.
+        // The GET payload: the file, the capability flag, the loggers and the log files.
         request(client, "GET", MANAGER2 + "/api/logs/config", null, null, 200);
         String body = client.getResponseBody();
         // Where the file is depends on how the JVM of the test was started: the editor follows the log manager
         Assert.assertTrue(body, body.matches("(?s).*\"path\":\"[^\"]*logging\\.properties\".*"));
         Assert.assertTrue(body.contains("\"liveApply\":"));
-        Assert.assertTrue(body.contains("\"id\":\"system\""));
+        Assert.assertTrue(body.contains("\"loggers\":[{\"name\":\"\""));
+        Assert.assertTrue(body.contains("\"logs\":["));
 
-        // Validation of the level endpoint inputs. The logger endpoint never
-        // creates loggers: an unknown name is a 404.
-        request(client, "POST", MANAGER2 + "/api/logs/config/level", token,
-                "{\"context\":\"nonsense\",\"name\":\"x\",\"level\":\"FINE\"}", 400);
-        request(client, "POST", MANAGER2 + "/api/logs/config/level", token,
-                "{\"context\":\"system\",\"name\":\"\",\"level\":\"FINE\"}", 400);
-        request(client, "POST", MANAGER2 + "/api/logs/config/level", token,
-                "{\"context\":\"system\",\"name\":\"no.such.logger.xyz\",\"level\":\"NOTALEVEL\"}", 400);
-        request(client, "POST", MANAGER2 + "/api/logs/config/level", token,
-                "{\"context\":\"system\",\"name\":\"no.such.logger.xyz\",\"level\":\"FINE\"}", 404);
+        // Validation of the inputs: no name, a name that is none, a level that is none, no level, and the root logger,
+        // which has nobody to take a level from.
+        for (String level : new String[] { "{\"level\":\"FINE\"}", "{\"name\":\"a\\nb\",\"level\":\"FINE\"}",
+                "{\"name\":\"no.such.logger.xyz\",\"level\":\"NOTALEVEL\"}", "{\"name\":\"no.such.logger.xyz\"}",
+                "{\"name\":\"\",\"level\":\"INHERIT\"}" }) {
+            request(client, "POST", MANAGER2 + "/api/logs/config/level", token, level, 400);
+        }
+        // Without the token of the session nothing is changed.
+        for (String operation : new String[] { "level", "levels", "logs", "apply" }) {
+            request(client, "POST", MANAGER2 + "/api/logs/config/" + operation, null, "{}", 403);
+        }
 
         client.disconnect();
     }

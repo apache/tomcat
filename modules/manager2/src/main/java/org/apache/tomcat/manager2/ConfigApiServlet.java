@@ -33,6 +33,8 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -42,6 +44,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
+
+import javax.naming.NamingException;
 
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServlet;
@@ -67,6 +71,7 @@ import org.apache.catalina.Realm;
 import org.apache.catalina.Server;
 import org.apache.catalina.Service;
 import org.apache.catalina.SessionIdGenerator;
+import org.apache.catalina.UserDatabase;
 import org.apache.catalina.Valve;
 import org.apache.catalina.WebResourceRoot;
 import org.apache.catalina.Wrapper;
@@ -95,6 +100,7 @@ import org.apache.catalina.startup.Bootstrap;
 import org.apache.catalina.startup.ContextConfig;
 import org.apache.catalina.startup.FailedContext;
 import org.apache.catalina.startup.HostConfig;
+import org.apache.catalina.storeconfig.ConnectorStoreAppender;
 import org.apache.catalina.storeconfig.IStoreFactory;
 import org.apache.catalina.storeconfig.StandardContextSF;
 import org.apache.catalina.storeconfig.StoreConfig;
@@ -123,13 +129,16 @@ import org.apache.catalina.tribes.transport.ReplicationTransmitter;
 import org.apache.catalina.util.ContextName;
 import org.apache.catalina.util.LifecycleBase;
 import org.apache.catalina.util.SessionIdGeneratorBase;
+import org.apache.catalina.valves.AccessLogValve;
 import org.apache.catalina.valves.RemoteCIDRValve;
 import org.apache.catalina.valves.RemoteHostValve;
 import org.apache.catalina.valves.RequestFilterValve;
 import org.apache.coyote.AbstractProtocol;
 import org.apache.coyote.UpgradeProtocol;
+import org.apache.coyote.ajp.AbstractAjpProtocol;
 import org.apache.coyote.http11.AbstractHttp11Protocol;
 import org.apache.coyote.http2.Http2Protocol;
+import org.apache.tomcat.manager2.StartSettings.UsedAfter;
 import org.apache.tomcat.util.IntrospectionUtils;
 import org.apache.tomcat.util.descriptor.web.ContextEjb;
 import org.apache.tomcat.util.descriptor.web.ContextEnvironment;
@@ -157,7 +166,8 @@ import org.apache.tomcat.util.net.SSLHostConfigPreSharedKey;
  * resources, loader and cookie processor, and the JNDI naming resources of the server and of the contexts), allows
  * reading and updating the descriptor defined attributes of any component, adding and removing child components,
  * starting, stopping and restarting any component that implements {@code Lifecycle}, and persisting the live state to
- * {@code conf/server.xml} through the storeconfig mechanism.
+ * {@code conf/server.xml} through the storeconfig mechanism. The text of the file can be read and edited as well,
+ * which changes nothing before the next start of Tomcat (see {@link ServerXml}).
  * <p>
  * Changes are applied to the running server immediately. Persisting (store) rewrites {@code conf/server.xml} from the
  * live state and keeps a timestamped backup of the previous file.
@@ -387,6 +397,14 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             Engine engine = (Engine) selfHost.getParent();
             Service service = engine.getService();
             server = (service != null) ? service.getServer() : null;
+            if (server != null) {
+                try {
+                    // What the file has now is what is in use, unless somebody was faster.
+                    ServerXml.isEdited(server, serverXml());
+                } catch (IOException e) {
+                    // Whoever asks for the file is told why.
+                }
+            }
         }
     }
 
@@ -405,10 +423,17 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             if ("/api/config/tree".equals(path)) {
                 Map<String, Object> payload = new LinkedHashMap<>();
                 payload.put("tree", build(server, "server", "server"));
+                payload.put("unsaved", Boolean.valueOf(Unsaved.isMarked(server)));
+                payload.put("hasFile", Boolean.valueOf(serverXml().isFile()));
+                payload.put("fileEdited", Boolean.valueOf(ServerXml.isEdited(server, serverXml())));
                 Api.json(response, payload);
             } else if (path.startsWith("/api/config/node/")) {
                 NodeRef ref = resolve(path.substring("/api/config/node/".length()));
                 Api.json(response, node(request, ref));
+            } else if ("/api/config/changes".equals(path)) {
+                Api.json(response, Map.of("changes", changes()));
+            } else if ("/api/config/file".equals(path)) {
+                file(response);
             } else if ("/api/config/store/preview".equals(path)) {
                 preview(response);
             } else {
@@ -433,13 +458,29 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             Map<String, Object> body = Api.readJson(request);
             requireServer();
             if ("/api/config/attribute".equals(path)) {
-                Context changed = enclosingContext(string(body.get("id")));
+                String id = string(body.get("id"));
+                Context changed = enclosingContext(id);
+                Change change = new Change(request, id);
                 updateAttribute(request, response, body);
-                markModified(changed);
+                markChanged(changed);
+                change.settings(Set.of(string(body.get("name"))));
+            } else if ("/api/config/attributes".equals(path)) {
+                String id = string(body.get("id"));
+                Context changed = enclosingContext(id);
+                Change change = new Change(request, id);
+                if (updateAttributes(request, response, body)) {
+                    markChanged(changed);
+                    change.settings(((Map<?, ?>) body.get("values")).keySet());
+                }
             } else if ("/api/config/child".equals(path)) {
-                Context changed = enclosingContext(string(body.get("parent")));
+                String id = string(body.get("parent"));
+                Context changed = enclosingContext(id);
+                Change change = new Change(request, id);
                 addChild(request, response, body);
-                markModified(changed);
+                markChanged(changed);
+                change.children(string(body.get("type")));
+            } else if ("/api/config/file".equals(path)) {
+                saveFile(response, body);
             } else if ("/api/config/store".equals(path)) {
                 store(response);
             } else if ("/api/config/lifecycle".equals(path)) {
@@ -470,9 +511,12 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             requireServer();
             if ("/api/config/child".equals(path)) {
                 Map<String, Object> body = Api.readJson(request);
-                Context changed = enclosingContext(string(body.get("id")));
+                String id = string(body.get("id"));
+                Context changed = enclosingContext(id);
+                Change change = new Change(request, id);
                 removeChild(request, response, body);
-                markModified(changed);
+                markChanged(changed);
+                change.removal();
             } else {
                 Api.notFound(response);
             }
@@ -499,6 +543,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
 
         Map<String, Object> node = new LinkedHashMap<>();
         node.put("id", id);
+        node.put("ref", markOf(component));
         node.put("type", type);
         node.put("className", component.getClass().getName());
         node.put("name", displayName(component, type));
@@ -557,6 +602,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
                 for (String alias : host.findAliases()) {
                     Map<String, Object> entry = new LinkedHashMap<>();
                     entry.put("id", id + "/alias/" + enc(alias));
+                    entry.put("ref", markOfAlias(component, alias));
                     entry.put("type", "alias");
                     // No class: an alias is a name, and the class of a name says nothing about the server.
                     entry.put("name", alias);
@@ -653,6 +699,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             Map<String, Object> entry = new LinkedHashMap<>();
             String id = parentId + "/sslHostConfig/" + enc(hostConfig.getHostName());
             entry.put("id", id);
+            entry.put("ref", markOf(hostConfig));
             entry.put("type", "sslHostConfig");
             entry.put("className", hostConfig.getClass().getName());
             entry.put("name", hostConfig.getHostName());
@@ -675,6 +722,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             SSLHostConfigCertificate certificate = certificates[i];
             Map<String, Object> entry = new LinkedHashMap<>();
             entry.put("id", parentId + "/certificate/" + i);
+            entry.put("ref", markOf(certificate));
             entry.put("type", "certificate");
             entry.put("className", certificate.getClass().getName());
             entry.put("name", certificateLabel(certificate));
@@ -709,6 +757,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             SSLHostConfigPreSharedKey preSharedKey = preSharedKeys[i];
             Map<String, Object> entry = new LinkedHashMap<>();
             entry.put("id", parentId + "/preSharedKey/" + i);
+            entry.put("ref", markOf(preSharedKey));
             entry.put("type", "preSharedKey");
             entry.put("className", preSharedKey.getClass().getName());
             entry.put("name", preSharedKeyLabel(preSharedKey));
@@ -742,6 +791,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             UpgradeProtocol upgradeProtocol = upgradeProtocols[i];
             Map<String, Object> entry = new LinkedHashMap<>();
             entry.put("id", parentId + "/upgradeProtocol/" + i);
+            entry.put("ref", markOf(upgradeProtocol));
             entry.put("type", "upgradeProtocol");
             entry.put("className", upgradeProtocol.getClass().getName());
             entry.put("name", upgradeProtocolLabel(upgradeProtocol));
@@ -779,9 +829,10 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             String id = parentId + "/connector/" + i;
             Map<String, Object> entry = new LinkedHashMap<>();
             entry.put("id", id);
+            entry.put("ref", markOf(connector));
             entry.put("type", "connector");
             entry.put("className", connector.getClass().getName());
-            entry.put("name", connectorLabel(connector));
+            entry.put("name", StatusSnapshot.connectorLabel(connector));
             entry.put("state", connector.getState().toString());
             List<Map<String, Object>> connectorChildren = sslHostConfigChildren(connector, id);
             connectorChildren.addAll(upgradeProtocolChildren(connector, id));
@@ -792,52 +843,12 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
     }
 
 
-    /**
-     * A human readable name for a connector: the configured protocol when known, otherwise the simple name of the
-     * protocol handler class.
-     */
-    private static String connectorLabel(Connector connector) {
-        String protocol = connector.getProtocol();
-        if (protocol == null || protocol.isEmpty()) {
-            String handler = connector.getProtocolHandlerClassName();
-            int separator = handler != null ? handler.lastIndexOf('.') : -1;
-            protocol = (separator >= 0) ? handler.substring(separator + 1) : "connector";
-        }
-        // The port the connector listens on, when it does. The setting can be another one: a connector opens its
-        // port when Tomcat starts and keeps it (see bindNote).
-        int port = connector.getLocalPort();
-        return protocol + " (port " + (port > 0 ? port : connector.getPortWithOffset()) + ")";
-    }
-
-
-    /**
-     * The settings that say where a connector listens. It reads them when it opens its port, which is when Tomcat
-     * starts: stopping and starting the connector keeps the port open.
-     */
-    private static final Set<String> BIND_ATTRIBUTES = Set.of("port", "portOffset", "address");
-
-
-    /**
-     * What has to be said about a change of where a connector listens, when it is listening: the change is stored
-     * (and written by a save), and the connector stays where it is until Tomcat is started again. Without it the
-     * answer would read as if the connector had moved.
-     *
-     * @return the note, or {@code null} when the change needs none
-     */
-    private static String bindNote(Object component, String attribute) {
-        if (component instanceof Connector connector && BIND_ATTRIBUTES.contains(attribute) &&
-                connector.getLocalPort() > 0) {
-            return Strings.sm().getString("manager2.configConnectorStays", String.valueOf(connector.getLocalPort()));
-        }
-        return null;
-    }
-
-
     private List<Map<String, Object>> childrenOfExecutors(StandardService service, String parentId) {
         List<Map<String, Object>> result = new ArrayList<>();
         for (Executor executor : service.findExecutors()) {
             Map<String, Object> entry = new LinkedHashMap<>();
             entry.put("id", parentId + "/executor/" + enc(executor.getName()));
+            entry.put("ref", markOf(executor));
             entry.put("type", "executor");
             entry.put("className", executor.getClass().getName());
             entry.put("name", executor.getName());
@@ -859,6 +870,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             Valve valve = valves[i];
             Map<String, Object> entry = new LinkedHashMap<>();
             entry.put("id", parentId + "/valve/" + i);
+            entry.put("ref", markOf(valve));
             entry.put("type", "valve");
             entry.put("className", valve.getClass().getName());
             entry.put("name", valve.getClass().getSimpleName());
@@ -877,9 +889,13 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             LifecycleListener listener = listeners[i];
             Map<String, Object> entry = new LinkedHashMap<>();
             entry.put("id", parentId + "/listener/" + i);
+            entry.put("ref", markOf(listener));
             entry.put("type", "listener");
             entry.put("className", listener.getClass().getName());
             entry.put("name", listener.getClass().getSimpleName());
+            if (isInternalListener(component, listener)) {
+                entry.put("internal", Boolean.TRUE);
+            }
             entry.put("children", new ArrayList<Map<String, Object>>());
             result.add(entry);
         }
@@ -946,6 +962,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
     private Map<String, Object> realmEntry(Realm realm, String id) {
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("id", id);
+        entry.put("ref", markOf(realm));
         entry.put("type", "realm");
         entry.put("className", realm.getClass().getName());
         entry.put("name", realm.getClass().getSimpleName());
@@ -1036,6 +1053,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
     private Map<String, Object> namingEntry(ResourceBase entry, String type, String parentId) {
         Map<String, Object> node = new LinkedHashMap<>();
         node.put("id", parentId + "/" + type + "/" + enc(entry.getName()));
+        node.put("ref", markOf(entry));
         node.put("type", type);
         node.put("className", entry.getClass().getName());
         node.put("name", entry.getName());
@@ -1226,7 +1244,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             }
             case "wrapper" -> ((Wrapper) component).getName();
             case "executor" -> ((Executor) component).getName();
-            case "connector" -> connectorLabel((Connector) component);
+            case "connector" -> StatusSnapshot.connectorLabel((Connector) component);
             case "sslHostConfig" -> ((SSLHostConfig) component).getHostName();
             case "certificate" -> certificateLabel((SSLHostConfigCertificate) component);
             case "preSharedKey" -> preSharedKeyLabel((SSLHostConfigPreSharedKey) component);
@@ -1239,6 +1257,24 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
 
 
     // --------------------------------------------------------- Node details
+
+
+    /**
+     * Whether people still sign in with the accounts that a user database had before it was changed (see
+     * {@link DatabaseRealms#isSignInOutdated}).
+     */
+    private boolean isSignInOutdated(ContextResource resource) {
+        if (!UserDatabase.class.getName().equals(resource.getType()) || server.getGlobalNamingContext() == null) {
+            return false;
+        }
+        try {
+            return server.getGlobalNamingContext().lookup(resource.getName()) instanceof UserDatabase database &&
+                    new DatabaseRealms(server, resource.getName()).isSignInOutdated(database);
+        } catch (NamingException e) {
+            // There is no database to sign in with. The Users page says so.
+            return false;
+        }
+    }
 
 
     private Map<String, Object> node(HttpServletRequest request, NodeRef ref) throws ConfigException {
@@ -1295,6 +1331,10 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             // the client from the class name alone (subclasses).
             out.put("acceptsSubRealm", component instanceof CombinedRealm);
         }
+        if (component instanceof ContextResource resource && ref.parent == server.getGlobalNamingResources() &&
+                isSignInOutdated(resource)) {
+            out.put("signInOutdated", Boolean.TRUE);
+        }
         if ("namingResources".equals(ref.type) && component instanceof NamingResourcesImpl namingResources) {
             // The server level node does not accept resourceLink entries.
             out.put("global", Boolean.valueOf(namingResources.getContainer() instanceof Server));
@@ -1318,6 +1358,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         // introspected ManagedBean for them, which would otherwise
         // shadow the (more complete) explicit list.
         ExplicitSpec explicit = explicitAttributes(component, ref.type);
+        Object fresh = freshInstance(component, ref.type);
         if (!explicit.attributes().isEmpty()) {
             // Factory options of a resource are localized per factory (the
             // same parameter name may carry a different text depending on
@@ -1337,38 +1378,46 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
                     entry.put("param", Boolean.TRUE);
                 }
                 entry.put("value", jsonSafe(readExplicitValue(component, attribute)));
+                if (fresh != null && attribute.isWritable() && !attribute.isParam()) {
+                    putDefault(entry, readExplicitValue(fresh, attribute));
+                }
+                putUsedAfter(entry, component, attribute.getName(), attribute.isWritable());
                 properties.add(entry);
             }
         } else {
-            ManagedBean descriptor = descriptor(component);
-            if (descriptor != null) {
-                for (AttributeInfo attribute : descriptor.getAttributes()) {
-                    if (!attribute.isReadable()) {
-                        continue;
-                    }
-                    // The descriptor of a connector lists the attributes of every protocol. The ones that the
-                    // protocol of this connector does not have are not its attributes.
-                    if (component instanceof Connector connector && !hasProperty(connector, attribute, "get", "is")) {
-                        continue;
-                    }
-                    Map<String, Object> entry = new LinkedHashMap<>();
-                    entry.put("name", attribute.getName());
-                    entry.put("type", attribute.getType());
-                    // The bundle wins when it defines the attribute (the
-                    // hook that lets the standard, descriptor-provided
-                    // descriptions be localized); otherwise the descriptor
-                    // text is used as-is.
-                    String description = Strings.sm().getString("manager2.attr." + ref.type + "." + attribute.getName());
-                    if (description == null) {
-                        description = attribute.getDescription();
-                    }
-                    if (description != null) {
-                        entry.put("description", description);
-                    }
-                    entry.put("writable", Boolean.valueOf(isWritable(component, attribute)));
-                    entry.put("value", jsonSafe(readValue(component, attribute)));
-                    properties.add(entry);
+            for (AttributeInfo attribute : attributesOf(component)) {
+                if (!attribute.isReadable()) {
+                    continue;
                 }
+                // The descriptor of a connector lists the attributes of every protocol. The ones that the
+                // protocol of this connector does not have are not its attributes.
+                if (component instanceof Connector connector && !hasProperty(connector, attribute, "get", "is")) {
+                    continue;
+                }
+                Map<String, Object> entry = new LinkedHashMap<>();
+                entry.put("name", attribute.getName());
+                entry.put("type", attribute.getType());
+                // The bundle wins when it defines the attribute (the
+                // hook that lets the standard, descriptor-provided
+                // descriptions be localized); otherwise the descriptor
+                // text is used as-is.
+                String description = Strings.sm().getString("manager2.attr." + ref.type + "." + attribute.getName());
+                if (description == null) {
+                    description = attribute.getDescription();
+                }
+                if (description != null) {
+                    entry.put("description", description);
+                }
+                boolean writable = isWritable(component, attribute);
+                entry.put("writable", Boolean.valueOf(writable));
+                entry.put("value", jsonSafe(readValue(component, attribute)));
+                // A connector says 1 for this one as long as its port is not open, which is not its default.
+                if (fresh != null && writable && !(fresh instanceof Connector &&
+                        "maxKeepAliveRequests".equals(attribute.getName()))) {
+                    putDefault(entry, readValue(fresh, attribute));
+                }
+                putUsedAfter(entry, component, attribute.getName(), writable);
+                properties.add(entry);
             }
         }
         if ("connector".equals(ref.type) && component instanceof Connector connector) {
@@ -1403,6 +1452,72 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
 
 
     /**
+     * A component of the same class that nothing was set on: what its attributes say is their default. Only for the
+     * components that are a part of Tomcat, whose constructors are known to do nothing else, and not for the entries of
+     * the JNDI environment, which have no settings that Tomcat fills in.
+     *
+     * @return the component, or {@code null} when there is none
+     */
+    private static Object freshInstance(Object component, String type) {
+        Class<?> kind = component.getClass();
+        if ("server".equals(type) || "alias".equals(type) || isNamingEntry(type) ||
+                kind.getClassLoader() != Container.class.getClassLoader()) {
+            return null;
+        }
+        try {
+            if (component instanceof Connector connector) {
+                return new Connector(connector.getProtocolHandlerClassName());
+            }
+            return kind.getConstructor().newInstance();
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return null;
+        }
+    }
+
+
+    private static void putDefault(Map<String, Object> entry, Object value) {
+        Object shown = jsonSafe(value);
+        if (shown != null) {
+            entry.put("default", shown);
+        }
+    }
+
+
+    private static void putUsedAfter(Map<String, Object> entry, Object component, String name, boolean writable) {
+        UsedAfter usedAfter = writable ? StartSettings.usedAfter(component, name) : null;
+        if (usedAfter != null) {
+            entry.put("usedAfter", usedAfter.name().toLowerCase(Locale.ENGLISH));
+        }
+    }
+
+
+    /**
+     * What has to be said about changed settings that are not in use yet, because Tomcat reads them only when
+     * something starts. Without it the answer would read as if they were.
+     *
+     * @return the notes, or an empty text when all the changes are in use
+     */
+    private static String notInUseYet(Object component, List<String> names) {
+        Map<UsedAfter, List<String>> waiting = new EnumMap<>(UsedAfter.class);
+        for (String name : names) {
+            UsedAfter usedAfter = StartSettings.waitsFor(component, name);
+            if (usedAfter != null) {
+                waiting.computeIfAbsent(usedAfter, key -> new ArrayList<>()).add(name);
+            }
+        }
+        List<String> notes = new ArrayList<>();
+        waiting.forEach((usedAfter, settings) -> notes.add(Strings.sm().getString(switch (usedAfter) {
+            case TOMCAT -> "manager2.configUsedAfterTomcat";
+            case COMPONENT -> "manager2.configUsedAfterComponent";
+            case APPLICATION -> "manager2.configUsedAfterApplication";
+            case CLUSTER -> "manager2.configUsedAfterCluster";
+            case LOG_FILE -> "manager2.configUsedAfterLogFile";
+        }, String.join(", ", settings))));
+        return String.join(" ", notes);
+    }
+
+
+    /**
      * The modeler descriptor (MBean contract) of the component's class, or {@code null} for classes without a
      * descriptor.
      */
@@ -1411,12 +1526,31 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
     }
 
 
-    private static AttributeInfo findAttribute(ManagedBean descriptor, String name) {
-        if (descriptor != null) {
-            for (AttributeInfo attribute : descriptor.getAttributes()) {
-                if (attribute.getName().equals(name)) {
-                    return attribute;
-                }
+    /**
+     * The attributes of a component: the ones of its descriptor, and for an access log the number of days that its
+     * files are kept, which the descriptor does not list.
+     */
+    private static List<AttributeInfo> attributesOf(Object component) {
+        ManagedBean descriptor = descriptor(component);
+        if (descriptor == null) {
+            return List.of();
+        }
+        List<AttributeInfo> attributes = new ArrayList<>(List.of(descriptor.getAttributes()));
+        if (component instanceof AccessLogValve &&
+                attributes.stream().noneMatch(attribute -> "maxDays".equals(attribute.getName()))) {
+            AttributeInfo maxDays = new AttributeInfo();
+            maxDays.setName("maxDays");
+            maxDays.setType("int");
+            attributes.add(maxDays);
+        }
+        return attributes;
+    }
+
+
+    private static AttributeInfo findAttribute(Object component, String name) {
+        for (AttributeInfo attribute : attributesOf(component)) {
+            if (attribute.getName().equals(name)) {
+                return attribute;
             }
         }
         return null;
@@ -2888,17 +3022,27 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
     /**
      * A mark of the component that a node stands for at this moment. Valves, listeners, connectors, certificates and
      * other parts that have no name are addressed by their position, and a position is another component after one
-     * before it was removed or added: by a second administrator, in another tab, or by the server itself. A page
-     * that still shows the old tree would stop, change or remove something else than what it shows. The detail of a
-     * node therefore carries this mark, and a change that sends it back ({@code ref}, or {@code parentRef} for the
-     * parent of a new child) is only made when the id still leads to the component the mark was taken from. The mark
-     * says nothing about the component: it tells two objects apart.
+     * before it was removed or added: by a second administrator, in another tab, or by the server itself. A page that
+     * still shows the old tree would stop, change or remove something else than what it shows. A node therefore carries
+     * this mark, in the tree and in its detail, and a change that sends it back ({@code ref}, or {@code parentRef} for
+     * the parent of a new child) is only made when the id still leads to the component the mark was taken from. The
+     * mark says nothing about the component: it tells two objects apart.
      */
     private static String markOf(NodeRef ref) {
-        // An alias is a name of its host and has no object of its own.
-        Object marked = ref.aliasValue != null ? ref.parent : ref.component;
-        String mark = Integer.toHexString(System.identityHashCode(marked));
-        return ref.aliasValue != null ? mark + '-' + Integer.toHexString(ref.aliasValue.hashCode()) : mark;
+        return ref.aliasValue != null ? markOfAlias(ref.parent, ref.aliasValue) : markOf(ref.component);
+    }
+
+
+    private static String markOf(Object component) {
+        return Unsaved.markOf(component);
+    }
+
+
+    /**
+     * An alias is a name of its host and has no object of its own.
+     */
+    private static String markOfAlias(Object host, String alias) {
+        return markOf(host) + '-' + Integer.toHexString(alias.hashCode());
     }
 
 
@@ -2969,6 +3113,145 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
 
         NodeRef ref = resolve(id);
         requireSame(ref, body.get("ref"));
+        String message = changeAttribute(request, ref, name, body.get("value"), body.get("confirm"), null);
+        Api.ok(response, (message + " " + notInUseYet(ref.component, List.of(name))).trim());
+    }
+
+
+    /**
+     * Change several attributes of a component with one request. Each of them is changed on its own: what is refused
+     * is named in the answer with its reason, and the others are changed all the same.
+     * <p>
+     * Some attributes only fit together, and which of them has to go first depends on their values: the smallest and
+     * the largest number of threads, or the type and the value of an environment entry. What is refused is therefore
+     * tried again for as long as another change was made in the meantime. The attributes of a certificate do not fit in
+     * any order: a new certificate cannot be used with the old key, nor the new key with the old certificate. Where TLS
+     * is in use, its attributes are changed together and the connector reads them once, afterwards.
+     *
+     * @return whether anything was changed
+     */
+    private boolean updateAttributes(HttpServletRequest request, HttpServletResponse response,
+            Map<String, Object> body) throws Exception {
+
+        String id = string(body.get("id"));
+        Audit.detail("id", id);
+        if (id == null) {
+            throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_ID",
+                    Strings.sm().getString("manager2.configInvalidId"));
+        }
+        if (!(body.get("values") instanceof Map<?, ?> values) || values.isEmpty()) {
+            throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_VALUE",
+                    Strings.sm().getString("manager2.configNoValues"));
+        }
+        NodeRef ref = resolve(id);
+        requireSame(ref, body.get("ref"));
+
+        Map<String, Object> open = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> entry : values.entrySet()) {
+            open.put(String.valueOf(entry.getKey()), entry.getValue());
+        }
+        // The name goes last: a component is found by it, so the others are changed under the name they came with.
+        if (open.containsKey("name")) {
+            open.put("name", open.remove("name"));
+        }
+        Audit.detail("attribute", String.join(", ", open.keySet()));
+
+        String label = displayName(ref.component, ref.type);
+        List<Runnable> undo = open.size() > 1 && tlsInUse(ref) != null ? new ArrayList<>() : null;
+        List<String> changed = new ArrayList<>();
+        Map<String, Object> refused = new LinkedHashMap<>();
+        String message = null;
+        String code = null;
+        int before;
+        do {
+            before = changed.size();
+            refused.clear();
+            for (String name : List.copyOf(open.keySet())) {
+                try {
+                    message = changeAttribute(request, ref, name, open.get(name), body.get("confirm"), undo);
+                    open.remove(name);
+                    changed.add(name);
+                } catch (ConfigException e) {
+                    code = e.code;
+                    refused.put(name, e.getMessage());
+                } catch (IllegalArgumentException e) {
+                    code = "INVALID_VALUE";
+                    refused.put(name, String.valueOf(e.getMessage()));
+                }
+            }
+        } while (!open.isEmpty() && changed.size() > before);
+
+        if (undo != null && !changed.isEmpty()) {
+            try {
+                reloadTls(ref);
+            } catch (Exception e) {
+                for (int i = undo.size() - 1; i >= 0; i--) {
+                    undo.get(i).run();
+                }
+                code = "UPDATE_FAILED";
+                String reason = Strings.sm().getString("manager2.configSslReloadFailed", String.join(", ", changed),
+                        label, rootMessage(e));
+                for (String name : changed) {
+                    refused.put(name, reason);
+                }
+                changed.clear();
+            }
+        }
+
+        if (changed.isEmpty()) {
+            Api.error(response, HttpServletResponse.SC_BAD_REQUEST, code,
+                    refused.size() == 1
+                            ? Strings.sm().getString("manager2.configOneRefused", refused.keySet().iterator().next(),
+                                    refused.values().iterator().next())
+                            : Strings.sm().getString("manager2.configNoneUpdated", label),
+                    Map.of("errors", refused));
+            return false;
+        }
+        if (!refused.isEmpty()) {
+            message = Strings.sm().getString("manager2.configSomeUpdated", Integer.valueOf(changed.size()),
+                    Integer.valueOf(changed.size() + refused.size()), label);
+        } else {
+            if (changed.size() > 1) {
+                message = Strings.sm().getString("manager2.configAttributesUpdated", Integer.valueOf(changed.size()),
+                        label);
+            }
+            message = (message + " " + notInUseYet(ref.component, changed)).trim();
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("ok", Boolean.valueOf(refused.isEmpty()));
+        payload.put("message", message);
+        payload.put("id", idNow(ref));
+        payload.put("changed", changed);
+        payload.put("errors", refused);
+        Api.json(response, payload);
+        return true;
+    }
+
+
+    /**
+     * The id of a component whose attributes were changed. The id of a component that is found by its name has a new
+     * end when the name was one of them.
+     */
+    private static String idNow(NodeRef ref) {
+        if ("service".equals(ref.type) || "executor".equals(ref.type) || isNamingEntry(ref.type)) {
+            return ref.id.substring(0, ref.id.lastIndexOf('/') + 1) + enc(displayName(ref.component, ref.type));
+        }
+        return ref.id;
+    }
+
+
+    /**
+     * Change one attribute.
+     *
+     * @param confirm the text that confirms the change of an attribute that can break routing or a lookup
+     * @param undo    collects what puts the changes back, for a caller that changes several TLS attributes and has the
+     *                    connector read them afterwards; {@code null} when the change stands alone
+     *
+     * @return the message that says what was changed
+     */
+    private String changeAttribute(HttpServletRequest request, NodeRef ref, String name, Object asked, Object confirm,
+            List<Runnable> undo) throws Exception {
+
         if (!"server".equals(ref.type) && ref.component == selfContext &&
                 ("name".equals(name) || "path".equals(name))) {
             throw new ConfigException(HttpServletResponse.SC_FORBIDDEN, "SELF_COMPONENT",
@@ -2987,25 +3270,23 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         // Components without a modeler descriptor take their attributes
         // from the explicit list.
         if (!explicitAttributes(ref.component, ref.type).attributes().isEmpty()) {
-            updateExplicitAttribute(request, response, ref, name, body);
-            return;
+            return changeExplicitAttribute(request, ref, name, asked, confirm, undo);
         }
 
         AttributeInfo attribute = writableAttribute(ref.component, name);
 
         if (RISKY_ATTRIBUTES.contains(name)) {
-            String confirm = string(body.get("confirm"));
             // For a context the display name is the (possibly normalized)
             // context path, followed by "##" and the version when the web
             // application has one.
             String expected = displayName(ref.component, ref.type);
-            if (!expected.equals(confirm)) {
+            if (!expected.equals(string(confirm))) {
                 throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "CONFIRM_REQUIRED",
                         Strings.sm().getString("manager2.configConfirmRequired", expected));
             }
         }
 
-        Object value = convert(attribute.getType(), body.get("value"));
+        Object value = convert(attribute.getType(), asked);
         if (ref.component instanceof Valve valve) {
             tryOnFreshInstance(valve, attribute, value);
         }
@@ -3034,10 +3315,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         }
 
         auditAttribute(ref, name, attribute.getType(), value);
-        String message = Strings.sm().getString("manager2.configAttributeUpdated", name,
-                displayName(ref.component, ref.type));
-        String note = bindNote(ref.component, name);
-        Api.ok(response, note == null ? message : message + " " + note);
+        return Strings.sm().getString("manager2.configAttributeUpdated", name, displayName(ref.component, ref.type));
     }
 
 
@@ -3108,7 +3386,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
      * The attribute of the given name in the modeler descriptor of the component, when it can be changed.
      */
     private static AttributeInfo writableAttribute(Object component, String name) throws ConfigException {
-        AttributeInfo attribute = findAttribute(descriptor(component), name);
+        AttributeInfo attribute = findAttribute(component, name);
         if (attribute == null) {
             throw new ConfigException(HttpServletResponse.SC_NOT_FOUND, "ATTRIBUTE_NOT_FOUND",
                     Strings.sm().getString("manager2.configAttributeNotFound", name));
@@ -3248,8 +3526,8 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
      * and {@code preSharedKey} node types, and the {@code loader}, {@code cookieProcessor} and {@code sessionIdGenerator}
      * node types of the standard implementations).
      */
-    private void updateExplicitAttribute(HttpServletRequest request, HttpServletResponse response, NodeRef ref,
-            String name, Map<String, Object> body) throws Exception {
+    private String changeExplicitAttribute(HttpServletRequest request, NodeRef ref, String name, Object asked,
+            Object confirm, List<Runnable> undo) throws Exception {
 
         Object component = ref.component;
         boolean namingEntry = isNamingEntry(ref.type);
@@ -3259,9 +3537,8 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         // Renaming a JNDI entry changes its JNDI name; require the same
         // type-to-confirm as the other renames.
         if (namingEntry && RISKY_ATTRIBUTES.contains(name)) {
-            String confirm = string(body.get("confirm"));
             String expected = displayName(component, ref.type);
-            if (!expected.equals(confirm)) {
+            if (!expected.equals(string(confirm))) {
                 throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "CONFIRM_REQUIRED",
                         Strings.sm().getString("manager2.configConfirmRequired", expected));
             }
@@ -3295,13 +3572,13 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             // removes the parameter, see setExplicitValue) and validate
             // it against the declared type of the option (free form
             // parameters are strings and always pass).
-            String paramValue = string(body.get("value"));
+            String paramValue = string(asked);
             if (paramValue != null && !paramValue.isEmpty()) {
                 validateParamValue(name, paramValue, attribute.getType());
             }
             value = paramValue;
         } else {
-            value = convert(attribute.getType(), body.get("value"));
+            value = convert(attribute.getType(), asked);
         }
         // A connector that asks every client for a certificate turns away who has none. On the connector the
         // request arrived on, for a request that comes without one, that shuts out who makes the change: no later
@@ -3371,21 +3648,18 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         // validated) at once by re-creating the SSL context of the
         // affected host configuration. When the new value does not
         // validate the previous value is restored.
-        SSLHostConfig sslHostConfig = null;
-        Connector connector = null;
-        if ("sslHostConfig".equals(ref.type)) {
-            sslHostConfig = (SSLHostConfig) ref.component;
-            if (ref.parent instanceof Connector parent) {
-                connector = parent;
-            }
-        } else if (("certificate".equals(ref.type) || "preSharedKey".equals(ref.type)) &&
-                ref.parent instanceof SSLHostConfig parent) {
-            sslHostConfig = parent;
-            connector = connectorOfSsl(sslHostConfig);
-        }
-        if (connector != null && holdsItsPort(connector) && isSslEnabled(connector)) {
+        if (undo != null) {
+            ExplicitAttribute changed = attribute;
+            undo.add(() -> {
+                try {
+                    setExplicitValue(component, changed, oldValue);
+                } catch (Exception e) {
+                    log(Strings.sm().getString("manager2.configRestoreFailed", name, e.getMessage()), e);
+                }
+            });
+        } else if (tlsInUse(ref) != null) {
             try {
-                endpointOf(connector).reloadSslHostConfig(sslHostConfig.getHostName());
+                reloadTls(ref);
             } catch (Exception e) {
                 setExplicitValue(ref.component, attribute, oldValue);
                 throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "UPDATE_FAILED", Strings.sm().getString(
@@ -3394,7 +3668,36 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         }
 
         auditAttribute(ref, name, attribute.getType(), value);
-        Api.ok(response, Strings.sm().getString("manager2.configAttributeUpdated", name, displayName(ref.component, ref.type)));
+        return Strings.sm().getString("manager2.configAttributeUpdated", name, displayName(ref.component, ref.type));
+    }
+
+
+    /**
+     * The connector that uses the TLS settings of the node, or {@code null} when the node has none, or when its
+     * connector does not use them now.
+     */
+    private Connector tlsInUse(NodeRef ref) {
+        Connector connector = null;
+        if ("sslHostConfig".equals(ref.type)) {
+            if (ref.parent instanceof Connector parent) {
+                connector = parent;
+            }
+        } else if (("certificate".equals(ref.type) || "preSharedKey".equals(ref.type)) &&
+                ref.parent instanceof SSLHostConfig parent) {
+            connector = connectorOfSsl(parent);
+        }
+        return connector != null && holdsItsPort(connector) && isSslEnabled(connector) ? connector : null;
+    }
+
+
+    /**
+     * Have the connector read the TLS settings that the node belongs to. It fails when they cannot be used.
+     */
+    private void reloadTls(NodeRef ref) throws Exception {
+        SSLHostConfig settings = (SSLHostConfig) ("sslHostConfig".equals(ref.type) ? ref.component : ref.parent);
+        Connector connector = tlsInUse(ref);
+        TlsConnectors.checkKeys(connector, settings);
+        endpointOf(connector).reloadSslHostConfig(settings.getHostName());
     }
 
 
@@ -3563,7 +3866,6 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
      * Convert a JSON value to the Java type of the attribute.
      */
     private static Object convert(String type, Object json) throws ConfigException {
-        String message = Strings.sm().getString("manager2.configInvalidValue", type);
         try {
             switch (type) {
                 case "boolean":
@@ -3578,7 +3880,8 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
                     if (json instanceof String text && "false".equalsIgnoreCase(text.strip())) {
                         return Boolean.FALSE;
                     }
-                    throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_VALUE", message);
+                    throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_VALUE",
+                            Strings.sm().getString("manager2.configNotBoolean"));
                 case "int":
                     return Integer.valueOf(Integer.parseInt(String.valueOf(json).strip()));
                 case "long":
@@ -3608,10 +3911,19 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
                     // No text is no entries, not one entry that is empty
                     return String.valueOf(json).isEmpty() ? new String[0] : String.valueOf(json).split(",");
                 default:
-                    throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "UNSUPPORTED_TYPE", message);
+                    throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "UNSUPPORTED_TYPE",
+                            Strings.sm().getString("manager2.configInvalidValue", type));
             }
         } catch (NumberFormatException e) {
-            throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_VALUE", message);
+            String key;
+            if ("float".equals(type) || "double".equals(type)) {
+                key = "manager2.configNotNumber";
+            } else if (String.valueOf(json).strip().matches("[+-]?\\d+")) {
+                key = "manager2.configNumberTooLarge";
+            } else {
+                key = "manager2.configNotWholeNumber";
+            }
+            throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_VALUE", Strings.sm().getString(key));
         }
     }
 
@@ -3855,9 +4167,8 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             throw badParent("alias");
         }
         String alias = string(body.get("alias"));
-        if (alias == null || alias.isEmpty() || alias.contains(" ") || alias.contains(",")) {
-            throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_NAME",
-                    Strings.sm().getString("manager2.configInvalidName", alias));
+        if (!Api.isHostAlias(alias)) {
+            throw invalidHostName(alias);
         }
         requireFreeHostName(host.getParent(), alias);
         host.addAlias(alias);
@@ -3865,6 +4176,12 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         String stored = alias.toLowerCase(Locale.ENGLISH);
         log(Strings.sm().getString("manager2.configAuditAdd", "alias", stored));
         Api.ok(response, Strings.sm().getString("manager2.configAdded", stored));
+    }
+
+
+    private static ConfigException invalidHostName(String name) {
+        return new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_NAME",
+                Strings.sm().getString("manager2.hostNameInvalid", name == null ? "" : name));
     }
 
 
@@ -3932,11 +4249,15 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         if (!(parent.component instanceof StandardEngine engine)) {
             throw badParent("host");
         }
+        String requested = string(body.get("name"));
+        if (!Api.isHostName(requested)) {
+            throw invalidHostName(requested);
+        }
         // An engine knows a host by the name the host stores, which is the given name in lower case. The host is
         // asked for that name and it is used from here on: to look for an existing host, as the default appBase and
         // in the messages.
         StandardHost host = new StandardHost();
-        host.setName(requiredName(body.get("name")));
+        host.setName(requested);
         String name = host.getName();
         if (engine.findChild(name) instanceof Host) {
             throw duplicate(name);
@@ -3946,6 +4267,9 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         requireFreeHostName(engine, name);
         List<String> aliases = stringList(body.get("aliases"));
         for (String alias : aliases) {
+            if (!Api.isHostAlias(alias)) {
+                throw invalidHostName(alias);
+            }
             requireFreeHostName(engine, alias);
         }
 
@@ -4049,7 +4373,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             throw e;
         }
         // A web application that was added here exists nowhere else until it is saved.
-        markModified(context);
+        markChanged(context);
         log(Strings.sm().getString("manager2.configAuditAdd", "context", path));
         Api.ok(response, Strings.sm().getString("manager2.configAdded", path));
     }
@@ -5113,7 +5437,17 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         }
         Connector connector = new Connector(protocol);
         connector.setPort(port);
-        addChecked(connectorLabel(connector), connector, service, () -> service.addConnector(connector),
+        if (connector.getProtocolHandler() instanceof AbstractAjpProtocol<?> ajp) {
+            // Whoever can connect to an AJP connector is believed what it says about the client, its user included.
+            // Tomcat does not start one without a secret.
+            String secret = string(body.get("secret"));
+            if (secret == null || secret.isEmpty()) {
+                throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_VALUE",
+                        Strings.sm().getString("manager2.configAjpSecret"));
+            }
+            ajp.setSecret(secret);
+        }
+        addChecked(StatusSnapshot.connectorLabel(connector), connector, service, () -> service.addConnector(connector),
                 () -> removeConnector(service, connector));
         log(Strings.sm().getString("manager2.configAuditAdd", "connector", protocol + " (port " + port + ")"));
         Api.ok(response, Strings.sm().getString("manager2.configAdded", protocol + " (port " + port + ")"));
@@ -5249,6 +5583,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         }
 
         try {
+            TlsConnectors.checkKeys(connector, sslHostConfig);
             connector.addSslHostConfig(sslHostConfig);
         } catch (IllegalArgumentException e) {
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "ADD_FAILED",
@@ -5363,6 +5698,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         AbstractHttp11Protocol http11 = (connector != null) ? sslProtocolHandler(connector) : null;
         if (connector != null && holdsItsPort(connector) && http11 != null && http11.isSSLEnabled()) {
             try {
+                TlsConnectors.checkKeys(connector, sslHostConfig);
                 endpointOf(connector).reloadSslHostConfig(sslHostConfig.getHostName());
             } catch (Exception e) {
                 sslHostConfig.getCertificates().remove(certificate);
@@ -5940,7 +6276,8 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         boolean live = connector != null && holdsItsPort(connector) && isSslEnabled(connector);
         if (live && sslHostConfig.getCertificates().size() <= 1) {
             throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "SSL_LAST_CERTIFICATE",
-                    Strings.sm().getString("manager2.configSslLastCertificate", connectorLabel(connector)));
+                    Strings.sm().getString("manager2.configSslLastCertificate",
+                            StatusSnapshot.connectorLabel(connector)));
         }
 
         Set<SSLHostConfigCertificate> certificates = sslHostConfig.getCertificates();
@@ -6027,15 +6364,33 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
      * start. The listener that guards against thread local leaks is one of them below the server, where it is
      * configured: it adds itself to every context.
      */
-    private static boolean isInternalListener(Object parent, LifecycleListener listener) throws Exception {
+    private boolean isInternalListener(Object parent, LifecycleListener listener) {
         if (parent instanceof Context && listener instanceof ThreadLocalLeakPreventionListener) {
             return true;
         }
-        StoreLoader loader = new StoreLoader();
-        loader.load(null);
-        StoreDescription description = loader.getRegistry().findDescription(LifecycleListener.class);
-        return description != null && description.isTransientChild(listener.getClass().getName());
+        StoreDescription description = listenersOfStoreConfig;
+        if (description == null) {
+            try {
+                StoreLoader loader = new StoreLoader();
+                loader.load(null);
+                description = loader.getRegistry().findDescription(LifecycleListener.class);
+            } catch (Exception e) {
+                log(Strings.sm().getString("manager2.error.config"), e);
+            }
+            if (description == null) {
+                return false;
+            }
+            listenersOfStoreConfig = description;
+        }
+        return description.isTransientChild(listener.getClass().getName());
     }
+
+
+    /**
+     * What the writer of the configuration files knows about listeners. It is read from a file, and asked for every
+     * listener of the tree.
+     */
+    private volatile StoreDescription listenersOfStoreConfig;
 
 
     private boolean isBasicValve(NodeRef ref) {
@@ -6236,28 +6591,278 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
     private static final String MODIFIED_CONTEXTS = "org.apache.tomcat.manager2.modifiedContexts";
 
 
-    private static String modifiedKey(Context context) {
-        return Integer.toString(System.identityHashCode(context));
-    }
-
-
-    private static boolean isListed(Object list, String key) {
-        return list != null && ("," + list + ",").contains("," + key + ",");
-    }
-
-
-    private static void markModified(Context context) {
-        if (context == null) {
-            return;
+    private static void markChanged(Context context) {
+        if (context != null) {
+            Unsaved.add(MODIFIED_CONTEXTS, context);
         }
-        String key = modifiedKey(context);
-        System.getProperties().merge(MODIFIED_CONTEXTS, key,
-                (current, added) -> isListed(current, key) ? current : current + "," + added);
+    }
+
+
+    /**
+     * The settings with a text that cannot be a secret, whose values are therefore remembered with a change (see
+     * {@link Unsaved}). Of any other text only the name of the setting is: a password is nothing for a system property,
+     * and nothing tells one from other text. What is not here on purpose: passwords and keys, the shutdown command, the
+     * value of an environment entry, and an address of a database or a directory, which can have a password in it.
+     */
+    private static final Set<String> HARMLESS_TEXTS = Set.of(
+            "abandonedUsageTracking", "address", "aliases", "allow", "allowedRequestAttributesPattern", "allRolesMode",
+            "altDDName", "appBase", "archiveIndexStrategy", "auth", "authentication", "bindAddress",
+            "caCertificateFile", "caCertificatePath", "certificateChainFile", "certificateFile", "certificateKeyAlias",
+            "certificateKeyFile", "certificateKeyPasswordFile", "certificateKeystoreFile",
+            "certificateKeystorePasswordFile", "certificateKeystoreProvider", "certificateKeystoreType",
+            "certificateRevocationListPath", "certificateVerification", "characterEncoding", "ciphers", "cipherSuites",
+            "closeMethod", "clusterName", "commonRole", "condition", "conditionIf", "conditionUnless", "configClass",
+            "connectionFactoryClassName", "connectionName", "contextClass", "contextFactory", "cookieDomain",
+            "cookiesWithoutEquals", "crawlerUserAgents", "dataSourceName", "defaultCatalog", "defaultContextXml",
+            "defaultHost", "defaultSchema", "defaultSSLHostConfigName", "defaultTransactionIsolation", "defaultWebXml",
+            "deny", "deployDir", "deployIgnore", "description", "digest", "directory", "disconnectionIgnoreSqlCodes",
+            "disconnectionSqlCodes", "displayName", "displayname", "docBase", "domain", "driverClassName", "encoding",
+            "evictionPolicyClassName", "factory", "fileDateFormat", "filter", "global", "groupNameCol",
+            "groupRoleTable", "groups", "groupTable", "home", "hostHeader", "hostName", "httpServerPort",
+            "httpsServerPort", "identity", "instanceKey", "interface", "internalProxies", "jakartaConverter",
+            "jmxDomain", "jmxName", "jmxPrefix", "jvmRoute", "keyManagerAlgorithm", "landingPage", "legacyAppBase",
+            "link", "loaderClass", "local", "locale", "lookupName", "name", "namePrefix", "path", "pathname",
+            "pattern", "portHeader", "prefix", "primaryIndicatorName", "protocol", "protocolHeader",
+            "protocolHeaderHttpsValue", "protocols", "proxiesHeader", "proxyName", "referrals", "remote",
+            "remoteIpHeader", "resourceName", "roleAndGroupDescriptionCol", "roleBase", "roleName", "roleNameCol",
+            "roleSearch", "roleTable", "runAs", "sameSiteCookies", "scheme", "scope", "secureRandomAlgorithm",
+            "secureRandomClass", "secureRandomProvider", "server", "sessionAttributeNameFilter",
+            "sessionAttributeValueClassNameFilter", "sessionCookieDomain", "sessionCookieName", "sessionCookiePath",
+            "sessionIdAttribute", "sslImplementationName", "sslProtocol", "sslProtocols", "suffix", "tempDir",
+            "trustedProxies", "trustManagerClassName", "truststoreAlgorithm", "truststoreFile", "truststoreProvider",
+            "truststoreType", "type", "URIEncoding", "userBase", "userCredCol", "userFullNameCol", "userGroupTable",
+            "username", "userNameCol", "userPattern", "userRoleName", "userRoleTable", "userSearch", "userTable",
+            "validationQuery", "watchDir", "workDir", "wsdlfile", "xmlBase");
+
+
+    /**
+     * A setting that a component does not have.
+     */
+    private static final Setting NOT_THERE = new Setting("", null);
+
+
+    /**
+     * A setting as a node has it. The options of a JNDI entry are kept as text, whatever their type is.
+     */
+    private record Setting(String type, Object value) {
+
+        /**
+         * Whether the value cannot be a secret, whatever the name of the setting is.
+         */
+        boolean isPlain() {
+            return value == null || value instanceof Number || value instanceof Boolean ||
+                    AUDITED_VALUE_TYPES.contains(type) || isYesOrNo();
+        }
+
+
+        /**
+         * The value as the list of changes has it: yes or no is the same thing, however the component keeps it.
+         */
+        Object told() {
+            return "boolean".equals(type) && isYesOrNo() ? Boolean.valueOf(String.valueOf(value)) : value;
+        }
+
+
+        private boolean isYesOrNo() {
+            return "true".equals(value) || "false".equals(value);
+        }
+    }
+
+
+    /**
+     * A change that is about to be made to a component: what is known of the component before it is compared with what
+     * is there afterwards, and the difference is remembered until it is saved (see {@link Unsaved}). A servlet is not
+     * part of what a save writes, so a change to one is not remembered.
+     */
+    private final class Change {
+
+        private final HttpServletRequest request;
+        private final boolean saved;
+        private final NodeRef ref;
+        // The marks of the components from the server down to this one, and the name and type of the last two
+        private final List<String> path = new ArrayList<>();
+        private Map<String, Object> self = null;
+        private Map<String, Object> parent = null;
+        private final Map<String, Setting> settings;
+        private final Map<String, Map<String, Object>> children;
+
+
+        Change(HttpServletRequest request, String id) {
+            this.request = request;
+            saved = id != null && !id.contains("/wrapper/");
+            NodeRef found = null;
+            Map<String, Setting> values = Map.of();
+            Map<String, Map<String, Object>> parts = Map.of();
+            try {
+                // An id is "server", followed by pairs of a type and a name.
+                String[] segments = saved ? id.split("/", -1) : new String[0];
+                for (int i = 0; i < segments.length; i += 2) {
+                    found = resolve(String.join("/", Arrays.copyOf(segments, i + 1)));
+                    path.add(markOf(found));
+                    parent = self;
+                    self = Unsaved.component(found.type,
+                            found.aliasValue != null ? found.aliasValue : displayName(found.component, found.type));
+                }
+                if (found != null) {
+                    values = valuesOf(found);
+                    parts = partsOf(found);
+                }
+            } catch (ConfigException e) {
+                // The request will be refused for the same reason.
+                found = null;
+            }
+            ref = found;
+            settings = values;
+            children = parts;
+        }
+
+
+        private Map<String, Setting> valuesOf(NodeRef of) throws ConfigException {
+            Map<String, Setting> values = new HashMap<>();
+            if (node(request, of).get("properties") instanceof List<?> properties) {
+                for (Object property : properties) {
+                    if (property instanceof Map<?, ?> entry) {
+                        values.put(String.valueOf(entry.get("name")),
+                                new Setting(String.valueOf(entry.get("type")), entry.get("value")));
+                    }
+                }
+            }
+            return values;
+        }
+
+
+        /**
+         * The parts of a component, by their marks.
+         */
+        private Map<String, Map<String, Object>> partsOf(NodeRef of) {
+            Map<String, Map<String, Object>> parts = new LinkedHashMap<>();
+            if (of.aliasValue == null && build(of.component, of.id, of.type).get("children") instanceof List<?> nodes) {
+                for (Object part : nodes) {
+                    if (part instanceof Map<?, ?> entry) {
+                        parts.put(String.valueOf(entry.get("ref")),
+                                Unsaved.component(entry.get("type"), entry.get("name")));
+                    }
+                }
+            }
+            return parts;
+        }
+
+
+        /**
+         * The change was made. That there is one is remembered in any case, also when it cannot be said what it was.
+         *
+         * @return whether it can be said
+         */
+        private boolean isMade() {
+            if (saved) {
+                Unsaved.mark(server);
+            }
+            return ref != null;
+        }
+
+
+        void settings(Set<?> names) throws ConfigException {
+            if (!isMade()) {
+                return;
+            }
+            Map<String, Setting> now = valuesOf(ref);
+            for (Object asked : names) {
+                String name = String.valueOf(asked);
+                // An option of a JNDI entry that was not set before, or is not set any more, may not be there at all.
+                Setting from = settings.getOrDefault(name, NOT_THERE);
+                Setting to = now.getOrDefault(name, NOT_THERE);
+                boolean secret = !HARMLESS_TEXTS.contains(name) && !(from.isPlain() && to.isPlain());
+                Unsaved.changed(server, path, name, from.told(), to.told(), secret,
+                        Unsaved.facts(self, parent, request.getRemoteUser()));
+            }
+        }
+
+
+        /**
+         * @param type the type of what was added to the component. Some take the place of the part that was there.
+         */
+        void children(String type) {
+            if ("wrapper".equals(type) || !isMade()) {
+                return;
+            }
+            // What is added to the TLS settings of a host is a certificate, and says of which kind it is instead.
+            String wanted = "sslHostConfig".equals(ref.type) && !"preSharedKey".equals(type) ? "certificate" : type;
+            Map<String, Map<String, Object>> now = partsOf(ref);
+            children.forEach((mark, part) -> {
+                if (wanted.equals(part.get("type")) && !now.containsKey(mark)) {
+                    Unsaved.removed(server, pathTo(mark), Unsaved.facts(part, self, request.getRemoteUser()));
+                }
+            });
+            now.forEach((mark, part) -> {
+                if (wanted.equals(part.get("type")) && !children.containsKey(mark)) {
+                    Unsaved.added(server, pathTo(mark), Unsaved.facts(part, self, request.getRemoteUser()));
+                }
+            });
+        }
+
+
+        void removal() {
+            if (isMade()) {
+                Unsaved.removed(server, path, Unsaved.facts(self, parent, request.getRemoteUser()));
+            }
+        }
+
+
+        private List<String> pathTo(String part) {
+            List<String> all = new ArrayList<>(path);
+            all.add(part);
+            return all;
+        }
+    }
+
+
+    /**
+     * What was changed in the running server and not saved yet. The components have the names that they have now. A
+     * change to a component that is not there any more, although it was not removed here, is gone with it: an
+     * application that was deployed again was read from its file.
+     */
+    private List<Map<String, Object>> changes() {
+        Map<String, Map<String, Object>> there = new HashMap<>();
+        index(build(server, "server", "server"), there);
+        List<Map<String, Object>> changes = new ArrayList<>();
+        for (Map<String, Object> change : Unsaved.changes(server)) {
+            List<String> path = Unsaved.pathOf(change);
+            Map<String, Object> component = there.get(path.get(path.size() - 1));
+            Map<String, Object> parent = path.size() > 1 ? there.get(path.get(path.size() - 2)) : null;
+            if (component == null && !Unsaved.REMOVED.equals(change.get(Unsaved.ACTION))) {
+                continue;
+            }
+            Map<String, Object> shown = new LinkedHashMap<>(change);
+            shown.remove(Unsaved.PATH);
+            if (component != null) {
+                shown.put("name", component.get("name"));
+                shown.put("id", component.get("id"));
+            }
+            if (parent != null) {
+                shown.put("parent", Unsaved.component(parent.get("type"), parent.get("name")));
+            }
+            changes.add(shown);
+        }
+        return changes;
+    }
+
+
+    private static void index(Map<?, ?> node, Map<String, Map<String, Object>> there) {
+        Map<String, Object> component = Unsaved.component(node.get("type"), node.get("name"));
+        component.put("id", node.get("id"));
+        there.put(String.valueOf(node.get("ref")), component);
+        if (node.get("children") instanceof List<?> children) {
+            for (Object child : children) {
+                if (child instanceof Map<?, ?> entry) {
+                    index(entry, there);
+                }
+            }
+        }
     }
 
 
     private static boolean isModified(Context context) {
-        return isListed(System.getProperty(MODIFIED_CONTEXTS), modifiedKey(context));
+        return Unsaved.isListed(MODIFIED_CONTEXTS, context);
     }
 
 
@@ -6273,7 +6878,7 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
             for (Container host : service.getContainer().findChildren()) {
                 for (Container context : host.findChildren()) {
                     if (context instanceof Context existing && !saved.contains(existing)) {
-                        remaining.add(modifiedKey(existing));
+                        remaining.add(Unsaved.key(existing));
                     }
                 }
             }
@@ -6357,7 +6962,31 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         StoreConfig storeConfig = new StoreConfig();
         storeConfig.setRegistry(loader.getRegistry());
         storeConfig.setServer(server);
+        loader.getRegistry().findDescription(Connector.class).getStoreFactory()
+                .setStoreAppender(new AjpSecretStoreAppender());
         return storeConfig;
+    }
+
+
+    /**
+     * Writes the secret of an AJP connector as well. Tomcat's own writer leaves out what has no public getter, and with
+     * a file that was saved without it the connector does not start any more.
+     */
+    private static class AjpSecretStoreAppender extends ConnectorStoreAppender {
+
+        @Override
+        public void printAttributes(PrintWriter writer, int indent, boolean include, Object bean, StoreDescription desc)
+                throws Exception {
+            super.printAttributes(writer, indent, include, bean, desc);
+            if (((Connector) bean).getProtocolHandler() instanceof AbstractAjpProtocol<?> ajp) {
+                Method getter = AbstractAjpProtocol.class.getDeclaredMethod("getSecret");
+                getter.setAccessible(true);
+                Object secret = getter.invoke(ajp);
+                if (secret != null) {
+                    printValue(writer, indent, "secret", secret);
+                }
+            }
+        }
     }
 
 
@@ -6373,6 +7002,10 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         // configuration writer is loaded once per server, which makes it the lock for writing the configuration.
         synchronized (StoreConfig.class) {
             Set<String> before = serverXmlBackups(confDir);
+            boolean marked = Unsaved.isMarked(server);
+            // Before the configuration is read, and not after it was written: a change that is made in between is
+            // not in the file.
+            List<Map<String, Object>> unsaved = Unsaved.clear(server);
             try {
                 // Same sequence as StoreConfig.store(Server), but keeping each context in its current storage
                 // location (see storeServer). The whole of server.xml is generated before its temporary file is
@@ -6385,11 +7018,15 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
                 writeAndMove(new StoreFileMover(storeBase(), storeConfig.getServerFilename(),
                         storeConfig.getRegistry().getEncoding()), generated.toString());
             } catch (Exception e) {
+                if (marked) {
+                    Unsaved.restore(server, unsaved);
+                }
                 log(Strings.sm().getString("manager2.error.config"), e);
                 throw new ConfigException(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "STORE_FAILED",
                         Strings.sm().getString("manager2.configStoreFailed"));
             }
             forgetModified(contexts.getStored());
+            ServerXml.isInUse(server, serverXml());
 
             Set<String> after = serverXmlBackups(confDir);
             after.removeAll(before);
@@ -6399,10 +7036,120 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         log(Strings.sm().getString("manager2.configAuditStore", backup));
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("ok", Boolean.TRUE);
-        payload.put("message", Strings.sm().getString("manager2.configStored", "conf/server.xml", backup == null ? "-" : backup));
-        payload.put("file", "conf/server.xml");
+        payload.put("message",
+                Strings.sm().getString("manager2.configStored", SERVER_XML, backup == null ? "-" : backup));
+        payload.put("file", SERVER_XML);
         payload.put("backup", backup);
         Api.json(response, payload);
+    }
+
+
+    // ------------------------------------------------- The text of server.xml
+
+
+    /**
+     * The file that Tomcat reads when it starts, and that a save writes.
+     */
+    private static final String SERVER_XML = "conf/server.xml";
+
+
+    private File serverXml() {
+        return new File(storeBase(), SERVER_XML);
+    }
+
+
+    private void file(HttpServletResponse response) throws Exception {
+        File file = serverXml();
+        requireFile(file);
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("path", SERVER_XML);
+        // Before the text: a file that is written in between has another time than the one that is sent here.
+        payload.put("modified", Long.valueOf(file.lastModified()));
+        payload.put("text", ServerXml.text(Files.readAllBytes(file.toPath())));
+        Api.json(response, payload);
+    }
+
+
+    /**
+     * Write a text to {@code server.xml}, with a backup of the file as it was. The running server does not change:
+     * Tomcat reads the file when it starts. A text it could not start with is refused, because the next start would
+     * find out, and then there is no manager to put it right with.
+     */
+    private void saveFile(HttpServletResponse response, Map<String, Object> body) throws Exception {
+        Audit.detail("file", SERVER_XML);
+        if (!(body.get("text") instanceof String text)) {
+            throw new ConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_BODY",
+                    Strings.sm().getString("manager2.serverXmlNoText"));
+        }
+        File file = serverXml();
+        String message;
+        String backup = null;
+        // The same lock as for a save of the configuration that is in use (see store)
+        synchronized (StoreConfig.class) {
+            requireFile(file);
+            if (body.get("modified") instanceof Number loaded && loaded.longValue() != file.lastModified()) {
+                throw new ConfigException(HttpServletResponse.SC_CONFLICT, "FILE_CHANGED",
+                        Strings.sm().getString("manager2.fileChanged"));
+            }
+            byte[] current = Files.readAllBytes(file.toPath());
+            String content;
+            byte[] bytes;
+            try {
+                content = ServerXml.forFile(text, current);
+                bytes = content.getBytes(ServerXml.encodingOf(content));
+                ServerXml.check(bytes, this::isServerClass);
+            } catch (ServerXml.Problem e) {
+                Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_XML", Strings.sm().getString(
+                        "manager2.serverXmlInvalid", Integer.toString(e.getLine()), e.getMessage()),
+                        Map.of("line", Integer.valueOf(e.getLine())));
+                return;
+            }
+            if (Arrays.equals(current, bytes)) {
+                message = Strings.sm().getString("manager2.fileUnchanged", SERVER_XML);
+            } else {
+                // What is in use has to be known before it is not in the file any more.
+                ServerXml.isEdited(server, file);
+                StoreFileMover mover =
+                        new StoreFileMover(storeBase(), SERVER_XML, ServerXml.encodingOf(content).name());
+                try {
+                    writeAndMove(mover, content);
+                } catch (IOException e) {
+                    log(Strings.sm().getString("manager2.error.config"), e);
+                    throw new ConfigException(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "SAVE_FAILED",
+                            Strings.sm().getString("manager2.serverXmlFailed"));
+                }
+                backup = mover.getConfigSave().getName();
+                message = Strings.sm().getString("manager2.serverXmlSaved", SERVER_XML, backup);
+                log(Strings.sm().getString("manager2.configAuditFile", backup));
+            }
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("ok", Boolean.TRUE);
+        payload.put("message", message);
+        payload.put("backup", backup);
+        payload.put("modified", Long.valueOf(file.lastModified()));
+        Api.json(response, payload);
+    }
+
+
+    private static void requireFile(File file) throws ConfigException {
+        if (!file.isFile()) {
+            throw new ConfigException(HttpServletResponse.SC_NOT_FOUND, "FILE_MISSING",
+                    Strings.sm().getString("manager2.serverXmlMissing", SERVER_XML));
+        }
+    }
+
+
+    /**
+     * Whether Tomcat finds a class when it reads {@code server.xml}. The class is not made ready.
+     */
+    private boolean isServerClass(String name) {
+        try {
+            Class.forName(name, false, server.getClass().getClassLoader());
+            return true;
+        } catch (ClassNotFoundException | LinkageError e) {
+            return false;
+        }
     }
 
 
@@ -6481,6 +7228,8 @@ public class ConfigApiServlet extends HttpServlet implements ContainerServlet {
         CapturingContextSF capturing = new CapturingContextSF();
         storeServer(storeConfig, new PrintWriter(writer), capturing);
         Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("changes", changes());
+        payload.put("fileEdited", Boolean.valueOf(ServerXml.isEdited(server, serverXml())));
         payload.put("xml", writer.toString());
         payload.put("files", new ArrayList<String>(capturing.getCaptured().keySet()));
         // The save restarts the manager (and resets the admin session) only

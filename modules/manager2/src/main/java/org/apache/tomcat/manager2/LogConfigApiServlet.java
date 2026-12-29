@@ -21,10 +21,10 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.Serial;
-import java.io.StringReader;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
@@ -33,18 +33,23 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Enumeration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Properties;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.logging.ConsoleHandler;
 import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogManager;
 import java.util.logging.Logger;
+import java.util.logging.SimpleFormatter;
 
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServlet;
@@ -62,19 +67,21 @@ import org.apache.catalina.Service;
 import org.apache.catalina.Wrapper;
 import org.apache.catalina.startup.Catalina;
 import org.apache.juli.ClassLoaderLogManager;
+import org.apache.juli.FileHandler;
+import org.apache.juli.JsonFormatter;
+import org.apache.juli.OneLineFormatter;
 
 
 /**
- * The Manager2 logging configuration API. Exposes the JULI logging configuration of the server: the raw text of
- * {@code conf/logging.properties} and the live state of the loggers of the server class loaders (the system class
- * loader, which owns the configuration when the server is started with the standard launcher, and the container class
- * loader, which holds the loggers that the container classes reference statically).
+ * The Manager2 logging configuration API: the settings of {@code conf/logging.properties}, its text, and the levels of
+ * the loggers of the running server.
  * <p>
- * <b>Endpoints.</b> {@code GET /api/logs/config} returns the file and the live logger state. {@code POST
- * /api/logs/config/file} saves the file (a timestamped backup of the previous file is kept next to it). {@code POST
- * /api/logs/config/apply} makes the saved file take effect on the running server. {@code POST /api/logs/config/level}
- * changes the level of one logger without touching the file (a quick, in-memory change that a restart or a later
- * {@code apply} discards).
+ * <b>Endpoints.</b> {@code GET /api/logs/config} returns the file, the loggers and the log files. {@code POST
+ * /api/logs/config/level} changes the level of one logger on the running server, without touching the file: a restart
+ * or an {@code apply} discards the change. {@code POST /api/logs/config/levels} writes the levels of the running
+ * server to the file. {@code POST /api/logs/config/logs} changes the settings of the log files. {@code POST
+ * /api/logs/config/file} saves the text of the file. {@code POST /api/logs/config/apply} makes the running server use
+ * what the file says. Whatever writes the file keeps a timestamped backup of the previous one next to it.
  * <p>
  * <b>Live application.</b> Applying replaces the properties, closes the handlers of the old configuration, creates the
  * handlers of the new one and re-applies the levels and handler lists to the loggers that exist already, so the change
@@ -84,6 +91,12 @@ import org.apache.juli.ClassLoaderLogManager;
  * through the class loader fallback as long as a web application does not define its own {@code logging.properties}).
  * Applying requires a {@code ClassLoaderLogManager} that provides the {@code reconfigure} and {@code refreshLoggers}
  * methods; without them the API still reads and saves the file, and the change takes effect on restart.
+ * <p>
+ * <b>Loggers.</b> The log manager keeps the loggers of each class loader apart: those of the system class loader (which
+ * owns the configuration when the server is started with the standard launcher), those of the container class loader
+ * (which the container classes reference statically) and those of every web application. A level in the file counts for
+ * the loggers of that name in all of them, and so does a level that is set here. A web application with a
+ * {@code logging.properties} of its own does not use the file, and is left alone.
  * <p>
  * <b>Levels.</b> The valid level names are the {@code java.util.logging} names ({@code SEVERE}, {@code WARNING},
  * {@code INFO}, {@code CONFIG}, {@code FINE}, {@code FINER}, {@code FINEST}, {@code ALL}, {@code OFF}) plus
@@ -117,15 +130,6 @@ public class LogConfigApiServlet extends HttpServlet implements ContainerServlet
 
 
     /**
-     * The class loader contexts this API can address. {@code system} is the system class loader (the standard launcher
-     * loads {@code conf/logging.properties} into its context through {@code java.util.logging.config.file}),
-     * {@code container} is the class loader of the Catalina classes (whose statics hold the container loggers).
-     */
-    private static final String CONTEXT_SYSTEM = "system";
-
-    private static final String CONTEXT_CONTAINER = "container";
-
-    /**
      * The level names accepted by the level endpoint, plus {@code INHERIT} which clears the level.
      */
     private static final Map<String, Level> LEVELS = Map.of("SEVERE", Level.SEVERE, "WARNING", Level.WARNING,
@@ -138,8 +142,14 @@ public class LogConfigApiServlet extends HttpServlet implements ContainerServlet
     private static final int MAX_TEXT_LENGTH = 64 * 1024;
 
     /**
-     * Held while the file is saved: the copy that is kept, the file that is written and its move into place belong
-     * together.
+     * The formats a log file can be given here.
+     */
+    private static final List<String> FORMATTERS =
+            List.of(OneLineFormatter.class.getName(), JsonFormatter.class.getName());
+
+    /**
+     * Held while the file is saved and applied: the copy that is kept, the file that is written, its move into place
+     * and what the running server is told belong together.
      */
     private static final Object SAVE_LOCK = new Object();
 
@@ -185,6 +195,10 @@ public class LogConfigApiServlet extends HttpServlet implements ContainerServlet
             Map<String, Object> body = Api.readJson(request);
             if ("/api/logs/config/file".equals(path)) {
                 saveFile(response, body);
+            } else if ("/api/logs/config/logs".equals(path)) {
+                saveLogs(response, body);
+            } else if ("/api/logs/config/levels".equals(path)) {
+                saveLevels(response, body);
             } else if ("/api/logs/config/apply".equals(path)) {
                 apply(response);
             } else if ("/api/logs/config/level".equals(path)) {
@@ -207,20 +221,19 @@ public class LogConfigApiServlet extends HttpServlet implements ContainerServlet
 
 
     /**
-     * The configuration file and the live loggers of the server class loader contexts.
+     * The configuration file, the loggers of the running server and the log files.
      */
     private Map<String, Object> config() throws Exception {
 
         Map<String, Object> payload = new LinkedHashMap<>();
 
         File file = configFile();
+        String text = text(file);
         Map<String, Object> fileEntry = new LinkedHashMap<>();
         fileEntry.put("path", shownPath(file));
         fileEntry.put("exists", Boolean.valueOf(file.isFile()));
         fileEntry.put("modified", Long.valueOf(file.lastModified()));
-        // In the encoding the log manager reads it in (see fileBytes)
-        fileEntry.put("text",
-                file.isFile() ? new String(Files.readAllBytes(file.toPath()), StandardCharsets.ISO_8859_1) : "");
+        fileEntry.put("text", text);
         payload.put("file", fileEntry);
 
         payload.put("liveApply", Boolean.valueOf(isLiveApplySupported()));
@@ -228,60 +241,161 @@ public class LogConfigApiServlet extends HttpServlet implements ContainerServlet
             payload.put("note", Strings.sm().getString("manager2.logConfigUnsupported"));
         }
 
-        List<Map<String, Object>> contexts = new ArrayList<>();
-        ClassLoader container = containerClassLoader();
-        contexts.add(contextState(CONTEXT_SYSTEM, ClassLoader.getSystemClassLoader()));
-        if (container != ClassLoader.getSystemClassLoader()) {
-            contexts.add(contextState(CONTEXT_CONTAINER, container));
+        Properties properties;
+        try {
+            properties = LoggingFile.parse(text);
+        } catch (IllegalArgumentException e) {
+            // Somebody has written a text that cannot be read. It is shown, to be put right.
+            properties = new Properties();
         }
-        payload.put("contexts", contexts);
+        payload.put("loggers", new ArrayList<>(loggers(properties).values()));
+        payload.put("logs", logs(properties));
         return payload;
     }
 
 
-    private static Map<String, Object> contextState(String id, ClassLoader classLoader) throws Exception {
+    /**
+     * The text of the file, in the encoding the log manager reads it in (see {@link #fileBytes}). A file that is not
+     * there has none.
+     */
+    private static String text(File file) throws IOException {
+        return file.isFile() ? new String(Files.readAllBytes(file.toPath()), StandardCharsets.ISO_8859_1) : "";
+    }
 
-        return withClassLoader(classLoader, () -> {
-            LogManager manager = LogManager.getLogManager();
-            List<Map<String, Object>> loggers = new ArrayList<>();
-            Enumeration<String> names = manager.getLoggerNames();
-            while (names.hasMoreElements()) {
-                String name = names.nextElement();
-                Logger logger = manager.getLogger(name);
-                if (logger == null) {
-                    continue;
+
+    /**
+     * The loggers of the running server and those that the file gives a level, by name; the root logger, whose name is
+     * empty, is the first. Of each: its {@code level}, or {@code null} when it has none of its own; the level it
+     * {@code inherited}, which it has in that case; whether it is {@code used}, or only named in the file; and whether
+     * its level is another one than the file gives it ({@code unsaved}).
+     */
+    private Map<String, Map<String, Object>> loggers(Properties properties) throws Exception {
+        Map<String,String> saved = LoggingFile.loggerLevels(properties, LogConfigApiServlet::isHandlerClass);
+        // The log manager gives this one to a root logger that is given none.
+        saved.putIfAbsent("", Level.INFO.getName());
+
+        Map<String, Map<String, Object>> loggers = new TreeMap<>();
+        for (ClassLoader classLoader : configuredByFile()) {
+            withClassLoader(classLoader, () -> {
+                LogManager manager = LogManager.getLogManager();
+                for (String name : Collections.list(manager.getLoggerNames())) {
+                    Logger logger = manager.getLogger(name);
+                    if (logger == null) {
+                        continue;
+                    }
+                    Level level = logger.getLevel();
+                    Map<String, Object> entry = loggers.get(name);
+                    if (entry == null) {
+                        entry = new LinkedHashMap<>();
+                        entry.put("name", name);
+                        entry.put("level", level == null ? null : level.getName());
+                        entry.put("inherited", name.isEmpty() ? null : effectiveLevel(logger.getParent()));
+                        entry.put("used", Boolean.TRUE);
+                        loggers.put(name, entry);
+                    } else if (level != null && entry.get("level") == null) {
+                        entry.put("level", level.getName());
+                    }
                 }
+                return null;
+            });
+        }
+        // A logger that is not there yet will be given the level that the log manager has read, whatever the file says
+        // by now.
+        for (String name : saved.keySet()) {
+            if (!loggers.containsKey(name)) {
                 Map<String, Object> entry = new LinkedHashMap<>();
                 entry.put("name", name);
-                entry.put("level", logger.getLevel() == null ? null : logger.getLevel().getName());
-                entry.put("effectiveLevel", effectiveLevel(logger));
-                entry.put("useParentHandlers", Boolean.valueOf(logger.getUseParentHandlers()));
-                List<Map<String, Object>> handlers = new ArrayList<>();
-                for (Handler handler : logger.getHandlers()) {
-                    Map<String, Object> handlerEntry = new LinkedHashMap<>();
-                    handlerEntry.put("class", handler.getClass().getName());
-                    handlerEntry.put("level", handler.getLevel() == null ? null : handler.getLevel().getName());
-                    handlers.add(handlerEntry);
-                }
-                entry.put("handlers", handlers);
-                loggers.add(entry);
+                entry.put("level", levelName(withClassLoader(ClassLoader.getSystemClassLoader(),
+                        () -> LogManager.getLogManager().getProperty(LoggingFile.levelKey(name)))));
+                entry.put("inherited", null);
+                entry.put("used", Boolean.FALSE);
+                loggers.put(name, entry);
             }
-            loggers.sort((a, b) -> {
-                String an = String.valueOf(a.get("name"));
-                String bn = String.valueOf(b.get("name"));
-                // The root logger (the empty name) first.
-                if (an.isEmpty() != bn.isEmpty()) {
-                    return an.isEmpty() ? -1 : 1;
-                }
-                return an.compareTo(bn);
-            });
+        }
+        for (Map<String, Object> entry : loggers.values()) {
+            entry.put("unsaved",
+                    Boolean.valueOf(!Objects.equals(entry.get("level"), levelName(saved.get(entry.get("name"))))));
+        }
+        return loggers;
+    }
 
-            Map<String, Object> context = new LinkedHashMap<>();
-            context.put("id", id);
-            context.put("classLoader", classLoader == null ? "bootstrap" : classLoader.toString());
-            context.put("loggers", loggers);
-            return context;
-        });
+
+    /**
+     * The levels of the running server that are not in the file: the level, or {@code null} for none, by the name of
+     * the logger.
+     */
+    private Map<String,String> unsavedLevels(Properties properties) throws Exception {
+        Map<String,String> levels = new TreeMap<>();
+        for (Map<String, Object> entry : loggers(properties).values()) {
+            if (Boolean.TRUE.equals(entry.get("unsaved")) && Boolean.TRUE.equals(entry.get("used"))) {
+                levels.put((String) entry.get("name"), (String) entry.get("level"));
+            }
+        }
+        return levels;
+    }
+
+
+    /**
+     * The log files, which are the handlers of the configuration, with the settings that can be changed here. What the
+     * file does not set has the value that the handler takes by itself.
+     */
+    private static List<Map<String, Object>> logs(Properties properties) {
+        List<Map<String, Object>> logs = new ArrayList<>();
+        for (String handler : LoggingFile.names(properties.getProperty("handlers"))) {
+            Map<String, Object> log = new LinkedHashMap<>();
+            log.put("id", handler);
+            Class<?> clazz = handlerClass(LoggingFile.className(handler));
+            boolean file = clazz != null && FileHandler.class.isAssignableFrom(clazz);
+            if (file) {
+                String prefix = LoggingFile.setting(properties, handler, "prefix");
+                String rotatable = LoggingFile.setting(properties, handler, "rotatable");
+                log.put("type", "file");
+                log.put("name", prefix == null ? "juli." : prefix);
+                // Only the files that have their date in their name are deleted after some days.
+                log.put("dated", Boolean.valueOf(rotatable == null || Boolean.parseBoolean(rotatable.strip())));
+                log.put("days", days(LoggingFile.setting(properties, handler, "maxDays")));
+            } else {
+                log.put("type", clazz != null && ConsoleHandler.class.isAssignableFrom(clazz) ? "console" : "other");
+                log.put("name", LoggingFile.className(handler));
+            }
+            String level = levelName(LoggingFile.setting(properties, handler, "level"));
+            log.put("level", level != null ? level : (file ? Level.ALL : Level.INFO).getName());
+            String formatter = LoggingFile.setting(properties, handler, "formatter");
+            log.put("format", formatter != null ? formatter.strip()
+                    : (file ? OneLineFormatter.class : SimpleFormatter.class).getName());
+            logs.add(log);
+        }
+        return logs;
+    }
+
+
+    /**
+     * For how many days a log file is kept, or {@code null} for as long as nobody deletes it: that is what the handler
+     * makes of no number, of one below 1 and of something else.
+     */
+    private static Integer days(String value) {
+        try {
+            int days = value == null ? 0 : Integer.parseInt(value.strip());
+            return days > 0 ? Integer.valueOf(days) : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+
+    /**
+     * The name of a level as the file has it, which can also be a number. What is no level is left as it is.
+     */
+    private static String levelName(String value) {
+        if (value == null) {
+            return null;
+        }
+        String level = withProperties(value).strip();
+        try {
+            return Level.parse(level).getName();
+        } catch (IllegalArgumentException e) {
+            return level;
+        }
     }
 
 
@@ -324,14 +438,9 @@ public class LogConfigApiServlet extends HttpServlet implements ContainerServlet
      */
     private static List<String> problems(Properties properties) {
         List<String> problems = new ArrayList<>();
-        List<String> defined = names(properties.getProperty("handlers"));
+        List<String> defined = LoggingFile.names(properties.getProperty("handlers"));
         for (String name : defined) {
-            // The name of a handler may start with a prefix that tells several handlers of one class apart: a
-            // digit, and what follows up to the first dot.
-            String className = name;
-            if (Character.isDigit(className.charAt(0)) && className.indexOf('.') >= 0) {
-                className = className.substring(className.indexOf('.') + 1);
-            }
+            String className = LoggingFile.className(name);
             if (!isHandlerClass(className)) {
                 problems.add(Strings.sm().getString("manager2.logConfigProblemHandlerClass", name, className));
             }
@@ -350,7 +459,7 @@ public class LogConfigApiServlet extends HttpServlet implements ContainerServlet
                     problems.add(Strings.sm().getString("manager2.logConfigProblemLevel", key, value));
                 }
             } else if (key.endsWith(".handlers")) {
-                for (String name : names(value)) {
+                for (String name : LoggingFile.names(value)) {
                     if (!defined.contains(name)) {
                         problems.add(Strings.sm().getString("manager2.logConfigProblemHandlerName", key, name));
                     }
@@ -362,39 +471,30 @@ public class LogConfigApiServlet extends HttpServlet implements ContainerServlet
 
 
     /**
-     * The names of a list of handlers: separated by commas, without the space around them.
-     */
-    private static List<String> names(String list) {
-        List<String> names = new ArrayList<>();
-        if (list != null) {
-            for (String name : list.split(",")) {
-                if (!name.isBlank()) {
-                    names.add(name.strip());
-                }
-            }
-        }
-        return names;
-    }
-
-
-    /**
-     * Whether the log manager can create a handler of this class. It loads the handlers of the configuration of the
-     * server with the class loader the server was started with.
+     * Whether the log manager can create a handler of this class.
      */
     private static boolean isHandlerClass(String className) {
+        return handlerClass(className) != null;
+    }
+
+
+    /**
+     * The class of a handler that the log manager can create, or {@code null} when it is none. The log manager loads
+     * the handlers of the configuration of the server with the class loader the server was started with.
+     */
+    private static Class<?> handlerClass(String className) {
         try {
             Class<?> clazz = Class.forName(className, false, ClassLoader.getSystemClassLoader());
-            return Handler.class.isAssignableFrom(clazz) && !Modifier.isAbstract(clazz.getModifiers());
+            return Handler.class.isAssignableFrom(clazz) && !Modifier.isAbstract(clazz.getModifiers()) ? clazz : null;
         } catch (ClassNotFoundException | LinkageError e) {
-            return false;
+            return null;
         }
     }
 
 
     /**
-     * Save the configuration file, keeping a timestamped backup of the previous file. The text has to be a
-     * properties file that the log manager can use (see {@link #problems}); what it says is only put to work by a
-     * later apply, or at the next start.
+     * Save the text of the file. What it says is put to work when the request asks for that ({@code apply}), by a later
+     * apply, or at the next start.
      */
     private void saveFile(HttpServletResponse response, Map<String, Object> body) throws Exception {
 
@@ -403,23 +503,159 @@ public class LogConfigApiServlet extends HttpServlet implements ContainerServlet
             throw new LogConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_BODY",
                     Strings.sm().getString("manager2.logConfigInvalidBody"));
         }
+        synchronized (SAVE_LOCK) {
+            Api.json(response, save(text, body.get("modified"), Boolean.TRUE.equals(body.get("apply"))));
+        }
+    }
+
+
+    /**
+     * Write the levels of the running server to the file, those that are not in it.
+     */
+    private void saveLevels(HttpServletResponse response, Map<String, Object> body) throws Exception {
+        synchronized (SAVE_LOCK) {
+            String text = text(configFile());
+            Map<String,String> unsaved = unsavedLevels(parse(text));
+            Audit.detail("loggers", unsaved.keySet());
+            Map<String,String> settings = new LinkedHashMap<>();
+            unsaved.forEach((logger, level) -> settings.put(LoggingFile.levelKey(logger), level));
+            Api.json(response, save(LoggingFile.with(text, settings), body.get("modified"), true));
+        }
+    }
+
+
+    /**
+     * Change the settings of log files: from which level on they are written, for how many days they are kept, and
+     * their format. What a log file is not given in the request stays as it is.
+     */
+    private void saveLogs(HttpServletResponse response, Map<String, Object> body) throws Exception {
+        if (!(body.get("logs") instanceof List<?> changes)) {
+            throw new LogConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_BODY",
+                    Strings.sm().getString("manager2.logConfigInvalidLogs"));
+        }
+        synchronized (SAVE_LOCK) {
+            String text = text(configFile());
+            Map<String, Map<String, Object>> logs = new LinkedHashMap<>();
+            for (Map<String, Object> log : logs(parse(text))) {
+                logs.put((String) log.get("id"), log);
+            }
+            Map<String,String> settings = new LinkedHashMap<>();
+            List<String> changed = new ArrayList<>();
+            for (Object item : changes) {
+                Map<?,?> change = item instanceof Map<?,?> map ? map : Map.of();
+                Map<String, Object> log = logs.get(stringValue(change.get("id")));
+                if (log == null) {
+                    throw new LogConfigException(HttpServletResponse.SC_NOT_FOUND, "LOG_NOT_FOUND",
+                            Strings.sm().getString("manager2.logConfigLogNotFound", change.get("id")));
+                }
+                String id = (String) log.get("id");
+                changed.add(id);
+                if (change.containsKey("level")) {
+                    String level = stringValue(change.get("level"));
+                    if (level == null || !LEVELS.containsKey(level) && !level.equals(log.get("level"))) {
+                        throw invalidValue("manager2.logConfigBadLevel");
+                    }
+                    if (!level.equals(log.get("level"))) {
+                        settings.put(id + ".level", level);
+                    }
+                }
+                if (change.containsKey("format")) {
+                    String format = stringValue(change.get("format"));
+                    if (format == null || !FORMATTERS.contains(format) && !format.equals(log.get("format"))) {
+                        throw invalidValue("manager2.logConfigBadFormat");
+                    }
+                    if (!format.equals(log.get("format"))) {
+                        settings.put(id + ".formatter", format);
+                    }
+                }
+                if (change.containsKey("days")) {
+                    Object value = change.get("days");
+                    // Cut down to fit, half a day would become none, which is for ever, and a year too many could
+                    // become a few days, after which the log files are deleted.
+                    Integer days = value == null ? null : days(String.valueOf(value));
+                    if (value != null && (days == null || !"file".equals(log.get("type")))) {
+                        throw invalidValue("manager2.logConfigBadDays");
+                    }
+                    if (!Objects.equals(days, log.get("days"))) {
+                        settings.put(id + ".maxDays", days == null ? "-1" : days.toString());
+                    }
+                }
+            }
+            Audit.detail("logs", changed);
+            Api.json(response, save(LoggingFile.with(text, settings), body.get("modified"), true));
+        }
+    }
+
+
+    private static LogConfigException invalidValue(String key) {
+        return new LogConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_VALUE", Strings.sm().getString(key));
+    }
+
+
+    /**
+     * What a text sets, or an error for the client when it cannot be read.
+     */
+    private static Properties parse(String text) throws LogConfigException {
+        try {
+            return LoggingFile.parse(text);
+        } catch (IllegalArgumentException e) {
+            throw new LogConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_PROPERTIES",
+                    Strings.sm().getString("manager2.logConfigInvalidProperties", String.valueOf(e.getMessage())));
+        }
+    }
+
+
+    /**
+     * Save a text as the file, and make the running server use it if that is asked for.
+     * <p>
+     * To apply the file gives every logger the level that the file has for it. A level that was set on the running
+     * server and not saved would be gone because somebody has changed, say, for how many days the log files are kept.
+     * So these are set again, except where the new text has another level for the logger than the file had: then that
+     * is what was asked for.
+     */
+    private Map<String, Object> save(String text, Object modified, boolean apply) throws Exception {
         if (text.length() > MAX_TEXT_LENGTH) {
             throw new LogConfigException(HttpServletResponse.SC_BAD_REQUEST, "TOO_LONG",
                     Strings.sm().getString("manager2.logConfigTooLong"));
         }
-        Properties properties = new Properties();
-        try {
-            properties.load(new StringReader(text));
-        } catch (IOException | IllegalArgumentException e) {
-            // What stops the reader of a properties file is an escape that is none.
-            throw new LogConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_PROPERTIES",
-                    Strings.sm().getString("manager2.logConfigInvalidProperties", String.valueOf(e.getMessage())));
-        }
+        Properties properties = parse(text);
         List<String> problems = problems(properties);
         if (!problems.isEmpty()) {
             throw new LogConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_PROPERTIES",
                     Strings.sm().getString("manager2.logConfigInvalid", String.join(" ", problems)));
         }
+
+        Properties before;
+        try {
+            before = LoggingFile.parse(text(configFile()));
+        } catch (IllegalArgumentException e) {
+            before = new Properties();
+        }
+        Map<String, Object> payload = write(text, modified);
+        if (!apply) {
+            return payload;
+        }
+        if (!isLiveApplySupported()) {
+            payload.put("message", Strings.sm().getString("manager2.logConfigSavedForRestart"));
+            return payload;
+        }
+        Map<String,String> unsaved = unsavedLevels(before);
+        applyFile();
+        for (Map.Entry<String,String> level : unsaved.entrySet()) {
+            String key = LoggingFile.levelKey(level.getKey());
+            if (Objects.equals(levelName(before.getProperty(key)), levelName(properties.getProperty(key)))) {
+                setLevel(level.getKey(), level.getValue() == null ? null : Level.parse(level.getValue()));
+            }
+        }
+        payload.put("message", Strings.sm().getString("manager2.logConfigSavedAndApplied"));
+        return payload;
+    }
+
+
+    /**
+     * Write a text to the file, keeping a timestamped backup of the previous one.
+     */
+    private Map<String, Object> write(String text, Object modified) throws Exception {
 
         File file = configFile();
         File directory = file.getParentFile();
@@ -431,8 +667,6 @@ public class LogConfigApiServlet extends HttpServlet implements ContainerServlet
         String backup = null;
         Path temporary = null;
         try {
-            // One save at a time. With one name for the file that is being written, two saves took each other's
-            // file away, and both failed.
             synchronized (SAVE_LOCK) {
                 // The file that holds the text: where conf/logging.properties is a link, the file it leads to. A new
                 // file moved into the place of the link left that file as it was, and no link.
@@ -441,9 +675,9 @@ public class LogConfigApiServlet extends HttpServlet implements ContainerServlet
                     target = target.toRealPath();
                 }
                 // Who sends the time of the file as it was loaded saves over that file and no other
-                if (body.get("modified") instanceof Number loaded && loaded.longValue() != file.lastModified()) {
+                if (modified instanceof Number loaded && loaded.longValue() != file.lastModified()) {
                     throw new LogConfigException(HttpServletResponse.SC_CONFLICT, "FILE_CHANGED",
-                            Strings.sm().getString("manager2.logConfigFileChanged"));
+                            Strings.sm().getString("manager2.fileChanged"));
                 }
                 byte[] current = Files.isRegularFile(target) ? Files.readAllBytes(target) : null;
                 byte[] bytes = fileBytes(text, current);
@@ -452,12 +686,11 @@ public class LogConfigApiServlet extends HttpServlet implements ContainerServlet
                     Map<String, Object> payload = new LinkedHashMap<>();
                     payload.put("ok", Boolean.TRUE);
                     payload.put("message",
-                            Strings.sm().getString("manager2.logConfigUnchanged", shownPath(file)));
+                            Strings.sm().getString("manager2.fileUnchanged", shownPath(file)));
                     payload.put("file", shownPath(file));
                     payload.put("backup", null);
                     payload.put("modified", Long.valueOf(file.lastModified()));
-                    Api.json(response, payload);
-                    return;
+                    return payload;
                 }
                 if (current != null) {
                     long stamp = System.currentTimeMillis();
@@ -501,7 +734,7 @@ public class LogConfigApiServlet extends HttpServlet implements ContainerServlet
         payload.put("file", shownPath(file));
         payload.put("backup", backup);
         payload.put("modified", Long.valueOf(file.lastModified()));
-        Api.json(response, payload);
+        return payload;
     }
 
 
@@ -549,13 +782,24 @@ public class LogConfigApiServlet extends HttpServlet implements ContainerServlet
 
 
     /**
+     * Make the running server use what the file says. The levels that were set and not saved are gone afterwards.
+     */
+    private void apply(HttpServletResponse response) throws Exception {
+        synchronized (SAVE_LOCK) {
+            applyFile();
+        }
+        Api.ok(response, Strings.sm().getString("manager2.logConfigApplied"));
+    }
+
+
+    /**
      * Make the saved file take effect on the running server. The class loader context that owns the configuration is
      * reconfigured (its handlers are replaced by new ones built from the new properties) and every other context, the
      * one of the container classes and the one of each web application, gets its loggers rewired against it (see
      * {@link #rewire}). Never call {@code reset()} or {@code readConfiguration()} here: the container classes hold
      * static references to logger instances that a reset would leave without handlers.
      */
-    private void apply(HttpServletResponse response) throws Exception {
+    private void applyFile() throws Exception {
 
         File file = configFile();
         if (!file.isFile()) {
@@ -568,11 +812,8 @@ public class LogConfigApiServlet extends HttpServlet implements ContainerServlet
         }
 
         ClassLoaderLogManager manager = (ClassLoaderLogManager) LogManager.getLogManager();
-        ClassLoader system = ClassLoader.getSystemClassLoader();
         ClassLoader container = containerClassLoader();
-        // The class loader that owns the configuration. With a non-standard launcher it is the container class
-        // loader: reconfiguring the unused system context would create a second set of handlers.
-        ClassLoader owner = container != system && contextIsEmpty(system) ? container : system;
+        ClassLoader owner = owner();
 
         try {
             List<Handler> replaced = rootHandlers(owner);
@@ -589,7 +830,35 @@ public class LogConfigApiServlet extends HttpServlet implements ContainerServlet
         }
 
         log(Strings.sm().getString("manager2.logConfigAuditApply"));
-        Api.ok(response, Strings.sm().getString("manager2.logConfigApplied"));
+    }
+
+
+    /**
+     * The class loader that owns the configuration. With a non-standard launcher it is the container class loader:
+     * reconfiguring the unused system context would create a second set of handlers.
+     */
+    private static ClassLoader owner() throws Exception {
+        ClassLoader system = ClassLoader.getSystemClassLoader();
+        ClassLoader container = containerClassLoader();
+        return container != system && contextIsEmpty(system) ? container : system;
+    }
+
+
+    /**
+     * The class loaders whose loggers are configured by the file, its owner first: all but the web applications that
+     * come with a {@code logging.properties} of their own.
+     */
+    private List<ClassLoader> configuredByFile() throws Exception {
+        ClassLoader owner = owner();
+        List<ClassLoader> result = new ArrayList<>();
+        result.add(owner);
+        for (ClassLoader other : otherContexts(owner, containerClassLoader())) {
+            // Where the log manager looks for it
+            if (!(other instanceof URLClassLoader loader) || loader.findResource("logging.properties") == null) {
+                result.add(other);
+            }
+        }
+        return result;
     }
 
 
@@ -667,6 +936,12 @@ public class LogConfigApiServlet extends HttpServlet implements ContainerServlet
                     }
                 }
             }
+            // It was given the level of the file when it was created. Without one of its own it has the one that the
+            // root logger of the owner has now. The root logger of a web application with a configuration of its own has
+            // no parent, and keeps its level.
+            if (root.getParent() != null) {
+                root.setLevel(null);
+            }
             return null;
         });
     }
@@ -686,51 +961,60 @@ public class LogConfigApiServlet extends HttpServlet implements ContainerServlet
 
 
     /**
-     * The quick level change: sets the level of one logger of one context, in memory only (the file is not written and
-     * a restart or a later apply discards it).
+     * Set the level of a logger of the running server. The file is not written: the level is gone after a restart, and
+     * for a web application after its reload, unless it is saved.
      */
     private void setLevel(HttpServletResponse response, Map<String, Object> body) throws Exception {
 
-        String contextId = stringValue(body.get("context"));
-        if (!CONTEXT_SYSTEM.equals(contextId) && !CONTEXT_CONTAINER.equals(contextId)) {
-            throw new LogConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_CONTEXT",
-                    Strings.sm().getString("manager2.logConfigBadContext"));
-        }
         String name = stringValue(body.get("name"));
-        Audit.detail("logger", name);
+        Audit.detail("logger", name == null || !name.isEmpty() ? name : "(root)");
         Audit.detail("level", body.get("level"));
-        if (name == null || name.isEmpty() || name.length() > 200 || name.chars().anyMatch(c -> c < 0x20)) {
+        if (name == null || name.length() > 200 || name.chars().anyMatch(c -> c < 0x20)) {
             throw new LogConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_NAME",
                     Strings.sm().getString("manager2.logConfigBadName"));
         }
         String levelName = stringValue(body.get("level"));
-        Level level = "INHERIT".equalsIgnoreCase(levelName) ? null
-                : (levelName == null ? null : LEVELS.get(levelName.toUpperCase(Locale.ROOT)));
-        if (levelName == null || (!"INHERIT".equalsIgnoreCase(levelName) && level == null)) {
+        boolean inherit = "INHERIT".equalsIgnoreCase(levelName);
+        Level level = levelName == null || inherit ? null : LEVELS.get(levelName.toUpperCase(Locale.ROOT));
+        // The root logger has nobody to take a level from.
+        if (level == null && (!inherit || name.isEmpty())) {
             throw new LogConfigException(HttpServletResponse.SC_BAD_REQUEST, "INVALID_LEVEL",
                     Strings.sm().getString("manager2.logConfigBadLevel"));
         }
 
-        ClassLoader classLoader = CONTEXT_CONTAINER.equals(contextId) ? containerClassLoader()
-                : ClassLoader.getSystemClassLoader();
-        Level applied = level;
-        Logger logger = withClassLoader(classLoader,
-                () -> LogManager.getLogManager().getLogger(name));
-        if (logger == null) {
-            throw new LogConfigException(HttpServletResponse.SC_NOT_FOUND, "LOGGER_NOT_FOUND",
-                    Strings.sm().getString("manager2.logConfigLoggerNotFound", name, contextId));
+        synchronized (SAVE_LOCK) {
+            setLevel(name, level);
         }
-        logger.setLevel(applied);
 
-        log(Strings.sm().getString("manager2.logConfigAuditLevel", contextId, name,
-                levelName.toUpperCase(Locale.ROOT)));
+        String shown = level == null ? "INHERIT" : level.getName();
+        log(Strings.sm().getString("manager2.logConfigAuditLevel", name, shown));
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("ok", Boolean.TRUE);
-        payload.put("message", Strings.sm().getString("manager2.logConfigLevelSet", name,
-                applied == null ? "INHERIT" : applied.getName()));
-        payload.put("level", applied == null ? null : applied.getName());
-        payload.put("effectiveLevel", effectiveLevel(logger));
+        payload.put("message", Strings.sm().getString("manager2.logConfigLevelSet", name, shown));
+        payload.put("level", level == null ? null : level.getName());
         Api.json(response, payload);
+    }
+
+
+    /**
+     * Give a logger a level, or none with {@code null}, in every class loader that the file configures. A logger that
+     * is not there yet is created: it has the level when the first class asks for it.
+     */
+    private void setLevel(String name, Level level) throws Exception {
+        for (ClassLoader classLoader : configuredByFile()) {
+            withClassLoader(classLoader, () -> {
+                LogManager manager = LogManager.getLogManager();
+                Logger logger = manager.getLogger(name);
+                if (logger == null && level != null) {
+                    logger = Logger.getLogger(name);
+                }
+                if (logger != null) {
+                    // The root logger of the owner is the one that the others take their level from.
+                    logger.setLevel(name.isEmpty() && logger.getParent() != null ? null : level);
+                }
+                return null;
+            });
+        }
     }
 
 

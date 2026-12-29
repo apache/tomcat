@@ -38,8 +38,12 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 import org.apache.catalina.Container;
+import org.apache.catalina.Context;
 import org.apache.catalina.Host;
 import org.apache.catalina.LifecycleListener;
+import org.apache.catalina.LifecycleState;
+import org.apache.catalina.Manager;
+import org.apache.catalina.Server;
 import org.apache.catalina.manager.host.HostManagerServlet;
 import org.apache.catalina.startup.HostConfig;
 import org.apache.catalina.util.ContextName;
@@ -60,6 +64,26 @@ public class HostsApiServlet extends HostManagerServlet {
     /** The start of the root element of a context file, where the attributes of the application begin. */
     private static final Pattern CONTEXT_ELEMENT = Pattern.compile("<Context(?=[\\s/>])");
 
+    private transient EngineStartFailures startFailures;
+
+
+    @Override
+    public void init() throws ServletException {
+        super.init();
+        startFailures = new EngineStartFailures(engine);
+        startFailures.watch();
+    }
+
+
+    @Override
+    public void destroy() {
+        if (startFailures != null) {
+            startFailures.unwatch();
+            startFailures = null;
+        }
+        super.destroy();
+    }
+
 
     @Override
     public void doGet(HttpServletRequest request, HttpServletResponse response) throws IOException {
@@ -67,7 +91,10 @@ public class HostsApiServlet extends HostManagerServlet {
         String path = path(request);
 
         if (path.equals("/api/hosts")) {
-            Api.json(response, hosts());
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("hosts", hosts());
+            result.put("unsaved", Boolean.valueOf(Unsaved.isMarked(server())));
+            Api.json(response, result);
         } else {
             Api.notFound(response);
         }
@@ -76,7 +103,7 @@ public class HostsApiServlet extends HostManagerServlet {
 
     @Override
     public void doPost(HttpServletRequest request, HttpServletResponse response)
-            throws IOException, ServletException {
+            throws IOException {
 
         String path = path(request);
 
@@ -86,13 +113,6 @@ public class HostsApiServlet extends HostManagerServlet {
             } catch (IllegalArgumentException e) {
                 Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_JSON", e.getMessage());
             }
-        } else if (path.equals("/api/hosts/persist")) {
-            // The save of the Configuration page, and not the one of the host manager: that one hands the work to a
-            // component which a server only has when its server.xml configures it, and the default one does not, so
-            // that this answered "please enable StoreConfig". It was also a second way to write server.xml, without
-            // what the first one takes care of (one save at a time, a file that is whole or not there, the
-            // applications that were changed and no others).
-            request.getRequestDispatcher("/api/config/store").forward(request, response);
         } else if (path.matches("/api/hosts/[^/]+/start")) {
             sendResult(response, invoke(pw -> super.start(pw, nameOf(path), resultSm())));
         } else if (path.matches("/api/hosts/[^/]+/stop")) {
@@ -110,7 +130,12 @@ public class HostsApiServlet extends HostManagerServlet {
 
         if (path.matches("/api/hosts/[^/]+")) {
             String name = nameOf(path);
-            sendResult(response, invoke(pw -> super.remove(pw, name, resultSm())));
+            Container host = engine.findChild(name);
+            String message = invoke(pw -> super.remove(pw, name, resultSm()));
+            if (host != null && message.startsWith("OK -")) {
+                Unsaved.removed(server(), pathTo(host), factsOf(host, request));
+            }
+            sendResult(response, message);
         } else {
             Api.notFound(response);
         }
@@ -133,25 +158,30 @@ public class HostsApiServlet extends HostManagerServlet {
         boolean unpackWARs = booleanValue(body.get("unpackWARs"), true);
         boolean copyXML = booleanValue(body.get("copyXML"), false);
 
-        // A name leads to one host (see Api.hostWithName). The inherited operation only looks for a host that has
-        // the name of the new one, and answers for that case. A new host whose name is an alias of a host, or with
-        // an alias that a host has as its name or alias, would be created and never be reached under that name.
-        if (name != null && !name.isEmpty() && engine.findChild(name.toLowerCase(Locale.ENGLISH)) == null) {
-            List<String> names = new ArrayList<>(List.of(name));
-            if (aliases != null) {
-                // The same separators as the inherited operation.
-                StringTokenizer tokens = new StringTokenizer(aliases, ", ");
-                while (tokens.hasMoreTokens()) {
-                    names.add(tokens.nextToken());
-                }
-            }
-            for (String candidate : names) {
-                Host owner = Api.hostWithName(engine, candidate);
-                if (owner != null) {
-                    Api.error(response, HttpServletResponse.SC_CONFLICT, "DUPLICATE", Strings.sm().getString(
-                            "manager2.hostNameTaken", candidate.toLowerCase(Locale.ENGLISH), owner.getName()));
+        // The inherited operation takes any text as a name and only looks for a host that has the name of the new one.
+        // A host with a name that no request can ask for, or with a name or an alias that leads to another host (see
+        // Api.hostWithName), would be created and never be reached under that name.
+        if (!isFree(response, name, Api.isHostName(name), "name")) {
+            return;
+        }
+        if (aliases != null) {
+            // The same separators as the inherited operation.
+            StringTokenizer tokens = new StringTokenizer(aliases, ", ");
+            while (tokens.hasMoreTokens()) {
+                String alias = tokens.nextToken();
+                if (!isFree(response, alias, Api.isHostAlias(alias), "aliases")) {
                     return;
                 }
+            }
+        }
+        if (appBase != null && !new File(appBase).isAbsolute()) {
+            // Refused by the inherited operation as well, which does not say what can be done about it.
+            File base = engine.getCatalinaBase().getCanonicalFile();
+            if (!new File(base, appBase).getCanonicalFile().toPath().startsWith(base.toPath())) {
+                Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_PATH",
+                        Strings.sm().getString("manager2.hostAppBaseOutside", appBase, base.getPath()),
+                        Map.of("field", "appBase"));
+                return;
             }
         }
 
@@ -170,8 +200,11 @@ public class HostsApiServlet extends HostManagerServlet {
 
         String message = invoke(pw -> super.add(pw, name, aliases, appBase, false, autoDeploy, deployOnStartup,
                 deployXML, unpackWARs, copyXML, resultSm()));
+        Host added = message.startsWith("OK -") ? Api.hostWithName(engine, name) : null;
+        if (added != null) {
+            Unsaved.added(server(), pathTo(added), factsOf(added, request));
+        }
         if (descriptor != null && message.startsWith("OK -")) {
-            Host added = Api.hostWithName(engine, name);
             if (added == null || !deployManager(added, descriptor)) {
                 // The host is there. To take it away again would need what a removal needs; the answer says what
                 // was done and what was not.
@@ -182,6 +215,35 @@ public class HostsApiServlet extends HostManagerServlet {
             message = Strings.sm().getString("manager2.hostManagerDeployed", message, context.getPath());
         }
         sendResult(response, message);
+    }
+
+
+    /**
+     * Check a name for a new host, and answer the request when it cannot have it.
+     *
+     * @param response the servlet response
+     * @param name     the name or alias
+     * @param valid    whether it is a name at all
+     * @param field    the field of the request that has it, for the page to show the reason there
+     *
+     * @return {@code true} if the new host can have the name
+     */
+    private boolean isFree(HttpServletResponse response, String name, boolean valid, String field)
+            throws IOException {
+        if (!valid) {
+            Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_NAME",
+                    Strings.sm().getString("manager2.hostNameInvalid", name == null ? "" : name),
+                    Map.of("field", field));
+            return false;
+        }
+        Host owner = Api.hostWithName(engine, name);
+        if (owner != null) {
+            Api.error(response, HttpServletResponse.SC_CONFLICT, "DUPLICATE", Strings.sm().getString(
+                    "manager2.hostNameTaken", name.toLowerCase(Locale.ENGLISH), owner.getName()),
+                    Map.of("field", field));
+            return false;
+        }
+        return true;
     }
 
 
@@ -265,14 +327,65 @@ public class HostsApiServlet extends HostManagerServlet {
             entry.put("name", h.getName());
             entry.put("aliases", List.of(h.findAliases()));
             entry.put("appBase", h.getAppBaseFile() != null ? h.getAppBaseFile().getPath() : null);
-            entry.put("state", h.getState().toString());
-            // Whether the host is up and accepting applications: the same
-            // test the classic host manager uses for start/stop.
-            entry.put("started", h.getState().isAvailable());
+            entry.put("state", stateOf(h));
             entry.put("self", Boolean.valueOf(h == installedHost));
+            // Requests for a name that no host has are answered by this one.
+            entry.put("default", Boolean.valueOf(h.getName().equalsIgnoreCase(engine.getDefaultHost())));
+            entry.put("applications", applications(h));
             result.add(entry);
         }
         result.sort((a, b) -> String.valueOf(a.get("name")).compareTo(String.valueOf(b.get("name"))));
+        return result;
+    }
+
+
+    /**
+     * The state of a host in the words that the API has for an application: {@code running} (the test that the
+     * classic host manager uses), {@code starting}, {@code failed} (it did not start) or {@code stopped}.
+     */
+    private static String stateOf(Host host) {
+        LifecycleState state = host.getState();
+        if (state.isAvailable()) {
+            return "running";
+        }
+        if (LifecycleState.FAILED.equals(state)) {
+            return "failed";
+        }
+        return LifecycleState.STARTING_PREP.equals(state) ? "starting" : "stopped";
+    }
+
+
+    /**
+     * How many applications a host has, how many of them are running and how many sessions these have; which ones did
+     * not start, with the log that can say why, and which ones were stopped. A host starts, and says so, whether its
+     * applications do or not.
+     */
+    private Map<String, Object> applications(Host host) {
+        List<Map<String, Object>> failed = new ArrayList<>();
+        List<Map<String, Object>> stopped = new ArrayList<>();
+        String log = null;
+        int running = 0;
+        long sessions = 0;
+        List<Context> applications = StatusSnapshot.applications(host);
+        for (Context application : applications) {
+            if (application.getState().isAvailable()) {
+                running++;
+                Manager manager = application.getManager();
+                sessions += manager != null ? manager.getActiveSessions() : 0;
+            } else if (startFailures.isFailed(host, application)) {
+                failed.add(StatusSnapshot.nameOf(host, application));
+                log = log == null ? StartFailures.log(host, application) : log;
+            } else if (!LifecycleState.STARTING_PREP.equals(application.getState())) {
+                stopped.add(StatusSnapshot.nameOf(host, application));
+            }
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("total", Integer.valueOf(applications.size()));
+        result.put("running", Integer.valueOf(running));
+        result.put("sessions", Long.valueOf(sessions));
+        result.put("failed", failed);
+        result.put("stopped", stopped);
+        result.put("log", log);
         return result;
     }
 
@@ -365,6 +478,27 @@ public class HostsApiServlet extends HostManagerServlet {
     @FunctionalInterface
     private interface Operation {
         void run(PrintWriter writer);
+    }
+
+
+    private Server server() {
+        return engine.getService().getServer();
+    }
+
+
+    // A host that is added or removed is not in server.xml until it is saved (see Unsaved).
+    private List<String> pathTo(Container host) {
+        List<String> path = new ArrayList<>();
+        for (Object component : new Object[] { server(), engine.getService(), engine, host }) {
+            path.add(Unsaved.markOf(component));
+        }
+        return path;
+    }
+
+
+    private Map<String, Object> factsOf(Container host, HttpServletRequest request) {
+        return Unsaved.facts(Unsaved.component("host", host.getName()),
+                Unsaved.component("engine", engine.getName()), request.getRemoteUser());
     }
 
 

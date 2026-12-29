@@ -1,799 +1,766 @@
 /*
  * Licensed to the Apache Software Foundation (ASF) under one or more
- * contributor license agreements.  See the NOTICE file distributed with
- * this work for additional information regarding copyright ownership.
- * The ASF licenses this file to You under the Apache License, Version 2.0
- * (the "License"); you may not use this file except in compliance with
- * the License.  You may obtain a copy of the License at
+ *  contributor license agreements.  See the NOTICE file distributed with
+ *  this work for additional information regarding copyright ownership.
+ *  The ASF licenses this file to You under the Apache License, Version 2.0
+ *  (the "License"); you may not use this file except in compliance with
+ *  the License.  You may obtain a copy of the License at
  *
- *     http://www.apache.org/licenses/LICENSE-2.0
+ *      http://www.apache.org/licenses/LICENSE-2.0
  *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
  */
 
-import { get, download, isAuthError } from './api.js';
-import {
-  el, clear, table, drawer, toast, labelFor as fieldLabel,
-  focusPlace, focusAgain,
-} from './ui.js';
-import { formatBytes, formatMs, formatMicros } from './format.js';
+// The table and the filters of the Logs and the Access log pages. What can be filtered by depends on the fields that
+// the server found in the file: only what the format of the log has is offered.
+
+import { api, BASE } from './api.js';
+import { pageEnd } from './page.js';
+import { el, clear, growingTable, drawer, iconButton, labelled, notice, requestText, toast, copyButton, focusPlace,
+    focusAgain, formatBytes, formatMs, formatMicros, marked } from './ui.js';
 import { t, numberFormatter } from './i18n.js';
 
-const LINE_COUNTS = [500, 1000, 2500, 5000];
-const STATUS_CLASSES = ['1xx', '2xx', '3xx', '4xx', '5xx'];
+// How many records are asked for at a time, and how many of them around one that is looked at.
+const PAGE = 500;
+const AROUND = 101;
 
-// The server decides which fields a file has. These descriptors only add
-// presentation to fields it actually returns; they do not invent columns.
-const COLUMN_DEFS = {
+// What a field is called, and how its value is written where that is not simply its text.
+const FIELDS = {
   time: { labelKey: 'manager2.ui.logviewer.col.time' },
-  level: {
-    labelKey: 'manager2.ui.logviewer.col.level',
-    render: (row) => levelBadge(row.level),
-  },
+  level: { labelKey: 'manager2.ui.logviewer.col.level' },
   thread: { labelKey: 'manager2.ui.logviewer.col.thread' },
-  threadName: { labelKey: 'manager2.ui.logviewer.col.thread' },
   source: { labelKey: 'manager2.ui.logviewer.col.source' },
-  message: { labelKey: 'manager2.ui.logviewer.col.message', wide: true },
-  raw: { labelKey: 'manager2.ui.logviewer.col.raw', wide: true },
-  throwable: { labelKey: 'manager2.ui.logviewer.col.throwable', wide: true },
+  message: { labelKey: 'manager2.ui.logviewer.col.message' },
+  raw: { labelKey: 'manager2.ui.logviewer.col.raw' },
+  throwable: { labelKey: 'manager2.ui.logviewer.col.throwable' },
   method: { labelKey: 'manager2.ui.logviewer.col.method' },
-  host: { labelKey: 'manager2.ui.col.host' },
+  host: { labelKey: 'manager2.ui.logviewer.col.remoteAddr' },
   remoteAddr: { labelKey: 'manager2.ui.logviewer.col.remoteAddr' },
   localAddr: { labelKey: 'manager2.ui.logviewer.col.localAddr' },
   localServerName: { labelKey: 'manager2.ui.logviewer.col.server' },
   user: { labelKey: 'manager2.ui.logviewer.col.user' },
   path: { labelKey: 'manager2.ui.col.path' },
   query: { labelKey: 'manager2.ui.logviewer.col.query' },
-  request: { labelKey: 'manager2.ui.logviewer.col.request', wide: true },
+  request: { labelKey: 'manager2.ui.logviewer.col.request' },
   protocol: { labelKey: 'manager2.ui.logviewer.col.protocol' },
-  statusCode: {
-    labelKey: 'manager2.ui.logviewer.col.status',
-    numeric: true,
-    render: (row) => statusBadge(row.statusCode),
-  },
-  size: {
-    labelKey: 'manager2.ui.logviewer.col.size',
-    numeric: true,
-    render: (row) => formatBytes(row.size),
-  },
-  byteSentNC: {
-    labelKey: 'manager2.ui.logviewer.col.sizeNoContentLength',
-    numeric: true,
-    render: (row) => formatBytes(row.byteSentNC),
-  },
-  elapsedTime: {
-    labelKey: 'manager2.ui.logviewer.col.elapsed',
-    numeric: true,
-    // AccessLogValve's %D value is expressed in microseconds.
-    render: (row) => formatMicros(row.elapsedTime),
-  },
-  elapsedTimeS: {
-    labelKey: 'manager2.ui.logviewer.col.elapsedSeconds',
-    numeric: true,
-    render: (row) => formatElapsed(row.elapsedTimeS, 's'),
-  },
-  firstByteTime: {
-    labelKey: 'manager2.ui.logviewer.col.firstByte',
-    numeric: true,
-    render: (row) => formatMs(row.firstByteTime),
-  },
-  port: { labelKey: 'manager2.ui.logviewer.col.port', numeric: true },
-  sessionId: { labelKey: 'manager2.ui.logviewer.col.session', mono: true },
+  statusCode: { labelKey: 'manager2.ui.logviewer.col.status' },
+  size: { labelKey: 'manager2.ui.logviewer.col.size', format: formatBytes },
+  byteSentNC: { labelKey: 'manager2.ui.logviewer.col.sizeNoContentLength', format: formatBytes },
+  // %D: the valve writes the time taken in microseconds.
+  elapsedTime: { labelKey: 'manager2.ui.logviewer.col.elapsed', format: formatMicros },
+  elapsedTimeS: { labelKey: 'manager2.ui.logviewer.col.elapsedSeconds' },
+  firstByteTime: { labelKey: 'manager2.ui.logviewer.col.firstByte', format: formatMs },
+  port: { labelKey: 'manager2.ui.logviewer.col.port' },
+  sessionId: { labelKey: 'manager2.ui.logviewer.col.session' },
+  threadName: { labelKey: 'manager2.ui.logviewer.col.thread' },
   connectionStatus: { labelKey: 'manager2.ui.logviewer.col.connection' },
 };
+const NUMBERS = new Set(['size', 'byteSentNC', 'elapsedTime', 'elapsedTimeS', 'firstByteTime', 'port']);
 
-function levelBadge(level) {
-  if (level === null || level === undefined || level === '') {
-    return el('span', { class: 'muted' }, '-');
-  }
-  const name = String(level);
-  const kind = name === 'SEVERE' ? 'danger'
-      : name === 'WARNING' ? 'warn'
-          : name === 'INFO' ? 'info' : 'plain';
-  return el('span', { class: 'badge ' + kind }, name);
+// The parts of the request line, which are one column and one text.
+const REQUEST = ['request', 'method', 'path', 'query', 'protocol'];
+
+function nameOf(field) {
+  return FIELDS[field] ? t(FIELDS[field].labelKey) : field;
 }
 
-function statusBadge(status) {
-  if (status === null || status === undefined || status === '') {
-    return el('span', { class: 'muted' }, '-');
-  }
-  const number = Number(status);
-  if (!Number.isFinite(number)) return String(status);
-  const kind = number >= 500 ? 'danger'
-      : number >= 400 ? 'warn'
-          : number >= 300 ? 'info' : 'ok';
-  return el('span', { class: 'badge ' + kind }, String(status));
+function missing(value) {
+  return value === null || value === undefined || value === '';
 }
 
-// Relative column widths for the fixed-layout virtual log table. The weights
-// are normalized over the columns actually present, so the global table width
-// stays inside the card while long columns still get more room than badges,
-// times and short identifiers.
-const COLUMN_WEIGHTS = {
-  time: 13, level: 6, thread: 8, source: 22, message: 40, raw: 40, throwable: 30,
-  method: 5, host: 7, remoteAddr: 8, localAddr: 8, localServerName: 9, user: 9,
-  path: 18, query: 14, request: 30, protocol: 6, statusCode: 5, size: 6,
-  byteSentNC: 6, elapsedTime: 7, elapsedTimeS: 7, firstByteTime: 7, port: 4,
-  sessionId: 14, connectionStatus: 8,
-};
+function valueOf(record, field) {
+  const value = record[field];
+  if (missing(value)) return '-';
+  const def = FIELDS[field];
+  if (def && def.format && typeof value === 'number') return def.format(value);
+  return typeof value === 'object' ? JSON.stringify(value) : String(value);
+}
 
-function columnWeights(columns) {
-  const weights = columns.map((column) => {
-    if (Object.prototype.hasOwnProperty.call(COLUMN_WEIGHTS, column.key)) {
-      return COLUMN_WEIGHTS[column.key];
-    }
-    return column.wide ? 25 : 8;
+function whole(n) {
+  return numberFormatter({ maximumFractionDigits: 0 }).format(n);
+}
+
+// ============================ Parts of a row ===========================
+
+/**
+ * The day and the time of day of a record. They are told apart by their place in the text and not read as a date: the
+ * logs write them in several ways (23-Dec-2026 10:00:00.001, 2026-12-23T10:00:00.001Z, 23/Dec/2026:10:00:00 +0100),
+ * and what is shown is what the log says. A time zone goes with the day.
+ */
+function whenOf(record) {
+  const match = /^([^\s\/:-]{1,5}[-\/][^\s\/:-]{1,5}[-\/]\d{2,4})[T :](\d{2}:\d{2}:\d{2}(?:[.,]\d+)?)\s*(\S*)$/
+      .exec(record.time || '');
+  if (!match) return { day: null, time: record.time || '-' };
+  const zone = match[3] === 'Z' ? 'UTC' : match[3];
+  return { day: match[1] + (zone ? ' ' + zone : ''), time: match[2] };
+}
+
+/** A level that needs looking at stands out, and the others do not: most messages are of level INFO. */
+function levelMark(name, values) {
+  if (!name) return el('span', { class: 'muted' }, '-');
+  const value = values[name] || 0;
+  if (value < 900) return el('span', { class: 'muted' }, name);
+  return el('span', { class: 'badge ' + (value >= 1000 ? 'danger' : 'warn') }, name);
+}
+
+function statusMark(status) {
+  if (missing(status)) return el('span', { class: 'muted' }, '-');
+  const n = Number(status);
+  if (!(n >= 400)) return el('span', { class: 'muted' }, String(status));
+  return el('span', { class: 'badge ' + (n >= 500 ? 'danger' : 'warn') }, String(status));
+}
+
+/** A value that is cut off where it is too long for its column: all of it is its tooltip, and in the record. */
+function short(text, full = text) {
+  return el('span', { class: 'log-cut', title: full }, text);
+}
+
+/** The class without its package, and the method: org.apache.catalina.core.StandardContext.filterStart. */
+function shortSource(source) {
+  return source.split('.').slice(-2).join('.');
+}
+
+function linesOf(throwable) {
+  return Array.isArray(throwable) ? throwable.map(String) : String(throwable || '').split(/\r?\n/);
+}
+
+/**
+ * The line of a stack trace that says what went wrong at the bottom of it, which is what the message often leaves out
+ * ("Error starting filter"). A list of lines is from a JSON log, which writes the causes without a word before them.
+ * In the other logs a stack trace is indented.
+ */
+function causeOf(record) {
+  const lines = linesOf(record.throwable).filter((line) => line.trim() !== '');
+  const isCause = Array.isArray(record.throwable) ? (line) => !/^\s/.test(line) : (line) => /^\s*Caused by: /.test(line);
+  const causes = lines.filter(isCause);
+  const line = (causes.pop() || lines[0] || '').trim();
+  return line === '' || line === record.message ? null : line;
+}
+
+function textCell(text, second = null) {
+  return el('div', { class: 'log-text' }, el('div', {}, text),
+      second ? el('div', { class: 'log-cause' }, second) : null);
+}
+
+function requestCell(record) {
+  if (missing(record.path)) return textCell(record.request || record.raw || '-');
+  return textCell(requestText(record.method, record.path, missing(record.query) ? null : record.query));
+}
+
+/** The request as the client sent it, as far as the log has it. */
+function requestLine(record) {
+  if (!missing(record.request)) return record.request;
+  if (missing(record.path)) return null;
+  return [record.method, record.path + (missing(record.query) ? '' : '?' + record.query), record.protocol]
+      .filter((part) => !missing(part)).join(' ');
+}
+
+// ============================ Columns ==================================
+
+function logColumns(fields, values) {
+  return [
+    { key: 'time', render: (r) => whenOf(r).time, short: true, muted: true },
+    { key: 'level', render: (r) => levelMark(r.level, values), short: true },
+    { key: 'message', render: (r) => textCell(missing(r.message) ? r.raw || '-' : r.message, causeOf(r)), wide: true },
+    { key: 'source', render: (r) => (r.source ? short(shortSource(r.source), r.source) : '-'), short: true,
+      muted: true },
+    { key: 'thread', render: (r) => short(valueOf(r, 'thread')), short: true, muted: true, extra: true },
+  ].filter((column) => fields.length === 0 || fields.includes(column.key));
+}
+
+/**
+ * The columns of an access log: the short ones next to each other, then the request with the room that is left (behind
+ * it, on a wide screen, they would be far away from it), and on very wide screens everything else that the format has.
+ * A column that would have no value in any of its rows is left out.
+ */
+function accessColumns(fields, records) {
+  const used = (field) => fields.includes(field) && records.some((r) => !missing(r[field]));
+  const first = (...candidates) => candidates.find(used);
+  const plain = (field, more = {}) => ({
+    key: field, short: true, numeric: NUMBERS.has(field), muted: true,
+    render: (r) => (NUMBERS.has(field) ? valueOf(r, field) : short(valueOf(r, field))), ...more,
   });
-  const total = weights.reduce((sum, weight) => sum + weight, 0);
-  return weights.map((weight) => ((weight / total) * 100).toFixed(2) + '%');
-}
-
-const KEYED_LABELS = {
-  header: 'Header',
-  cookie: 'Cookie',
-  requestAttribute: 'Request attribute',
-  sessionAttribute: 'Session attribute',
-  responseHeader: 'Response header',
-  identifier: 'Identifier',
-  remoteAddr: 'Remote address',
-  port: 'Port',
-  time: 'Time',
-};
-
-function formatMicrosPrecise(value) {
-  return Math.abs(value) < 1
-      ? numberFormatter({ maximumFractionDigits: 3 }).format(value) + ' µs'
-      : formatMicros(value);
-}
-
-function formatElapsed(value, unit) {
-  if (value === null || value === undefined || value === '') return '-';
-  const number = Number(value);
-  if (!Number.isFinite(number)) return String(value);
-  const absolute = Math.abs(number);
-  if (unit === 'ns') {
-    if (absolute < 1000) {
-      return numberFormatter({ maximumFractionDigits: 3 }).format(number) + ' ns';
-    }
-    return formatMicrosPrecise(number / 1000);
+  const columns = [];
+  if (fields.includes('time')) columns.push({ ...plain('time'), render: (r) => whenOf(r).time });
+  if (fields.includes('statusCode')) {
+    columns.push({ ...plain('statusCode', { place: 'status' }), render: (r) => statusMark(r.statusCode) });
   }
-  if (unit === 'us') return formatMicrosPrecise(number);
-  if (unit === 'ms') {
-    return absolute < 1 ? formatMicrosPrecise(number * 1000) : formatMs(number);
-  }
-  if (unit === 's' || unit === 'fracsec') {
-    return absolute < 0.001 ? formatMicrosPrecise(number * 1000000) : formatMs(number * 1000);
-  }
-  return String(value);
+  const main = [first('size', 'byteSentNC'), first('elapsedTime', 'elapsedTimeS'), first('user'),
+    first('remoteAddr', 'host')].filter(Boolean);
+  main.forEach((field) => columns.push(plain(field)));
+  // Also the place of the text of a line that could not be read.
+  const key = fields.some((field) => REQUEST.includes(field)) ? 'request' : 'raw';
+  columns.push({ key, wide: true, render: requestCell });
+  const shown = [...columns.map((column) => column.key), ...REQUEST];
+  // The same address again is not worth a column.
+  const again = (field) => field === 'host' && records.every((r) => missing(r.host) || r.host === r.remoteAddr);
+  fields.filter((field) => !shown.includes(field) && used(field) && !again(field))
+      .forEach((field) => columns.push(plain(field, { extra: true })));
+  return columns;
 }
 
-function definitionFor(key) {
-  if (typeof key !== 'string') return null;
-  if (COLUMN_DEFS[key]) return COLUMN_DEFS[key];
-  const at = key.indexOf('-');
-  if (at < 0) return null;
-  const prefix = key.substring(0, at);
-  const suffix = key.substring(at + 1);
-  if (prefix === 'elapsedTime' && suffix) {
-    return {
-      label: t('manager2.ui.logviewer.col.elapsed') + ' (' + suffix + ')',
-      numeric: true,
-      render: (row) => formatElapsed(row[key], suffix),
-    };
+function columnsOf(kind, fields, records, values) {
+  const columns = kind === 'log' ? logColumns(fields, values) : accessColumns(fields, records);
+  for (const column of columns) {
+    column.label = nameOf(column.key);
+    column.place = column.place || column.key;
   }
-  const label = KEYED_LABELS[prefix];
-  if (!label || !suffix) return null;
-  return { label: label + ' (' + suffix + ')', mono: true };
-}
-
-function fieldLabelFor(key) {
-  const definition = definitionFor(key);
-  if (!definition) return key;
-  if (definition.labelKey) return t(definition.labelKey);
-  return definition.label || key;
-}
-
-function displayText(value) {
-  if (value === null || value === undefined) return '-';
-  if (Array.isArray(value)) return value.map(displayText).join('\n');
-  if (typeof value === 'object') {
-    try {
-      return JSON.stringify(value);
-    } catch (error) {
-      return String(value);
-    }
-  }
-  return String(value);
-}
-
-function recordDrawer(row, lifecycle = null) {
-  const content = el('div', { class: 'record-detail' });
-  for (const [key, value] of Object.entries(row || {})) {
-    // This field is an implementation detail of the identd directive and is
-    // not useful to an administrator reading the record.
-    if (key === 'logicalUserName' || value === null || value === undefined) continue;
-    const label = fieldLabelFor(key);
-    if (key === 'message' || key === 'raw' || key === 'throwable' || Array.isArray(value)) {
-      content.append(
-          el('h3', { class: 'record-section-title' }, label),
-          el('pre', { class: 'block' }, displayText(value)));
-    } else {
-      content.append(el('p', { class: 'record-field' },
-          el('strong', {}, label + ': '),
-          el('code', {}, displayText(value))));
-    }
-  }
-  let unregister = () => {};
-  const close = drawer({
-    title: t('manager2.ui.logviewer.recordTitle'), content,
-    onClose: () => unregister(),
-  });
-  if (lifecycle && typeof lifecycle.onCleanup === 'function') unregister = lifecycle.onCleanup(close);
-}
-
-function columnsFor(fields) {
-  // The raw request line duplicates the derived method/path/protocol
-  // columns and is intentionally kept in the record drawer instead. If it is
-  // the only field, loadFile() falls back to the raw record when available.
-  const visible = fields.filter((key) => key !== 'logicalUserName' && key !== 'request');
-  const columns = visible.map((key) => {
-    const definition = definitionFor(key) || {};
-    const column = {
-      key,
-      label: fieldLabelFor(key),
-      numeric: definition.numeric ? true : null,
-      muted: !definition.render && !definition.numeric ? true : null,
-      wide: definition.wide ? true : null,
-    };
-    if (definition.render) column.render = definition.render;
-    else if (definition.mono) {
-      column.render = (row) => el('code', {}, displayText(row[key]));
-    }
-    return column;
-  });
+  // The first column is the way of the keyboard to the whole record, which a click on the row opens.
   if (columns.length > 0) columns[0].rowAction = 'dialog';
   return columns;
 }
 
-function lifecycleActive(lifecycle) {
-  if (!lifecycle) return true;
-  if (typeof lifecycle.active === 'function') return lifecycle.active();
-  return !lifecycle.signal || !lifecycle.signal.aborted;
+// ============================ One record ===============================
+
+/**
+ * A stack trace for reading: without the indentation that all of its lines have, and each line on its own, so that the
+ * rest of a long one is set in below its beginning.
+ */
+function traceLines(throwable) {
+  const lines = linesOf(throwable).map((line) => line.trimEnd()).filter((line) => line !== '');
+  const indentation = Math.min(...lines.map((line) => line.search(/\S/)));
+  return lines.map((line) => el('span', { class: 'log-trace-line' + (/^\s+at /.test(line) ? ' at' : '') },
+      line.slice(indentation).trimStart() + '\n'));
 }
 
-function requestOptions(lifecycle) {
-  return lifecycle && lifecycle.signal ? { signal: lifecycle.signal } : {};
+/** The record as text: a message the way the log has it, a request with the name of each value. */
+function recordText(kind, record) {
+  if (!missing(record.raw)) return record.raw;
+  if (kind === 'log') {
+    const line = [record.time, record.level, record.thread ? '[' + record.thread + ']' : null, record.source,
+      record.message].filter((part) => !missing(part)).join(' ');
+    return [line, ...(record.throwable ? linesOf(record.throwable) : [])].join('\n');
+  }
+  return [requestLine(record), ...Object.keys(record).filter((field) => !hidden(record, field))
+      .map((field) => nameOf(field) + ': ' + valueOf(record, field))].filter(Boolean).join('\n');
 }
 
-function errorText(error) {
-  return error && error.message ? error.message : String(error);
-}
-
-function ignoredError(error, active) {
-  return !active() || isAuthError(error) || Boolean(error && error.name === 'AbortError');
+/** Whether a field is not in the list of the values of a record: it has none, or is shown as text above the list. */
+function hidden(record, field) {
+  return missing(record[field]) || REQUEST.includes(field)
+      || ['message', 'raw', 'throwable', 'position', 'logicalUserName'].includes(field);
 }
 
 /**
- * Render the common server-log and access-log browser.
+ * Show all of a record in a drawer.
  *
- * The optional third argument is the PageLifecycle supplied to a route
- * handler. The returned function is also suitable for a router which collects
- * page cleanups itself.
+ * @param {string} kind 'log' or 'access'
+ * @param {object} record the record
+ * @param {object} values the number of each level, by its name
+ * @param {function|null} onAround show what is before and after the record in the file
  */
-export async function logPage(container, opts, lifecycle = null) {
-  let stopped = false;
-  if (!lifecycleActive(lifecycle)) return () => {};
+function showRecord(kind, record, values, onAround) {
+  const text = (content) => el('pre', { class: 'block whole' }, content);
+  const main = kind === 'log' ? record.message : requestLine(record);
+  const mark = { level: () => levelMark(record.level, values), statusCode: () => statusMark(record.statusCode) };
+  const around = onAround ? el('button', { type: 'button', class: 'btn', onclick: () => { close(); onAround(); } },
+      t(kind === 'log' ? 'manager2.ui.logviewer.around.messages' : 'manager2.ui.logviewer.around.requests')) : null;
+  const list = el('dl', { class: 'kv log-values' }, Object.keys(record).filter((field) => !hidden(record, field))
+      .map((field) => [el('dt', {}, nameOf(field)),
+        el('dd', {}, mark[field] ? mark[field]() : valueOf(record, field))]));
+  const close = drawer({
+    wide: true,
+    title: t(kind === 'log' ? 'manager2.ui.logviewer.record.message' : 'manager2.ui.logviewer.record.request'),
+    content: [
+      missing(main) ? null : text(main),
+      missing(record.raw) ? null : text(record.raw),
+      list,
+      el('div', { class: 'log-record-actions' }, copyButton(() => recordText(kind, record)), around),
+      record.throwable
+          ? [el('h3', {}, nameOf('throwable')), text(traceLines(record.throwable))] : null,
+    ],
+  });
+}
+
+// ============================ Controls =================================
+
+function select(options, value, onChange) {
+  const node = el('select', {}, options.map((option) => el('option', { value: option.value }, option.label)));
+  node.value = value;
+  node.addEventListener('change', () => onChange(node.value));
+  return node;
+}
+
+function textInput(placeholder, onInput, initial) {
+  const node = el('input', { type: 'text', placeholder, autocomplete: 'off' });
+  node.value = initial || '';
+  let timer = 0;
+  node.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => onInput(node.value.trim()), 300);
+  });
+  return node;
+}
+
+function counted(label, count) {
+  return count ? label + ' (' + whole(count) + ')' : label;
+}
+
+/** The levels to choose from: each stands for itself and for what is more severe. */
+function levelOptions(levels, total, chosen) {
+  const options = [];
+  levels.forEach((level, at) => {
+    // Everything is what the first choice is for.
+    if (level.atLeast === total && level.name !== chosen) return;
+    options.push({ value: level.name, label: counted(
+        at === 0 || level.atLeast === undefined ? level.name : t('manager2.ui.logconfig.messages.above', level.name),
+        level.atLeast === undefined ? level.count : level.atLeast) });
+  });
+  return withChosen([{ value: '', label: t('manager2.ui.logviewer.allMessages') }, ...options], chosen);
+}
+
+function statusOptions(counts, chosen) {
+  const errors = (counts['4xx'] || 0) + (counts['5xx'] || 0);
+  const options = [{ value: '', label: t('manager2.ui.common.all') },
+    { value: 'errors', label: counted(t('manager2.ui.logviewer.errors'), errors) }];
+  for (const name of ['5xx', '4xx', '3xx', '2xx', '1xx']) {
+    if (counts[name]) options.push({ value: name, label: counted(name, counts[name]) });
+  }
+  return withChosen(options, chosen);
+}
+
+/** What is filtered by is there to choose also when nothing in the file has it: that is why nothing is shown. */
+function withChosen(options, chosen) {
+  return !chosen || options.some((option) => option.value === chosen)
+      ? options : [...options, { value: chosen, label: chosen }];
+}
+
+// ============================ Files ====================================
+
+/** What a log is of: the text before the date, and before "_access_log" for an access log. */
+function groupOf(kind, name) {
+  return kind === 'log' ? name.split('.')[0] : name.split(/[._-]?access_log/)[0];
+}
+
+function groupName(kind, group) {
+  if (kind === 'access') return group || '-';
+  if (group === 'catalina') return t('manager2.ui.logviewer.group.server');
+  if (group === 'localhost') return t('manager2.ui.logviewer.group.applications');
+  return group;
+}
+
+/**
+ * The file to begin with: the log of the server, whichever file was written to last. That was the log of the
+ * applications one time and the log of the server another time.
+ */
+function firstFile(kind, files) {
+  const server = files.filter((file) => groupOf(kind, file.name) === 'catalina');
+  // catalina.out has the same messages and whatever else was printed to the console, of all days
+  return (server.find((file) => !file.name.endsWith('.out')) || server[0] || files[0]).name;
+}
+
+function fileOptions(kind, files) {
+  const option = (file) => el('option', { value: file.name },
+      // The format where it is not the usual one: next to every name it only cut the names off.
+      file.name + (file.format && file.format !== 'text' ? ' (' + file.format + ')' : ''));
+  const groups = new Map();
+  for (const file of files) {
+    const group = groupOf(kind, file.name);
+    groups.set(group, [...(groups.get(group) || []), file]);
+  }
+  if (groups.size < 2) return files.map(option);
+  const known = ['catalina', 'localhost'];
+  const place = (group) => (known.includes(group) ? known.indexOf(group) : known.length);
+  return Array.from(groups).sort((a, b) => place(a[0]) - place(b[0]))
+      .map(([group, members]) => el('optgroup', { label: groupName(kind, group) }, members.map(option)));
+}
+
+// ============================ The page =================================
+
+/**
+ * Show the log files or the access log files: which file, the filters and the records.
+ *
+ * @param {HTMLElement} container
+ * @param {object} opts { kind: 'log'|'access', listUrl, fileUrl }
+ */
+export async function logView(container, opts) {
+  const kind = opts.kind;
+
+  const controls = el('div', { class: 'card log-controls of-' + kind });
+  // The line that says how much is shown. It changes when a filter does, and a screen reader reads it then
+  // (role="status"): the table changed without a word for who does not see it.
+  const summary = el('span', { role: 'status' });
+  const back = el('button', { type: 'button', class: 'btn btn-sm', hidden: true, onclick: () => leaveAround() },
+      t('manager2.ui.logviewer.back'));
+  const clearButton = el('button', { type: 'button', class: 'btn btn-sm', hidden: true, onclick: () => {
+    state.filters = {};
+    filtersBuiltFor = null;
+    // The button goes away with the filters, and the keyboard would be nowhere.
+    fileSelect.focus();
+    return loadFile();
+  } }, t('manager2.ui.logviewer.clearFilters'));
+  const statusLine = el('div', { class: 'log-status' }, summary, back, clearButton);
+  const remarks = el('div', { class: 'log-remarks' });
+  const result = el('div', { class: 'card log-result' });
+  container.append(controls, statusLine, remarks, result);
 
   const state = {
     files: [],
     file: null,
-    lines: 500,
-    filters: Object.create(null),
-    fields: [],
-    showAll: false,
-    kind: opts.kind === 'access' ? 'access' : 'log',
+    filters: {},
+    // The place of the record that is looked at with the ones around it, or null
+    around: null,
+    records: [],
+    data: null,
   };
-  let requestSerial = 0;
-  let listSerial = 0;
-  let fileController = null;
-  let filterTimer = 0;
-  let filtersSignature = null;
-  let downloading = false;
+  // The table of the records, and the names of its columns
+  let rows = null;
+  // A link to the page can name the file and the level or the status to begin with.
+  const asked = new URLSearchParams(window.location.search);
+  if (asked.has('file')) state.file = asked.get('file');
+  if (asked.has('level') && kind === 'log') state.filters.level = asked.get('level');
+  if (asked.has('status') && kind === 'access') state.filters.status = asked.get('status');
 
-  const active = () => !stopped && lifecycleActive(lifecycle);
+  // The number of the last request for a file. The answer to an older request is not shown: what was chosen
+  // since is what the page is waiting for.
+  let requested = 0;
+  // What the filter controls were last built from (see buildFilters).
+  let filtersBuiltFor = null;
 
-  function listen(target, type, callback, options) {
-    // These controls belong to the page DOM. Direct listeners allow replaced
-    // controls to be garbage-collected instead of retaining them in lifecycle
-    // cleanup closures until navigation.
-    target.addEventListener(type, callback, options);
-  }
-
-  function later(callback, delay) {
-    if (lifecycle && typeof lifecycle.setTimeout === 'function') {
-      return lifecycle.setTimeout(callback, delay);
-    }
-    return setTimeout(callback, delay);
-  }
-
-  function cancelFilterTimer() {
-    if (!filterTimer) return;
-    if (lifecycle && typeof lifecycle.cancelTimeout === 'function') lifecycle.cancelTimeout(filterTimer);
-    else clearTimeout(filterTimer);
-    filterTimer = 0;
-  }
-
-  function invalidateFileRequest() {
-    requestSerial++;
-    if (fileController) {
-      fileController.abort();
-      fileController = null;
-    }
-  }
-
-  function cleanup() {
-    if (stopped) return;
-    stopped = true;
-    invalidateFileRequest();
-    listSerial++;
-    cancelFilterTimer();
-  }
-
-  const head = el('div', { class: 'page-head' },
-      el('h1', {}, opts.title),
-      el('p', {}, opts.subtitle));
-  const controls = el('div', { class: 'card log-controls' });
-  const statusLine = el('div', {
-    class: 'muted log-status', role: 'status', 'aria-live': 'polite',
-  });
-  const tableHolder = el('div', { class: 'card log-table-card' });
-  const filterHolder = el('div', { class: 'log-filters' });
-  container.append(head, controls, statusLine, tableHolder);
+  // ---- controls ----
 
   const fileSelect = el('select', {});
-  fileSelect.disabled = true;
-  const linesSelect = el('select', {}, LINE_COUNTS.map((count) =>
-      el('option', { value: String(count) }, String(count))));
-  linesSelect.value = String(state.lines);
+  const refreshButton = iconButton('refresh', t('manager2.ui.common.refresh'), () => loadList());
+  const downloadButton = iconButton('download', t('manager2.ui.common.download'), () => download());
+  downloadButton.disabled = true;
+  const filterHolder = el('div', { class: 'log-filters' });
 
-  const refreshBtn = el('button', { type: 'button', class: 'btn btn-sm' },
-      t('manager2.ui.common.refresh'));
-  const downloadBtn = el('button', { type: 'button', class: 'btn btn-sm' },
-      t('manager2.ui.common.download'));
-  downloadBtn.disabled = true;
-
-  function field(label, control, extraClass = '') {
-    return el('div', { class: 'field log-field' + (extraClass ? ' ' + extraClass : '') },
-        fieldLabel(control, label), control);
-  }
-
-  function selectControl(options, value, onChange) {
-    const control = el('select', {}, options.map((option) =>
-        el('option', { value: option.value }, option.label)));
-    control.value = value;
-    listen(control, 'change', () => onChange(control.value));
-    return control;
-  }
-
-  function updateDownloadButton() {
-    downloadBtn.disabled = downloading || !state.file;
-  }
-
-  function showEmpty(message) {
-    tableHolder.removeAttribute('aria-busy');
-    clear(tableHolder);
-    tableHolder.append(el('div', { class: 'empty' }, message));
-  }
-
-  function showLoading() {
-    tableHolder.removeAttribute('aria-busy');
-    clear(tableHolder);
-    tableHolder.append(el('div', {
-      class: 'spinner', role: 'status', 'aria-label': t('manager2.ui.common.loading'),
-    }));
-  }
-
-  function applyFilter(key, value) {
-    state.filters[key] = value;
-    cancelFilterTimer();
-    loadFile();
-  }
-
-  function addSelect(label, options, key, extraClass = '') {
-    const control = selectControl(options, state.filters[key] || '', (value) => {
-      applyFilter(key, value);
-    });
-    control.dataset.focusKey = 'filter-' + key;
-    filterHolder.append(field(label, control, extraClass));
-  }
-
-  function addText(label, placeholder, key, extraClass = '') {
-    const control = el('input', {
-      type: 'text', placeholder, autocomplete: 'off',
-    });
-    control.dataset.focusKey = 'filter-' + key;
-    control.value = state.filters[key] || '';
-    let composing = false;
-    const queueUpdate = () => {
-      // Keep the value in state immediately, so a metadata-driven redraw does
-      // not erase text which is waiting for its debounce timer.
-      state.filters[key] = control.value.trim();
-      invalidateFileRequest();
-      cancelFilterTimer();
-      // Keep the current rows visible while the user types. The table becomes
-      // busy without collapsing and jumping the phone viewport on every key.
-      tableHolder.setAttribute('aria-busy', 'true');
-      filterTimer = later(() => {
-        filterTimer = 0;
-        if (active()) loadFile();
-      }, 300);
-    };
-    listen(control, 'input', () => {
-      if (composing) return;
-      queueUpdate();
-    });
-    // Do not reload in the middle of an IME composition sequence.
-    listen(control, 'compositionstart', () => { composing = true; });
-    listen(control, 'compositionend', () => {
-      composing = false;
-      queueUpdate();
-    });
-    filterHolder.append(field(label, control, extraClass));
-  }
-
-  function buildFilters(fields, metadata) {
-    const levels = metadata.levels && typeof metadata.levels === 'object'
-        ? Object.keys(metadata.levels) : [];
-    const methods = (Array.isArray(metadata.methods) ? metadata.methods : [])
-        .map((method) => typeof method === 'string' ? method : method && method.name)
-        .filter(Boolean);
-    const statusClasses = metadata.statusClasses && typeof metadata.statusClasses === 'object'
-        ? Object.keys(metadata.statusClasses) : [];
-    const signature = JSON.stringify([
-      state.file,
-      fields,
-      levels,
-      methods,
-      statusClasses,
-    ]);
-    if (signature === filtersSignature) return;
-    filtersSignature = signature;
-
-    const place = focusPlace(filterHolder);
-    clear(filterHolder);
-    if (fields.length === 0) {
-      if (place) focusAgain(filterHolder, place);
-      return;
-    }
-
-    if (state.kind === 'log') {
-      const levels = Object.keys(metadata.levels || {});
-      if (fields.includes('level') && levels.length > 0) {
-        addSelect(t('manager2.ui.logviewer.severity'), [
-          { value: '', label: t('manager2.ui.logviewer.allSeverities') },
-          ...levels.map((level) => ({ value: level, label: level })),
-        ], 'level');
-      }
-    } else {
-      if (fields.includes('method') || fields.includes('request')) {
-        const methods = (Array.isArray(metadata.methods) ? metadata.methods : [])
-            .map((method) => typeof method === 'string' ? method : method && method.name)
-            .filter(Boolean);
-        addSelect(t('manager2.ui.logviewer.col.method'), [
-          { value: '', label: t('manager2.ui.common.all') },
-          ...methods.map((method) => ({ value: method, label: method })),
-        ], 'method');
-      }
-      if (fields.includes('statusCode')) {
-        const counts = metadata.statusClasses || {};
-        addSelect(t('manager2.ui.logviewer.col.status'), [
-          { value: '', label: t('manager2.ui.common.all') },
-          ...STATUS_CLASSES.map((statusClass) => ({
-            value: statusClass,
-            label: statusClass + (counts[statusClass] ? ' (' + counts[statusClass] + ')' : ''),
-          })),
-        ], 'status');
-      }
-      if (fields.includes('user')) {
-        addText(t('manager2.ui.logviewer.col.user'), t('manager2.ui.logviewer.filterByUser'), 'user');
-      }
-      if (fields.includes('sessionId')) {
-        addText(t('manager2.ui.logviewer.sessionId'), t('manager2.ui.logviewer.filterBySessionId'),
-            'session');
-      }
-    }
-
-    addText(t('manager2.ui.logviewer.search'), t('manager2.ui.logviewer.searchPlaceholder'),
-        'search', 'log-field-search');
-    if (place) focusAgain(filterHolder, place);
-  }
-
-  function renderRecords(records, columns) {
-    tableHolder.removeAttribute('aria-busy');
-    clear(tableHolder);
-    const rowHeight = 32;
-    const indexes = new Map(records.map((record, index) => [record, index]));
-    if (records.length <= 200 || state.showAll) {
-      const result = table({
-        columns, rows: records,
-        onRowClick: (record) => recordDrawer(record, lifecycle),
-        rowKey: (record) => String(indexes.get(record)),
-        empty: t('manager2.ui.logviewer.noMatches'),
-      });
-      result.classList.add('log-table');
-      tableHolder.append(result);
-      return;
-    }
-
-    tableHolder.append(el('div', { class: 'virtual-controls' },
-        el('button', {
-          type: 'button', class: 'btn btn-sm virtual-show-all',
-          onclick: () => {
-            state.showAll = true;
-            renderRecords(records, columns);
-          },
-        }, t('manager2.ui.common.showAll')),
-        el('span', { class: 'muted virtual-note' },
-            t('manager2.ui.logviewer.virtualHint', records.length))));
-    const outer = el('div', {
-      class: 'table-wrap log-table virtual-table',
-      tabindex: '0', role: 'region', 'aria-label': t('manager2.ui.logviewer.tableRegion'),
-    });
-    tableHolder.append(outer);
-    let frame = 0;
-
-    const renderWindow = () => {
-      const scrollTop = outer.scrollTop;
-      const visibleCount = Math.max(10, Math.ceil((outer.clientHeight || 400) / rowHeight) + 4);
-      const start = Math.max(0, Math.floor(scrollTop / rowHeight) - 2);
-      const end = Math.min(records.length, start + visibleCount + 4);
-      const result = table({
-        columns, rows: records.slice(start, end),
-        onRowClick: (record) => recordDrawer(record, lifecycle),
-        rowKey: (record) => String(indexes.get(record)),
-        empty: t('manager2.ui.logviewer.noMatches'),
-        columnWidths: columnWeights(columns),
-      });
-      result.classList.add('log-table');
-      const tableNode = result.querySelector('table');
-      tableNode.setAttribute('aria-rowcount', String(records.length));
-      const tbody = result.querySelector('tbody');
-      if (start > 0) {
-        const spacer = el('tr', { class: 'virtual-spacer', 'aria-hidden': 'true' },
-            el('td', { colspan: columns.length }));
-        spacer.firstChild.style.height = (start * rowHeight) + 'px';
-        tbody.prepend(spacer);
-      }
-      if (end < records.length) {
-        const spacer = el('tr', { class: 'virtual-spacer', 'aria-hidden': 'true' },
-            el('td', { colspan: columns.length }));
-        spacer.firstChild.style.height = ((records.length - end) * rowHeight) + 'px';
-        tbody.append(spacer);
-      }
-      Array.from(tbody.querySelectorAll('tr[data-row]')).forEach((row, index) => {
-        row.setAttribute('aria-rowindex', String(start + index + 1));
-      });
-      outer.replaceChildren(result);
-      outer.scrollTop = scrollTop;
-    };
-
-    const scrollWindow = (delta) => {
-      const maximum = Math.max(0, outer.scrollHeight - outer.clientHeight);
-      outer.scrollTop = Math.max(0, Math.min(maximum, outer.scrollTop + delta));
-      renderWindow();
-    };
-    outer.addEventListener('keydown', (event) => {
-      if (event.target !== outer || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-      const page = Math.max(rowHeight, outer.clientHeight - rowHeight * 2);
-      switch (event.key) {
-        case 'ArrowDown': scrollWindow(rowHeight); break;
-        case 'ArrowUp': scrollWindow(-rowHeight); break;
-        case 'PageDown': scrollWindow(page); break;
-        case 'PageUp': scrollWindow(-page); break;
-        case 'Home': outer.scrollTop = 0; renderWindow(); break;
-        case 'End': outer.scrollTop = outer.scrollHeight; renderWindow(); break;
-        default: return;
-      }
-      event.preventDefault();
-    });
-    outer.addEventListener('scroll', () => {
-      if (frame) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        renderWindow();
-      });
-    });
-    renderWindow();
-  }
-
-  async function loadFile(propagateAuth = false) {
-    if (!active() || !state.file) return;
-    if (fileController) fileController.abort();
-    const controller = new AbortController();
-    fileController = controller;
-    const file = state.file;
-    const mine = ++requestSerial;
-    const filterSignature = JSON.stringify(state.filters);
-    const params = new URLSearchParams();
-    params.set('name', file);
-    params.set('lines', String(state.lines));
-    for (const [key, value] of Object.entries(state.filters)) {
-      if (value !== null && value !== undefined && value !== '') params.set(key, String(value));
-    }
-    const separator = opts.fileUrl.includes('?') ? '&' : '?';
-    showLoading();
-
-    let data;
+  // The whole file, as it is. A link that is there for a moment only keeps the page where it is: the server answers
+  // with Content-Disposition: attachment, and the browser saves the file.
+  async function download() {
+    if (!state.file) return;
+    // The browser follows the link by itself and saves whatever comes back under the name of the log: once the
+    // session had ended, that was the login page. So the server is asked for the list of files first, the way
+    // every other request is made, and that way leads to the login when nobody is signed in.
     try {
-      const signal = lifecycle && lifecycle.signal && typeof AbortSignal.any === 'function'
-          ? AbortSignal.any([lifecycle.signal, controller.signal]) : controller.signal;
-      data = await get(opts.fileUrl + separator + params.toString(), { signal });
-    } catch (error) {
-      if (!active() || mine !== requestSerial) return;
-      if (isAuthError(error)) {
-        if (propagateAuth) throw error;
-        return;
-      }
-      if (error && error.name === 'AbortError') return;
-      showEmpty(errorText(error));
+      await api('GET', opts.listUrl);
+    } catch (err) {
+      toast(err.message, 'error');
       return;
     }
-    if (fileController === controller) fileController = null;
-    if (!active() || mine !== requestSerial || state.file !== file
-        || filterSignature !== JSON.stringify(state.filters)) return;
-
-    const payload = data && typeof data === 'object' ? data : {};
-    state.fields = (Array.isArray(payload.fields) ? payload.fields : [])
-        .filter((fieldName) => fieldName !== 'logicalUserName');
-    buildFilters(state.fields, payload);
-    const statusSelect = filterHolder.querySelector('[data-focus-key="filter-status"]');
-    if (statusSelect) {
-      const counts = payload.statusClasses || {};
-      for (const option of statusSelect.options) {
-        if (STATUS_CLASSES.includes(option.value)) {
-          option.textContent = option.value
-              + (counts[option.value] ? ' (' + counts[option.value] + ')' : '');
-        }
-      }
-    }
-
-    const records = Array.isArray(payload.records) ? payload.records : [];
-    const matchedNumber = Number(payload.matched);
-    const matched = Number.isFinite(matchedNumber) ? matchedNumber : records.length;
-    const totalNumber = Number(payload.total);
-    const total = Number.isFinite(totalNumber) ? totalNumber : records.length;
-    let summary = matched === 1
-        ? t('manager2.ui.logviewer.summarySingular', records.length, matched, total)
-        : t('manager2.ui.logviewer.summaryPlural', records.length, matched, total);
-    if (payload.truncated) {
-      const readBytes = Number(payload.readBytes) || 0;
-      const mib = Math.round(readBytes / 1024 / 1024 * 10) / 10;
-      summary += ' - ' + t('manager2.ui.logviewer.truncated', mib);
-    }
-    statusLine.textContent = summary;
-
-    let columns = columnsFor(state.fields);
-    if (columns.length === 0 && records.some((record) => record && record.raw !== undefined)) {
-      columns = columnsFor(['raw']);
-    }
-    if (records.length === 0 || columns.length === 0) {
-      showEmpty(t('manager2.ui.logviewer.noMatches'));
-      return;
-    }
-    renderRecords(records, columns);
+    const path = kind === 'log' ? '/api/logs/download' : '/api/access-log/download';
+    const a = el('a', { href: BASE + path + '?name=' + encodeURIComponent(state.file), download: state.file });
+    document.body.append(a);
+    a.click();
+    a.remove();
   }
 
-  async function loadList(propagateAuth = false) {
-    if (!active()) return;
-    if (fileController) {
-      fileController.abort();
-      fileController = null;
-    }
-    const mine = ++listSerial;
-    // A refresh also invalidates a file response which may still be arriving.
-    requestSerial++;
-    cancelFilterTimer();
-    let data;
-    try {
-      data = await get(opts.listUrl, requestOptions(lifecycle));
-    } catch (error) {
-      if (!active() || mine !== listSerial) return;
-      if (isAuthError(error)) {
-        if (propagateAuth) throw error;
-        return;
+  fileSelect.addEventListener('change', () => {
+    state.file = fileSelect.value;
+    state.around = null;
+    // What was looked for is looked for in the other file as well, unless that has nothing to look at for it: the
+    // filter would be at work without being seen.
+    if (kind === 'access') {
+      const fields = (state.files.find((file) => file.name === state.file) || {}).fields || [];
+      const needs = { method: ['method', 'request'], status: ['statusCode'], user: ['user'], session: ['sessionId'] };
+      for (const [name, candidates] of Object.entries(needs)) {
+        if (!candidates.some((field) => fields.includes(field))) delete state.filters[name];
       }
-      if (error && error.name === 'AbortError') return;
-      showEmpty(errorText(error));
-      return;
     }
-    if (!active() || mine !== listSerial) return;
-
-    const files = data && Array.isArray(data.logs) ? data.logs : [];
-    state.files = files.filter((file) => file && typeof file.name === 'string');
-    clear(fileSelect);
-    if (state.files.length === 0) {
-      state.file = null;
-      state.fields = [];
-      state.filters = Object.create(null);
-      filtersSignature = null;
-      fileSelect.disabled = true;
-      fileSelect.append(el('option', { value: '' }, t('manager2.ui.logviewer.noFiles')));
-      updateDownloadButton();
-      clear(filterHolder);
-      statusLine.textContent = '';
-      showEmpty(t(state.kind === 'log'
-          ? 'manager2.ui.logviewer.noLogFiles'
-          : 'manager2.ui.logviewer.noAccessLogFiles'));
-      return;
-    }
-
-    fileSelect.disabled = false;
-    for (const file of state.files) {
-      const label = file.name + (file.format ? '  (' + file.format + ')' : '');
-      fileSelect.append(el('option', { value: file.name }, label));
-    }
-    if (!state.files.some((file) => file.name === state.file)) {
-      state.file = state.files[0].name;
-      state.filters = Object.create(null);
-      filtersSignature = null;
-    }
-    fileSelect.value = state.file;
-    updateDownloadButton();
-    await loadFile(propagateAuth);
-  }
-
-  async function downloadRaw() {
-    const file = state.file;
-    if (!file || downloading || !active()) return;
-    downloading = true;
-    updateDownloadButton();
-    const path = opts.downloadUrl || (state.kind === 'log'
-        ? '/api/logs/download' : '/api/access-log/download');
-    const separator = path.includes('?') ? '&' : '?';
-    try {
-      // download() checks for a login/error page before creating a blob, so an
-      // expired session can never be saved as though it were a log file.
-      await download(path + separator + 'name=' + encodeURIComponent(file), file,
-          requestOptions(lifecycle));
-    } catch (error) {
-      if (!ignoredError(error, active)) toast(errorText(error), 'error');
-    } finally {
-      downloading = false;
-      if (!stopped) updateDownloadButton();
-    }
-  }
-
-  listen(fileSelect, 'change', () => {
-    state.file = fileSelect.value || null;
-    state.filters = Object.create(null);
-    filtersSignature = null;
-    cancelFilterTimer();
     loadFile();
   });
-  listen(linesSelect, 'change', () => {
-    state.lines = Number(linesSelect.value) || 500;
-    cancelFilterTimer();
-    loadFile();
-  });
-  listen(refreshBtn, 'click', () => { loadList(); });
-  listen(downloadBtn, 'click', () => { downloadRaw(); });
 
   controls.append(
-      field(t('manager2.ui.logviewer.file'), fileSelect),
-      field(t('manager2.ui.logviewer.maxLines'), linesSelect),
-      filterHolder,
-      el('div', { class: 'field log-field log-field-btn' },
-          el('div', { class: 'log-btns' }, refreshBtn, downloadBtn)));
+      el('div', { class: 'field log-field-file' }, labelled(t('manager2.ui.logviewer.file'), fileSelect)),
+      el('div', { class: 'log-btns' }, refreshButton, downloadButton),
+      filterHolder);
 
-  try {
-    await loadList(true);
-  } catch (error) {
-    cleanup();
-    throw error;
+  function setFilter(name, value) {
+    state.filters[name] = value;
+    return loadFile();
   }
-  return cleanup;
+
+  // The filters of the file that is shown. They keep their values when they are built again.
+  function buildFilters(fields, data) {
+    // The controls depend on the file: on its fields, and on the levels, methods and status counts found in it.
+    // While these stay the same the controls are left as they are. Built anew for every answer, the box that is
+    // being typed into would be replaced by another one after each pause, and the keyboard would be talking to
+    // nothing.
+    const own = kind === 'access' && (data.own > 0 || Boolean(state.filters.own));
+    const builtFor = JSON.stringify([state.file, fields, data.levels || null, data.methods || null,
+      data.statusClasses || null, own]);
+    if (builtFor === filtersBuiltFor) return;
+    filtersBuiltFor = builtFor;
+    // When they do have to be built anew, the control that has the focus gets it back.
+    const place = focusPlace(filterHolder);
+    clear(filterHolder);
+    const chosen = state.filters;
+    const add = (label, control, more = '') => {
+      filterHolder.append(el('div', { class: 'field' + more }, labelled(label, control)));
+    };
+    const has = (...names) => names.some((name) => fields.includes(name));
+
+    if (kind === 'log' && (data.levels || []).length > 0) {
+      add(t('manager2.ui.logviewer.severity'), select(levelOptions(data.levels, data.total, chosen.level),
+          chosen.level || '', (v) => setFilter('level', v)), ' log-field-choice');
+    }
+    if (kind === 'access' && has('statusCode')) {
+      add(nameOf('statusCode'), select(statusOptions(data.statusClasses || {}, chosen.status), chosen.status || '',
+          (v) => setFilter('status', v)), ' log-field-choice');
+    }
+    if (kind === 'access' && has('method', 'request')) {
+      const methods = (data.methods || []).map((method) => ({ value: method.name, label: method.name }));
+      add(nameOf('method'), select(withChosen([{ value: '', label: t('manager2.ui.common.all') }, ...methods],
+          chosen.method), chosen.method || '', (v) => setFilter('method', v)), ' log-field-method');
+    }
+    if (kind === 'access' && has('user')) {
+      add(nameOf('user'), textInput(t('manager2.ui.logviewer.filterByUser'), (v) => setFilter('user', v), chosen.user));
+    }
+    if (kind === 'access' && has('sessionId')) {
+      add(t('manager2.ui.logviewer.sessionId'), textInput(t('manager2.ui.logviewer.filterBySessionId'),
+          (v) => setFilter('session', v), chosen.session));
+    }
+    add(t('manager2.ui.logviewer.search'), textInput(t('manager2.ui.logviewer.searchPlaceholder'),
+        (v) => setFilter('search', v), chosen.search), ' log-field-search');
+    if (own) {
+      const box = el('input', { type: 'checkbox', onchange: () => setFilter('own', box.checked ? 'false' : '') });
+      box.checked = Boolean(chosen.own);
+      filterHolder.append(el('label', { class: 'check log-own' }, box, t('manager2.ui.logviewer.hideOwn')));
+    }
+    focusAgain(filterHolder, place);
+  }
+
+  // ---- what is shown ----
+
+  function number(n) {
+    if (n === 1) return t(kind === 'log' ? 'manager2.ui.logviewer.messages.one' : 'manager2.ui.logviewer.requests.one');
+    return t(kind === 'log' ? 'manager2.ui.logviewer.messages' : 'manager2.ui.logviewer.requests', whole(n));
+  }
+
+  /** How much is shown, each number once: what was found only where a filter leaves something out. */
+  function summaryOf(data, shown) {
+    if (state.around !== null) return t('manager2.ui.logviewer.aroundTheMarked', number(shown));
+    if (data.matched !== data.total) {
+      return shown < data.matched
+          ? t('manager2.ui.logviewer.summaryNewestMatching', whole(shown), whole(data.matched), number(data.total))
+          : t('manager2.ui.logviewer.summaryMatching', whole(data.matched), number(data.total));
+    }
+    return shown < data.total ? t('manager2.ui.logviewer.summaryNewest', whole(shown), number(data.total))
+        : number(data.total);
+  }
+
+  function filtered() {
+    return Object.values(state.filters).some((value) => value);
+  }
+
+  // The identd field (%l) is always "-": nothing has answered that question for decades.
+  function fieldsOf(data) {
+    return (data.fields || []).filter((field) => field !== 'logicalUserName');
+  }
+
+  /** What is above the records: the filters, how much is shown, and what there is to say about the file. */
+  function showHead() {
+    const { data, records } = state;
+    const looking = state.around !== null;
+    filterHolder.hidden = looking;
+    if (!looking) buildFilters(fieldsOf(data), data);
+    summary.textContent = summaryOf(data, records.length);
+    back.hidden = !looking;
+    clearButton.hidden = looking || !filtered();
+
+    clear(remarks);
+    if (data.patternProblem) remarks.append(notice('warn', data.patternProblem));
+    if (data.unparsed > 0 && !data.patternProblem) {
+      remarks.append(el('p', {}, t('manager2.ui.logviewer.unread', whole(data.unparsed))));
+    }
+    if (data.truncated) remarks.append(el('p', {}, t('manager2.ui.logviewer.truncated', formatBytes(data.readBytes))));
+  }
+
+  function columnsNow() {
+    const values = Object.fromEntries((state.data.levels || []).map((level) => [level.name, level.value]));
+    return { values, columns: columnsOf(kind, fieldsOf(state.data), state.records, values) };
+  }
+
+  const keysOf = (columns) => columns.map((column) => column.key).join(' ');
+
+  function show() {
+    const { data, records } = state;
+    const looking = state.around !== null;
+    showHead();
+    clear(result);
+    if (records.length === 0) {
+      result.append(el('div', { class: 'empty' },
+          t(data.total === 0 && !filtered() ? 'manager2.ui.logviewer.emptyFile' : 'manager2.ui.logviewer.noMatches')));
+      return;
+    }
+    const { values, columns } = columnsNow();
+    rows = growingTable({
+      columns,
+      rows: records,
+      rowKey: (record) => record.position,
+      group: (record) => whenOf(record).day,
+      marked: (record) => record.position === state.around,
+      // What is around a record is next to it already when nothing is left out.
+      onRowClick: (record) => showRecord(kind, record, values,
+          filtered() && !looking ? () => showAround(record.position) : null),
+    });
+    rows.columns = keysOf(columns);
+    rows.node.classList.add('log-table');
+    result.append(rows.node, older);
+    showOlder();
+  }
+
+  // The older ones come by themselves before the end of the table is seen. The button is for when that has failed.
+  const olderButton = el('button', { type: 'button', class: 'btn', onclick: () => loadOlder(true) });
+  const older = el('div', { class: 'log-older' }, olderButton);
+  const nearEnd = new IntersectionObserver((entries) => {
+    if (entries.some((entry) => entry.isIntersecting)) loadOlder();
+  }, { root: container.closest('.content'), rootMargin: '0px 0px 1000px' });
+  pageEnd().addEventListener('abort', () => nearEnd.disconnect());
+
+  function showOlder() {
+    nearEnd.disconnect();
+    older.hidden = state.around !== null || !(state.data.older > 0);
+    if (older.hidden) return;
+    olderButton.textContent = t('manager2.ui.logviewer.older', whole(state.data.older));
+    // Looked at anew: when the end is still in view, there is room for more.
+    nearEnd.observe(older);
+  }
+
+  /** Bring a record into view, with the keyboard on it. */
+  function goTo(position) {
+    const row = result.querySelector('[data-row="' + position + '"]');
+    if (!row) return;
+    row.scrollIntoView({ block: 'center', behavior: 'instant' });
+    row.querySelector('[role="button"]').focus({ preventScroll: true });
+  }
+
+  function showAround(position) {
+    state.around = position;
+    return loadFile(position);
+  }
+
+  function leaveAround() {
+    const position = state.around;
+    state.around = null;
+    return loadFile(position);
+  }
+
+  // ---- loading ----
+
+  function failed(err) {
+    summary.textContent = '';
+    back.hidden = true;
+    clearButton.hidden = !filtered();
+    clear(remarks);
+    clear(result);
+    result.append(el('div', { class: 'empty', role: 'alert' }, marked(err.message)));
+  }
+
+  async function loadList() {
+    let data;
+    try {
+      data = await api('GET', opts.listUrl);
+    } catch (err) {
+      failed(err);
+      return;
+    }
+    state.files = data.logs || [];
+    clear(fileSelect);
+    fileSelect.disabled = state.files.length === 0;
+    downloadButton.disabled = state.files.length === 0;
+    if (state.files.length === 0) {
+      fileSelect.append(el('option', { value: '' }, t('manager2.ui.logviewer.noFiles')));
+      failed(new Error(t(kind === 'log'
+          ? 'manager2.ui.logviewer.noLogFiles' : 'manager2.ui.logviewer.noAccessLogFiles')));
+      return;
+    }
+    fileSelect.append(...fileOptions(kind, state.files));
+    // The same file as before when it is still there.
+    if (!state.files.some((file) => file.name === state.file)) {
+      state.file = firstFile(kind, state.files);
+      state.around = null;
+    }
+    fileSelect.value = state.file;
+    await loadFile();
+  }
+
+  /**
+   * Ask for records of the file. The answer is null when it is not wanted any more, or when there was none.
+   *
+   * @param {object} params which ones
+   * @param {function} onError what to do when there is no answer
+   */
+  async function ask(params, onError) {
+    // A request that is made while another one runs is not dropped: it is the one that counts, and the answer
+    // to the older one is.
+    const mine = ++requested;
+    let data = null;
+    try {
+      data = await api('GET', opts.fileUrl + '?' + new URLSearchParams({ name: state.file, ...params }));
+    } catch (err) {
+      if (mine === requested) onError(err);
+    }
+    return mine === requested ? data : null;
+  }
+
+  function chosenFilters() {
+    return Object.fromEntries(Object.entries(state.filters).filter(([, value]) => value));
+  }
+
+  async function loadFile(position = null) {
+    if (!state.file) return;
+    // What is shown stays until there is something else to show. Emptied at every letter that is typed into the
+    // search, the table flickered and the page jumped.
+    result.setAttribute('aria-busy', 'true');
+    if (!result.firstChild) {
+      result.append(el('div', { class: 'spinner', role: 'status', 'aria-label': t('manager2.ui.common.loading') }));
+    }
+    const mine = requested + 1;
+    const data = await ask(state.around !== null ? { lines: AROUND, around: state.around }
+        : { lines: PAGE, ...chosenFilters() }, failed);
+    if (mine === requested) result.removeAttribute('aria-busy');
+    if (!data) return;
+    state.data = data;
+    state.records = data.records || [];
+    show();
+    if (position !== null) goTo(position);
+  }
+
+  // The number of the request for older ones that is on its way, and whether the button was used for it
+  let olderAsked = 0;
+  let pressed = false;
+
+  async function loadOlder(byButton = false) {
+    // What was asked for after a change of the filters is the answer that counts, and not the rest of what is shown.
+    if (result.hasAttribute('aria-busy')) return;
+    pressed = pressed || byButton;
+    if (olderAsked === requested) return;
+    olderAsked = requested + 1;
+    const last = state.records[state.records.length - 1];
+    // The rows that are there stay when there is no answer, and the button is there to ask again.
+    const data = await ask({ lines: PAGE, ...chosenFilters(), before: last.position }, (err) => {
+      nearEnd.disconnect();
+      toast(err.message, 'error');
+    });
+    const wasPressed = pressed;
+    olderAsked = 0;
+    pressed = false;
+    if (!data) return;
+    const added = data.records || [];
+    state.data = data;
+    state.records = state.records.concat(added);
+    const onButton = wasPressed || (document.activeElement === olderButton && !(data.older > 0));
+    if (keysOf(columnsNow().columns) === rows.columns) {
+      showHead();
+      rows.add(added);
+      showOlder();
+    } else {
+      // One of the new ones has a value that none had before, and the table gets a column for it.
+      const place = focusPlace(result);
+      show();
+      focusAgain(result, place);
+    }
+    // The button has moved on to the end of the new rows, or is gone: the keyboard goes on with the first of them.
+    // It is not moved for rows that came by themselves.
+    const next = onButton && added.length > 0
+        ? result.querySelector('[data-row="' + added[0].position + '"] [role="button"]') : null;
+    if (next) next.focus({ preventScroll: true });
+  }
+
+  await loadList();
 }

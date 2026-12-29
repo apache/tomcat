@@ -278,12 +278,28 @@ public abstract class Manager2ConfigTestBase extends TomcatBaseTest {
      * @throws Exception If keytool fails
      */
     protected File createKeystore(File dir) throws Exception {
+        return createKeystore(dir, 0);
+    }
+
+
+    /**
+     * Creates a keystore with a certificate for 30 days.
+     *
+     * @param dir     The directory for it
+     * @param daysAgo How many days ago the 30 days began
+     *
+     * @return The keystore
+     *
+     * @throws Exception If it cannot be created
+     */
+    protected File createKeystore(File dir, int daysAgo) throws Exception {
         Assert.assertTrue(dir.isDirectory() || dir.mkdirs());
         File keytool = new File(new File(System.getProperty("java.home"), "bin"), "keytool");
         File keystore = new File(dir, "e2e-keystore.p12");
         ProcessBuilder builder = new ProcessBuilder(keytool.getAbsolutePath(), "-genkeypair", "-alias", "tomcat",
                 "-keyalg", "RSA", "-keysize", "2048", "-storetype", "PKCS12", "-keystore", keystore.getAbsolutePath(),
-                "-storepass", "changeit", "-keypass", "changeit", "-dname", "CN=localhost", "-validity", "30");
+                "-storepass", "changeit", "-keypass", "changeit", "-dname", "CN=localhost", "-validity", "30",
+                "-startdate", "-" + daysAgo + "d");
         builder.redirectErrorStream(true);
         Process process = builder.start();
         String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
@@ -292,6 +308,31 @@ public abstract class Manager2ConfigTestBase extends TomcatBaseTest {
         Assert.assertTrue(keystore.isFile());
         addDeleteOnTearDown(keystore);
         return keystore;
+    }
+
+
+    /**
+     * Checks that every node of the tree has the mark that its detail has: the page keeps by it what was changed and
+     * not applied yet, and sends it back with the change.
+     *
+     * @param client The client, logged in
+     * @param node   The node to start with
+     *
+     * @return How many nodes were looked at
+     *
+     * @throws Exception If a request fails
+     */
+    protected int checkMarks(SimpleHttpClient client, Map<String, Object> node) throws Exception {
+        String id = (String) node.get("id");
+        Assert.assertNotNull(id, node.get("ref"));
+        Assert.assertEquals(id, fetchNode(client, id).get("ref"), node.get("ref"));
+        int count = 1;
+        for (Object child : getList(node, "children")) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> next = (Map<String, Object>) child;
+            count += checkMarks(client, next);
+        }
+        return count;
     }
 
 
@@ -570,19 +611,21 @@ public abstract class Manager2ConfigTestBase extends TomcatBaseTest {
      * @throws Exception If the login cannot be completed
      */
     protected void login(SimpleHttpClient client, String user) throws Exception {
-        client.setRequest(new String[] { "GET " + MANAGER2 + "/api/info HTTP/1.1" + CRLF,
-                "Host: localhost:" + getPort() + CRLF, "Connection: Close" + CRLF, CRLF });
+        // In one part: the client waits for a second between two parts of a request.
+        String first = "GET " + MANAGER2 + "/api/info HTTP/1.1" + CRLF + "Host: localhost:" + getPort() + CRLF +
+                "Connection: Close" + CRLF + CRLF;
+        client.setRequest(new String[] { first });
         client.connect();
         client.processRequest(true);
 
         Assert.assertNotNull("Expected a session to be established", client.getSessionId());
 
         String body = "j_username=" + user + "&j_password=secret";
-        client.setRequest(new String[] { "POST " + MANAGER2 + "/j_security_check HTTP/1.1" + CRLF,
-                "Host: localhost:" + getPort() + CRLF, "Cookie: JSESSIONID=" + client.getSessionId() + CRLF,
-                "Content-Type: application/x-www-form-urlencoded" + CRLF,
-                "Content-Length: " + body.getBytes(StandardCharsets.UTF_8).length + CRLF, "Connection: Close" + CRLF,
-                CRLF, body });
+        String second = "POST " + MANAGER2 + "/j_security_check HTTP/1.1" + CRLF + "Host: localhost:" + getPort() +
+                CRLF + "Cookie: JSESSIONID=" + client.getSessionId() + CRLF +
+                "Content-Type: application/x-www-form-urlencoded" + CRLF + "Content-Length: " +
+                body.getBytes(StandardCharsets.UTF_8).length + CRLF + "Connection: Close" + CRLF + CRLF + body;
+        client.setRequest(new String[] { second });
         client.connect();
         client.processRequest(true);
 

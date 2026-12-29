@@ -4,7 +4,7 @@ Status: implemented as the experimental module `modules/manager2`. This
 document began as the proposal and is kept in step with the code: it
 describes the module as it is, and says so where something is planned and
 not implemented.
-Date: 2026-09-11 (proposal), last revised 2026-12-27
+Date: 2026-09-11 (proposal), last revised 2026-11-21
 
 ## 1. Overview
 
@@ -60,7 +60,7 @@ in manager2, mapped as follows:
 | Reload SSL host config (all or one `tlsHostName`) | Diagnostics page |
 | Find reloaded-context memory leaks (`findleaks`) | Diagnostics page |
 | JNDI global resources (`/resources?type=`) | Diagnostics page |
-| VM info, thread dump | Diagnostics page |
+| VM info, thread dump | Monitoring page |
 | Server info panel (version, JVM, OS, host, IP) | persistent header strip |
 | `showProxySessions` behaviour (backup/StoreManager proxy sessions) | servlet init-param, kept |
 
@@ -71,7 +71,7 @@ in manager2, mapped as follows:
 | List virtual hosts (name, aliases) | Hosts page / `GET /api/hosts` |
 | Add host (name, aliases, appBase, manager, autoDeploy, deployOnStartup, deployXML, unpackWARs, copyXML) | "Add host" modal |
 | Start / stop / remove a host | row actions (own host protected, as today) |
-| Persist configuration to `server.xml` (StoreConfigLifecycleListener) | Hosts page button |
+| Persist configuration to `server.xml` (StoreConfigLifecycleListener) | *Keep after restart* on the Hosts page and on the Configuration page, shown when there is something to save |
 
 **From StatusManagerServlet**
 
@@ -115,7 +115,7 @@ in manager2, mapped as follows:
         |    /api/apps/*        reuses deploy/start/stop/reload/undeploy/     |
         |                         expire/sessions/ssl/leaks logic             |
         |  HostsApiServlet   extends HostManagerServlet                      |
-        |    /api/hosts/*       reuses add/remove/start/stop/persist          |
+        |    /api/hosts/*       reuses add/remove/start/stop                  |
          |  StatusApiServlet  standalone                                     |
          |    /api/*            StatusSnapshot: same MBean queries as          |
          |                         StatusManagerServlet/StatusTransformer     |
@@ -162,11 +162,6 @@ Key decisions:
 4. **No new Java dependencies** (JDK + existing Tomcat/Jakarta APIs only)
    and **no JS dependencies** (hand-written ES modules), so the Ant build
    stays self-contained and the attack surface stays minimal.
-   The browser modules are separated into transport (`api.js`), shared
-   configuration (`config.js`), localization (`i18n.js`), formatting
-   (`format.js`), page lifecycle (`page.js`), accessible components (`ui.js`),
-   routing (`router.js`) and shell boot (`main.js`). Pages own only their
-   feature-specific state and rendering; see `FRONTEND.md`.
  5. **i18n** — every user-visible string lives in the
     `org.apache.tomcat.manager2` `LocalStrings` bundle. A request-scoped
     `LocaleFilter` resolves the browser's `Accept-Language` to the messages
@@ -274,69 +269,73 @@ like every failure of the classic manager.)
 
 | Method | Path | Role(s) | Purpose |
 |---|---|---|---|
-| GET | `/api/info` | any authenticated | server version, JVM, OS, host name/IP, uptime |
+| GET | `/api/info` | any authenticated | server version, JVM, OS, host name/IP, uptime, and `manage`: whether the account can do more than look at the status, so that the pages leave out what it can never use |
 | GET | `/api/csrf` | any authenticated | current CSRF token |
-| GET | `/api/hosts` | manager-gui | hosts: name, aliases, appBase, state, started (true while the host is accepting applications - the same `getState().isAvailable()` test the classic host manager uses) |
-| POST | `/api/hosts` | manager-gui | add host: name, aliases[], appBase, manager, autoDeploy, deployOnStartup, deployXML, unpackWARs, copyXML; 409 `DUPLICATE` when the name of the new host is an alias of a host, or one of its aliases is the name or an alias of a host (a name leads to one host; the inherited operation only asks whether a host has the name). With `manager`, this web application is deployed to the new host as well, at the path it has here: a context file for it is written to the configuration directory of the host (the settings of `META-INF/context.xml` with the place of the files), and the deployer of the host is asked to look at it. The answer names the path; 400 `MANAGER_UNAVAILABLE` (nothing is added) when the files or the settings of this web application are not found, 500 `MANAGER_NOT_DEPLOYED` when the host was added and the manager could not be deployed to it. The inherited operation takes the manager from `WEB-INF/manager.xml` of the host manager, which names the classic manager and which this web application does not have: with the option, a host was never added |
+| GET | `/api/hosts` | manager-gui | `{"hosts", "unsaved"}`. A host: name, aliases, appBase, `state` in the words that an application has (`running`, by the `getState().isAvailable()` test of the classic host manager, `starting`, `failed`, `stopped`), `self`, `default` (requests for a name that no host has come here), and `applications`: `total`, `running`, `sessions` (the active ones), `failed` and `stopped` (each a list of host, path, version, displayName) and the `log` with the reason for the first that failed. A host starts, and the operation says OK, whether its applications start or not. `EngineStartFailures` tells the ones that failed from the ones that somebody stopped, as `StartFailures` does for the applications of the own host. `unsaved` as in `/api/config/tree` |
+| POST | `/api/hosts` | manager-gui | add host: name, aliases[], appBase, manager, autoDeploy, deployOnStartup, deployXML, unpackWARs, copyXML. 400 `INVALID_NAME` for a name or an alias that no request can ask for (`http://shop.example.com`, a port, a space, a slash): it is read with the parser that reads the `Host` header. An alias can also be `*.example.com`. The inherited operation takes any text, creates the host and a folder for it, and the host is never reached. 409 `DUPLICATE` when the name or an alias of the new host is the name or an alias of a host (a name leads to one host; the inherited operation only asks whether a host has the name). 400 `INVALID_PATH` for an `appBase` that is not a full path and leads out of the base directory. These answers have the `field` that is wrong: `name`, `aliases` or `appBase`. With `manager`, this web application is deployed to the new host as well, at the path it has here: a context file for it is written to the configuration directory of the host (the settings of `META-INF/context.xml` with the place of the files), and the deployer of the host is asked to look at it. The answer names the path; 400 `MANAGER_UNAVAILABLE` (nothing is added) when the files or the settings of this web application are not found, 500 `MANAGER_NOT_DEPLOYED` when the host was added and the manager could not be deployed to it. The inherited operation takes the manager from `WEB-INF/manager.xml` of the host manager, which names the classic manager and which this web application does not have: with the option, a host was never added |
 | POST | `/api/hosts/{name}/start` | manager-gui | start host |
 | POST | `/api/hosts/{name}/stop` | manager-gui | stop host |
 | DELETE | `/api/hosts/{name}` | manager-gui | remove host |
-| POST | `/api/hosts/persist` | manager-gui | write the configuration to `server.xml`: the save of `/api/config/store`, with its answer. (It was the operation of the host manager, which needs the `StoreConfigLifecycleListener` in `server.xml`; the default one has none, and there it answered "please enable StoreConfig") |
-| GET | `/api/apps` | manager-gui | list the contexts of the host that this web application is deployed in: path, version, displayName, state, sessions, docBase, self |
-| POST | `/api/apps/{path}/start` | manager-gui | start context (`?version=`) |
+| GET | `/api/apps` | manager-gui | list the contexts of the host that this web application is deployed in: path, version, displayName, state, sessions, docBase, self. `state` is `running`, `starting`, `failed` (it did not start) or `stopped`; for `failed`, `log` names the log file that has the reason, when there is one. Tomcat stops an application that does not start and keeps no note of it, so the web application listens to the applications of its host for as long as it runs. A failure from before it was started is known when the host was still starting then, and is shown as `stopped` otherwise |
+| POST | `/api/apps/{path}/start` | manager-gui | start context (`?version=`); 400 `NOT_STARTED` when it is not running afterwards |
 | POST | `/api/apps/{path}/stop` | manager-gui | stop context |
-| POST | `/api/apps/{path}/reload` | manager-gui | reload context; 400 `NOT_RUNNING` for an application that is not running (the inherited operation would answer with the exception it ran into) |
+| POST | `/api/apps/{path}/reload` | manager-gui | reload context; 400 `NOT_RUNNING` for an application that is not running (the inherited operation would answer with the exception it ran into); 400 `NOT_STARTED` when it is not running afterwards (the inherited operation reports a success all the same) |
 | DELETE | `/api/apps/{path}` | manager-gui | undeploy context: the application is stopped, and its WAR file, its directory in the application directory of the host and its context file are deleted, as Undeploy of the classic manager does (what an application keeps outside that directory stays); the only `DELETE` below `/api/apps/` and only for this exact path (any other path is a 404, never an undeploy) |
 | POST | `/api/apps/{path}/expire` | manager-gui | expire idle sessions: `{"idle": 30}`, in minutes; 400 `INVALID_VALUE` for anything but a whole number an `int` can hold (a fraction or a number that is too large would be cut down to zero, which ends every session) |
 | POST | `/api/apps/deploy` | manager-gui | deploy from server: `{path, version, config, war, replace}` |
 | POST | `/api/apps/upload` | manager-gui | multipart WAR upload: `war`, `path`, `version`, `replace`; 200 only when the application runs: 400 `NOT_STARTED` when it was deployed and did not start (it stays listed, stopped, to be looked at and undeployed), 400 `DEPLOY_FAILED` when it was not deployed; 415 `UNSUPPORTED_MEDIA_TYPE` for a request that is not a multipart form; 413 `UPLOAD_TOO_LARGE` for a file over the limit of the servlet (50 MiB as shipped; the message names the limit); 403 `SELF_COMPONENT` for the path of the manager itself, as for `/api/apps/deploy`: the manager does not stop, reload or undeploy itself, and is not replaced through itself either (the archive would be written over the application that handles the request, and with one that does not start the manager is gone) |
-| GET | `/api/apps/{path}/sessions?sort=&order=` | manager-gui | session list, sorted on the server; the whole list is returned (there is no paging yet); a session that ended after the list was taken (it is still listed by its session manager and no longer answers when it was created or used) is left out, as the classic manager does |
+| GET | `/api/apps/{path}/sessions?sort=&order=&limit=&idle=&find=` | manager-gui | session list, sorted on the server; the first `limit` of them, or all without it, how many the application has (`all`) and how many of them were asked for (`total`); with `find` only the sessions with that text in their id or in the name of their user, whatever the case; with `idle` only the sessions that were not used for that many minutes, which are the ones that `expire` ends for the same number; 400 `INVALID_VALUE` for a limit that is no whole number above zero and for an `idle` that is no whole number or below zero; a session that ended after the list was taken (it is still listed by its session manager and no longer answers when it was created or used) is left out, as the classic manager does |
 | GET | `/api/apps/{path}/sessions/{id}` | manager-gui | session detail incl. attributes (name, class, and the text the value gives of itself, cut at 500 characters); a value that fails to give its text is listed with `unreadable: true` and a note in the place of the value, so that the other attributes are shown and this one can be removed; 404 `SESSION_NOT_FOUND` also for a session that ended since it was looked up |
 | POST | `/api/apps/{path}/sessions/invalidate` | manager-gui | `{"ids": [...]}` |
 | POST | `/api/apps/{path}/sessions/attributes/remove` | manager-gui | remove one session attribute: `{"id": "...", "name": "..."}`; the session id and the attribute name are free text (an attribute can be named `..` or `a/b`) and are sent in the body, never in the path (400 `MISSING_FIELD` when either is absent, 404 `ATTRIBUTE_NOT_FOUND`) |
-| GET | `/api/status` | manager-gui, manager-status | compact live snapshot (see below); the request counters of a connector are those of its HTTP/1.1 or AJP requests and of its HTTP/2 requests together (Tomcat counts the latter in a group of their own, `Upgrade=h2`, which the status page of the classic manager leaves out, and so did this one: the rates of the Dashboard stayed near zero on a connector that browsers use with HTTP/2) |
-| GET | `/api/status/workers` | manager-gui, manager-status | live per-socket (RequestProcessor) table. The servlet learns of processors and connectors that come and go from JMX, on the threads that register them, so each request works on a copy of the list of names taken under its lock, and a processor (or a connector, for `/api/status`) that goes away while it is read is left out instead of failing the request. A stream of HTTP/2 is no such processor (Tomcat registers none for it), so the table lists the requests of HTTP/1.1 and AJP only |
-| GET | `/api/status/system` | manager-gui, manager-status | instant CPU and memory snapshot (cores, CPU loads, load average, thread counts; physical memory — total and free from the MXBean, plus the kernel's `MemAvailable` figure where exposed — swap, heap, non-heap, memory pools) |
+| GET | `/api/status` | manager-gui, manager-status | compact live snapshot (see below); the request counters of a connector are those of its HTTP/1.1 or AJP requests and of its HTTP/2 requests together (Tomcat counts the latter in a group of their own, `Upgrade=h2`, which the status page of the classic manager leaves out, and so did this one: the rates of the Dashboard stayed near zero on a connector that browsers use with HTTP/2); `requests.http2` is how many of them came over HTTP/2, and `running` whether the connector is started (null when the server does not have it any more) |
+| GET | `/api/status/workers` | manager-gui, manager-status | live per-socket (RequestProcessor) table. The servlet learns of processors and connectors that come and go from JMX, on the threads that register them, so each request works on a copy of the list of names taken under its lock, and a processor (or a connector, for `/api/status`) that goes away while it is read is left out instead of failing the request. A stream of HTTP/2 is no such processor (Tomcat registers none for it), so the table lists the requests of HTTP/1.1 and AJP only. The request that asks for the table is in it too |
+| GET | `/api/status/system` | manager-gui, manager-status | instant CPU and memory snapshot (cores, CPU loads, load average, thread counts; physical memory — total and free from the MXBean, plus the kernel's `MemAvailable` figure where exposed — swap, heap, non-heap, memory pools; `memory.heap.afterCollection` is what was in use after the last garbage collection, null before the first one) |
 | GET | `/api/status/cluster` | manager-gui, manager-status | cluster view: `{"clustered", "clusters": [...]}` — per cluster the members, the membership summary and (when a clustered context exists) the replication aggregate |
 | GET | `/api/status/apps/{path}?path=&version=` | manager-gui, manager-status | detailed per-app: state, times, sessions, JSPs, servlets. The application is looked up among those of the host by its name (`path`, the empty path for the root application, and `version` for one of several versions of an application) and everything is read from the application itself: its own MBean, the one of its session manager, its servlets. Nothing of the request goes into a search for MBeans by pattern; 404 for a path that names no application |
-| GET | `/api/status/history?since=` | manager-gui, manager-status | the status history that drives the Dashboard charts (with `since`, the time of the last sample that the client has, only the samples after it: the Dashboard asks for the window once and then for what is new, where it was sent the whole window, some sixty kilobytes, every two seconds; the history keeps at most 3600 samples, and the window is shortened to that): `{"tickMs", "windowMs", "samples": [...]}` with the samples of the last window that the server has collected in the background (every 2 s for 10 minutes unless the `tickMs` and `windowMs` init parameters of the `StatusApi` servlet say otherwise). A sample has `ts`, `heapUsed`, `heapCommitted`, `heapMax`, `threadsBusy`, `threadsMax`, `sessions` and the rates per second `rps`, `eps`, `bpsSent`, `bpsRecv`, which the server derives from the counters of two consecutive samples |
-| GET | `/api/ssl/ciphers` | manager-gui | SSL ciphers per connector |
-| GET | `/api/ssl/certs` | manager-gui | SSL certs per connector |
-| GET | `/api/ssl/trusted` | manager-gui | SSL trusted certs per connector |
-| POST | `/api/ssl/reload` | manager-gui | `{"tlsHostName": ...}` (omit = all) |
+| GET | `/api/status/history?since=` | manager-gui, manager-status | the status history that drives the Dashboard charts (with `since`, the time of the last sample that the client has, only the samples after it: the Dashboard asks for the window once and then for what is new, where it was sent the whole window, some sixty kilobytes, every two seconds; the history keeps at most 3600 samples, and the window is shortened to that): `{"tickMs", "windowMs", "samples": [...], "apps": [...], "problems": [...]}` with the samples of the last window that the server has collected in the background (every 2 s for 10 minutes unless the `tickMs` and `windowMs` init parameters of the `StatusApi` servlet say otherwise). A sample has `ts`, `heapUsed`, `heapCommitted`, `heapMax`, `threadsBusy`, `threadsMax`, `sessions` and the rates per second `rps`, `eps`, `bpsSent`, `bpsRecv`, which the server derives from the counters of two consecutive samples. `apps` are the applications as `/api/status` lists them. `problems` is what is wrong right now, an empty list when nothing is: `{"type": "application", host, path, version, displayName, log}` for one that did not start, `{"type": "connector", name, "state": "failed"\|"stopped", log?}`, `{"type": "certificate", name, connectors[], "validity": "EXPIRED"\|"NOT_YET"\|"ENDS_SOON", ts}` for a certificate that a connector uses (one that ends soon is at the end of the list), `{"type": "threads", connectors[], max}` for a pool without a free thread for ten seconds, and `{"type": "memory", used, max}` for a heap of which nine tenths are still in use after a garbage collection (what is in use at any other moment says little: the JVM lets the heap fill up before it cleans it). An application that somebody has stopped is no problem; a connector that somebody has stopped is one |
+| GET | `/api/ssl/certs` | manager-gui | the certificates in use: `{"connectors": [{"name", "hosts": [{"name", "isDefault", "certificates": [{"chain": [...], "wrongKey", "problem"?}]}]}], "withoutTls": [names]}`, of all connectors of the server. A certificate has `name`, `subject`, `names`, `issuerName`, `issuer`, `from`, `until`, `validity` (`VALID`, `ENDS_SOON`, `EXPIRED` or `NOT_YET`), `key`, `keyBits`, `serial`, `sha256` and `text`, all of it as Java prints it. A certificate ends soon in its last 30 days, and one that is for a short time in the last quarter of it: a certificate for 90 days is renewed when 30 are left, and one for six days would always be marked. `wrongKey` says that the private key does not belong to the certificate |
+| GET | `/api/ssl/ciphers` | manager-gui | the same with `protocols` and `ciphers` for each TLS host name |
+| GET | `/api/ssl/trusted` | manager-gui | the same with `trusted`, the certificates that client certificates are checked with, or `problem` |
+| POST | `/api/ssl/reload` | manager-gui | `{"tlsHostName": ...}` (omit = all): read the certificate files again, each TLS host name on its own. 400 `NO_TLS` when no connector uses TLS, 404 `TLS_HOST_NOT_FOUND`, and 400 `OPERATION_FAILED` with the reason for each name whose files cannot be read or whose key does not belong to the certificate. Such a name keeps the certificate it had. The key is checked before the connector reads the files, since JSSE takes a wrong one without a word and then nobody can connect. The changes of the TLS settings on the Configuration page are checked in the same way (`TlsConnectors.checkKeys`) |
 | POST | `/api/leaks` | manager-gui | reloaded-context memory leak candidates. A `POST`, as in the classic manager, because the check runs a full garbage collection: it needs the token of the session and cannot be started by a link |
 | GET | `/api/resources?type={fqcn}` | manager-gui | global JNDI resources as `name:class` lines (the human readable status header the classic manager renders first is stripped) |
 | GET | `/api/diagnostics/vminfo` | manager-gui | VM info text |
 | GET | `/api/diagnostics/threaddump` | manager-gui | thread dump text |
 | GET | `/api/logs` | manager-gui | server log files (JULI): name, size, modified, detected format (text/JSON) |
-| GET | `/api/logs/file?name=&lines=&level=&search=` | manager-gui | parsed + filtered tail of one server log file: the most recent `lines` (default 500) matching records, ordered most recent first (time, level, thread, source, message, throwable), level counts. A line that is no record belongs to the record before it (a stack trace, console output); such lines are collected and joined once, and one record keeps at most 32 KiB of them at its beginning and 32 KiB at its end (8 KiB of one line), with the number of lines left out between the two, because a long run of them is common (console output) and can be written by a client that is not signed in (a login name with line breaks). Of a file, the last 16 MiB are read (`truncated` says when that is not all of it, `readBytes` and `totalBytes` how much it is). That part is held once, as its bytes, and gone through line by line; of the records only those that are sent are kept, so a request needs little more memory than the part it reads, whatever the filters are. The same holds for `/api/access-log/file` |
+| GET | `/api/logs/file?name=&lines=&level=&search=&before=&around=` | manager-gui | parsed + filtered tail of one server log file: the most recent `lines` (default 500) matching records, ordered most recent first (time, level, thread, source, message, throwable, position). `level` finds the messages of that level and of the more severe ones; a level that `java.util.logging` does not know is found by its name only. `levels` are the levels of the file, the most severe first: `name`, `count`, `value` (the number of the level, because the name is in the language of the JVM) and `atLeast` (how many messages the filter finds with it). `position` is the byte of the file at which a record begins, which stays the same while the file grows: `before` asks for the most recent matching records before such a place, `around` for the record at the place and as many before it as after it, and `older` says how many matching records there are before the ones that are sent. A line that is no record belongs to the record before it (a stack trace, console output); such lines are collected and joined once, and one record keeps at most 32 KiB of them at its beginning and 32 KiB at its end (8 KiB of one line), with the number of lines left out between the two, because a long run of them is common (console output) and can be written by a client that is not signed in (a login name with line breaks). Of a file, the last 16 MiB are read (`truncated` says when that is not all of it, `readBytes` and `totalBytes` how much it is). That part is held once, as its bytes, and gone through line by line; of the records only those that are sent are kept, so a request needs little more memory than the part it reads, whatever the filters are. The same holds for `/api/access-log/file`, and so do `position`, `before`, `around` and `older` |
 | GET | `/api/logs/download?name=` | manager-gui | the full, unfiltered raw server log file (`Content-Disposition: attachment`). A file can be read and downloaded when the list of its kind shows it: a file of the logs directory that is no log of the server (a heap dump, the log of an application, an archive), an access log asked for as a server log or the other way round, and a link that leads out of the directory are 404 |
-| GET | `/api/logs/config` | manager-gui | the logging configuration: `file` (the file the log manager was started with, which the system property `java.util.logging.config.file` names and which is `conf/logging.properties` unless another one was chosen with `CATALINA_LOGGING_CONFIG`: its `path`, whether it exists, when it was modified, its text), `liveApply` (whether the log manager of this server can read it again without a restart, with a `note` when it cannot) and `contexts` (the loggers and their levels as the server has them now) |
-| POST | `/api/logs/config/file` | manager-gui | `{"text", "modified"?}`: checks the text and writes it to `conf/logging.properties`, keeping the previous file as a backup; nothing is applied. The file is read and written the way the log manager reads it, every byte a character (ISO-8859-1), and a character that this encoding does not have is written as its `\u` escape; the file keeps the line ends it has, a symbolic link stays one (the file it leads to is written), a text that the file already has is not written and no backup is kept for it, and one save runs at a time. With `modified` (the time of the file as the client loaded it, which the page sends) a file that was changed since is not written over: 409 `FILE_CHANGED`. The answer has the new `modified`. 400 `INVALID_PROPERTIES` with every problem of the text when it would break logging (see §5.2, Logs) |
-| POST | `/api/logs/config/apply` | manager-gui | makes the log manager read the saved file again |
-| POST | `/api/logs/config/level` | manager-gui | `{"context", "name", "level"}`: sets the level of one logger of the running server; the file is not changed, so the level lasts until the configuration is applied or the server restarts. Answers the `level` and the `effectiveLevel` |
+| GET | `/api/logs/config` | manager-gui | the logging configuration: `file` (the file the log manager was started with, which the system property `java.util.logging.config.file` names and which is `conf/logging.properties` unless another one was chosen with `CATALINA_LOGGING_CONFIG`: its `path`, whether it exists, when it was modified, its text), `liveApply` (whether the log manager of this server can read it again without a restart, with a `note` when it cannot), `loggers` (the loggers of the running server and those the file names, the root logger with the empty name first; of each its `level` or `null`, the level it `inherited`, whether it is `used` yet, and whether its level is `unsaved`, which is another one than the file gives it) and `logs` (the handlers of the configuration: `id`, `type` `file`, `console` or `other`, `name`, `level`, `format`, which is the class of the formatter, and for a file the `days` it is kept, `null` for ever, and whether it is `dated`, without which it is never deleted) |
+| POST | `/api/logs/config/file` | manager-gui | `{"text", "modified"?, "apply"?}`: checks the text and writes it to `conf/logging.properties`, keeping the previous file as a backup; it is applied only with `apply`. The file is read and written the way the log manager reads it, every byte a character (ISO-8859-1), and a character that this encoding does not have is written as its `\u` escape; the file keeps the line ends it has, a symbolic link stays one (the file it leads to is written), a text that the file already has is not written and no backup is kept for it, and one save runs at a time. With `modified` (the time of the file as the client loaded it, which the page sends) a file that was changed since is not written over: 409 `FILE_CHANGED`. The answer has the new `modified`. 400 `INVALID_PROPERTIES` with every problem of the text when it would break logging (see §5.2, Logs) |
+| POST | `/api/logs/config/apply` | manager-gui | makes the running server use what the saved file says. Levels that were set and not saved are gone |
+| POST | `/api/logs/config/level` | manager-gui | `{"name", "level"}`: sets the level of a logger of the running server, in every class loader that the file configures; the empty name is the root logger, `INHERIT` takes the level away, and a logger that does not exist yet is created. The file is not changed, so the level lasts until it is saved, the file is applied or the server restarts |
+| POST | `/api/logs/config/levels` | manager-gui | writes the levels of the running server that are not in the file to the file |
+| POST | `/api/logs/config/logs` | manager-gui | `{"logs": [{"id", "level"?, "days"?, "format"?}], "modified"?}`: changes the settings of log files, saves the file and applies it. What is left out stays as it is; `days` is a whole number of at least 1, or `null` for ever. 400 `INVALID_VALUE`, 404 `LOG_NOT_FOUND`, 409 `FILE_CHANGED` |
 | GET | `/api/access-log` | manager-gui | access log files: name, size, modified, format, configured pattern, available fields. A file is a JSON log when its first line is JSON, and whatever the file is, each line is read as what it is: a line that is JSON as JSON, any other line with the pattern. (The first character of the file used to decide for all of it, and the first field of an access log line can be something that the client sent: one request with a brace there made the log of that day unreadable.) A line that begins like JSON and is none is passed over as text, in the server logs as well |
- | GET | `/api/access-log/file?name=&lines=&method=&status=&user=&session=&search=` | manager-gui | parsed + filtered tail of one access log file: records, status-class counts, method counts. The pattern of the valve becomes one regular expression per file; a line that would take the matcher too long (two values without quotes next to each other can be split in many ways, and a line that does not match in the end makes the matcher try them all, for seconds to minutes) is given up after a number of reads in proportion to its length and treated like a line that does not match; a `status` filter is a status (`404`) or its hundred (`4xx`), and anything else is 400 `INVALID_FILTER` (it used to match nothing, which looked like a log without such requests) |
+ | GET | `/api/access-log/file?name=&lines=&method=&status=&user=&session=&search=&own=&before=&around=` | manager-gui | parsed + filtered tail of one access log file: records, status-class counts, method counts. The pattern of the valve becomes one regular expression per file; a line that would take the matcher too long (two values without quotes next to each other can be split in many ways, and a line that does not match in the end makes the matcher try them all, for seconds to minutes) is given up after a number of reads in proportion to its length and treated like a line that does not match; a `status` filter is a status (`404`), its hundred (`4xx`) or `errors` for 400 and higher, and anything else is 400 `INVALID_FILTER` (it used to match nothing, which looked like a log without such requests). `own=false` leaves out the requests to this web application, in the records and in every count but `own`, which says how many they are |
  | GET | `/api/access-log/download?name=` | manager-gui | the full, unfiltered raw access log file (`Content-Disposition: attachment`) |
- | GET | `/api/users?name=` | manager-gui | configured `UserDatabase` JNDI resources (name, id, type, readonly, available, writable; `readonly` is what the file based and the database backed implementation are configured as, which for both is read-only unless `readonly="false"` is set; `available` is false while a database backed implementation cannot reach its database; `writable` says whether a change could be saved now) plus users (username, fullName, hasPassword, roles, groups, effectiveRoles), groups (groupname, description, roles, members) and roles of the selected database; the lists are made from one reading of the users and one of the groups (the members of a group are the users that name it), where every group was asked for its users and every user and group of the lists was looked up again, one at a time |
- | POST | `/api/users` | manager-gui | `{"username", "password", "fullName"?, "roles"?, "name"?}` create a user (409 when it exists); new roles are created on the fly; 400 `INVALID_VALUE` when the password or the full name contains a control character, a tab or a line break: the XML file of the database cannot hold them unchanged, and a single control character makes it unreadable at the next start; also when the password is empty or blank, here and when it is changed: an account with an empty password is open to anyone who knows its name |
- | DELETE | `/api/users/{username}?name=` | manager-gui | remove a user (404 when absent; 400 `SELF_REMOVAL` for the signed-in account) |
- | POST | `/api/users/{username}/password` | manager-gui | `{"password", "name"?}` change a user's password (stored as provided, same semantics as `tomcat-users.xml`; 400 `INVALID_VALUE` for a control character, as when creating a user) |
- | POST | `/api/users/{username}/roles` | manager-gui | `{"roles", "name"?}` replace the roles of a user (400 `SELF_LOCKOUT` when the user is the signed-in account and the new list would take away its access to this web application) |
- | POST | `/api/groups` | manager-gui | `{"groupname", "description"?, "roles"?, "name"?}` create a group (409 when it exists; 400 `INVALID_VALUE` for a control character in the description, as for a user) |
+ | GET | `/api/users?name=` | manager-gui | configured `UserDatabase` JNDI resources (name, id, type, readonly, available, writable, file; `readonly` is what the file based and the database backed implementation are configured as, which for both is read-only unless `readonly="false"` is set; `available` is false while a database backed implementation cannot reach its database; `writable` says whether a change could be saved now) plus users (username, fullName, hasPassword, self, roles, groups, effectiveRoles; `self` is the signed-in account), groups (groupname, description, roles, members) and roles (rolename, description, applications) of the selected database; `applications` are the ones that name the role in their `web.xml` and sign their users in from this database, and `otherRoles` has the roles that such applications name and the database does not have; `loaded` is false when the server could not read the file of the database again and has nobody in memory; `readablePasswords` is true when a new password is saved as it is typed; `signInOutdated` is true while people sign in with the accounts from before the resource was changed; the lists are made from one reading of the users and one of the groups (the members of a group are the users that name it), where every group was asked for its users and every user and group of the lists was looked up again, one at a time |
+ | POST | `/api/users` | manager-gui | `{"username", "password", "fullName"?, "roles"?, "groups"?, "name"?}` create a user (409 when it exists); new roles are created on the fly, groups have to be there (400 `UNKNOWN_GROUP`); 400 `INVALID_VALUE` when the password or the full name contains a control character, a tab or a line break: the XML file of the database cannot hold them unchanged, and a single control character makes it unreadable at the next start; also when the password is empty or blank, here and when it is changed: an account with an empty password is open to anyone who knows its name. The answer to a request that cannot be done because of one of its fields has the name of that `field`, here and in the rest of the requests for users, groups and roles |
+ | POST | `/api/users/{username}` | manager-gui | `{"fullName"?, "password"?, "roles"?, "groups"?, "name"?}` change what is named of a user and leave the rest, as one change: when a part of it cannot be made, none is (400 `MISSING_FIELD` when nothing is named, or a list is `null`; 400 `SELF_LOCKOUT` when the user is the signed-in account and would not have its access to this web application any more). A new password ends the sessions that the user has in this web application, except for the one of the request; the answer has their number in `sessionsEnded` |
+ | DELETE | `/api/users/{username}?name=` | manager-gui | remove a user (404 when absent; 400 `SELF_REMOVAL` for the signed-in account); ends the sessions of the user as a new password does |
+ | POST | `/api/groups` | manager-gui | `{"groupname", "description"?, "roles"?, "members"?, "name"?}` create a group (409 when it exists; 400 `UNKNOWN_GROUP_MEMBER` when a listed user does not exist; 400 `INVALID_VALUE` for a control character in the description, as for a user) |
+ | POST | `/api/groups/{groupname}` | manager-gui | `{"description"?, "roles"?, "members"?, "name"?}` change what is named of a group, as for a user (400 `SELF_LOCKOUT` when the signed-in account has its access through the group only and would lose it) |
  | DELETE | `/api/groups/{groupname}?name=` | manager-gui | remove a group and detach it from all users (400 `SELF_LOCKOUT` when the signed-in account has its access to this web application through the group only) |
- | POST | `/api/groups/{groupname}/members` | manager-gui | `{"members", "name"?}` replace the members of a group (400 `UNKNOWN_GROUP_MEMBER` when a listed user does not exist; 400 `SELF_LOCKOUT` when the signed-in account would leave a group that is its only source of access) |
- | POST | `/api/groups/{groupname}/roles` | manager-gui | `{"roles", "name"?}` replace the roles of a group (400 `SELF_LOCKOUT` as for the members) |
   | POST | `/api/roles` | manager-gui | `{"rolename", "description"?, "name"?}` create a role (409 when it exists; 400 `INVALID_VALUE` for a control character in the description, as for a user) |
+  | POST | `/api/roles/{rolename}` | manager-gui | `{"description", "name"?}` change the description of a role |
   | DELETE | `/api/roles/{rolename}?name=` | manager-gui | remove a role and detach it from all users and groups (404 when absent; 400 `SELF_ROLE_REMOVAL` when the signed-in account holds the role, directly or through a group) |
-  | GET | `/api/config/tree` | manager-gui | the live component tree below `Server`: `{"tree": {id, type, className, name, state?, self?, basic?, children[]}}`; `self: true` on the context hosting this webapp; `basic` on every valve of an engine, host or context, `true` for its basic valve (the valve that does the work of the container: the pipeline runs it last, after the valves that were added, and it cannot be removed); a context carries its `manager` (with the manager's `sessionIdGenerator`), `resources`, `loader` and `cookieProcessor` as children (a running context always has all of them); the `Server` and each context carry a single `namingResources` node (the `NamingResourcesImpl`) whose children are the JNDI entries, keyed by JNDI name — `resource`, `resourceLink` (context only), `resourceEnvRef`, `environment`, `ejb`, `localEjb`, `serviceRef`; an engine, host or context that owns a cluster carries a single `cluster` child (an inherited parent cluster is not a child) whose children are the `channel` (holding `membership`, `sender` — with a `transport` child for a replication transmitter —, `receiver` and the repeatable `interceptor` nodes), the repeatable `clusterValve`, the `clusterManager` (with its `sessionIdGenerator`), the repeatable `clusterListener` and the repeatable `listener` |
-| GET | `/api/config/node/{id}` | manager-gui | one node: `id`, `type`, `name`, `className`, `state`, `self`, `lifecycle` (whether the component supports the start/stop/restart operations: it implements `Lifecycle`, it is not the server, and it is not a part that the component it belongs to starts and stops, which a `loader`, `resources`, `namingResources` and `listener` node is), `affectsSelf` (whether a start or stop of the component would interrupt access to this web application itself — the service/engine/host/context that route it, the connector that serves it, a thread pool (`executor`) shared by that connector, the wrappers of its context and the session `manager` of its context; only a restart is allowed for it), `acceptsListener` (whether a lifecycle listener can be added), `acceptsSubRealm` (realm nodes only: whether the realm is a `CombinedRealm` and can hold sub realms), `sslEnabled` (connector nodes) / `isDefault` (SSL host config nodes), `global` (naming resources nodes: `true` for the server, `false` for a context), the bean's attributes as `properties[]` (`name`, `type`, `description` — localized from the message bundle by attribute name, see the i18n note in section 3, `writable`, `value`, and `param` for the free-form JNDI entry parameters). An attribute is `writable` when its descriptor says so, its type can be edited and the component has a method to set it; the descriptors list about a hundred attributes as writable that have none, and a change to one of those is refused like any other read-only attribute (400 `READ_ONLY`). A connector is different: it hands most of its attributes on to its protocol handler (`maxThreads`, `acceptCount`, the timeouts) and has no methods of its own for them, so its attributes are read and written by name, on the connector and through it on the handler, as the connector's MBean does; the attributes that the protocol of the connector does not have (the AJP ones on an HTTP connector) are not listed and a `children[]` summary: the nodes directly below this one, each as the tree has it and without what is below it (the whole part of the tree below the node used to be sent, so that the detail of the server was the tree once more). Every JNDI entry type lists the string parameters it has set (the `ResourceBase` property map, the RefAddr keys the JNDI factories consume) as `param` properties; a JNDI `resource` additionally lists the closed option set (RefAddr keys) of its effective first-party factory (the explicit `factory` parameter, or the factory `ResourceFactory` dispatches the type to, e.g. `javax.sql.DataSource` → `BasicDataSourceFactory`) as `param` properties |
+  | GET | `/api/config/tree` | manager-gui | the live component tree below `Server`: `{"tree": {id, ref, type, className, name, state?, self?, basic?, internal?, children[]}, "unsaved", "hasFile", "fileEdited"}`; `ref` is a mark of the component, which tells it apart from the one that has the same id later; `unsaved` says whether something was changed through this API or the Hosts page since the last save (adding or changing a servlet does not count, since no save writes it); `hasFile` says whether there is a `conf/server.xml` (a server that is embedded in a program can have none), `fileEdited` whether it was changed after it was last read or saved; `internal: true` on a listener that Tomcat installed itself; `self: true` on the context hosting this webapp; `basic` on every valve of an engine, host or context, `true` for its basic valve (the valve that does the work of the container: the pipeline runs it last, after the valves that were added, and it cannot be removed); a context carries its `manager` (with the manager's `sessionIdGenerator`), `resources`, `loader` and `cookieProcessor` as children (a running context always has all of them); the `Server` and each context carry a single `namingResources` node (the `NamingResourcesImpl`) whose children are the JNDI entries, keyed by JNDI name — `resource`, `resourceLink` (context only), `resourceEnvRef`, `environment`, `ejb`, `localEjb`, `serviceRef`; an engine, host or context that owns a cluster carries a single `cluster` child (an inherited parent cluster is not a child) whose children are the `channel` (holding `membership`, `sender` — with a `transport` child for a replication transmitter —, `receiver` and the repeatable `interceptor` nodes), the repeatable `clusterValve`, the `clusterManager` (with its `sessionIdGenerator`), the repeatable `clusterListener` and the repeatable `listener` |
+| GET | `/api/config/node/{id}` | manager-gui | one node: `id`, `type`, `name`, `className`, `state`, `self`, `lifecycle` (whether the component supports the start/stop/restart operations: it implements `Lifecycle`, it is not the server, and it is not a part that the component it belongs to starts and stops, which a `loader`, `resources`, `namingResources` and `listener` node is), `affectsSelf` (whether a start or stop of the component would interrupt access to this web application itself — the service/engine/host/context that route it, the connector that serves it, a thread pool (`executor`) shared by that connector, the wrappers of its context and the session `manager` of its context; only a restart is allowed for it), `acceptsListener` (whether a lifecycle listener can be added), `acceptsSubRealm` (realm nodes only: whether the realm is a `CombinedRealm` and can hold sub realms), `sslEnabled` (connector nodes) / `isDefault` (SSL host config nodes), `global` (naming resources nodes: `true` for the server, `false` for a context), `signInOutdated` (a user database: people still sign in with the accounts from before the resource was changed), the bean's attributes as `properties[]` (`name`, `type`, `description` — localized from the message bundle by attribute name, see the i18n note in section 3, `writable`, `value`, `default` (the value in a new instance of the class; for writable attributes of the classes of Tomcat, and not for the server, an alias or a JNDI entry), and `param` for the free-form JNDI entry parameters). An attribute is `writable` when its descriptor says so, its type can be edited and the component has a method to set it; the descriptors list about a hundred attributes as writable that have none, and a change to one of those is refused like any other read-only attribute (400 `READ_ONLY`). A connector is different: it hands most of its attributes on to its protocol handler (`maxThreads`, `acceptCount`, the timeouts) and has no methods of its own for them, so its attributes are read and written by name, on the connector and through it on the handler, as the connector's MBean does; the attributes that the protocol of the connector does not have (the AJP ones on an HTTP connector) are not listed and a `children[]` summary: the nodes directly below this one, each as the tree has it and without what is below it (the whole part of the tree below the node used to be sent, so that the detail of the server was the tree once more). Every JNDI entry type lists the string parameters it has set (the `ResourceBase` property map, the RefAddr keys the JNDI factories consume) as `param` properties; a JNDI `resource` additionally lists the closed option set (RefAddr keys) of its effective first-party factory (the explicit `factory` parameter, or the factory `ResourceFactory` dispatches the type to, e.g. `javax.sql.DataSource` → `BasicDataSourceFactory`) as `param` properties |
 | POST | `/api/config/attribute` | manager-gui | `{"id", "name", "value", "confirm"?}` — set one writable property on the live component (the change takes effect immediately); the `name` of an engine, a host, an application and a servlet and the `path` of an application are read-only (400 `READ_ONLY`): the parent, the mapper and JMX know such a component by the name it was added with, and the setter only stores a new one, so nothing would find the component under the name it then shows; the other names (`name` of a service, an executor, a JNDI entry) and `defaultHost` additionally require `confirm` to equal the name of the component as the tree shows it, as a removal does; a change of where a listening connector listens (`port`, `portOffset`, `address`) is stored and answered with the note that the connector stays where it is until Tomcat is started again (it opens its port then, and a restart of the connector keeps it open), and the tree goes on showing the connector under the port it listens on; 403 `SELF_COMPONENT` for the attributes this web application needs as they are (`name`, `path`, `privileged` and `docBase` of its own context, `available` of its own servlets); a change that is refused changes nothing: a new value for a valve is first tried on a fresh instance of its class, and when the component itself refuses a value (400 `SET_FAILED`) the previous value is put back; a component that does not take a value does not always say so (a connector given a queue length of zero, the generator of session ids given a length of one, the thread limit of a connector that uses a shared thread pool), so the value is read again after the change, and when it is what it was and not what was asked for the answer is 400 `VALUE_NOT_TAKEN` (it used to be "updated"); a change that would make an address filter valve (`RemoteCIDRValve`, `RemoteHostValve`) on the way to this web application deny the address the request comes from is undone and refused (403 `SELF_LOCKOUT`); a TLS attribute of a running, TLS enabled connector is re-validated by reloading the affected host configuration and the previous value is restored (400 `UPDATE_FAILED`) when the new value does not validate. For a JNDI entry, editing an attribute (or a `param` — an empty value removes it) is applied by removing and re-adding the entry (the `NamingContextListener` reacts to the property-change events to rebind the live JNDI environment); the previous state is restored (400 `UPDATE_FAILED`) when the re-add fails (e.g. the new JNDI name is already in use) |
- | POST | `/api/config/child` | manager-gui | `{"parent", "type", ...}` — add a `service` (created together with an engine of the same name), `host` (the name is taken in lower case, as Tomcat stores it; 409 `DUPLICATE` when the engine has a host of that name, whatever the case, and when the name or one of the `aliases` already leads to a host, as its name or as one of its aliases), `context` (the `path` is taken the way Tomcat names an application: without slashes at the end, and `/` or `/ROOT` for the root application; 409 `DUPLICATE` when the host has an application of that name, however the path was written; 400 `INVALID_PATH` for a path that does not start with `/` or contains `..`, a space, `//` or `#`, the character that stands for a slash in a folder name and marks a version; the docBase is auto-created, by default the folder the automatic deployment would deploy the application from, `ROOT` for the root application and `api#v1` for `/api/v1`), `wrapper` (a servlet: `name`, `servletClass`, `loadOnStartup`, `urlPatterns[]`; 409 `DUPLICATE` when a pattern already leads to a servlet of the application, 400 `INVALID_VALUE` when the context refuses a pattern, and then nothing is added; the answer says that an added servlet is not part of the application's `web.xml`, is gone when the application is restarted or reloaded and is not written by a save), `valve` (instantiated from `className`; an optional `attributes` object, keyed by the property names of the node detail, is applied before the valve is added, because a valve works from the moment it is in the pipeline; an address filter valve is refused on the way to this web application when it would deny the address the request comes from, which an unconfigured one always does: 403 `SELF_LOCKOUT`), `connector` (destroyed again when it does not start, so that it does not keep the port it bound), `executor`, `alias`, `realm` (any container, or a `CombinedRealm` for a sub realm; instantiated from `className`), a context sub component — `manager`, `resources`, `loader` or `cookieProcessor` (parent: a context) or `sessionIdGenerator` (parent: a manager; all instantiated from `className` and **replacing** the current instance, since a context/manager holds exactly one of each) — or `listener` (any parent whose component implements `Lifecycle`; instantiated from `className` and registered, not started); a `cluster` (parent: an engine, host or context) is instantiated from `className` (default `SimpleTcpCluster`) and attached via `setCluster`, which starts the channel and applies the cluster defaults (the addition is rolled back + 400 `START_FAILED` when it cannot start), and its sub components are added by `className` with a sensible default — `channel` (default `GroupChannel`, replacing the current one), `membership` (default `McastService`, parent: the channel), `sender` (default `ReplicationTransmitter`, parent: the channel), `receiver` (default `NioReceiver`, parent: the channel), `interceptor` (parent: the channel, repeatable), `clusterValve` (a `Valve` that is a `ClusterValve`, parent: the cluster, repeatable; 400 `INVALID_CLASS` otherwise), `deployer` (default `FarmWarDeployer`, parent: the cluster), `clusterManager` (default `DeltaManager`, parent: the cluster), `transport` (default `PooledParallelSender`, parent: the sender) and `clusterListener` (parent: the cluster, repeatable); the single-valued slots replace the current instance; structural components are started immediately and the addition rolled back when the start fails (the roll back removes the added component only: a component that holds the same name, added in the meantime, stays). Replacing the `manager`, the `loader` or the `resources` of a running context is refused (400 `CONTEXT_RUNNING` — stop the context first; they are started with the context); replacing the `manager` or `loader` of this webapp's own context is refused (403 `SELF_COMPONENT` — it would destroy the admin session / the running classes). A `sslHostConfig` (parent: a connector) optionally carries an initial `certificate` object; its `hostName` is a host name or one for the hosts of a domain (`*.example.com`, which is how Tomcat finds the configuration for a host that has none of its own); on a running connector the TLS configuration is validated and applied without a restart (400 `ADD_FAILED` + rollback otherwise); the first certificate is required for a running connector (400 `INVALID_VALUE`). A further `certificate` is added with the crypto type in the `type` field (`RSA`, `DSA`, ...); a request that says `certificate` there names no type and asks for the default one, which Tomcat only takes for the first certificate of a configuration (400 `ADD_FAILED` with its reason otherwise). A `preSharedKey` (parent: a `sslHostConfig`; the `type` field carries the child component type, since a pre-shared key has no crypto type) requires `identity` and a hexadecimal `key` (400 `MISSING_FIELD` when either is missing) and accepts an optional `digest` (`SHA256` — the default — or `SHA384`); a second key with the same identity is 409 `DUPLICATE`; on a running, TLS enabled connector the key is applied at once (400 `ADD_FAILED` + rollback when the SSL context rejects it). An `upgradeProtocol` (parent: a connector) is instantiated from `className` (default `org.apache.coyote.http2.Http2Protocol`, the only `UpgradeProtocol` shipped with Tomcat) and registered through `AbstractHttp11Protocol.addUpgradeProtocol`; a connector whose protocol handler is not the HTTP/1.1 variant does not accept one (400 `BAD_PARENT`), a class that is not an `UpgradeProtocol` is 400 `INVALID_CLASS`, a second protocol with the same name (e.g. a second `h2`) is 409 `DUPLICATE`; an upgrade protocol is only referenced when the connector is initialised, which is when Tomcat starts, so no live activation is attempted: the protocol is used once the configuration has been saved and Tomcat is started again (a restart of the connector does not read it, and the note of the add dialog says the same). A JNDI entry (`parent`: a `namingResources` node) — `resource`, `resourceLink` (refused at the server level, 400 `BAD_PARENT`), `resourceEnvRef`, `environment`, `ejb`, `localEjb` or `serviceRef` — requires `name` (400 `INVALID_NAME`) and `jndiType` (400 `MISSING_FIELD`); a `resourceLink` additionally requires `global`; a `factory` (a `resource` parameter / `resourceLink` attribute) must be loadable (400 `INVALID_CLASS`); a `params` object carries the entry's generic string parameters (the `ResourceBase` property map) for any entry type — validated against the closed option set of a first-party factory for a `resource` (the factory that is named, or the one Tomcat uses for a `javax.sql.DataSource` when none is), free-form otherwise; a JNDI name already in use is 409 `DUPLICATE`, a missing `jndiType` 400 `MISSING_FIELD`; the entry is registered and bound in the live JNDI environment at once |
+ | POST | `/api/config/attributes` | manager-gui | `{"id", "ref"?, "values": {name: value}, "confirm"?}` — set several properties of one component, under the rules of `/api/config/attribute`, each on its own: `{ok, message, id, changed[], errors: {name: reason}}`, with `ok: false` when some were refused (the others are changed), and 400 with the `errors` when all were. What is refused is tried again while another one still goes through, because some values only fit together (the `type` and the `value` of an environment entry). The `name` goes last, and `id` is the one the component has afterwards. The settings of a TLS configuration that a connector uses are set together, the connector reads them once, and when it cannot use them all of them are put back: a new certificate and its key are changed with one request. Tomcat does not notice a certificate and a key that do not belong together, and neither does this API |
+ | POST | `/api/config/child` | manager-gui | `{"parent", "type", ...}` — add a `service` (created together with an engine of the same name), `host` (the name is taken in lower case, as Tomcat stores it; 400 `INVALID_NAME` for a name, or one of the `aliases`, that no request can ask for, as in `/api/hosts`, and the same for an `alias`; 409 `DUPLICATE` when the engine has a host of that name, whatever the case, and when the name or one of the `aliases` already leads to a host, as its name or as one of its aliases), `context` (the `path` is taken the way Tomcat names an application: without slashes at the end, and `/` or `/ROOT` for the root application; 409 `DUPLICATE` when the host has an application of that name, however the path was written; 400 `INVALID_PATH` for a path that does not start with `/` or contains `..`, a space, `//` or `#`, the character that stands for a slash in a folder name and marks a version; the docBase is auto-created, by default the folder the automatic deployment would deploy the application from, `ROOT` for the root application and `api#v1` for `/api/v1`), `wrapper` (a servlet: `name`, `servletClass`, `loadOnStartup`, `urlPatterns[]`; 409 `DUPLICATE` when a pattern already leads to a servlet of the application, 400 `INVALID_VALUE` when the context refuses a pattern, and then nothing is added; the answer says that an added servlet is not part of the application's `web.xml`, is gone when the application is restarted or reloaded and is not written by a save), `valve` (instantiated from `className`; an optional `attributes` object, keyed by the property names of the node detail, is applied before the valve is added, because a valve works from the moment it is in the pipeline; an address filter valve is refused on the way to this web application when it would deny the address the request comes from, which an unconfigured one always does: 403 `SELF_LOCKOUT`), `connector` (destroyed again when it does not start, so that it does not keep the port it bound; one for AJP needs a `secret`, 400 `INVALID_VALUE` without one, since Tomcat does not start it otherwise), `executor`, `alias`, `realm` (any container, or a `CombinedRealm` for a sub realm; instantiated from `className`), a context sub component — `manager`, `resources`, `loader` or `cookieProcessor` (parent: a context) or `sessionIdGenerator` (parent: a manager; all instantiated from `className` and **replacing** the current instance, since a context/manager holds exactly one of each) — or `listener` (any parent whose component implements `Lifecycle`; instantiated from `className` and registered, not started); a `cluster` (parent: an engine, host or context) is instantiated from `className` (default `SimpleTcpCluster`) and attached via `setCluster`, which starts the channel and applies the cluster defaults (the addition is rolled back + 400 `START_FAILED` when it cannot start), and its sub components are added by `className` with a sensible default — `channel` (default `GroupChannel`, replacing the current one), `membership` (default `McastService`, parent: the channel), `sender` (default `ReplicationTransmitter`, parent: the channel), `receiver` (default `NioReceiver`, parent: the channel), `interceptor` (parent: the channel, repeatable), `clusterValve` (a `Valve` that is a `ClusterValve`, parent: the cluster, repeatable; 400 `INVALID_CLASS` otherwise), `deployer` (default `FarmWarDeployer`, parent: the cluster), `clusterManager` (default `DeltaManager`, parent: the cluster), `transport` (default `PooledParallelSender`, parent: the sender) and `clusterListener` (parent: the cluster, repeatable); the single-valued slots replace the current instance; structural components are started immediately and the addition rolled back when the start fails (the roll back removes the added component only: a component that holds the same name, added in the meantime, stays). Replacing the `manager`, the `loader` or the `resources` of a running context is refused (400 `CONTEXT_RUNNING` — stop the context first; they are started with the context); replacing the `manager` or `loader` of this webapp's own context is refused (403 `SELF_COMPONENT` — it would destroy the admin session / the running classes). A `sslHostConfig` (parent: a connector) optionally carries an initial `certificate` object; its `hostName` is a host name or one for the hosts of a domain (`*.example.com`, which is how Tomcat finds the configuration for a host that has none of its own); on a running connector the TLS configuration is validated and applied without a restart (400 `ADD_FAILED` + rollback otherwise); the first certificate is required for a running connector (400 `INVALID_VALUE`). A further `certificate` is added with the crypto type in the `type` field (`RSA`, `DSA`, ...); a request that says `certificate` there names no type and asks for the default one, which Tomcat only takes for the first certificate of a configuration (400 `ADD_FAILED` with its reason otherwise). A `preSharedKey` (parent: a `sslHostConfig`; the `type` field carries the child component type, since a pre-shared key has no crypto type) requires `identity` and a hexadecimal `key` (400 `MISSING_FIELD` when either is missing) and accepts an optional `digest` (`SHA256` — the default — or `SHA384`); a second key with the same identity is 409 `DUPLICATE`; on a running, TLS enabled connector the key is applied at once (400 `ADD_FAILED` + rollback when the SSL context rejects it). An `upgradeProtocol` (parent: a connector) is instantiated from `className` (default `org.apache.coyote.http2.Http2Protocol`, the only `UpgradeProtocol` shipped with Tomcat) and registered through `AbstractHttp11Protocol.addUpgradeProtocol`; a connector whose protocol handler is not the HTTP/1.1 variant does not accept one (400 `BAD_PARENT`), a class that is not an `UpgradeProtocol` is 400 `INVALID_CLASS`, a second protocol with the same name (e.g. a second `h2`) is 409 `DUPLICATE`; an upgrade protocol is only referenced when the connector is initialised, which is when Tomcat starts, so no live activation is attempted: the protocol is used once the configuration has been saved and Tomcat is started again (a restart of the connector does not read it, and the note of the add dialog says the same). A JNDI entry (`parent`: a `namingResources` node) — `resource`, `resourceLink` (refused at the server level, 400 `BAD_PARENT`), `resourceEnvRef`, `environment`, `ejb`, `localEjb` or `serviceRef` — requires `name` (400 `INVALID_NAME`) and `jndiType` (400 `MISSING_FIELD`); a `resourceLink` additionally requires `global`; a `factory` (a `resource` parameter / `resourceLink` attribute) must be loadable (400 `INVALID_CLASS`); a `params` object carries the entry's generic string parameters (the `ResourceBase` property map) for any entry type — validated against the closed option set of a first-party factory for a `resource` (the factory that is named, or the one Tomcat uses for a `javax.sql.DataSource` when none is), free-form otherwise; a JNDI name already in use is 409 `DUPLICATE`, a missing `jndiType` 400 `MISSING_FIELD`; the entry is registered and bound in the live JNDI environment at once |
  | DELETE | `/api/config/child` | manager-gui | `{"id", "confirm"}` — remove a component (containers are stopped recursively; a removed connector is also destroyed, which is what releases its port, and so is a removed service, with its connectors; the JNDI name of a removed JNDI entry is unbound from the live JNDI environment); `confirm` must equal the name the tree shows for the component, or its type where it has none (a listener of a class without a name), at every removal: 400 `CONFIRM_REQUIRED` otherwise; 400 `LAST_SERVICE`, 403 `SELF_COMPONENT` (what a stop is refused for, since a removal stops the component first: the service, engine, host and context that lead to this web application, the connector the request arrived on, a thread pool shared by that connector and the servlets of this web application), 400 `BASIC_COMPONENT` (the valve the tree marks as `basic`), 400 `LAST_REALM` (the container would be left without a realm, or a combined realm without a sub realm), 400 `REQUIRED_COMPONENT` (the context's `manager`/`resources`/`loader`/`cookieProcessor`, a manager's `sessionIdGenerator` and the `namingResources` node itself are required and cannot be removed; neither can the engine of a service, with or without hosts: the service does not work without it, and it is the service that is removed; and neither can the authenticator valve of a context: it is the only component that enforces the security constraints of the web application, so without it every protected resource is open to anyone; nor a lifecycle listener that Tomcat installed itself, such as `ContextConfig`, `HostConfig` or `MapperListener`: these are the listeners the configuration writer never writes, because Tomcat installs them again at the next start, and their component does not work without them), 400 `SSL_DEFAULT` and 400 `SSL_LAST_CERTIFICATE` guards apply; removing the last SSL host configuration of a running, TLS enabled connector switches it back to plain HTTP; a `cluster` (which stops the cluster and its channel) and its single-valued children (`channel`, `membership`, `sender`, `receiver`, `deployer`, `clusterManager`, `transport`, `clusterListener` and the static `member`) can be detached from their parent, but a `clusterValve` or `interceptor` has no removal API on a running cluster and is refused (400 `REMOVE_NOT_SUPPORTED`) |
   | POST | `/api/config/lifecycle` | manager-gui | `{"id", "op"}` — `start`, `stop` or `restart` one component (a restart is a stop, when the component is running, followed by a start); not every change takes effect until the affected component is restarted, so the operation makes the restart explicit; 400 `NOT_A_LIFECYCLE` when the component does not implement `Lifecycle`, 400 `INVALID_OP` for an unknown operation, 400 `START_FAILED` / `STOP_FAILED` when the component does not start (stop), 400 `SERVER_COMPONENT` for any of the three operations on the server itself (it cannot be restarted from inside: stopping it ends a standalone Tomcat, which then does not come back), 400 `DEPENDENT_COMPONENT` for any of the three on a `loader`, `resources`, `namingResources` or `listener` node (a part that is started and stopped by the component it belongs to; stopped alone it leaves a running application without its classes or its files, closes the shared resources of the server and leaves them bound, or lets the request mapping go stale), 403 `SELF_COMPONENT` for a `start` or `stop` of a component that would interrupt access to this web application itself (the service/engine/host/context that route it, the connector that serves it and the wrappers of its context) — a `restart` of such a component remains allowed: the client's connection may be interrupted during the operation, but the component is running again at the end and the client reconnects (re-logging in when the admin session was reset by the restart) |
-  | GET | `/api/config/store/preview` | manager-gui | `{"xml", "files", "restartsManager"}` — the resulting `server.xml`, the external context files that would be written (those of the web applications that were changed through this API and not saved yet; none when nothing was changed), and whether the save restarts the manager (the file of its own context is among them); read-only, the external files are captured in memory and nothing is written |
+  | GET | `/api/config/changes` | manager-gui | what was changed in the running server and is not saved yet, the oldest change first: `{"changes": [{action, type, name, parent?, id?, setting?, from?, to?, user, time}]}`. `action` is `added`, `removed` or `changed`; a change names the `setting`, its value before the first change (`from`) and now (`to`); one of them is `null` when it was or is not set, and both are missing when the value is a text that could be a secret |
+  | GET | `/api/config/store/preview` | manager-gui | `{"xml", "files", "restartsManager", "changes", "fileEdited"}` (`changes` as in `/api/config/changes`, `fileEdited` as in the tree) — the resulting `server.xml`, the external context files that would be written (those of the web applications that were changed through this API and not saved yet; none when nothing was changed), and whether the save restarts the manager (the file of its own context is among them); read-only, the external files are captured in memory and nothing is written |
  | POST | `/api/config/store` | manager-gui | persist the live state (`{ok, file, backup}`) to `conf/server.xml` of the server that this web application runs in (its base directory, also for a server that is embedded in a program; the same holds for `conf/logging.properties`): a timestamped backup of the previous `conf/server.xml` is kept and each context stays in its current location — inline in `server.xml` if defined inline, its own file otherwise. Unlike regular StoreConfig, a context that is not part of `server.xml` is only written when it was changed through this API since it was last saved: its own file is rewritten (with a backup), or, for an application that was deployed without one or whose file is inside the archive it was deployed from (where nothing can be written), a file for it is created in the configuration directory of its host, which is the one Tomcat reads first when it deploys the application. Every other application is left exactly as it is |
+ | GET | `/api/config/file` | manager-gui | the text of `conf/server.xml`, for somebody who edits the file itself: `{"path", "modified", "text"}`; 404 `FILE_MISSING` when there is none |
+ | POST | `/api/config/file` | manager-gui | `{"text", "modified"}` — write the text to `conf/server.xml`, with a timestamped backup of the previous file: `{ok, message, backup, modified}`. Nothing changes in the running server, which reads the file when it starts. Refused is a text that Tomcat could not start with (400 `INVALID_XML`, with the `line`), and one that was loaded before the file changed (409 `FILE_CHANGED`; `modified` is the time that came with the text) |
 
 Node ids are path-based: `server/service/Catalina/engine/Catalina/host/localhost/context/+manager2`.
 Each segment is the component's name, URL encoded, with a `/` written as
@@ -428,10 +427,14 @@ or to remove the entry. It can be removed, and a save leaves it out
                     "bytesReceived": 912345, "bytesSent": 8923456,
                     "processingTime": 1450, "maxTime": 480 } }
   ],
-  "apps": [ { "path": "/docs", "host": "localhost", "state": "RUNNABLE",
+  "apps": [ { "path": "/docs", "host": "localhost", "version": "",
+              "displayName": "Tomcat Documentation", "state": "running",
               "activeSessions": 7 } ]
 }
 ```
+
+The `state` of an application is `running`, `starting`, `failed` (it did
+not start) or `stopped`, as in `/api/apps`.
 
 A rate needs two samples that are about one collection period apart. A
 sample that follows the one before it by less than a quarter of the
@@ -468,73 +471,141 @@ pages print a dash for a figure that is not there.
   identity (version, host, uptime), a logout button and the theme toggle.
   The uptime goes on while the page stays open (it showed the figure of
   the moment the page was loaded). There is no search.
-- Left navigation (collapses to bottom tab bar under 900 px — slightly
-  above the old 768 px breakpoint so iPad portrait and small tablets get
-  the phone layout): Dashboard,
-  Applications, Hosts, Configuration, Users, Monitoring, Cluster,
-  Diagnostics,
-  Logs, Access log. Each item has a multi-shape 24×24 icon built from
-  small shapes (charts, app tiles, server units with LEDs/slots, a toothed
-  gear, people, an activity pulse, connected nodes, a beetle, log lines
-  and an access-log document with an arrow). Every icon uses one accent
-  hue — the associated tab colour (dashboard blue, apps violet, hosts
-  teal, configuration slate, users
-  pink, monitoring green, cluster olive, diagnostics amber, logs cyan,
-  access log indigo,
-  with lighter values in the dark theme), with a softer tint of the same
-  hue for overlapping background shapes; the active item uses that hue on
-  its label and soft background as well. The navigation is always an
-  icons-only 60 px rail (the
-  labels are kept as `aria-label`): a 220 px rail of text is too costly at
-  every width, and ten labels are not legible at phone widths. In
-  landscape viewports, hovering the rail — or landing keyboard focus in
-  it — pops the sidenav out at full width (220 px) and label over the
-  content as a `position: fixed` flyout; the content is pinned to the
-  second grid column, so the grid and the view are never resized. Portrait
-  viewports keep the rail collapsed, and the bottom tab bar is icons-only
-  as well.
+- Left navigation: links in four groups, by what somebody comes for.
+  Overview (Dashboard, Monitoring), Deployment (Applications, Hosts),
+  Troubleshooting (Logs, Access log, Diagnostics) and Server
+  (Configuration, Users, Cluster). It is a 60 px rail of icons. Under the
+  pointer it opens to 220 px over the page, with the name of every page
+  next to its icon, and it closes when the pointer leaves; a pointer that
+  only passes does not open it (100 ms). It opens for the keyboard as
+  well, as long as the focus is in it, and Escape closes it. Everything
+  in it has the same place open and closed. Its last button keeps it open
+  as a column next to the page, which is also the way to the names with a
+  finger; that choice is kept in `localStorage` (`manager2.menu`).
+  Each page has an icon of a few shapes (24×24) in a colour of its own.
+  The item of the page that is shown has that colour as its text, a faint
+  background of it, a bar at its edge, a heavier type and `aria-current`:
+  the colour alone does not say it. Each colour has at least 4.5:1 as
+  text in both themes. The items are links, so a page can be opened in
+  another tab.
+  At 900 px and below (slightly above the old 768 px breakpoint, so that
+  iPad portrait and small tablets get the phone layout) the navigation is
+  a bar at the bottom with the pages that are asked for on a phone, named:
+  Dashboard, Monitoring, Applications and Logs, and a *More* button with a
+  menu of the others.
+  An account with `manager-status` alone has the pages that it can open,
+  Dashboard, Monitoring and Cluster, and no links to others.
+- The head of a page (`pageHead`) is the same everywhere: the title, a line
+  about the page below it, and at the other end what can be done with the
+  page. On a phone the buttons are a row below both, except for the one that
+  stops the updates, which stays next to the title.
 - History-API routing (deep links work), one `index.html`, no full page
   reloads. `login.html` is the FORM-login page (see §7); it POSTs to
   `j_security_check` and redirects back to the original URL.
-- A page handler receives a `PageLifecycle` as its fourth argument. The
-  lifecycle owns the page's listeners, timers, polling and in-flight request
-  signal. The router disposes the previous lifecycle before starting the next
-  page and aborts its requests. Every navigation has a number and a view
-  element of its own: a handler that finishes after a later navigation has
-  started is disposed immediately, cannot move the navigation highlight or
-  focus, and can only write to its detached view. An address inside the
-  application that is no page starts a navigation in the same way. The
-  feature inventory and the page/module contract are in `FRONTEND.md`.
+- A page is a handler that fills the view. Every navigation starts a new
+  page with a view element of its own, also one to the page that is shown,
+  and ends the one before it (`js/page.js`). What a page starts takes the
+  signal of its end, or listens to it: its timers, its listeners and its
+  `GET` requests. So there is nothing to stop by hand, and a handler that is
+  still at work when the user goes on gets no more answers. (A handler
+  returned a cleanup, which could only run once it was done.)
+- The requests end with the page because a browser has only six connections
+  to a server: after a few slow pages the next one waited for answers that
+  nobody wanted any more. A request without an answer is given up after
+  30 s, and the page says so. A change (`POST`) is not: the server makes it
+  whether or not somebody waits, and the start of an application can take
+  minutes.
+- The user is asked before something is lost that was changed and not sent:
+  the settings of a component, the options of the logs and of the access
+  log, and the text of a file. That goes for the menu, for Back and Forward,
+  for the logout, and in the words of the browser for a reload and for
+  closing the tab. An entry of the history knows its place among the others,
+  so that *Stay* after a use of Back puts the browser back to where it was.
+  When the session has ended meanwhile, the page stays, and says to sign in
+  in another tab and to try again (the login page took its place, and the
+  text was gone).
+- An address inside the application that is no page starts a navigation in
+  the same way.
 
 ### 5.2 Pages
 
 **Dashboard** (default view)
-- KPI cards: heap used (gauge vs max), busy threads (gauge vs max) per
-  connector, total active sessions, request rate, error rate.
-- Live line charts (2 s cadence, the last 10 minutes; both are the
-  defaults of the status history, see §6): heap used /
-  committed, busy threads per connector, request rate, error rate,
-  bytes in/out per connector. The rate / bytes series are derived from
-  counter deltas, so the first sample (no baseline yet) is not plotted -
-  those charts start with the first measurable rate instead of an
-  inaccurate 0.
-- Context state strip: one dot per application (green running / red stopped
-  / grey), click-through to Applications.
+- It answers "is the server healthy" with its first line: "No problems
+  found", or what is wrong, each problem with the way to where more is
+  known (the errors in the log, Configuration, Monitoring, Diagnostics).
+  At most five problems are listed. A TLS certificate that has expired is
+  a problem. One that expires soon is a warning: the line is yellow and
+  not red when there is nothing else. An application that did not start used to be the
+  word "Stopped" at the bottom of the page. The line is worked out by the
+  server (`Health`) and is read out when it changes (`role="status"`).
+- When no new sample has come for ten seconds (the request fails, is not
+  answered, or brings nothing new) the line says that the server is not
+  responding and from when the figures are. The time while the tab was
+  hidden, the page was paused or the computer was asleep does not count.
+  A request without an answer is given up after 30 seconds, so that the
+  page comes back by itself.
+- Five figures: memory used and busy threads, both with their limit, the
+  active sessions, the requests and the errors (answers with a status of
+  400 or higher, with a link to these requests in the access log) per
+  second. On a phone they and the first line fit on the
+  first screen.
+- Four line charts of the last 10 minutes, every 2 s (both are the
+  defaults of the status history, see §6): heap used and reserved, busy
+  threads, requests and errors, bytes sent and received. The rates come
+  from the difference of two samples, so the first sample has none and is
+  not drawn as a 0. Two charts stand next to each other, four from
+  1900 px on when the window is lower than 1200 px, one below the other
+  on a phone. They are as high as the rest of the page leaves room for,
+  190 px at least (160 px where that saves the page from scrolling).
+- A button on each chart opens it in a dialog, as large as the window
+  allows. The dialog has a line for every round time (each full minute of
+  the ten), about twice as many values on the axis, the time and the values
+  of the moment that is pointed at in a box next to the mark, and a table
+  with the newest, the lowest, the average and the highest value. It goes on
+  with the updates, and says like the page that they are paused or that the
+  server is not responding. It is closed with the X in its corner, as every
+  dialog that has no actions.
+- The applications with their state and sessions, in as many columns as
+  there is room for, and how many of them run.
+- A button stops the updates and goes on with them. The server goes on
+  collecting, so nothing is missing afterwards.
 
 **Applications**
-- Table: context path (link), display name, version, state, active
-  sessions, docBase, in the order the server gives (by path, then by
-  version). There is no filter box, and the columns cannot be sorted.
-- Row actions: start / stop / reload / undeploy (confirm modal, undeploy
-  says that the files of the application are deleted and asks for typing
-  the context path), sessions.
-- Deploy wizard (modal, two tabs): *Upload* (file picker, progress
-  bar, optional version + replace; no drag-and-drop) and *From server* (path,
-  version, WAR file/dir, context config file, replace).
+- Table: the application (its display name as a link, and below it the
+  context path, with the version when it has one; the path alone when it
+  has no name), state, active sessions (the number is a link to the list of
+  them), actions, in the order the server
+  gives (by path, then by version). The columns cannot be sorted. The
+  document base is on the page of the application.
+- *Find an application* is above the table from ten applications on, and
+  leaves the ones that have every word of the text in their name, path,
+  version or state. A shorter list is seen at a glance. (The lists of hosts,
+  users, groups and roles have such a field too, from the same code,
+  `findField` in `js/ui.js`.)
+- State: running, starting, stopped, or failed to start with a link to the
+  errors in the log (`/logs?file=...&level=SEVERE`). While an action runs,
+  the state says which one.
+- Actions: *Start* or *Stop*, and *Reload*, as buttons at every size of the
+  window; *Open application* (in a new tab; of several versions only the
+  newest, which is the one that Tomcat gives to a new visitor) and
+  *Undeploy* in a *More* menu. What is not possible is shown and
+  cannot be used; for the manager itself a line below says why.
+- What is asked before an action goes by what it costs: nothing for a
+  start; a dialog for a stop and a reload, which says how many sessions
+  are interrupted; the name of the application typed for an undeploy, which
+  deletes its files.
+- Deploy dialog (two tabs): *Upload* (file picker, progress bar, optional
+  path and version, replace; no drag-and-drop) and *From server* (path,
+  version, WAR file/dir, context config file, replace). An application that
+  was deployed and did not start closes the dialog, since the list has it
+  and the way to the log. Closing the dialog, whichever way, stops an
+  upload that is under way (it went on behind the closed dialog, and the
+  application was deployed).
 - The list is asked for again every ten seconds while the tab is visible,
   and drawn again only when it has changed, so that an application that
   was stopped or deployed somewhere else shows up, and a list that has not
-  changed is left alone with whatever is open on it. After an action that
+  changed is left alone with whatever is open on it. When the server does
+  not answer, a notice says from when the list is. After an action that
   failed the list is loaded again, since the failure may come from a row
   that was out of date.
 - Detail view (route `/apps/{host}/{path}`) with tabs. The `{path}` part of
@@ -549,44 +620,158 @@ pages print a dash for a figure that is not there.
   it, it would have to be written with `%2F`, and Tomcat refuses an
   address with an encoded slash before any page or API is asked. The same
   name stands in the addresses of the API requests of the page, which
-  carry the context path as the `path` parameter. The tabs:
-  - *Overview*: state, paths, version, links.
+  carry the context path as the `path` parameter. A link above the title
+  leads back to the list. Its name, path, state and actions are above the
+  tabs, as is a notice when it did not start. The
+  tabs:
+  - *Overview*: name, path, version, host, document base, session timeout,
+    active sessions.
   - *Sessions*: table that can be sorted by id, user, creation time, last
     accessed and max inactive interval (the server also sorts by new,
     locale, used time, inactive time and TTL, which the page does not
     offer; a header is sorted by with the keyboard as well, Enter or the
-    space bar on it, and says its order to a screen reader),
-    row click opens a drawer with attributes (remove attribute, invalidate
-    session; the id of the row is the way of the keyboard to it), bulk
-    invalidate, "expire idle ≥ N minutes".
+    space bar on it, and says its order to a screen reader; on a phone,
+    where the rows are cards without headers, a list and a button above
+    them do the same, and the sessions that are ticked stay ticked),
+    row click opens a drawer with attributes (remove attribute, end the
+    session; the id of the row is the way of the keyboard to it). The
+    first 100 are shown, and a button shows 100 more. From ten sessions on
+    there is a field to find the ones of a user, or one by its id; the
+    server looks for them, among all of them. The page says that a
+    session *ends*, for what the API calls expire and invalidate. *End
+    selected* says how many are selected, and cannot be used while there
+    are none. *End unused sessions* is what the classic manager has as
+    "expire sessions with idle ≥ N minutes": a dialog says after how many
+    minutes a session ends by itself, asks for how long the sessions were
+    not used (from 5 minutes to a day, so nobody ends all of them with a
+    zero), and says how many of the sessions these are before they end.
   - *Metrics*: per-servlet table (request count, processing time, max time,
     error count, load time, class-load time), JSP stats, session manager
     stats, startup/TLD-scan times.
 
 **Hosts**
-- Table: name, aliases, appBase, state.
-- "Add host" modal with all parameters from the legacy add form
+- Table: the host with its other names, its state, its applications, the
+  folder of the applications (left out where the table is narrow; it is one
+  of the settings), and the actions. The default host is marked: requests
+  for a name that no host has come to it.
+- Applications: how many of them are running. A host runs whether its
+  applications do or not, so the ones that did not start are named, with
+  the way to the log, and so are the ones that somebody stopped (the first
+  three of each). For a host that is stopped, that is the reason, and
+  nothing is named.
+- Row actions: *Start* or *Stop*, *Settings*, *Remove*. *Settings* leads to
+  the host on the Configuration page (`/configuration?host={name}`), where
+  its aliases and all its other settings can be changed. The host of this
+  web application can neither be stopped nor removed here; a line below its
+  actions says why.
+- What is asked before an action goes by what it costs, as for an
+  application: nothing for a start; a dialog for a stop, which says how
+  many sessions are interrupted, and for the default host that other names
+  stop to work as well; the name of the host typed for a removal, which
+  keeps the files. After a start the page says when not all applications of
+  the host are running.
+- For as long as it is true: "Some changes are not saved to
+  server.xml. They are lost when Tomcat restarts.", with *Show changes*
+  and *Keep after restart*. It is the notice and the dialogs of the
+  Configuration page (`js/save.js`). A
+  button that was always there did not say whether there was anything to
+  save, and wrote the file at one click.
+- "Add host" dialog with all parameters from the legacy add form
   (name, aliases, appBase, manager, autoDeploy, deployOnStartup,
-  deployXML, unpackWARs, copyXML). With *manager* the new host gets this
+  deployXML, unpackWARs, copyXML). The three text fields have the full
+  width of the dialog, and each option is one checkbox with one text that
+  says what it does. What the server does not take is said below the field
+  that is wrong. copyXML has no effect without deployXML, and cannot
+  be chosen then. With *manager* the new host gets this
   web application, at the path it has here: an instance manages the
   applications of its own host, as the classic manager does, and the
   classic host manager gives a new host the classic manager in the same
   way.
-- Row actions: start/stop/remove (own host shown as protected, as today).
-- "Persist configuration to server.xml" button with confirmation.
+- The list is kept fresh like the one of the Applications page, with the
+  same code (`js/list.js`).
 
 **Configuration**
 - Two-pane layout (component tree card + detail card, stacked below
-  1100 px). Header: *Reload* and *Save to server.xml*.
+  1100 px), not wider than 1500 px, so that a setting and its field stay
+  next to each other. Below the header, for as long as it is true: "Some
+  changes are not saved to server.xml. They are lost when Tomcat
+  restarts.", with the buttons *Show changes* and *Keep after
+  restart*. Applying and saving are two steps: a value can be tried, and a
+  restart brings the old one back. The names of the two buttons, *Apply
+  now* and *Keep after restart*, say how long a change lasts. (They were
+  *Apply changes* and *Save to server.xml*, and which of them is needed for
+  what was not to be seen.) Every change through
+  the Configuration page or the Hosts page counts, whoever made it. It
+  is kept with the server (`Unsaved`) and not with this web application,
+  whose restart does not save anything. An added servlet does not count,
+  since no save writes it.
+- *Show changes* lists what is not saved: the component and where it is,
+  the setting with its value before and now, or that it was added or
+  removed, and who did it when. The dialog that saves shows the same
+  list, above the whole new file. A setting that was changed several
+  times is one line, from the first value to the last. A change that was
+  taken back is no change, and the notice ends when none is left. The name
+  of the setting has a line of its own, and below it: "From Off to On",
+  "Set to Off, was not set before", "Not set any more, was Off", or
+  "Changed. The value could be a password, so it is not shown." What was
+  set in a component that was added is a part of the addition. The list
+  has what was changed through this web application. What a save writes
+  differently for another reason (see `store/preview`) is only in the new
+  file.
+- The list is kept in a system property, like the mark that there are
+  changes, and system properties can be read in other places: by every
+  application, over JMX, in a dump of the memory. A value is therefore only
+  in it when it cannot be a secret: numbers, yes or no, and the settings
+  that `HARMLESS_TEXTS` in `ConfigApiServlet` names. What counts is the
+  type of the setting, not the look of the value, since a password can
+  have digits only. The options of a JNDI resource are texts for Tomcat,
+  whatever they are about, so of these "true" and "false" are shown too.
+  Of any other text the list says that it was changed. That such a text
+  has its old value again cannot be noticed, so it stays in the list until
+  the next save.
+- *Edit server.xml directly*, closed at first, below the two columns: the
+  text of `conf/server.xml`, for what the page does not offer. It is the
+  same editor as the one of `logging.properties` (`js/fileeditor.js`). The
+  file is asked for when the card is opened.
+  - Tomcat reads the file when it starts, so a saved text is not in use
+    until then. The card says so, and so does a notice at the top of the
+    page for as long as it is true, also when the file was changed with
+    another program: "server.xml was changed after Tomcat started. Restart
+    Tomcat to use these changes."
+  - *Keep after restart* writes the configuration that is in use, which
+    does not have these changes. The dialog that saves warns that they
+    would be removed from the file.
+  - A text is checked before it is written (`ServerXml.check`), since a
+    mistake would be noticed at the next start, when there is no page any
+    more to put it right on. Refused are a text that is not XML, one whose
+    outer element is not `Server`, an element without the `className` it
+    needs, and a class that the server does not have, except for a
+    `Listener` with `optional="true"`, which Tomcat does without. The error
+    stands below the text, and its line is marked. What a value means is
+    not checked, for example a port that is in use.
+  - The line ends of the file and the encoding that it names are kept. A
+    character that this encoding does not have is refused.
+  - Whether the file is the one in use is known by its digest, which is
+    kept in a system property like the unsaved changes. When the file is
+    newer than the start of Tomcat at the first look, it counts as changed.
+- `/configuration?host={name}` opens the page with that host selected. It
+  is looked for in the engine that this web application is in: another
+  service can have a host of the same name.
 - Tree: the live component tree below `Server` (services, engines,
   hosts, contexts, wrappers, valves, connectors, executors, aliases,
   listeners, realms, the context sub components (manager, resources,
   loader, cookie processor; the manager's session id generator under
    the manager), the TLS branch of a connector (SSL host
    configurations with their certificates and pre-shared keys), and the
-   upgrade protocols of a connector). Each row: a type badge, the name, a state badge
-   for lifecycle components, and a "this app" badge on the context
-   hosting this webapp. Nodes expand/collapse, from the tree as it
+   upgrade protocols of a connector). Each row: a type badge, the name, a
+  state badge when the component does not run (not repeated for the
+  parts inside it), *Not applied* when it has changes that were not
+  applied, and a "this app" badge on the context hosting this webapp.
+  A name that has no room next to its type goes below it, and is not
+  cut off. The parts that Tomcat adds itself (the basic valves and the
+  listeners that no file has) are left out: most have nothing to set,
+  and they were the greater part of the tree. A checkbox below the
+  tree shows them. Nodes expand/collapse, from the tree as it
   was loaded last (the server is not asked again for a branch); the
   `Server` node starts expanded. The tree is used with the keyboard as
   well as with the mouse: it is one stop of the Tab key, the arrow keys
@@ -598,7 +783,7 @@ pages print a dash for a figure that is not there.
   settings are shown); the arrows next to the rows are for the mouse
   and are neither a stop of the Tab key nor read out. After a removal
   the keyboard is on the row that the removed part belonged to. The row
-  whose settings are shown is not marked for the eye yet. A container only shows the realm it
+  whose settings are shown is marked. A container only shows the realm it
   owns; an inherited parent realm is not a child (the same
    comparison storeconfig uses to decide whether to write a `<Realm>`
    element). A `realm` node shows its sub realms when it is a
@@ -619,23 +804,86 @@ pages print a dash for a figure that is not there.
    transport and the interceptors) have no modeler descriptor, so their
    common knobs are exposed through an explicit attribute list (the same
    mechanism as the TLS components).
-- Detail: the class name, the component's attributes rendered as an
-  editable property list (boolean → checkbox, numeric → numeric input,
-  `String` → text input, `String[]` → comma separated input; non
-  writable attributes shown read-only) with a per-property *Apply*,
-  and a children chip row for drilling down. Changes are applied
-  immediately to the running server; writing back the current value is
-  suppressed client-side ("No changes to apply."), and so is applying
-  the empty field of an attribute that has no value (it was sent as an
-  empty text, which gave the attribute a value). The detail that is
-  shown is the one of the component that the tree marks: an answer for a
-  component that was chosen before it and that arrives later is dropped
-  (it used to replace the detail, buttons included). The attributes
-  `name`, `path` and `defaultHost` are treated as risky and require a
-  type-to-confirm. What is typed is the name of the component as the
-  tree shows it (the name of the engine for its `defaultHost`), which is
-  also what a removal asks for; the page sends it as `confirm`, and the
-  server checks it.
+- In front of each name, in the tree and in the detail, is a label with
+  the kind of the component. Its colour is the one that the page about
+  these components has in the menu (applications, hosts, users, cluster),
+  so that it is not taken for a state: green and red are only used for
+  what runs and what failed.
+- Detail: the label and the name of the component, whether it runs, one line that says what a component of that class is for
+  (`manager2.ui.class.*`), and the *Settings*. (Every attribute used to
+  be a row with its own *Apply*, all in one list in the order of the
+  descriptor, 60 of them for a connector, with descriptions that were cut
+  off.)
+  - The settings are in two columns where there is room: the name, the
+    field below it, and what it is for below that. The kinds have names in
+    plain words (*Connector*, *JNDI resources*) and not the ones of the
+    API.
+  - The settings that are changed often come first, the others are in
+    closed groups with the number of settings they hold (*Threads and
+    connections*, *Behind a proxy*, *Other settings*). Which is which is
+    in `configsettings.js`; a type that is not listed there, or that has
+    eight settings or fewer, shows all of them. From 20 settings on, a
+    search box finds one by its name or its description, in the closed
+    groups too.
+  - A setting has its name as in `server.xml`, what it is for, its field,
+    and its default where the value is another one (read from a new
+    instance of the class). The usual settings have a text of the page
+    (`manager2.ui.setting.*`), the others the one of the descriptor.
+    Booleans are checkboxes; a boolean parameter of a JNDI entry is a
+    list with *Not set*, because the factory decides then; an emptied
+    parameter is removed.
+  - A setting whose values are known is a list of them (`choicesOf` in
+    `configsettings.js`). Where Tomcat takes others too (`URIEncoding`
+    can be any character set of Java, a class can be somebody else's)
+    the last entry is *Other value...* and opens a field to type one. A list has nothing
+    but what Tomcat takes, so nothing can be set in it by mistake, and
+    nothing that Tomcat takes is out of reach.
+  - A number has a - and a + next to its field (`numberField`), which go
+    on while they are held down, and the arrow keys do the same. A step
+    is as large as is useful for the setting (`STEPS`): 1000 for a time in
+    milliseconds, 1 for a port. The buttons end at the limits that Tomcat
+    has; what is typed is checked by the server.
+  - One *Apply now* for the component, in a bar that stays in sight,
+    with the number of changes and *Undo changes*. Applied changes take
+    effect immediately, except for the settings that Tomcat reads only when
+    something starts (see below). What the server refuses stays in its
+    field, with the reason below it and the keyboard on the first one, and
+    the others are changed all the same; the bar says how many were. (A
+    message at the bottom of the page would lie over the buttons.) Writing
+    back the current value is no change, nor is the empty field of an
+    attribute without a value (it was sent as an empty text, which gave the
+    attribute a value).
+  - A setting that Tomcat reads only when something starts says so below
+    its field, for example "Used after a restart of Tomcat" at `acceptCount`,
+    and the answer to a change says what to do. A new value is stored in the
+    component at once, so without a note it would look as if it were in use.
+    The note names the smallest restart that is enough: this component, the
+    application, the cluster, or Tomcat. The list is `StartSettings`. It is
+    written by hand, because Tomcat does not say when it reads a setting:
+    neither the descriptors of the components nor JMX have it, and a program
+    that looked for it in the compiled classes found less than a third of
+    the settings on the list. So whoever changes when a component reads a setting has to
+    change the list too. The settings of components that are not a part of
+    Tomcat have no note. A
+    connector needs a restart of Tomcat for everything that it reads when it
+    opens its port, because it keeps the port open while it is stopped
+    (unless `bindOnInit` is off).
+  - What was not applied is kept while another component is shown, by the
+    mark (`ref`) of the component and not by its id: valves, connectors
+    and others are found by their position, which is that of another one
+    after a removal.
+  - What cannot be changed is not among the settings but in a closed
+    group *Information*, and the parts of the component are in another
+    (*Contains 13 parts*), as buttons for drilling down.
+  - The detail that is shown is the one of the component that the tree
+    marks: an answer for a component that was chosen before it and that
+    arrives later is dropped (it used to replace the detail, buttons
+    included).
+  - The attributes `name`, `path` and `defaultHost` are treated as risky
+    and require a type-to-confirm. What is typed is the name of the
+    component as the tree shows it (the name of the engine for its
+    `defaultHost`), which is also what a removal asks for; the page sends
+    it as `confirm`, and the server checks it.
 - *Lifecycle*: components that implement `Lifecycle` (the node detail
   reports this as `lifecycle`) show **Start** / **Stop** / **Restart**
   buttons in the detail card header, since not every change takes
@@ -668,9 +916,8 @@ pages print a dash for a figure that is not there.
   removed and given a TLS configuration like any other. Restarting such a component interrupts the
   connection mid-operation; the page then polls the server back,
   reconnects, and re-logs in when the restart reset the admin session
-  (service, engine, host or the context itself). Stop asks for
-  a plain confirmation; Restart for typing the component's display
-  name.
+  (service, engine, host or the context itself). Stop and
+  Restart ask for a plain confirmation that says what is interrupted.
 - *+ Add* (shown for nodes that can have children) opens a modal with
     the child types valid for the selected node (server → service;
     service → connector, executor; engine → host, realm, valve, cluster;
@@ -693,7 +940,16 @@ pages print a dash for a figure that is not there.
   as `acceptsListener`, since a listener's class may or may not be a
   `Lifecycle`; likewise a realm node offers the `realm` child only when
   it reports `acceptsSubRealm`, since only a `CombinedRealm` holds sub
-  realms). A `valve`, `listener` or `realm` is instantiated from the
+  realms). The class of a component is chosen from a list of the classes
+  that Tomcat has for the place (`configclasses.js`), with a line about
+  what the chosen one does; the valves are in groups, by what they are
+  for. The last entry, *Other class...*, takes the name of any class. The
+  lists are written by hand, and `TestManager2ClassLists` compares them
+  with the classes of the server: a class that Tomcat gets is offered, or
+  is named in the test with the reason why it is not. (The name of the
+  class had to be typed before, in full.) An access log is added with the
+  format `common`, because without one it writes nothing. A `valve`,
+  `listener` or `realm` is instantiated from the
   class name (public no-arg constructor, server class loader) and
   registered with the parent; unlike the structural types a `listener`
   is not started. A realm added to a container is started by the
@@ -831,10 +1087,10 @@ pages print a dash for a figure that is not there.
    valve itself; it is skipped for `usePeerAddress`, which looks at an
    address a servlet cannot see. Since an unconfigured filter denies
    everyone, the request that adds a valve can carry its settings
-   (`attributes`). The add dialog of the page does not send them yet,
-   so there the page cannot add an address filter; elsewhere a filter
-   added without settings denies the requests to its container until
-   its `allow` is set, as before.
+   (`attributes`), and the add dialog asks for the addresses (or the
+   host names) that are let in. Through the API a filter that is added
+   without settings denies the requests to its container until its
+   `allow` is set.
  - *Context sub components*: a context always holds exactly one
    `manager`, one `resources` root, one `loader` and one
    `cookieProcessor` (the defaults are created at context start), and a
@@ -921,7 +1177,7 @@ pages print a dash for a figure that is not there.
    SSL host configuration of a running, TLS enabled connector while
    other configurations remain (`SSL_DEFAULT`) and the last
    certificate of a running, TLS enabled connector (`SSL_LAST_CERTIFICATE`).
- - *Save to server.xml* fetches the preview (the resulting `server.xml`
+ - *Keep after restart* fetches the preview (the resulting `server.xml`
    plus the external context files that would be rewritten, shown in a
    wide modal) and, on confirmation (typing `server.xml`), persists the
    live state: a timestamped backup of the previous `server.xml` is
@@ -938,7 +1194,9 @@ pages print a dash for a figure that is not there.
    file gets one, which from then on takes precedence over the one in
    its archive, and whatever StoreConfig cannot write (the SameSite
    setting of a cookie processor, for one) is lost from a file nobody
-   meant to touch. Which applications were changed is remembered in a
+   meant to touch. The `secret` of an AJP connector is one of these things,
+   and a connector that has lost it does not start any more; it has no
+   public getter, so the servlet adds it to what StoreConfig writes. Which applications were changed is remembered in a
    system property, by the identity of the context objects, because it
    has to outlive this webapp: a restart of the host, the engine or the
    service restarts it too, with a new class loader, and that restart
@@ -967,37 +1225,90 @@ pages print a dash for a figure that is not there.
   configured for the server (the default `server.xml` configures the file
   based `MemoryUserDatabase` that backs `conf/tomcat-users.xml`). Databases
   are discovered through the server's global JNDI naming context; when more
-  than one is configured a selector in the header chooses which to operate
-  on (all API calls accept a `name`
-  field/parameter, and the page sends the name of the database it shows
-  with every change; with several databases a change that names none is
-  refused, 400 `USER_DATABASE_NAME_REQUIRED`, because the database that
-  is taken for a request without a name is the one of the server itself).
-- Header card: database type, `read-only` / `not writable` / `writable`
-  badge, and the JNDI name (plus id).
-- When the database is read-only a warning banner explains that
-  `readonly="false"` must be set on its `Resource` in `server.xml`, and all
-  mutation controls are disabled.
-- Users table: user name (+ full name), roles (badges; roles inherited
-  through groups shown dimmed with a `+`), groups, row actions *Roles* /
-  *Password* / *Remove* (remove asks for typing the user name). "Add user"
-  modal: user name, password, full name, roles (comma separated with
-  suggestions).
-- Groups table: group name, roles, members, row actions *Members* / *Roles* /
-  *Remove*. "Add group" modal: group name, description, roles.
-- Roles table: role name, description, the users and groups that hold the
-  role, row action *Remove* (removal asks for typing the role name and
-  detaches the role from all users and groups). "Add role" modal: role name,
-  description. Roles can also still be created implicitly when assigned to a
-  user or group; removing the last user or group that uses a role leaves the
-  (now unused) role defined, matching `UserDatabase` semantics.
-- The lists are asked for again after every change, and after a change
-  that failed as well: it may have failed because the page was out of
-  date (a user that somebody else removed). One request for them runs at
-  a time, and one that is asked for meanwhile is made when it is done.
-- Security notes: passwords are stored exactly as provided (same semantics as
-  the `password` attribute of `tomcat-users.xml`) and are never returned by
-  the API; the signed-in account cannot remove itself, nor a role it holds
+  than one is configured a choice above the lists says which one is shown
+  (all API calls accept a `name` field/parameter, and the page sends the
+  name of the database it shows with every change; with several databases
+  a change that names none is refused, 400 `USER_DATABASE_NAME_REQUIRED`,
+  because the database that is taken for a request without a name is the
+  one of the server itself). When another one is chosen the accounts of the
+  first are taken away at once: they are not to be seen under the name of
+  the other, not even when that one gives no answer.
+- Three tabs, *Users*, *Groups* and *Roles*, each with one list, and one
+  button for what the tab has: *Add user*, *Add group*, *Add role*.
+- A notice says why nothing can be changed, and what to do about it where
+  there is something: the database is read-only, as Tomcat's own is
+  (`readonly="false"` has to be added to its `Resource` in `server.xml`),
+  its file cannot be written, the server could not read the file again, or
+  the database cannot be reached. The buttons are left out then.
+- Another notice says when people do not sign in with these accounts: the
+  realm keeps the database that it has found at its start, and a change to
+  the resource on the Configuration page makes a new one. While both have
+  the same file the realm follows within some seconds, because it watches
+  the file, and nothing is said. With another file, or one that is not
+  watched, a user who is added cannot sign in and one who is removed still
+  can, until the change is saved and Tomcat is started again. The
+  Configuration page says it at the resource. What the realm uses is read
+  from the realm itself (`DatabaseRealms.isSignInOutdated`), so the notice
+  ends with what it is about. The realms are not restarted for it: a wrong
+  file name would lock everybody out at once.
+- Users: name, full name, and that somebody without a password cannot sign
+  in; the own roles, and for each group the roles that it gives (*From
+  admins: manager-gui*); the groups. Groups: name, description, roles,
+  members. Roles: name and what it is for (its description, or for the
+  roles of Tomcat's own applications a text of this page), who has it, and
+  which applications ask for it. Of more than five names the others are
+  counted.
+- *How to use this role*, below the applications of a role: a dialog with
+  the lines for the `web.xml` of an application, with the name of the role
+  in them and a button that copies them, and what to do afterwards. The
+  page cannot do it itself: the file belongs to the application, and the
+  next deployment would replace it. The button is there as well when the
+  database is read-only.
+- Every row has *Edit* and *Remove*. The own account and the roles that it
+  has cannot be removed: the button is greyed out, with the reason below
+  it.
+- One dialog for something new and one, the same, for something that is
+  there, with everything it has: a user has full name, password, roles and
+  groups, a group its description, roles and members, a role its
+  description. Roles, groups and members are chosen with checkboxes, the
+  ones that are chosen first; the roles are those of the database and those
+  that the applications ask for, each with what it is for, and a field takes
+  the name of another one. They were lists to type, separated by commas,
+  where a slip made a new role. An eye inside the password field shows what
+  was typed, and hides it again (`eyeFor` in `ui.js`).
+- What cannot be saved is said at the field that it is about. Only what was
+  changed is sent, so that a change does not undo what somebody else has
+  changed in the meantime.
+- A removal asks for typing the name. The message after a new password or a
+  removal says whether somebody was signed out of the manager for it, and
+  that sessions in other applications stay open.
+- The lists are kept up to date like those of Applications and Hosts
+  (section 6), and are asked for again after every change, also after one
+  that failed: it may have failed because the page was out of date.
+- Roles are still created when they are given to a user or group; removing
+  the last user or group that has a role leaves the role, as the
+  `UserDatabase` does.
+- Security notes: a password is saved the way the realms that use the
+  database compare it (`DatabaseRealms`): as a hash when they have a
+  credential handler for one, and as it was typed otherwise, which the
+  dialog says. It was saved as typed in every case; with a realm that
+  compares hashes nobody could sign in with it, and it could be read next to
+  the hashes of the others. A hash that is typed in as the password is not
+  recognized as one: it would be hashed again. Tomcat's default handler,
+  which compares the passwords themselves, is not asked for the text: what
+  it makes of a password has a salt in front, and it does not accept that.
+  A new password and the removal of an account end the sessions of the user
+  in this web application, once the change is saved. A session holds a name
+  and is not asked for the password again: whoever had got in with the old
+  one stayed in, and the session of a removed account would have had the
+  roles of the next one of that name. The session that makes the change
+  stays. Nobody is signed out for a change in a database that this web
+  application does not sign its users in from, where the name is somebody
+  else's. The sessions of other applications are left alone: what is lost
+  with them is not known here. With single sign-on, a session of the manager
+  that is ended takes those that belong to the same sign-in along, which is
+  how Tomcat does it.
+  Passwords are never returned by the API; the signed-in account cannot remove itself, nor a role it holds
   (directly or through a group), nor give up its own access to this web
   application: a new list of its roles, a change to the roles or the
   members of one of its groups, or the removal of such a group is
@@ -1035,45 +1346,69 @@ pages print a dash for a figure that is not there.
   failed, because such a save returns without having saved.
 
 **Monitoring**
-- CPU and memory status cards (5 s cadence): an instant snapshot from
-  `GET /api/status/system`, not a chart. The CPU card shows the system and
-  JVM process CPU load as percentage bars, plus cores, 1-minute load
-  average and live/daemon/peak thread counts; the memory card shows
-  physical memory and swap usage, the JVM heap (used / max bar, committed)
-  and non-heap usage as bars and facts, and a per-memory-pool table
-  (used, committed, max). The physical memory bar counts
-  `total - MemAvailable` as used where the kernel exposes `MemAvailable`
-  in `/proc/meminfo` (Linux since 3.14), so reclaimable caches are not
-  painted as used; elsewhere it falls back to `total - free`, and the
-  available and free figures are shown as facts under the card. The two
-  sources do not always speak of the same memory: under a memory limit (a
-  container, a systemd unit) the MBean reports the limit as the total and
-  the limit minus the usage as free, while `/proc/meminfo` still shows the
-  machine unless it is virtualised. `MemAvailable` is therefore only
-  reported when `MemTotal` of the same file agrees with the total of the
-  MBean; under a limit the bar uses `total - free`, which are both figures
-  of the limit. Values the
-  platform does not expose (CPU loads
-  before the first monitoring interval, the load average on Windows,
-  physical/swap memory on a JVM without the HotSpot management MBean)
-  render as "-".
-- Live workers table (5 s cadence): stage, processing time, bytes
-  sent/received, remote address (forwarded + actual), virtual host,
-  request line. Only *active* workers are listed — stages P (parsing,
-  blue), S (service, green) and F (finishing, amber), each with its own
-  bullet colour; R (ready), K (keep-alive) and unknown stages are idle
-  one way or another and are left out so the table stays short; the
-  header badge reports "N active · X idle".
-- Connectors table with the figures of every connector. There is no
-  history chart on this page.
+- It shows what the server is doing at this moment, every 5 s: the CPU,
+  the memory, the connectors and the requests in progress. There is no
+  history on this page, that is what the Dashboard is for. The requests
+  are last, because their number changes all the time and nothing below
+  them can jump then. From 1900 px on the page is as high as the window:
+  the CPU with the thread dump is on the left down to the end, and the
+  memory, the connectors and the requests are on the right.
+- CPU: what Tomcat uses and what the whole computer uses, as bars, with
+  the cores, the load average and the threads (now, and the most so far).
+  Below them is the thread dump, for the accounts that may see it. It is
+  taken when the page is opened and with its button, not every 5 s, since
+  it is read; another button shows it large, where it can be copied.
+- *VM information* next to the title of the page opens what the JVM says
+  about itself (how it was started, the class path, the garbage
+  collectors, the system properties), for the same accounts. It and the
+  thread dump had a tab in Diagnostics, where the thread dump was there a
+  second time.
+- Memory: the heap and the memory of the whole computer as bars, what was
+  in use after the last garbage collection (what the applications really
+  hold; the figure of the heap goes up and down with the garbage), what
+  the JVM uses outside the heap, the swap, and the areas of the memory
+  (used, committed, max).
+  A bar has one colour: a full processor or a full page cache is not an
+  error, and what is one is on the first line of the Dashboard.
+- The memory of the computer counts `total - MemAvailable` as used where
+  the kernel exposes `MemAvailable` in `/proc/meminfo` (Linux since 3.14),
+  so that caches which can be given back do not count as used; elsewhere
+  it is `total - free`. The two sources do not always speak of the same
+  memory: under a memory limit (a container, a systemd unit) the MBean
+  reports the limit as the total and the limit minus the usage as free,
+  while `/proc/meminfo` still shows the machine unless it is virtualised.
+  `MemAvailable` is therefore only reported when `MemTotal` of the same
+  file agrees with the total of the MBean; under a limit `total - free`
+  is used, which are both figures of the limit. Values the platform does
+  not expose (CPU loads before the first monitoring interval, the load
+  average on Windows, physical/swap memory on a JVM without the HotSpot
+  management MBean) are shown as "-".
+- Connectors: the busy threads of the maximum as a bar, with "None free"
+  when all are busy and "Not running" for a connector that is stopped or
+  did not start; the requests, the errors, the average and the longest
+  time, and where there is room the idle connections and the bytes. The
+  average takes the place of the sum of all processing times, which says
+  nothing without the number of requests.
+- Requests in progress: the stage, for how long, from which client (and
+  through which proxy), for which host, the bytes and the request, the
+  longest first, and how many connections are active and idle. The first
+  20 are listed and the others on demand: a server without a free thread
+  has hundreds. Listed is what a thread works on (the stages P, S and F
+  of a processor, shown as Reading, Working and Finishing), the requests
+  of this page included: without them the list of a server with nothing to
+  do is empty, and looks broken. Connections without a request (R, K and
+  ?) are not listed, nor an asynchronous request that waits, since that
+  one holds no thread. Requests over HTTP/2 cannot be listed (see
+  `/api/status/workers`), and the page says so when a connector had any.
 
 **Cluster**
-- Read-only cluster overview (10 s cadence, `GET /api/status/cluster`).
+- Read-only cluster overview (every 10 s, `GET /api/status/cluster`; it
+  can be paused and says when the server is not responding, see §6).
   Always in the navigation; an unclustered node shows an empty state.
 - Per cluster: name, class, owning container, lifecycle state and channel
   send mode; the member table lists the local member first (marked), then
-  the remote members with name, address, cleartext/secure/UDP ports and the
-  ready/suspect/failing status badge; the membership-echo ping count column
+  the remote members with address, port and the ready/suspect/failing status
+  badge (the secure and the UDP port only when a member has one); the membership-echo ping count column
   appears only when some member has a non-zero count (it is always 0 under
   static membership).
 - Membership summary: the membership service class and, for a multicast
@@ -1097,27 +1432,73 @@ pages print a dash for a figure that is not there.
   that does not count; it does not say why yet.
 
 **Diagnostics**
-- SSL: ciphers / certs / trusted certs tables per connector; "reload SSL
-  host configs" (all, or single `tlsHostName`).
+- SSL: a list of the certificates by connector, with the host name each is
+  used for, who issued it and the day on which it ends: a certificate that
+  has ended or ends soon is marked. The row opens the details
+  and the chain. The ciphers and the trusted certificates have a card for
+  each TLS host name. *Reload certificates* reads the files again, of all
+  host names or of one; open connections go on. A server without TLS has
+  one line that says so, and no button: the reload was offered, and then
+  "failed" without a reason. (The certificates were shown as the text that
+  Java prints, a wall in which nobody found the day.)
 - Memory leaks: "check now" button, list of suspect contexts.
-- JNDI resources: type filter, tree.
-- VM: VM info, thread dump (monospace viewer; it cannot be downloaded).
+- JNDI resources: name and class, read each time the tab is opened. The
+  classes in the list can be chosen from when there are several. (The
+  choices were names such as `env/ejb`, and the server compares classes:
+  each of them led to an empty list.)
 
 **Logs**
-- File selector over the JULI server log files (`catalina`, `localhost`,
-  `manager`, `host-manager`, `catalina.out`), max-lines selector (500-5000),
-  refresh and download buttons (the download saves the full, unfiltered raw
-  file of the current selection).
-- Filters: severity (the levels actually present in the file) and free-text
-  search. The filter controls are built once for a file and left alone
-  while what they depend on stays the same (the fields, levels, methods
-  and status counts of the file), so that a box that is being typed into
-  keeps the focus; when they have to be built anew the focus goes to the
-  control that had it. A file or a filter that is chosen while an answer
-  is on its way is asked for at once, and the answer to the older request
-  is not shown (this goes for the access log page as well).
-- Table: time, level (coloured badge), thread, source, message. Row click
-  opens a drawer with the full record, including the stack trace.
+- Two tabs: the log files, which the page opens with, and the logging
+  configuration. The configuration was below the lines of the log before:
+  out of sight under up to 5000 of them, and moved up into view when a
+  search left few, as if the search had opened it.
+- What the page is for: finding out what went wrong. So the message has
+  the room, what is severe stands out, and everything else keeps quiet.
+- File selector over the JULI server log files, in groups (the server
+  with `catalina`, the applications with `localhost`, `manager`,
+  `host-manager`). It begins with the newest log of the server; it was
+  whichever file had been written to last. Refresh and download icons are
+  next to it (the download saves the full, unfiltered raw file). The
+  filters follow on the same row where there is room for all of them, and
+  on the next one otherwise.
+- Filters: severity and free-text search. A level stands for itself and
+  for what is more severe, and says how many messages it finds
+  (*WARNING and above (24)*). They stay when another file is chosen, and
+  *Clear filters* takes them all away. The filter controls are built once
+  for a file and left alone while what they depend on stays the same (the
+  fields, levels, methods and status counts of the file), so that a box
+  that is being typed into keeps the focus; when they have to be built
+  anew the focus goes to the control that had it. A file or a filter that
+  is chosen while an answer is on its way is asked for at once, and the
+  answer to the older request is not shown. What is shown stays until the
+  new answer is there, and is dimmed when that takes longer than a moment;
+  an empty table with a spinner at every change made the page jump. (All
+  of this goes for the access log page as well.)
+- The line below says how much is shown, each number once. The newest 500
+  are shown first and the next 500 are added before the end of them comes
+  into view, by the place of the last one in the file: a log is written to
+  while it is read, and by number they would come twice. The rows that are
+  there are left alone (all of them were drawn again, which took almost a
+  second for 6500), and all stay on the page, so that the search of the
+  browser finds them. *Show older ones* does the same with a click, for the
+  keyboard and for when there was no answer. (A choice of 500 to 5000
+  lines asked for a decision nobody can make beforehand.)
+- Table: time, level, message, source, and on very wide screens the
+  thread. The day has a line of its own above its messages. Only SEVERE
+  and WARNING are badges, by the number of the level and not by its name.
+  Below a message with a stack trace is the line of it that names the
+  cause at the bottom, which the message often leaves out. The source is
+  the class without its package, and the method.
+- A click on a row opens a drawer with all of it: the message and the
+  stack trace in lines as long as the drawer is wide, the other values,
+  and *Copy*, which gives the text as it is in the log. The clipboard is
+  not offered to pages that came over HTTP from another computer, so there
+  is the old way for these.
+- *Show the messages around it*, where filters leave messages out: the
+  fifty before and after it, without the filters, the message itself
+  marked. *Back to the list* goes back to the filters and to the same row.
+- On a phone each message is a block, the time and the level above the
+  text, and nothing scrolls sideways.
 - Both the plain one-line format and the JSON log format
   (`org.apache.juli.JsonFormatter`) are handled; the format is detected per
   file from the first line, and a line that is not of that format is tried
@@ -1130,46 +1511,98 @@ pages print a dash for a figure that is not there.
   have brackets of its own (`Tomcat JDBC Pool Cleaner[1:2]`). A line that
   begins like a record and is still not read as one is shown as a line of
   its own, with its text.
-- The logging configuration panel of the page edits `conf/logging.properties`
-  (`/api/logs/config/*`: read, save with a backup, apply, and a quick level
-  change for one logger). *Save* checks the text before it writes it,
-  because almost any text is a properties file and the log manager only
-  finds out what it cannot use when it reads the file: at an apply, after
-  the handlers in use were closed, and at the next start of Tomcat. Refused
-  (400 `INVALID_PROPERTIES`, naming every problem of the text) are a
-  `*.level` that `java.util.logging.Level` does not parse (it stops the
-  next start: the first logger that is asked for fails), a handler of
-  `handlers` whose class the server cannot load as a log handler (it would
-  be dropped with a line on the console), a `*.handlers` that names a
-  handler which is not in `handlers` (its logger would get none), and a
-  text that defines no handler at all. The lists and the handler prefixes
-  are read the way the log manager reads them, and the file that Tomcat
-  ships with passes. *Apply* makes the saved file take effect without
-  a restart: the class loader that owns the configuration is reconfigured,
-  which closes its handlers and creates new ones, and then every other
-  class loader with loggers of its own, the one of the container classes
-  and the one of each running web application, is rewired to the new
-  handlers: its loggers below the root by the log manager
-  (`refreshLoggers`), and its root logger by the servlet, which replaces
-  the handlers of the owner that the root logger holds by the handlers the
-  owner has now. The log manager leaves the root loggers as they are, and
-  with the configuration of a server (`.handlers` names the handlers of the
-  root logger) they hold the handler objects of the owner. A closed handler
-  drops what it is given without an error, so without the second step an
-  *Apply*, even of an unchanged file, ends all logging to files until the
-  server is restarted. The loggers are listed by name, and a click on the
-  header of the names turns the order round (the header looked like one
-  that does and did nothing).
+- The logging configuration tab has options for what is changed often,
+  and the text of `conf/logging.properties` for the rest. (It used to be
+  the text alone, with a list of loggers per class loader below it: an
+  administrator had to know the syntax of the file and which of the two
+  lists a logger is in.) The tab is read when it is first opened and
+  then left alone, so that what is not saved yet is still there after a
+  look at the log files.
+  - *Log levels*: the loggers that have a level of their own, the root
+    logger (*Default*, "Applies where no other level is set") and the
+    ones that Tomcat names after a host or an application first and in
+    words; the search finds all others, and a full name that no class has
+    asked for yet can be given a level as well. A choice takes effect at
+    once and is marked *Not saved*. *Save* writes the levels that are not in the file yet, and
+    nothing else; *Undo* applies the file. The log manager keeps the
+    loggers of each class loader apart, and a level in the file counts
+    for all of them, so a level that is chosen here is set in all of
+    them too: the class loader that owns the configuration, the one of
+    the container classes and those of the running web applications. A
+    web application with a `logging.properties` of its own does not use
+    the file and is left alone.
+  - *Log file settings*: the messages (*All*, *WARNING and above*, *SEVERE
+    only*, *None*: the level of the handler), the days to keep and the
+    format of every handler in `handlers`, a file by the beginning of
+    its name. *Apply changes* saves the ones that were changed and puts
+    them to work, so it is not named like the *Apply now* of the settings
+    that a restart takes back. A log handler deletes the files that are
+    too old as soon as it is created, so fewer days than before are
+    confirmed first, with the log files they are about.
+  - *Edit the file directly*, closed at first: the text, for example for
+    a handler of another class. A text that is being changed is not
+    replaced when the file changes; the page says so, and the server
+    does not write over the newer file.
+  - The options change single lines of the file (`LoggingFile`).
+    Everything else stays as it is, with its comments and its order; a
+    new setting is put after the others of its handler, or at the end.
+  - An apply gives every logger the level that the file has for it. A
+    save that is applied would so undo the levels that were chosen and
+    not saved, whatever it is about. They are set again afterwards,
+    except for a logger whose level the new text changes.
+  - A text is checked before it is written, whichever of the three it
+    comes from, because almost any text is a properties file and the log
+    manager only finds out what it cannot use when it reads the file: at
+    an apply, after the handlers in use were closed, and at the next
+    start of Tomcat. Refused (400 `INVALID_PROPERTIES`, naming every
+    problem of the text) are a `*.level` that `java.util.logging.Level`
+    does not parse (it stops the next start: the first logger that is
+    asked for fails), a handler of `handlers` whose class the server
+    cannot load as a log handler (it would be dropped with a line on the
+    console), a `*.handlers` that names a handler which is not in
+    `handlers` (its logger would get none), and a text that defines no
+    handler at all. The lists and the handler prefixes are read the way
+    the log manager reads them, and the file that Tomcat ships with
+    passes. To apply the file makes it take effect without a restart:
+    the class loader that owns the configuration is reconfigured, which
+    closes its handlers and creates new ones, and then every other class
+    loader with loggers of its own, the one of the container classes and
+    the one of each running web application, is rewired to the new
+    handlers: its loggers below the root by the log manager
+    (`refreshLoggers`), and its root logger by the servlet, which
+    replaces the handlers of the owner that the root logger holds by the
+    handlers the owner has now, and takes away its level, so that it has
+    the one of the owner. The log manager leaves the root loggers as
+    they are, and with the configuration of a server (`.handlers` names
+    the handlers of the root logger) they hold the handler objects of
+    the owner. A closed handler drops what it is given without an error,
+    so without the second step an apply, even of an unchanged file, ends
+    all logging to files until the server is restarted.
 
 **Access log**
-- File selector over the access log files, max-lines selector, refresh and
-  download buttons (the download saves the full, unfiltered raw file of the
-  current selection).
+- The same page as for the logs, with requests in place of messages: two
+  tabs (`logpage.js`), the file, refresh and download, the line that says
+  how much is shown, older ones, the drawer, the requests around one.
+- The *Access log configuration* tab has a row for every access log of the
+  server, and for every host that has none, neither its own nor one of its
+  engine: whether it is written, its format, when a new file is started and
+  for how many days the files are kept. A host gets an access log by
+  switching it on. *Apply now* puts the settings to work at once, like
+  the Configuration page, which has all the others; the notice that they
+  are not in `server.xml` yet, with *Keep after restart*, is the one of
+  that page. Tomcat deletes the files that are too old, so fewer days than
+  before are confirmed first, with the files they are about. (`maxDays` is
+  a setting of the valve that its descriptor does not have.)
 - Filters that are shown depend on the fields the configured format
-  provides: method, status (class `1xx`-`5xx` or exact code), user, session
-  ID and free-text search. A filter is only offered when its field is part
-  of the configured format (e.g. no session-ID filter when the pattern has
-  no `%S`).
+  provides: status (*400 and higher*, or one of the classes `1xx`-`5xx`,
+  with their numbers), method, user, session ID and free-text search. A
+  filter is only offered when its field is part of the configured format
+  (e.g. no session-ID filter when the pattern has no `%S`). The *Errors*
+  of the Dashboard lead here with *400 and higher* chosen.
+- *Hide requests to this manager* is offered when the file has any. The
+  pages of this web application ask the server every few seconds, and on a
+  server with little to do there is hardly anything else in the log. It is
+  off to begin with: a failed sign-in to the manager is worth seeing.
 - The lines are read with one regular expression made from the pattern of
   the valve, and the values are read the way the valve writes them: a
   quote in a value is written as `\"`, a backslash as `\\` and what is not
@@ -1208,27 +1641,49 @@ pages print a dash for a figure that is not there.
   JSON log is decoded once, by reading the JSON (it was decoded a second
   time, as if it came from a text log). A path ends where a query begins
   (`%U%q`), and a query has no question mark, wherever it was read from.
-- Table: host, user, time, the method / path / query / protocol columns
-  (derived from `%r` when the format logs only the request line), status
-  (coloured badge), size, session ID (when logged). The raw request line
-  is not a column — it repeats the derived columns and is by far the
-  widest; it stays available in the record drawer, which a row click
-  opens with the full record.
+- Table: time, status (a badge from 400 on), size, time taken, user,
+  address, and the request as one text (method, path and query), which has
+  the room that is left; on very wide screens everything else that is
+  logged comes after it. The short columns are first because on a wide
+  screen they would be far away from the request they belong to. A column
+  without a value in any of its rows is left out. On a phone the request
+  is below its time, status and user.
+- A line that could not be read is shown as it is, in the place of the
+  request, and the page says how many there are. When nothing in the file
+  could be read, the page says why (`patternProblem`) and shows the lines;
+  they can still be searched.
 
 ### 5.3 Design system
 
-- Plain CSS with custom properties (no framework); light + dark themes
-  (system preference default, manual toggle, persisted in
-  `localStorage`).
+- Plain CSS with custom properties (no framework); light + dark themes.
+  Without a choice of the user the theme is the one of the system, on the
+  login and error pages too; the toggle of the top bar stores the other
+  one in `localStorage` (`manager2.theme`), and going back to what the
+  system has goes back to following it. `js/theme.js` puts a stored
+  choice on the root element before the page is drawn. Every colour is
+  written once, as `light-dark(light, dark)`, which the browser resolves
+  by `color-scheme` (Chrome 123, Firefox 120, Safari 17.5; what else the
+  pages use needs Firefox 124); a canvas does
+  not, so the charts read the colour back from the style of their
+  element.
 - System font stack; 12-column grid; 8 px spacing scale; single accent
   colour; states (success/warning/danger) with colour + icon (never colour
-  alone). The accent is otherwise neutral: per-tab hues are reserved for
-  the active navigation item (see §5.1) so the current section is
-  recognisable at a glance, and are never used for content.
+  alone). `TestManager2PageTheme` computes the contrast of the pairs of
+  colours that the style sheet uses, in both themes.
+- Messages at the bottom of the page: an icon by their kind and a button
+  that closes them. An error stays until it is closed; the others go away
+  after five seconds, but not while the pointer or the keyboard is on
+  them. The same message is shown once.
+- A name, a number or a file in a sentence stands out from it: bolder, in
+  the colour of the text while the words around it are softer. The texts of
+  the page are put together from their parts for this (`said`), and the
+  messages of the server have such values in brackets, which the page takes
+  for the mark (`marked`) and does not show.
 - Responsive. Phone mode below 900 px (bottom tab bar, management tables
   (applications,
   hosts, users, sessions, connectors, servlets, …) convert to stacked
-  cards, each cell labelled with its column header; kebab menus, full-width
+  cards, each cell labelled with its column header, or with the item as the
+  head of the card and its buttons as the foot; kebab menus, full-width
   forms and modals) — 900 px rather than the classic 768 px so iPad
   portrait and small tablets get it too. Independently, high-volume tables
   (server logs, access log, active workers) get the scrollable treatment —
@@ -1246,11 +1701,9 @@ pages print a dash for a figure that is not there.
   `table-layout:auto` any extra table width flows into the only wrapping
   column, keeping rows to one or two lines for information density.
    Charts re-flow to a single column; row actions move into an overflow
-   (kebab) menu; form fields and modals go full width.
-- The side navigation is an icons-only 60 px rail at all widths where it
-  is shown; in landscape viewports it pops out at full width and label on
-  hover/focus as a fixed flyout that never resizes the view (see §5.1).
-- Accessibility (the aim is WCAG 2.1 AA, which is not reached everywhere
+   (kebab) menu, except on the Applications page, whose buttons stay and
+   get the size of a finger; form fields and modals go full width.
+- Accessibility (the aim is WCAG 2.2 AA, which is not reached everywhere
   yet): semantic landmarks, a browser title for every page (what the
   page's heading calls it, then the name of the application, as the
   login and error pages have it: "Virtual hosts · Tomcat Manager"),
@@ -1268,8 +1721,8 @@ pages print a dash for a figure that is not there.
   it and every layer below it are out of reach of the keyboard and of a
   screen reader (`inert`), it is named after its title, `Esc` closes the
   layer on top and only that one, and the focus goes back to what
-  opened it; a confirmation that asks for a name marks the field as
-  wrong (`aria-invalid`) when another text was typed; when a page or a
+  opened it; a confirmation that asks for a name says so below the field
+  and marks it as wrong (`aria-invalid`) when another text was typed; when a page or a
   part of it is drawn again after an action (a list after a removal, the
   settings of a component after *Apply*), the keyboard is put back where
   it was: on the same control of the same row (a table row is known by
@@ -1283,41 +1736,75 @@ pages print a dash for a figure that is not there.
   that are tabs to a screen reader
   (a tab list, the tab that is shown, its panel) and to the keyboard
   (one stop of the Tab key, the arrow keys, Home and End along the tabs,
-  Enter or the space bar to show one); a menu of row actions with the
+  Enter or the space bar to show one); Enter in a field of a dialog, which
+  presses its main button; a menu of row actions with the
   arrow keys, whose button says whether it is open; the bar of an
   upload that says how far it is; the message of a failed sign-in read
   with the user name field, which has the focus when the login page
   comes back (`aria-describedby`); the line that says how many lines of
   a log are shown read out when a filter changes it (`role="status"`),
-  `aria-live="polite"` toasts, a text in place of each chart of the
-  Dashboard for who cannot see it (the chart is a picture named with the
-  newest, the lowest and the highest value of each of its series in the
-  window; the text is kept up to date and is not read out as it
-  changes), contrast ≥ 4.5:1.
+  `aria-live="polite"` toasts, which go away by themselves (an error after
+  ten seconds and more, by the length of its text, the others after five),
+  but not while the pointer or the keyboard is on them or the page is not
+  in view, a text in place of each chart of the
+  Dashboard for who cannot see it (the chart is a slider over its samples:
+  its text has the newest, the lowest and the highest value of each of its
+  series in the window, or the values of the sample that was gone to with
+  the arrow keys, Page Up, Page Down, Home and End; the text does not
+  change while the chart has the focus, since each new sample would be
+  read out), lines of a chart that differ in more than their colour (the
+  second one is dashed), updates of the Dashboard that can be paused,
+  contrast ≥ 4.5:1 for text and ≥ 3:1 for the border of a field
+  and the focus ring, and no movement for who asked the system for less
+  (`prefers-reduced-motion`).
 
 ## 6. Live updating
 
 - **Default transport: HTTP polling.** Dashboard 2 s (it follows the
-  period of the status history), Monitoring 5 s, Applications list 10 s,
-  Cluster 10 s; all polling pauses when `document.hidden` and resumes when
+  period of the status history), Monitoring 5 s, Applications, Hosts and
+  Users 10 s, Cluster 10 s; all polling pauses when `document.hidden` and resumes when
   the page is visible again. The intervals are constants of the page
   modules. What can be configured is the status history, with the `tickMs`
   and `windowMs` init parameters of the `StatusApi` servlet (2000 ms and
   600000 ms unless set).
+- The Dashboard, Monitoring and Cluster share `js/live.js`: the next
+  request starts when the last one is answered, so that none overtakes
+  another; a button stops
+  the updates (WCAG 2.2.2) and the line below the title says since when;
+  and when nothing has come for ten seconds, or for three periods where
+  that is longer, the page says that the server is not responding and
+  from when its figures are. They stay on the page. A part of a page is
+  only drawn again when it has changed, and the keyboard stays where it
+  was.
+- The Applications, Hosts and Users lists share `js/list.js`: the list is
+  asked for again while the tab is visible and no dialog or menu is open,
+  drawn again only when it has changed, and the keyboard stays on its row.
+  An answer that is overtaken by a later one is not shown: it can be from
+  before a change that the page has already shown. When the server does not
+  answer, a notice says from when the list is.
 - **Why not WebSockets/SSE first:** polling is proxy/LoadBalancer-safe,
   stateless, and the payload is tiny; the MBean attribute reads done per
   poll are the same ones the legacy status page did per full page load.
   A `GET /api/stream` (Server-Sent Events) endpoint is a possible
   extension; it is not implemented.
-- **Charting:** hand-written canvas module (`js/charts.js`): rolling line
-  charts with several series and an auto-scaling y-axis, and gauges. The
-  charts cannot be operated: there is no window switcher, no readout under
-  the pointer and no log scale. No external chart library.
+- **Charting:** hand-written canvas module (`js/charts.js`): line charts
+  with several series, and an axis that begins at 0 and has round values.
+  The sample under the pointer, the finger or the arrow keys is marked in
+  all charts of the page at once, and its values stand below each chart.
+  The mark goes away when the keyboard leaves the charts. The large view of
+  a chart is the same class with `large`: a finer axis with round times in
+  the time zone of the browser, and the values next to the mark.
+  Where a chart has two lines, the name of each below it is a switch with
+  an eye that hides the line. The axis is that of the lines that are left:
+  next to megabytes that are sent, the bytes that are received lie on the
+  bottom otherwise. The figures stay. A switch works for the chart and its
+  large view together, and is forgotten when the page is left, so that
+  nobody misses a line that was hidden long ago.
+  There is no window switcher and no log scale. No external chart library.
 - **Data integrity:** every sample carries `ts`. The server collects the
-  samples and retains the whole window. The Dashboard requests that window
-  once and then uses `since=` for new samples, so a poll that the page misses
-  leaves no gap in a chart. A counter that goes backwards (a connector that
-  was restarted) gives a rate of 0 instead of a negative rate.
+  samples and serves the whole window, so a poll that the page misses
+  leaves no gap in a chart. A counter that goes backwards (a connector
+  that was restarted) gives a rate of 0 instead of a negative rate.
 
 ## 7. Security
 
@@ -1338,6 +1825,10 @@ pages print a dash for a figure that is not there.
 
 - Works with any configured Realm (default file realm, JDBC, LDAP, …);
   credentials are sent once over the session, not in every request header.
+- The password field of the login page has the eye of the Users page
+  (`js/login.js`). The script and the texts it loads need no login, and the
+  page works without them. The password is hidden again when the form is
+  sent: a browser may keep what is sent in a text field.
 - The login page is rendered by `LoginServlet` (not served as a static
   resource) for three reasons:
   - it injects a `<base>` element (the `<!-- MANAGER2_BASE -->`
@@ -1508,7 +1999,9 @@ Synchronizer-token pattern, implemented in a small `CsrfFilter`
    token in an `X-CSRF-Token` request header. The SPA's `api.js` wrapper
    reads the header from the last response and attaches it automatically;
    missing or mismatched token → `403` with `error: "CSRF"` and an audit
-   log entry.
+   log entry. The wrapper then tries once more, with the token that came
+   with this answer: the session is another one when somebody has signed in
+   again in another tab.
 4. What else stands in the way of a cross-site request: the session cookie
    is `SameSite=Strict` (§7.1), so a request that another site makes the
    browser send comes without the session and ends at the login; and the
@@ -1622,7 +2115,8 @@ request was answered:
 ```
 Audit: user [admin] from [192.0.2.7]: POST /api/users (user [bob], roles [manager-status]) -> 200
 Audit: user [admin] from [192.0.2.7]: POST /api/users (user [bob], roles []) -> 409 USER_EXISTS
-Audit: user [admin] from [192.0.2.7]: POST /api/users/bob/password -> 403 CSRF
+Audit: user [admin] from [192.0.2.7]: POST /api/users/bob (password [changed], sessions ended [1]) -> 200
+Audit: user [admin] from [192.0.2.7]: POST /api/users/bob -> 403 CSRF
 Audit: user [admin] from [192.0.2.7]: DELETE /api/users/bob -> 200
 ```
 
@@ -1694,8 +2188,12 @@ modules/manager2/
     StatusHistory.java        the samples behind the Dashboard charts,
                               collected in the background
                               (/api/status/history)
+    Health.java               what is wrong with the server right now, for
+                              the first line of the Dashboard
     ClusterSnapshot.java      cluster discovery, membership + replication
                               counters -> JSON model (/api/status/cluster)
+    TlsConnectors.java        the certificates and ciphers in use, and
+                              reading the certificates again (/api/ssl/*)
     ConfigApiServlet.java     /api/config/*: the configuration editor (the
                               component tree, attributes, adding and
                               removing components, start and stop, TLS,
@@ -1705,11 +2203,18 @@ modules/manager2/
     LogParser.java            JULI text/JSON log lines, access log
                               pattern -> regex
     AccessLogSupport.java     access log field names, normalization
-    LogConfigApiServlet.java  /api/logs/config*: logger levels and
-                              conf/logging.properties
+    LogConfigApiServlet.java  /api/logs/config*: logger levels, log
+                              files and conf/logging.properties
+    LoggingFile.java          changes to single settings of
+                              logging.properties
+    ServerXml.java            the text of conf/server.xml: encoding, what
+                              keeps Tomcat from starting, and whether the
+                              file is the one in use
     UsersApiServlet.java      /api/users + /api/groups + /api/roles
                               (UserDatabase JNDI discovery,
                               user/group/role management, save)
+    DatabaseRealms.java       the realms that use a user database: how a
+                              password is saved, who asks for which role
     ApiErrorFilter.java       the errors that no servlet answers, as JSON
     AuditFilter.java          the audit log: one line per change (7.6)
     Audit.java                what a request adds to its audit line
@@ -1732,6 +2237,8 @@ modules/manager2/
     LogoutServlet.java        /logout: ends the session (POST only)
     ErrorServlet.java         /error: the 403 and 404 pages
     Html.java                 rendering of the page templates
+    Unsaved.java              the changes of the running configuration
+                              that are in no file
     Api.java, Json.java, Constants.java
     LocalStrings.properties
   src/test/java/org/apache/tomcat/manager2/
@@ -1746,12 +2253,19 @@ modules/manager2/
     TestJson.java             the JSON that the API writes
     TestLogParser.java        the log line parser
     TestUserRoles.java        the role that the users API gives out
+    TestDatabaseRealms.java   the realms that use a user database
+    TestServerXml.java        the check of a server.xml, its encoding and
+                              its line ends
     TestLogWindow.java        how a log file is gone through: line by line,
                               keeping the records that are shown
     TestStatusSnapshot.java   the status snapshot while processors and
-                              pools come and go
+                              pools come and go, and when full pools and
+                              a full heap are a problem
     TestClusterSnapshot.java  ClusterSnapshot unit tests
     TestManager2Cluster.java  live two-node static-membership cluster
+    TestManager2ClassLists.java
+                              the classes that the Configuration page
+                              offers against the ones of the server
     TestManager2Descriptions.java
                               the attribute descriptions against the
                               descriptors of the server
@@ -1779,8 +2293,8 @@ Notes:
 *persist* changes, the `UserDatabase` resource must be writable: the file
 based database defaults to read-only, so `readonly="false"` has to be added
 to its `<Resource>` definition in `server.xml` (and the server restarted).
-Until then the page still shows the current users, groups and roles, the
-mutation controls are disabled, and a banner explains what to configure.
+Until then the page still shows the current users, groups and roles, without
+the buttons to change them, and a notice says what to configure.
 
 What `readonly="false"` brings with it comes from Tomcat
 (`MemoryUserDatabaseFactory`, `MemoryUserDatabase.save()`), and the README
@@ -1820,7 +2334,7 @@ build runs with different class paths:
   is the case when these tests are run with the classes of the module on
   the class path (from an IDE, for example).
 - The other tests use classes of the module directly (`TestJson`,
-  `TestLogParser`, `TestLogWindow`, `TestUserRoles`,
+  `TestLogParser`, `TestLogWindow`, `TestUserRoles`, `TestServerXml`,
   `TestStatusSnapshot`, `TestClusterSnapshot`, `TestManager2Cluster`,
   `TestManager2Descriptions`) and run with `manager2.jar` on the class
   path.
@@ -1918,20 +2432,26 @@ The flows that the tests exercise:
    parameter names another is refused and does nothing; `ROOT` in the
    address is the application at the root of the host and `root` is not,
    unless the empty `path` parameter says so.
-5. **Hosts**: add, list (asserts the running default host
-   is reported `started: true`, not matched on the raw state name), stop,
+5. **Hosts**: add, list (the running default host, marked as such), stop,
    start and remove, each also where it cannot be done (400
    `OPERATION_FAILED`, where the host manager answers 200 and a line that
    begins with FAIL): a host that is stopped or started already, a host
    that is not there, and the host of this web application. A host that
    is called `start` or `stop` is added, stopped, started and removed
-   like any other. The save of the Hosts page writes `server.xml` and its
-   backup as the save of the Configuration page does, with the host that
-   was added in it. A new host whose name is an alias of a host, or
+   like any other. A host that was added counts as not saved until the
+   save of the configuration has written it to `server.xml`. The
+   applications of a host: one that runs, with its session, one that did
+   not start and one that was stopped, each in its place; the files are
+   there after the host is removed. `TestStartFailures` has the same for a
+   host that started before this web application, one that is added later
+   and one that is removed. Names that no request can ask for are refused
+   for a host and for an alias, here and in the configuration API, and
+   nothing is created; so is a relative folder outside of the base
+   directory. A new host whose name is an alias of a host, or
    with an alias that is the name or an alias of a host (in a list or in
    text separated by commas, in any spelling), is refused with 409
-   `DUPLICATE` and not created; a host that is there is refused as
-   before; free names are given to the new host.
+   `DUPLICATE` and not created, and so is the name of a host that is
+   there; free names are given to the new host.
 6. **Status**: `GET /api/status`, `/api/status/workers`,
    `/api/status/apps/{path}` — assert the JSON contract (key presence,
    types, connector names) rather than exact values; the request and byte
@@ -1954,24 +2474,27 @@ The flows that the tests exercise:
     is not there.
     **TLS and diagnostics**: `/api/ssl/ciphers`, `/certs` and `/trusted`
     for a connector without TLS, `/api/ssl/reload` when there is no TLS
-    configuration to read again (400 `OPERATION_FAILED`), `/api/leaks`,
+    configuration to read again (400 `NO_TLS`), `/api/leaks`,
     and the two texts of `/api/diagnostics`.
  8. **Users**: with no `UserDatabase` JNDI resource configured, `GET
     /api/users` and mutations return 404 `USER_DATABASE_MISSING`. With a
     file based `MemoryUserDatabase` registered on the global naming context
     (via `Tomcat.enableNaming()` + `ContextResource`): list (users, groups,
-     roles, `readonly`/`writable` flags), create user with roles, change
-     password, replace roles, create group, set members, replace group
-     roles, create role with description, remove role (detaching it from
-     the users that hold it), remove group/user — each verified against the
-     persisted XML file; duplicate names → 409, unknown members → 400
+     roles, `readonly`/`writable` flags), create user with roles and groups,
+     change password, roles and groups each alone, all of a user at once,
+     and none when one part of it cannot be made, create group with
+     members, change its description, members and roles, create role with
+     description, change that, remove role (detaching it from the users
+     that hold it), remove group/user — each verified against the
+     persisted XML file; the field that a refused request is about;
+     duplicate names → 409, unknown members → 400
      `UNKNOWN_GROUP_MEMBER`, unknown user/group/role → 404, self removal →
      400 `SELF_REMOVAL`; the databases are found next to a resource
      that cannot be made ready and under a name with a solidus in it,
      and no other resource of the server is made ready by the search;
-     a request that replaces a list without saying
-     what the list is changes nothing (400 `MISSING_FIELD`; an empty list
-     is how to remove all); a name of dots only or of more than 255
+     a request that does not say what to change, or has `null` for a
+     list, changes nothing (400 `MISSING_FIELD`; an empty list is how to
+     remove all); a name of dots only or of more than 255
      characters is refused (`INVALID_NAME`); a file based database that
      the server could not read again, and that is empty in memory while
      its file is not, takes no change (409 `USER_DATABASE_NOT_LOADED`)
@@ -1989,7 +2512,7 @@ The flows that the tests exercise:
      `SELF_LOCKOUT` with nothing changed (an own role list without the
      role, emptied, missing or with the role misspelt; and, once the
      role comes from a group only, other roles for that group, leaving
-     it, and removing it), while a list that keeps the role, another
+     it, from either side, and removing it), while a list that keeps the role, another
      user's roles and a change that leaves the access alone are taken;
      with two databases a change that names none is refused (400
      `USER_DATABASE_NAME_REQUIRED`) and a change for the second one
@@ -2000,13 +2523,25 @@ The flows that the tests exercise:
      change in memory and save nothing; a writable one whose database
      cannot be reached is listed as not available and rejects mutations
      with 503 `USER_DATABASE_UNAVAILABLE`; `manager-status` gets 403 on the users API.
+     With a realm that uses the database: a new user signs in, also when
+     the realm compares hashes, after which no password can be read in the
+     database; the list names the own account, the applications that ask
+     for a role and the roles that only applications know; a new password
+     and a removal end the sessions of that user and no others, and none
+     when the change could not be saved or is in another database. How a password
+     is saved for one and for several realms, wherever they are set, is
+     tested without a server (`TestDatabaseRealms`).
  9. **Logs**: list (JULI + access log files, detected format), tail with
     level / method / status / user / session / free-text filters (text and
     JSON formats, pattern driven access log fields), the raw download
     (`/api/logs/download`, `/api/access-log/download`) returns the full
     unfiltered file and rejects path traversal, and the returned
     records are asserted to be the most recent matching lines ordered from
-    most recent to least recent. A server log with 80,000 lines that are
+    most recent to least recent. A level finds the more severe ones too,
+    also by the names a German JVM writes, and an unknown level only
+    itself; `errors` finds 400 and higher; the requests to the manager can
+    be left out, in the counts as well. The records before a place and
+    around it are the right ones after the log has grown. A server log with 80,000 lines that are
     no records after a record is answered in well under ten seconds
     (joining the lines one by one took minutes), with the three records,
     the beginning and the end of the run and the number of lines left
@@ -2020,6 +2555,13 @@ The flows that the tests exercise:
     the web application logs through the new handlers of the server
     afterwards, and a line it logs is in the file that the applied
     configuration names.
+    A level that is set counts for the loggers of a web application, for
+    one that is not used yet and for the root logger, and is gone after
+    an apply; saved, it is one changed line of the file. The settings of
+    a log file are in use at once and leave the unsaved levels alone;
+    numbers of days that are none are refused. Changes to the text of
+    the file (`TestLoggingFile`): comments, lines that go on, several
+    lines with one key and the line ends stay as they are.
 10. **Deploy wizard** (checked by hand in a browser; the module has no
     browser test): the modal opens with only the
     *Upload* pane visible; *From server* shows only its pane; switching
@@ -2044,6 +2586,20 @@ The flows that the tests exercise:
     changed and read back, the AJP settings are not listed on an HTTP
     connector, and an attribute without a setter (`aliases` of a host)
     is not writable and answers 400 `READ_ONLY`;
+    several settings with one request: all changed, some refused and
+    named with their reason, all refused (400 with the reasons), a type
+    and a value that only fit together, a new name last and with its
+    confirmation, a certificate and its key on a connector that uses TLS
+    (read together, and both put back when one file is not there), and the
+    certificates of Diagnostics: what is shown of them, renewed files that
+    are used after a reload, one that cannot be read next to one that can,
+    and a key that does not belong to its certificate; the
+    default of a setting; the mark of every node of the tree, which stays
+    with a valve that moves up; the listeners Tomcat adds itself; what
+    counts as not saved, that a save ends it and a failed save does not;
+    the list of these changes: one line for a setting that was changed
+    twice, none for what was taken back, and no value of a secret, in
+    the list or in the system properties (`TestManager2ConfigStore`);
     refused changes (`TestManager2ConfigAttributes`): a network with
     an impossible mask and a pattern that does not compile leave the
     two address filter valves as they were, still valid and still
@@ -2102,7 +2658,11 @@ The flows that the tests exercise:
      `INVALID_CLASS`, alias parent → 400 `BAD_PARENT`); `store/preview`
      returns the XML without writing
     anything; `store` writes `conf/server.xml` containing the live state
-    (including a just-added alias) and keeps a timestamped backup.
+    (including a just-added alias) and keeps a timestamped backup; the text
+    of the file is written as it was typed, with a backup, unless Tomcat
+    could not start with it or the file is newer than the text, and until
+    a save or the old text the tree and the preview say that the file is
+    not the one in use.
      Unauthenticated tree request → the login page; `manager-status` →
      403; a mutation without a CSRF token → 403. The root context (empty
      path) is addressed by a bare `+` segment and displayed as `/`: its
@@ -2407,8 +2967,8 @@ disabled); high-volume tables (logs, access log, workers) scroll
 horizontally with the first column pinned (log pages: never pinned, the
 whole table scrolls) and single-line rows below 1150 px, not squeezed; tabs scroll when crowded; page-head, log and diagnostics
 controls go full width; modals show stacked full-width buttons; toasts
-appear above the bottom nav; the bottom nav keeps all ten items as icons
-only (labels as `aria-label`, active item in its per-tab hue); inputs are
+appear above the bottom nav; the bottom nav has four pages with their names
+and *More*, which is marked when the page that is shown is behind it; inputs are
 16 px at ≤480 px (no iOS
 focus zoom); the Configuration detail scrolls into view after a tree
 selection; a multi-segment deep link (e.g. an application detail) reloads

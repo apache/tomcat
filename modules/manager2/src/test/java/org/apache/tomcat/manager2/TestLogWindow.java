@@ -32,7 +32,7 @@ import org.junit.Test;
 public class TestLogWindow {
 
     private static LogsApiServlet.Lines lines(String text, int from) {
-        return new LogsApiServlet.Lines(text.getBytes(StandardCharsets.UTF_8), from);
+        return new LogsApiServlet.Lines(text.getBytes(StandardCharsets.UTF_8), from, 0);
     }
 
 
@@ -86,7 +86,8 @@ public class TestLogWindow {
      */
     @Test
     public void testWindowKeepsWhatIsShown() {
-        LogsApiServlet.Window window = new LogsApiServlet.Window(3, record -> "odd".equals(record.get("kind")));
+        LogsApiServlet.Window window = new LogsApiServlet.Window(3, null, null,
+                record -> "odd".equals(record.get("kind")));
         for (int i = 1; i <= 100000; i++) {
             Map<String, Object> record = new LinkedHashMap<>();
             record.put("number", Integer.valueOf(i));
@@ -96,6 +97,7 @@ public class TestLogWindow {
         }
         Assert.assertEquals(100000, window.total());
         Assert.assertEquals(50000, window.matched());
+        Assert.assertEquals(49997, window.older());
         List<Object> numbers = new ArrayList<>();
         for (Map<String, Object> record : window.newestFirst()) {
             numbers.add(record.get("number"));
@@ -103,11 +105,70 @@ public class TestLogWindow {
         Assert.assertEquals(List.of(Integer.valueOf(99999), Integer.valueOf(99997), Integer.valueOf(99995)), numbers);
 
         // Fewer than asked for are all there
-        LogsApiServlet.Window few = new LogsApiServlet.Window(500, record -> true);
+        LogsApiServlet.Window few = new LogsApiServlet.Window(500, null, null, record -> true);
         few.add(Map.of("number", Integer.valueOf(1)));
         few.add(Map.of("number", Integer.valueOf(2)));
         Assert.assertEquals(2, few.newestFirst().size());
         Assert.assertEquals(Integer.valueOf(2), few.newestFirst().get(0).get("number"));
+        Assert.assertEquals(0, few.older());
+    }
+
+
+    /*
+     * Each line has its place in the file, whatever part of the file is read: that is how a record is found again
+     * when the file has grown.
+     */
+    @Test
+    public void testLinesHaveTheirPlaceInTheFile() {
+        LogsApiServlet.Lines.Cursor cursor = lines("one\r\n\r\ntwo\n\nthree", 0).iterator();
+        List<Long> places = new ArrayList<>();
+        while (cursor.hasNext()) {
+            cursor.next();
+            places.add(Long.valueOf(cursor.position()));
+        }
+        Assert.assertEquals(List.of(Long.valueOf(0), Long.valueOf(7), Long.valueOf(12)), places);
+
+        // The end of the same file, read from the middle of its first line
+        cursor = new LogsApiServlet.Lines("e\r\n\r\ntwo\n\nthree".getBytes(StandardCharsets.UTF_8), 3, 2).iterator();
+        Assert.assertEquals("two", cursor.next());
+        Assert.assertEquals(7, cursor.position());
+        Assert.assertEquals("three", cursor.next());
+        Assert.assertEquals(12, cursor.position());
+    }
+
+
+    private static List<Object> window(int limit, Long before, Long around, boolean onlyTens) {
+        LogsApiServlet.Window window = new LogsApiServlet.Window(limit, before, around,
+                record -> !onlyTens || ((Long) record.get("position")).longValue() % 10 == 0);
+        for (long place = 1; place <= 100; place++) {
+            window.add(new LinkedHashMap<>(Map.of("position", Long.valueOf(place))));
+        }
+        Assert.assertEquals(100, window.total());
+        Assert.assertEquals(onlyTens ? 10 : 100, window.matched());
+        List<Object> result = new ArrayList<>();
+        window.newestFirst().forEach(record -> result.add(record.get("position")));
+        result.add("older: " + window.older());
+        return result;
+    }
+
+
+    /*
+     * The records before a place are the next ones for who has seen the most recent ones, and those around a place are
+     * what happened before and after it. The counts are those of the whole file.
+     */
+    @Test
+    public void testWindowInTheMiddleOfAFile() {
+        Assert.assertEquals("[90, 80, 70, older: 6]", window(3, Long.valueOf(100), null, true).toString());
+        Assert.assertEquals("[60, 50, 40, older: 3]", window(3, Long.valueOf(70), null, true).toString());
+        Assert.assertEquals("[20, 10, older: 0]", window(3, Long.valueOf(30), null, true).toString());
+        Assert.assertEquals("[older: 0]", window(3, Long.valueOf(10), null, true).toString());
+
+        Assert.assertEquals("[52, 51, 50, 49, 48, older: 47]", window(5, null, Long.valueOf(50), false).toString());
+        // At the ends there is less to see on one side
+        Assert.assertEquals("[4, 3, 2, 1, older: 0]", window(5, null, Long.valueOf(2), false).toString());
+        Assert.assertEquals("[100, 99, 98, 97, 96, older: 95]", window(5, null, Long.valueOf(99), false).toString());
+        // A place that no record begins at: the most recent ones
+        Assert.assertEquals("[100, 99, 98, older: 97]", window(3, null, Long.valueOf(1000), false).toString());
     }
 
 

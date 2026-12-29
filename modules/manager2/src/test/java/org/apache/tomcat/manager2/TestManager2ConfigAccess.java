@@ -76,6 +76,8 @@ public class TestManager2ConfigAccess extends Manager2ConfigTestBase {
         // A mutation without a CSRF token is rejected by the CSRF filter.
         request(client, "POST", MANAGER2 + "/api/config/attribute", null,
                 "{\"id\":\"server\",\"name\":\"port\",\"value\":8005}", 403);
+        request(client, "POST", MANAGER2 + "/api/config/attributes", null,
+                "{\"id\":\"server\",\"values\":{\"port\":8005}}", 403);
 
         client.disconnect();
     }

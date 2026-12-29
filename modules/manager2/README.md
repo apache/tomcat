@@ -8,14 +8,15 @@ single web application deployed at `/manager2` that combines:
 - **Web application management** — list, deploy (server-side path or upload),
   start, stop, reload, undeploy, and session management (list, detail,
   attributes, invalidate, expire idle sessions).
-- **Virtual host management** — list, add, start, stop, remove and persist
-  hosts. An instance manages the applications of the host it is deployed
+- **Virtual host management** — list, add, start, stop, remove and save
+  hosts, with the applications of each that are not running. An instance manages the applications of the host it is deployed
   to, like the classic manager; a host can be added with a copy of this
   web application, at the same path and with the settings it comes with
   (only local addresses are let in).
-- **Runtime monitoring** — JVM, memory and thread-pool gauges, per-connector
-  worker statistics, per-application detail, plus diagnostics (memory leaks,
-  global resources, VM info, thread dump, SSL ciphers/certificates).
+- **Runtime monitoring** — what is wrong with the server right now, charts
+  of memory, threads, requests and traffic, thread pools, per-connector
+  worker statistics, per-application detail, VM info and thread dump, plus
+  diagnostics (memory leaks, global resources, SSL ciphers/certificates).
 - **Cluster overview** — read-only live view of this node's clusters: the
   members with their addresses and state, the membership configuration
   summary and the session replication activity of the clustered
@@ -24,18 +25,22 @@ single web application deployed at `/manager2` that combines:
   (services, connectors with their TLS configurations and certificates, the
   engine, hosts and their aliases, contexts, valves, listeners, realms,
   naming resources, the cluster) with the attributes of every component.
-  An attribute is changed on the live component; components are added,
+  The usual settings come first, and several are applied together to the
+  live component; components are added,
   removed, started and stopped; and the result is written to
   `conf/server.xml` and to the context files of the applications that were
   changed, keeping the previous files as backups.
+  `conf/server.xml` can be edited as a text, too: it is checked before it
+  is written, and in use after a restart of Tomcat.
 - **Users, groups and roles** — of the `UserDatabase` resources of the
   server. Changes are saved when the database is writable.
 - **Log viewers** — the log files of the server (JULI) and the access log
   files, read into records, with filters and a download of the file as it
   is.
-- **Logging configuration** — the level of a logger at run time, and
-  `conf/logging.properties` (checked before it is written, saved with a
-  backup, applied on request).
+- **Logging configuration** — the levels of the loggers at run time, the
+  level, format and age of the log files, and `conf/logging.properties` as
+  a text (checked before it is written, saved with a backup); for the
+  access logs, the hosts that write one, its format and its age.
 
 The interface is a dependency-free JavaScript SPA (no JSPs, no build step)
 backed by a small JSON API. This module is experimental: it is not included
@@ -59,13 +64,22 @@ modules/manager2/
     StatusApiServlet.java   /api/info, /api/csrf, /api/status, /api/status/*
     StatusHistory.java      Rolling history of status samples, collected in
                             the background and served by /api/status/history
+    Health.java             What is wrong with the server right now, for
+                            the first line of the Dashboard
+    StartFailures.java      Which applications of a host did not start
+    EngineStartFailures.java  The same for every host
     StatusSnapshot.java     MBean collection for the status endpoints
     ClusterSnapshot.java    Cluster membership + replication snapshot served
                             by /api/status/cluster
+    TlsConnectors.java      Certificates and ciphers in use, reading them again
     ConfigApiServlet.java   /api/config/*: the configuration editor (the
                             component tree, attributes, adding and removing
                             components, start and stop, TLS, saving)
+    Unsaved.java            The changes of the running configuration that
+                            are in no file
     UsersApiServlet.java    /api/users/*, /api/groups/*, /api/roles/*
+    DatabaseRealms.java     The realms that use a user database: how a
+                            password is saved, who asks for which role
     LogsApiServlet.java     /api/logs and /api/access-log, each with /file
                             and /download
     LogParser.java          Reads the lines of the server logs (text and
@@ -107,8 +121,10 @@ modules/manager2/
     css/manager2.css        Design system (light/dark, responsive)
     images/                 Icon and logo
     js/*.js                 SPA (vanilla ES modules, no dependencies):
-                            config, api, i18n, format, page, router, main,
-                            ui, charts, logviewer, logconfig
+                            main, router, api, i18n, ui, live, list, names,
+                            save, charts, logpage, logviewer, logconfig,
+                            accesslogconfig; login and theme for the pages
+                            before a login
     js/pages/*.js           One module per page
     WEB-INF/web.xml         Servlets, filters, constraints, login-config
     META-INF/context.xml    Privileged context + hardened cookie processor
@@ -207,6 +223,15 @@ which come from Tomcat and not from this web application:
 Keep a copy of the file before the setting is changed, and check its
 permissions afterwards.
 
+A password is saved the way the realm that uses the database compares it. With
+the `server.xml` that comes with Tomcat that is the password itself, for
+everybody to read who may read the file; with a `<CredentialHandler>` in the
+`<Realm>` it is a hash. Enter the password on the page, not its hash: that
+would be hashed once more.
+
+A new password and the removal of an account sign the user out of the manager
+at once. Sessions in other applications stay open.
+
 The Dashboard charts are driven by `GET /api/status/history`. The web
 application collects a sample in the background (on the server utility
 executor, from deployment time because the `StatusApi` servlet is
@@ -245,14 +270,15 @@ The tests of the deployed web application:
   undeploy, deploy from a server-side WAR and by upload), sessions, hosts
   and resources
 - `TestManager2WebappStatus` — the status endpoints, the status history,
-  the workers and the cluster view of a server without a cluster
+  the problems that the Dashboard shows, the workers and the cluster view of a server without a cluster
 - `TestManager2WebappLogs`, `TestManager2WebappLogConfig` — the log viewers
   and the logging configuration
 - `TestManager2WebappUsers` — users, groups and roles, and the audit log
 - `TestManager2WebappUsersRealm` — the same page when the sign-in comes
   from the database that is edited: a new user signs in, the own account
-  is protected, and what is taken from a user who is signed in is gone at
-  his next request
+  is protected, what is taken from a user who is signed in is gone at his
+  next request, a password is saved as a hash when the realm compares
+  hashes, and a new password ends the sessions of the user
 - `TestManager2WebappMessages` — a copy that is deployed again answers with
   its own messages, not with those of the copy before it
 - `TestManager2ConfigAccess`, `...Tree`, `...Attributes`, `...Children`,
@@ -268,6 +294,8 @@ The other tests:
   server
 - `TestUserRoles` — the role that the users API gives out when two
   requests create it at the same time
+- `TestDatabaseRealms` — how a password is saved for the realms that use a
+  user database, and which applications ask for a role
 - `TestManager2Cluster` — the cluster view against a live two-node
   static-membership cluster (loopback only, CI safe)
 - `TestManager2Descriptions` — the attribute descriptions of the

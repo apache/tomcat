@@ -57,6 +57,10 @@ public class TestManager2WebappShell extends Manager2WebappTestBase {
 
         requestRaw(client, "GET", MANAGER2 + "/js/main.js", 200);
 
+        // The login page asks for the script of the theme before anybody has signed in.
+        requestRaw(client, "GET", MANAGER2 + "/js/theme.js", 200);
+        Assert.assertTrue(client.getResponseBody().contains("manager2.theme"));
+
         // The i18n endpoint is public too (the login page needs it).
         requestRaw(client, "GET", MANAGER2 + "/i18n", 200);
 
@@ -82,7 +86,7 @@ public class TestManager2WebappShell extends Manager2WebappTestBase {
         Assert.assertTrue(body.contains("\"manager2.ui.nav.dashboard\":\"Dashboard\""));
         Assert.assertTrue(body.contains("\"manager2.ui.nav.cluster\":\"Cluster\""));
         // The dynamic manager2.ui.type.* keys are served as well.
-        Assert.assertTrue(body.contains("\"manager2.ui.type.connector\":\"connector\""));
+        Assert.assertTrue(body.contains("\"manager2.ui.type.connector\":\"Connector\""));
         // Server-side-only keys are never exposed to the browser.
         Assert.assertFalse(body.contains("manager2.uploadNoFile"));
         Assert.assertFalse(body.contains("csrfFilter.invalid"));

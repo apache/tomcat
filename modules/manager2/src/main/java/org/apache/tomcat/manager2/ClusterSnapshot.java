@@ -16,6 +16,8 @@
  */
 package org.apache.tomcat.manager2;
 
+import java.net.InetAddress;
+import java.net.UnknownHostException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -164,7 +166,7 @@ public final class ClusterSnapshot {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("name", member.getName());
         if (member instanceof MemberImpl memberImpl) {
-            result.put("host", memberImpl.getHostname());
+            result.put("host", readable(memberImpl.getHostname(), member));
         } else {
             result.put("host", hostFromName(member.getName()));
         }
@@ -181,6 +183,22 @@ public final class ClusterSnapshot {
             result.put("msgs", Integer.valueOf(memberImpl.getMsgCount()));
         }
         return result;
+    }
+
+
+    /**
+     * The address of a member as a person writes it. A member that was found by the membership service, or that is
+     * given by its address, calls itself after the bytes of the address: <code>{127, 0, 0, 1}</code>.
+     */
+    private static String readable(String hostName, Member member) {
+        if (hostName != null && !hostName.startsWith("{")) {
+            return hostName;
+        }
+        try {
+            return InetAddress.getByAddress(member.getHost()).getHostAddress();
+        } catch (UnknownHostException | RuntimeException e) {
+            return hostName;
+        }
     }
 
 

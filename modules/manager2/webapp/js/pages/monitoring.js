@@ -1,412 +1,365 @@
 /*
  * Licensed to the Apache Software Foundation (ASF) under one or more
- * contributor license agreements.  See the NOTICE file distributed with
- * this work for additional information regarding copyright ownership.
- * The ASF licenses this file to You under the Apache License, Version 2.0
- * (the "License"); you may not use this file except in compliance with
- * the License.  You may obtain a copy of the License at
+ *  contributor license agreements.  See the NOTICE file distributed with
+ *  this work for additional information regarding copyright ownership.
+ *  The ASF licenses this file to You under the Apache License, Version 2.0
+ *  (the "License"); you may not use this file except in compliance with
+ *  the License.  You may obtain a copy of the License at
  *
  *      http://www.apache.org/licenses/LICENSE-2.0
  *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
  */
 
-import { get } from '../api.js';
-import { el, clear, table, formatBytes, formatMs, orDash } from '../ui.js';
+import { account, get } from '../api.js';
+import { el, busy, clear, copyButton, drawer, drawn, formatBytes, formatDuration, formatMs, iconButton, marked, orDash,
+    pageHead, requestText, table, toast } from '../ui.js';
+import { live } from '../live.js';
 import { t, numberFormatter } from '../i18n.js';
 
-const POLL_MS = 5000;
+const EVERY_MS = 5000;
 
-const STAGE_LABELS = {
-  P: 'manager2.ui.monitoring.stage.parsing',
-  S: 'manager2.ui.monitoring.stage.service',
-  F: 'manager2.ui.monitoring.stage.finishing',
-  R: 'manager2.ui.monitoring.stage.ready',
-  K: 'manager2.ui.monitoring.stage.keepAlive',
-  '?': 'manager2.ui.monitoring.stage.unknown',
+// How many requests are listed before the others are asked for: a server without a free thread has hundreds.
+const REQUESTS_FIRST = 20;
+
+const whole = (value) => numberFormatter({ maximumFractionDigits: 0 }).format(value);
+
+function percent(part) {
+  if (part === null || part === undefined) return '-';
+  return part > 0 && part < 0.01 ? t('manager2.ui.monitoring.belowOnePercent') : whole(part * 100) + ' %';
+}
+
+/** How long a request has been running: to a tenth of a second, and from a minute on to a second. */
+function runningFor(ms) {
+  if (ms === null || ms === undefined || ms < 1000) return formatMs(ms);
+  if (ms >= 3600000) return formatDuration(ms);
+  const seconds = Math.floor(ms / 1000);
+  if (seconds >= 60) return formatDuration(ms) + (seconds % 60 > 0 ? ' ' + whole(seconds % 60) + ' s' : '');
+  return numberFormatter({ minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(ms / 1000) + ' s';
+}
+
+const usedOf = (used, total) => (total > 0
+    ? t('manager2.ui.monitoring.usedOf', formatBytes(used), formatBytes(total)) : formatBytes(used));
+
+/** A bar with its name and its value. Without a limit there is no bar. */
+function meter(label) {
+  const value = el('span', { class: 'sys-value' }, '-');
+  const fill = el('div', {});
+  const bar = el('div', { class: 'progress' }, fill);
+  return {
+    node: el('div', { class: 'sys-metric' },
+        el('div', { class: 'sys-metric-head' }, el('span', { class: 'sys-label' }, label), value), bar),
+    show(text, part) {
+      value.textContent = text;
+      bar.hidden = part === null || part === undefined;
+      fill.style.width = Math.min(100, Math.max(0, (part || 0) * 100)) + '%';
+    },
+  };
+}
+
+/** A figure with its name, and a line about it where it needs one. */
+function fact(label) {
+  const value = el('span', { class: 'sys-fact-value' }, '-');
+  const note = el('span', { class: 'sys-fact-note' });
+  return {
+    node: el('div', { class: 'sys-fact' }, el('span', { class: 'sys-fact-label' }, label), value, note),
+    show(text, more = '') {
+      value.textContent = text;
+      note.textContent = more;
+    },
+  };
+}
+
+const nodesOf = (parts) => Object.values(parts).map((part) => part.node);
+
+// ============================ Connectors ===============================
+
+/** How many threads of a connector are busy, and whether there is one left for the next request. */
+function threadsCell({ running, threads }) {
+  if (running === false) return el('span', { class: 'muted' }, t('manager2.ui.monitoring.notRunning'));
+  const { busy, max } = threads;
+  if (busy === null || !(max > 0)) return orDash(busy);
+  const full = busy >= max;
+  return el('div', { class: 'thread-use' },
+      el('div', { class: 'progress' + (full ? ' danger' : ''), 'aria-hidden': 'true' },
+          el('div', { style: 'width:' + Math.min(100, busy / max * 100) + '%' })),
+      el('span', {}, t('manager2.ui.monitoring.usedOf', whole(busy), whole(max))),
+      full ? el('span', { class: 'badge danger' }, t('manager2.ui.monitoring.noneFree')) : null);
+}
+
+function connectorColumns() {
+  const counted = (value) => (c) => (c.requests ? value(c.requests) : '-');
+  return [
+    { key: 'name', label: t('manager2.ui.monitoring.col.connector'), short: true, place: 'name',
+      render: (c) => el('strong', {}, c.name) },
+    { key: 'threads', label: t('manager2.ui.monitoring.col.busyThreads'), place: 'threads', render: threadsCell },
+    { key: 'keepAlive', label: t('manager2.ui.monitoring.col.idleConnections'), numeric: true, extra: true,
+      render: (c) => (c.running === false ? '-' : whole(c.threads.keepAlive)) },
+    { key: 'requests', label: t('manager2.ui.monitoring.col.requests'), numeric: true,
+      render: counted((r) => whole(r.count)) },
+    { key: 'errors', label: t('manager2.ui.monitoring.col.errors'), numeric: true,
+      render: counted((r) => whole(r.errors)) },
+    { key: 'average', label: t('manager2.ui.monitoring.col.averageTime'), numeric: true,
+      render: counted((r) => formatMs(Math.round(r.processingTime / r.count))) },
+    { key: 'longest', label: t('manager2.ui.monitoring.col.longestTime'), numeric: true,
+      render: counted((r) => (r.count > 0 ? formatMs(r.maxTime) : '-')) },
+    { key: 'received', label: t('manager2.ui.monitoring.col.received'), numeric: true, extra: true,
+      render: counted((r) => formatBytes(r.bytesReceived)) },
+    { key: 'sent', label: t('manager2.ui.monitoring.col.sent'), numeric: true, extra: true,
+      render: counted((r) => formatBytes(r.bytesSent)) },
+  ];
+}
+
+// ============================ Requests =================================
+
+// What the server is doing for a request: P reads it, S has an application at work on it, F has the end of it left.
+// The others (R, K and ?) are connections without a request, and so is one without an address: it ended while the
+// server was asked about it.
+const STAGES = {
+  P: ['info', 'manager2.ui.monitoring.stage.reading'],
+  S: ['ok', 'manager2.ui.monitoring.stage.working'],
+  F: ['warn', 'manager2.ui.monitoring.stage.finishing'],
 };
+const inProgress = ({ stage, uri }) => stage === 'P' || ((stage === 'S' || stage === 'F') && Boolean(uri));
 
-// Ready, keep-alive and unknown sockets are idle for the purpose of this
-// table. Only sockets doing actual work are shown.
-const ACTIVE_STAGES = new Set(['P', 'S', 'F']);
-const STAGE_BADGES = { P: 'info', S: 'ok', F: 'warn' };
-
-function pctText(fraction) {
-  const number = Number(fraction);
-  if (fraction === null || fraction === undefined || !Number.isFinite(number)) return '-';
-  return numberFormatter({ minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(number * 100) + ' %';
-}
-
-function updateUsageBar(bar, fraction) {
-  const number = Number(fraction);
-  const available = fraction !== null && fraction !== undefined && Number.isFinite(number);
-  const percent = available ? Math.min(100, Math.max(0, number * 100)) : null;
-  if (percent === null) bar.removeAttribute('aria-valuenow');
-  else bar.setAttribute('aria-valuenow', String(percent));
-  const fill = bar.firstChild;
-  if (fill) fill.style.width = percent === null ? '0%' : percent + '%';
-  bar.classList.toggle('danger', available && number >= 0.9);
-  bar.classList.toggle('warn', available && number >= 0.75 && number < 0.9);
-}
-
-function usageBar(fraction, label) {
-  const bar = el('div', {
-    class: 'progress',
-    role: 'progressbar',
-    'aria-label': label,
-    'aria-valuemin': '0',
-    'aria-valuemax': '100',
-  }, el('div'));
-  updateUsageBar(bar, fraction);
-  return bar;
-}
-
-function metric(label, value, fraction) {
-  return el('div', { class: 'sys-metric' },
-      el('div', { class: 'sys-metric-head' },
-          el('span', { class: 'sys-label' }, label),
-          el('span', { class: 'sys-value' }, value)),
-      usageBar(fraction, label));
-}
-
-function fact(label, value) {
-  return el('div', { class: 'sys-fact' },
-      el('span', { class: 'sys-fact-label' }, label),
-      el('span', { class: 'sys-fact-value' }, value === null || value === undefined ? '-' : String(value)));
-}
-
-function decimal(value, digits) {
-  const number = Number(value);
-  if (value === null || value === undefined || !Number.isFinite(number)) return '-';
-  return numberFormatter({ minimumFractionDigits: digits, maximumFractionDigits: digits }).format(number);
-}
-
-const cpuViews = new WeakMap();
-const memoryViews = new WeakMap();
-
-function setMetric(node, value, fraction) {
-  const valueNode = node.querySelector('.sys-value');
-  if (valueNode) valueNode.textContent = value;
-  const bar = node.querySelector('.progress');
-  if (bar) updateUsageBar(bar, fraction);
-}
-
-function setFact(node, value) {
-  const valueNode = node.querySelector('.sys-fact-value');
-  if (valueNode) valueNode.textContent = value === null || value === undefined ? '-' : String(value);
-}
-
-function renderCpu(body, cpu) {
-  if (!cpu) {
-    cpuViews.delete(body);
-    clear(body);
-    body.append(el('div', { class: 'empty' }, t('manager2.ui.monitoring.notAvailable')));
-    return;
+/** Where a request comes from. A proxy in between says for whom it asks. */
+function clientCell({ remoteAddr, remoteAddrForwarded }) {
+  if (!remoteAddrForwarded || !remoteAddr || remoteAddrForwarded === remoteAddr) {
+    return orDash(remoteAddrForwarded || remoteAddr);
   }
-  let view = cpuViews.get(body);
-  if (!view) {
-    const systemMetric = metric(t('manager2.ui.monitoring.systemCpu'), '-', null);
-    const processMetric = metric(t('manager2.ui.monitoring.processCpu'), '-', null);
-    const facts = [
-      fact(t('manager2.ui.monitoring.cores'), '-'),
-      fact(t('manager2.ui.monitoring.loadAverage'), '-'),
-      fact(t('manager2.ui.monitoring.threads'), '-'),
-      fact(t('manager2.ui.monitoring.daemonThreads'), '-'),
-      fact(t('manager2.ui.monitoring.peakThreads'), '-'),
-    ];
-    const factsNode = el('div', { class: 'sys-facts' }, facts);
-    clear(body);
-    body.append(systemMetric, processMetric, factsNode);
-    view = { systemMetric, processMetric, facts };
-    cpuViews.set(body, view);
-  }
-  setMetric(view.systemMetric, pctText(cpu.systemLoad), cpu.systemLoad);
-  setMetric(view.processMetric, pctText(cpu.processLoad), cpu.processLoad);
-  setFact(view.facts[0], orDash(cpu.availableProcessors));
-  setFact(view.facts[1], decimal(cpu.loadAverage, 2));
-  setFact(view.facts[2], t('manager2.ui.monitoring.threadsLive', orDash(cpu.threads)));
-  setFact(view.facts[3], orDash(cpu.daemonThreads));
-  setFact(view.facts[4], orDash(cpu.peakThreads));
+  return el('div', {}, el('div', {}, remoteAddrForwarded),
+      el('div', { class: 'log-cause' }, t('manager2.ui.monitoring.through', remoteAddr)));
 }
 
-function renderMemory(body, mem) {
-  if (!mem) {
-    memoryViews.delete(body);
-    clear(body);
-    body.append(el('div', { class: 'empty' }, t('manager2.ui.monitoring.notAvailable')));
-    return;
-  }
-  let view = memoryViews.get(body);
-  if (!view) {
-    const physicalMetric = metric(t('manager2.ui.monitoring.physicalMemory'), '-', null);
-    const swapMetric = metric(t('manager2.ui.monitoring.swap'), '-', null);
-    const heapMetric = metric(t('manager2.ui.monitoring.jvmHeap'), '-', null);
-    const facts = [
-      fact(t('manager2.ui.monitoring.heapCommitted'), '-'),
-      fact(t('manager2.ui.monitoring.nonHeapUsed'), '-'),
-      fact(t('manager2.ui.monitoring.memAvailable'), '-'),
-      fact(t('manager2.ui.monitoring.memFree'), '-'),
-    ];
-    const poolsHolder = el('div');
-    clear(body);
-    body.append(physicalMetric, swapMetric, heapMetric,
-        el('div', { class: 'sys-facts' }, facts), poolsHolder);
-    view = { physicalMetric, swapMetric, heapMetric, facts, poolsHolder, poolsSignature: null };
-    memoryViews.set(body, view);
-  }
-  const heap = mem.heap || {};
-  const nonHeap = mem.nonHeap || {};
-  const physical = mem.physical || {};
-  const swap = mem.swap || {};
-  const total = Number(physical.total);
-  const hasPhysical = Number.isFinite(total) && total > 0;
-  const available = physical.available === null || physical.available === undefined
-      ? null : Number(physical.available);
-  const free = physical.free === null || physical.free === undefined ? null : Number(physical.free);
-  const usableAvailable = available !== null && Number.isFinite(available) ? available : null;
-  const usableFree = free !== null && Number.isFinite(free) ? free : null;
-  const physicalFree = usableAvailable !== null ? usableAvailable : usableFree;
-  const physicalUsed = hasPhysical && physicalFree !== null ? Math.max(0, total - physicalFree) : null;
-
-  const swapTotal = Number(swap.total);
-  const swapFree = Number(swap.free);
-  const hasSwap = Number.isFinite(swapTotal) && swapTotal > 0 && Number.isFinite(swapFree);
-  const swapUsed = hasSwap ? Math.max(0, swapTotal - swapFree) : null;
-  const heapMax = Number(heap.max);
-  const hasBoundedHeap = Number.isFinite(heapMax) && heapMax > 0;
-
-  if (hasPhysical && physicalUsed !== null) {
-    setMetric(view.physicalMetric,
-        t('manager2.ui.monitoring.usedOfTotal', formatBytes(physicalUsed), formatBytes(total)),
-        physicalUsed / total);
-  } else {
-    setMetric(view.physicalMetric, '-', null);
-  }
-  if (hasSwap) {
-    setMetric(view.swapMetric,
-        t('manager2.ui.monitoring.usedOfTotal', formatBytes(swapUsed), formatBytes(swapTotal)),
-        swapUsed / swapTotal);
-  } else {
-    setMetric(view.swapMetric, t('manager2.ui.monitoring.none'), null);
-  }
-  if (hasBoundedHeap) {
-    setMetric(view.heapMetric,
-        t('manager2.ui.monitoring.usedOfTotal', formatBytes(heap.used), formatBytes(heapMax)),
-        Number(heap.used) / heapMax);
-  } else {
-    setMetric(view.heapMetric, t('manager2.ui.monitoring.heapUnbounded', formatBytes(heap.used)), null);
-  }
-  setFact(view.facts[0], formatBytes(heap.committed));
-  setFact(view.facts[1], formatBytes(nonHeap.used));
-  setFact(view.facts[2], usableAvailable !== null ? formatBytes(usableAvailable) : '-');
-  setFact(view.facts[3], hasPhysical && usableFree !== null ? formatBytes(usableFree) : '-');
-
-  const pools = Array.isArray(mem.pools) ? mem.pools : [];
-  const poolsSignature = JSON.stringify(pools);
-  if (poolsSignature !== view.poolsSignature) {
-    view.poolsSignature = poolsSignature;
-    clear(view.poolsHolder);
-    if (pools.length > 0) {
-      view.poolsHolder.append(table({
-        columns: [
-          { key: 'name', label: t('manager2.ui.monitoring.pool'), render: (pool) => el('strong', {}, pool.name || '-') },
-          { key: 'used', label: t('manager2.ui.col.used'), numeric: true, render: (pool) => formatBytes(pool.used) },
-          { key: 'committed', label: t('manager2.ui.col.committed'), numeric: true,
-            render: (pool) => formatBytes(pool.committed) },
-          { key: 'max', label: t('manager2.ui.col.max'), numeric: true,
-            render: (pool) => Number(pool.max) >= 0 ? formatBytes(pool.max) : '-' },
-        ],
-        rows: pools,
-      }));
-    }
-  }
+function stageBadge({ stage }) {
+  const [look, text] = STAGES[stage];
+  return el('span', { class: 'badge ' + look }, t(text));
 }
 
-function connectorTable(connectors) {
-  const rows = Array.isArray(connectors) ? connectors : [];
+function requestColumns() {
+  const size = (bytes) => (bytes === null || bytes === undefined ? '-' : formatBytes(bytes));
+  return [
+    { key: 'stage', label: t('manager2.ui.monitoring.col.stage'), short: true, render: stageBadge },
+    { key: 'time', label: t('manager2.ui.monitoring.col.runningFor'), numeric: true, short: true, place: 'running',
+      render: (w) => runningFor(w.time) },
+    { key: 'client', label: t('manager2.ui.monitoring.col.client'), short: true, muted: true, place: 'client',
+      render: clientCell },
+    { key: 'host', label: t('manager2.ui.monitoring.col.host'), short: true, muted: true, place: 'host',
+      render: (w) => orDash(w.virtualHost) },
+    { key: 'received', label: t('manager2.ui.monitoring.col.received'), numeric: true, short: true, place: 'size',
+      render: (w) => size(w.bytesReceived) },
+    { key: 'sent', label: t('manager2.ui.monitoring.col.sent'), numeric: true, short: true, place: 'size',
+      render: (w) => size(w.bytesSent) },
+    { key: 'request', label: t('manager2.ui.monitoring.col.request'), wide: true,
+      render: (w) => (w.uri ? el('div', {}, requestText(w.method, w.uri, w.queryString)) : '-') },
+  ];
+}
+
+// ============================ The memory areas =========================
+
+function poolsTable(pools) {
   return table({
     columns: [
-      { key: 'name', label: t('manager2.ui.monitoring.col.connector'),
-        render: (connector) => el('strong', {}, connector.name || '-') },
-      { key: 'threads', label: t('manager2.ui.monitoring.col.threadsBusyCurrentMax'), numeric: true,
-        render: (connector) => {
-          const threads = connector.threads || {};
-          return orDash(threads.busy) + ' / ' + orDash(threads.current) + ' / ' + orDash(threads.max);
-        } },
-      { key: 'keepAlive', label: t('manager2.ui.monitoring.col.keepAlive'), numeric: true,
-        render: (connector) => orDash((connector.threads || {}).keepAlive) },
-      { key: 'processingTime', label: t('manager2.ui.monitoring.col.processingTime'), numeric: true,
-        render: (connector) => {
-          const requests = connector.requests;
-          if (!requests || (requests.processingTime === null || requests.processingTime === undefined)
-              && (requests.maxTime === null || requests.maxTime === undefined)) return '-';
-          return t('manager2.ui.monitoring.processingTime', formatMs(requests.processingTime), formatMs(requests.maxTime));
-        } },
-      { key: 'requests', label: t('manager2.ui.monitoring.col.requests'), numeric: true,
-        render: (connector) => connector.requests ? orDash(connector.requests.count) : '-' },
-      { key: 'errors', label: t('manager2.ui.monitoring.col.errors'), numeric: true,
-        render: (connector) => connector.requests ? orDash(connector.requests.errors) : '-' },
-      { key: 'bytesIn', label: t('manager2.ui.monitoring.col.bytesIn'), numeric: true,
-        render: (connector) => connector.requests ? formatBytes(connector.requests.bytesReceived) : '-' },
-      { key: 'bytesOut', label: t('manager2.ui.monitoring.col.bytesOut'), numeric: true,
-        render: (connector) => connector.requests ? formatBytes(connector.requests.bytesSent) : '-' },
+      { key: 'name', label: t('manager2.ui.monitoring.pool'), place: 'area' },
+      { key: 'used', label: t('manager2.ui.col.used'), numeric: true, short: true, render: (p) => formatBytes(p.used) },
+      { key: 'committed', label: t('manager2.ui.col.committed'), numeric: true, short: true, place: 'committed',
+        render: (p) => formatBytes(p.committed) },
+      { key: 'max', label: t('manager2.ui.col.max'), numeric: true, short: true,
+        render: (p) => (p.max >= 0 ? formatBytes(p.max) : '-') },
     ],
-    rows,
-    empty: t('manager2.ui.monitoring.noConnectors'),
-    stackable: true,
+    rows: pools,
   });
 }
 
-function workerTable(workers, countBadge) {
-  const all = Array.isArray(workers) ? workers : [];
-  const active = all.filter((worker) => ACTIVE_STAGES.has(worker.stage));
-  countBadge.textContent = t('manager2.ui.monitoring.workerCount', active.length, all.length - active.length);
-  return table({
-    columns: [
-      { key: 'stage', label: t('manager2.ui.monitoring.col.stage'),
-        render: (worker) => {
-          const stage = worker.stage || '?';
-          const labelKey = STAGE_LABELS[stage] || STAGE_LABELS['?'];
-          return el('span', { class: 'badge ' + (STAGE_BADGES[stage] || 'plain') },
-              stage + ' · ' + t(labelKey));
-        } },
-      { key: 'time', label: t('manager2.ui.monitoring.col.time'), numeric: true,
-        render: (worker) => formatMs(worker.time) },
-      { key: 'bytesSent', label: t('manager2.ui.monitoring.col.sent'), numeric: true,
-        render: (worker) => formatBytes(worker.bytesSent) },
-      { key: 'bytesReceived', label: t('manager2.ui.monitoring.col.received'), numeric: true,
-        render: (worker) => formatBytes(worker.bytesReceived) },
-      { key: 'remoteAddress', label: t('manager2.ui.monitoring.col.remoteAddress'),
-        render: (worker) => el('code', {}, worker.remoteAddrForwarded
-            ? String(worker.remoteAddrForwarded) + ' (' + orDash(worker.remoteAddr) + ')'
-            : orDash(worker.remoteAddr)) },
-      { key: 'virtualHost', label: t('manager2.ui.monitoring.col.virtualHost'),
-        render: (worker) => orDash(worker.virtualHost) },
-      { key: 'request', label: t('manager2.ui.monitoring.col.request'), wide: true,
-        render: (worker) => worker.method
-            ? el('code', {}, worker.method + ' ' + (worker.uri || '-') +
-                (worker.queryString ? '?' + worker.queryString : '') + ' ' + orDash(worker.protocol))
-            : '-' },
-    ],
-    rows: active,
-    empty: t('manager2.ui.monitoring.noWorkers'),
-  });
+// ============================ The threads ==============================
+
+/** A long text of the server in a drawer, without its first line, which is for scripts. */
+const plainText = (text) => text.replace(/^OK - .*\n/, '');
+const showText = (title, text) => drawer({
+  title, wide: true,
+  content: el('div', {}, el('div', { class: 'row-actions' }, copyButton(() => text)),
+      el('pre', { class: 'block whole' }, text)),
+});
+
+/** What the JVM says about itself: how it was started, its memory and its system properties. */
+function vmInfoButton() {
+  const title = t('manager2.ui.monitoring.vmInfo');
+  return el('button', {
+    type: 'button', class: 'btn', 'aria-haspopup': 'dialog',
+    onclick: async (event) => {
+      try {
+        // Opened when the button can be used again: the keyboard goes back to it afterwards
+        const { info } = await busy(event.currentTarget, () => get('/api/diagnostics/vminfo'));
+        showText(title, plainText(info));
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    },
+  }, title);
 }
 
-export async function monitoring(container, params, path, lifecycle) {
-  const pollStatus = el('span', { class: 'muted poll-status', role: 'status', 'aria-live': 'polite' });
-  const view = el('div', {},
-      el('div', { class: 'page-head' },
-          el('h1', {}, t('manager2.ui.nav.monitoring')),
-          el('p', {}, t('manager2.ui.monitoring.subtitle')), pollStatus));
-  container.append(view);
+/** What every thread is doing: as it was when it was asked for. It does not go on by itself, since it is read. */
+function threadDump() {
+  const name = t('manager2.ui.monitoring.threadDump');
+  const text = el('pre', { class: 'block', role: 'region', tabindex: '0', 'aria-label': name });
 
-  const sysGrid = el('div', { class: 'grid charts' });
-  const cpuCard = el('div', { class: 'card col-6' },
-      el('div', { class: 'card-title-row' },
-          el('h3', {}, el('span', { class: 'live-dot', 'aria-hidden': 'true' }), t('manager2.ui.monitoring.cpu'))),
-      el('div', { class: 'sys-body' }));
-  const cpuBody = cpuCard.querySelector('.sys-body');
-  const memoryCard = el('div', { class: 'card col-6' },
-      el('div', { class: 'card-title-row' },
-          el('h3', {}, el('span', { class: 'live-dot', 'aria-hidden': 'true' }), t('manager2.ui.monitoring.memory'))),
-      el('div', { class: 'sys-body' }));
-  const memoryBody = memoryCard.querySelector('.sys-body');
-  sysGrid.append(cpuCard, memoryCard);
-  view.append(sysGrid);
+  async function load() {
+    try {
+      const { dump } = await get('/api/diagnostics/threaddump');
+      text.textContent = plainText(dump);
+      text.scrollTop = 0;
+    } catch (err) {
+      clear(text).append(marked(err.message));
+    }
+  }
 
-  const connectorsCard = el('div', { class: 'card' },
-      el('div', { class: 'card-title-row' },
-          el('h3', {}, el('span', { class: 'live-dot', 'aria-hidden': 'true' }), t('manager2.ui.monitoring.connectors'))),
-      el('div', { class: 'connectors-holder' }));
-  const connectorsHolder = connectorsCard.querySelector('.connectors-holder');
-  view.append(connectorsCard);
+  const enlarge = () => showText(name, text.textContent);
+  const node = el('div', { class: 'thread-dump' },
+      el('div', { class: 'card-title-row' }, el('h4', {}, name), el('div', { class: 'row-actions' },
+          iconButton('refresh', t('manager2.ui.common.refresh'), load),
+          iconButton('expand', t('manager2.ui.monitoring.enlargeDump'), enlarge))),
+      text);
+  return { node, load };
+}
 
-  const workerCount = el('span', { id: 'worker-count', class: 'badge plain' });
-  const workersCard = el('div', { class: 'card' },
-      el('div', { class: 'card-title-row' },
-          el('h3', {}, el('span', { class: 'live-dot', 'aria-hidden': 'true' }), t('manager2.ui.monitoring.workers')),
-          workerCount),
-      el('div', { class: 'workers-holder' }));
-  const workersHolder = workersCard.querySelector('.workers-holder');
-  view.append(workersCard);
+// ============================ The page =================================
 
-  let stopped = false;
-  let stopPolling = null;
-  let connectorsSnapshot = null;
-  let systemSnapshot = null;
-  let workersSnapshot = null;
-  const active = () => !stopped && lifecycle.active();
-  const showPollError = () => {
-    if (active()) pollStatus.textContent = t('manager2.ui.common.staleData');
+export async function monitoring(container) {
+  let data = null;
+  let allRequests = false;
+
+  const updates = live({
+    // One after the other: each of them needs a thread, and is one of the busy threads that the page shows
+    async load() {
+      const system = await get('/api/status/system');
+      const workers = await get('/api/status/workers');
+      return { system, workers, status: await get('/api/status') };
+    },
+    show(answer) {
+      data = answer;
+      drawCpu(data.system.cpu);
+      drawMemory(data.system.memory);
+      drawConnectors(data.status.connectors);
+      drawRequests();
+      return data.status.ts;
+    },
+    every: () => EVERY_MS,
+    about: () => t('manager2.ui.monitoring.subtitle', EVERY_MS / 1000),
+  });
+
+  const cpu = {
+    process: meter(t('manager2.ui.monitoring.tomcat')),
+    system: meter(t('manager2.ui.monitoring.computer')),
   };
-  const stop = () => {
-    if (stopped) return;
-    stopped = true;
-    if (stopPolling) stopPolling();
+  const cpuFacts = {
+    cores: fact(t('manager2.ui.monitoring.cores')),
+    load: fact(t('manager2.ui.monitoring.loadAverage')),
+    threads: fact(t('manager2.ui.monitoring.threads')),
   };
-  lifecycle.onCleanup(stop);
+  const memory = {
+    heap: meter(t('manager2.ui.monitoring.heap')),
+    physical: meter(t('manager2.ui.monitoring.computer')),
+  };
+  const memoryFacts = {
+    collected: fact(t('manager2.ui.monitoring.afterCollection')),
+    nonHeap: fact(t('manager2.ui.monitoring.nonHeap')),
+    swap: fact(t('manager2.ui.monitoring.swap')),
+  };
+  const pools = el('div', { class: 'memory-pools' });
+  const dump = account.manage ? threadDump() : null;
+  const connectors = el('div', { class: 'connectors' });
+  const requestCount = el('span', { class: 'hint' });
+  const requests = el('div', {});
 
-  function renderConnectors(connectors) {
-    clear(connectorsHolder);
-    connectorsHolder.append(connectorTable(connectors));
+  /** A card with its title, and at the end of the title what belongs to it. */
+  const card = (name, title, aside, ...content) => el('section', { class: 'card area-' + name },
+      el('div', { class: 'card-title-row' }, el('h3', {}, title), aside), content);
+
+  container.append(el('div', { class: 'monitoring' },
+      pageHead(t('manager2.ui.nav.monitoring'), updates.subtitle, account.manage ? vmInfoButton() : null,
+          updates.button),
+      updates.warning,
+      card('cpu', t('manager2.ui.monitoring.cpu'),
+          null, nodesOf(cpu), el('div', { class: 'sys-facts' }, nodesOf(cpuFacts)), dump?.node),
+      card('memory', t('manager2.ui.monitoring.memory'),
+          null, nodesOf(memory), el('div', { class: 'sys-facts' }, nodesOf(memoryFacts)), pools),
+      card('connectors', t('manager2.ui.monitoring.connectors'),
+          el('span', { class: 'hint' }, t('manager2.ui.monitoring.sinceStart')), connectors),
+      card('requests', t('manager2.ui.monitoring.inProgress'), requestCount, requests)));
+
+  // ---------------- Drawing ----------------
+
+  function drawCpu(figures) {
+    cpu.process.show(percent(figures.processLoad), figures.processLoad);
+    cpu.system.show(percent(figures.systemLoad), figures.systemLoad);
+    cpuFacts.cores.show(whole(figures.availableProcessors));
+    cpuFacts.load.show(figures.loadAverage === null ? '-'
+        : numberFormatter({ minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(figures.loadAverage));
+    cpuFacts.threads.show(whole(figures.threads), t('manager2.ui.monitoring.peak', whole(figures.peakThreads)));
   }
 
-  function renderWorkers(workers) {
-    clear(workersHolder);
-    workersHolder.append(workerTable(workers, workerCount));
-  }
-
-  // Independent requests run in parallel. The next cycle is scheduled only
-  // after this one settles, so an older response cannot overtake a newer one.
-  async function tick() {
-    if (!active() || document.hidden) return;
-
-    const [snapshot, system, workers] = await Promise.allSettled([
-      get('/api/status', { signal: lifecycle.signal, timeoutMs: 10000 }),
-      get('/api/status/system', { signal: lifecycle.signal, timeoutMs: 10000 }),
-      get('/api/status/workers', { signal: lifecycle.signal, timeoutMs: 10000 }),
-    ]);
-    if (!active()) return;
-    const failures = [snapshot, system, workers].filter((result) => result.status === 'rejected');
-    if (failures.length > 0) showPollError();
-    else pollStatus.textContent = '';
-
-    if (snapshot.status === 'fulfilled') {
-      const connectors = snapshot.value && snapshot.value.connectors;
-      const nextSnapshot = JSON.stringify(connectors);
-      if (nextSnapshot !== connectorsSnapshot) {
-        connectorsSnapshot = nextSnapshot;
-        renderConnectors(connectors);
-      }
+  function drawMemory({ heap, nonHeap, physical, swap, pools: areas }) {
+    memory.heap.show(usedOf(heap.used, heap.max), heap.max > 0 ? heap.used / heap.max : null);
+    if (physical && physical.total > 0) {
+      // What the kernel calls available, where it does: total minus free would count caches as used, which are given
+      // back as soon as something needs the memory.
+      const used = physical.total - (physical.available ?? physical.free);
+      memory.physical.show(usedOf(used, physical.total), used / physical.total);
+    } else {
+      memory.physical.show('-', null);
     }
-    if (system.status === 'fulfilled') {
-      const nextSnapshot = JSON.stringify(system.value);
-      if (nextSnapshot !== systemSnapshot) {
-        systemSnapshot = nextSnapshot;
-        renderCpu(cpuBody, system.value && system.value.cpu);
-        renderMemory(memoryBody, system.value && system.value.memory);
-      }
+    memoryFacts.collected.show(heap.afterCollection === null ? '-' : formatBytes(heap.afterCollection));
+    memoryFacts.nonHeap.show(formatBytes(nonHeap.used));
+    if (!swap) {
+      memoryFacts.swap.show('-');
+    } else if (!(swap.total > 0)) {
+      memoryFacts.swap.show(t('manager2.ui.monitoring.none'));
+    } else {
+      memoryFacts.swap.show(formatBytes(swap.total - swap.free), t('manager2.ui.live.of', formatBytes(swap.total)));
     }
-    if (workers.status === 'fulfilled') {
-      const nextSnapshot = JSON.stringify(workers.value);
-      if (nextSnapshot !== workersSnapshot) {
-        workersSnapshot = nextSnapshot;
-        renderWorkers(workers.value);
-      }
-    }
-    if (failures.length > 0) throw failures[0].reason;
+    drawPools(areas);
   }
 
-  try {
-    await tick();
-  } catch (error) {
-    showPollError();
+  const drawPools = drawn(pools, (areas) => pools.append(poolsTable(areas)));
+
+  const drawConnectors = drawn(connectors, (list) => connectors.append(table({
+    columns: connectorColumns(), rows: list, stackable: true, empty: t('manager2.ui.monitoring.noConnectors'),
+  })));
+
+  function drawRequests() {
+    const list = data.workers.filter(inProgress);
+    // The longest first: that is the one to look at. Those that are still being read have no time.
+    list.sort((a, b) => (b.time ?? -1) - (a.time ?? -1));
+    requestCount.textContent = t('manager2.ui.monitoring.activeAndIdle', whole(list.length),
+        whole(data.workers.length - list.length));
+    drawList(allRequests ? list : list.slice(0, REQUESTS_FIRST), list.length,
+        data.status.connectors.some((c) => c.requests && c.requests.http2 > 0));
   }
-  if (active()) stopPolling = lifecycle.poll(tick, POLL_MS, { immediate: false, onError: showPollError, backoff: true });
-  return stop;
+
+  const drawList = drawn(requests, (list, total, http2) => {
+    if (list.length === 0) {
+      requests.append(el('p', { class: 'empty' }, t('manager2.ui.monitoring.noRequests')));
+    } else {
+      const rows = table({ columns: requestColumns(), rows: list });
+      rows.classList.add('log-table');
+      requests.append(rows);
+    }
+    if (total > list.length) {
+      const showAll = () => {
+        allRequests = true;
+        drawRequests();
+      };
+      requests.append(el('button', { type: 'button', class: 'btn', onclick: showAll },
+          t('manager2.ui.monitoring.showAll', whole(total))));
+    }
+    if (http2) requests.append(el('p', { class: 'hint' }, t('manager2.ui.monitoring.withoutHttp2')));
+  });
+
+  await updates.start();
+  // After the figures, so that it is not one of the requests that they show
+  await dump?.load();
 }

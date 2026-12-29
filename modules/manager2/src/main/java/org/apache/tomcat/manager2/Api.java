@@ -124,6 +124,37 @@ public final class Api {
 
 
     /**
+     * Whether a request can ask for a host by this name. The parser is the one that Tomcat reads the name in a request
+     * with: a host whose name it does not read ({@code http://example.com}, {@code my host}), or reads as a name and
+     * a port, is never reached.
+     *
+     * @param name the name, may be {@code null}
+     *
+     * @return {@code true} if the name can be the name of a host
+     */
+    static boolean isHostName(String name) {
+        try {
+            return name != null && org.apache.tomcat.util.http.parser.Host.parse(name) == -1;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+
+    /**
+     * Whether a name can be an alias of a host. Unlike the name of a host, an alias can stand for all the names of a
+     * domain ({@code *.example.com}).
+     *
+     * @param alias the alias, may be {@code null}
+     *
+     * @return {@code true} if the name can be an alias
+     */
+    static boolean isHostAlias(String alias) {
+        return isHostName(alias != null && alias.startsWith("*.") ? alias.substring(2) : alias);
+    }
+
+
+    /**
      * Whether a user may make a request to this web application, as far as the roles go. The security constraints of
      * the web application are read the way the container reads them: only the constraints of the URL pattern that
      * matches the request best apply (the exact path, else the longest path prefix, else an extension, else the
@@ -277,6 +308,23 @@ public final class Api {
      * @throws IOException if a write error occurs
      */
     public static void error(HttpServletResponse response, int status, String code, String message) throws IOException {
+        error(response, status, code, message, Map.of());
+    }
+
+
+    /**
+     * Write an error envelope that says more than its message.
+     *
+     * @param response the servlet response
+     * @param status   the HTTP status code
+     * @param code     the machine readable error code
+     * @param message  the (localized) error message
+     * @param details  the other fields of the answer
+     *
+     * @throws IOException if a write error occurs
+     */
+    static void error(HttpServletResponse response, int status, String code, String message,
+            Map<String, Object> details) throws IOException {
         Audit.error(code);
         response.setStatus(status);
         headers(response);
@@ -284,6 +332,7 @@ public final class Api {
         payload.put("ok", Boolean.FALSE);
         payload.put("error", code);
         payload.put("message", message);
+        payload.putAll(details);
         String body = Json.write(payload);
         response.setContentLength(body.getBytes(StandardCharsets.UTF_8).length);
         response.getWriter().print(body);

@@ -17,6 +17,10 @@
 package org.apache.tomcat.manager2;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.junit.Assert;
 import org.junit.Test;
@@ -56,6 +60,45 @@ public class TestManager2WebappAuth extends Manager2WebappTestBase {
         client.processRequest(true);
         Assert.assertEquals(200, client.getStatusCode());
         Assert.assertTrue(client.getResponseBody().contains("j_security_check"));
+
+        client.disconnect();
+    }
+
+
+    /**
+     * The login page has a script, which loads others and the texts. All of them are for a visitor who is not signed
+     * in: with the login page in the place of one of them, the script does not run.
+     */
+    @Test
+    public void testScriptsOfTheLoginPageNeedNoLogin() throws Exception {
+        setup(false);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+
+        requestRaw(client, "GET", MANAGER2 + "/", 200);
+        String page = client.getResponseBody();
+        Assert.assertTrue(page, page.contains("<script type=\"module\" src=\"js/login.js\"></script>"));
+
+        Pattern imports = Pattern.compile("from '\\./([a-z0-9]+\\.js)'");
+        List<String> scripts = new ArrayList<>(List.of("login.js"));
+        for (int i = 0; i < scripts.size(); i++) {
+            requestRaw(client, "GET", MANAGER2 + "/js/" + scripts.get(i), 200);
+            String script = client.getResponseBody();
+            Assert.assertFalse(scripts.get(i), script.contains("j_security_check"));
+            Matcher matcher = imports.matcher(script);
+            while (matcher.find()) {
+                if (!scripts.contains(matcher.group(1))) {
+                    scripts.add(matcher.group(1));
+                }
+            }
+        }
+        Assert.assertTrue(scripts.toString(), scripts.containsAll(List.of("ui.js", "i18n.js")));
+
+        requestRaw(client, "GET", MANAGER2 + "/i18n", 200);
+        Assert.assertTrue(client.getResponseBody(),
+                client.getResponseBody().contains("\"manager2.ui.common.showPassword\""));
 
         client.disconnect();
     }

@@ -41,6 +41,8 @@ import org.apache.catalina.core.StandardContext;
 import org.apache.catalina.startup.SimpleHttpClient;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.tomcat.util.buf.UriUtil;
+import org.apache.tomcat.util.descriptor.web.ContextResource;
+import org.apache.tomcat.util.json.JSONFilter;
 
 /**
  * Persistence through the manager2 configuration API: the global naming resources round trip and the store
@@ -901,13 +903,11 @@ public class TestManager2ConfigStore extends Manager2ConfigTestBase {
 
 
     /*
-     * The "Save" of the Hosts page writes the configuration as the Configuration page does. It asked the host
-     * manager, which hands the work to a component that a server has only when its server.xml configures it. The
-     * default one does not, and there the button answered "please enable StoreConfig". It was also a second way to
-     * write server.xml, without what the first one takes care of.
+     * The Hosts page saves with the save of the Configuration page. It had one of its own, that of the host manager,
+     * which hands the work to a component that a server has only when its server.xml configures it.
      */
     @Test
-    public void testSaveOfTheHostsPageIsTheSaveOfTheConfiguration() throws Exception {
+    public void testHostOfTheHostsPageIsSaved() throws Exception {
         setup();
 
         File conf = storeConf();
@@ -922,7 +922,10 @@ public class TestManager2ConfigStore extends Manager2ConfigTestBase {
 
         request(client, "POST", MANAGER2 + "/api/hosts", token, "{\"name\":\"saved.hosts.test\"}", 200);
         try {
-            request(client, "POST", MANAGER2 + "/api/hosts/persist", token, null, 200);
+            request(client, "GET", MANAGER2 + "/api/hosts", null, null, 200);
+            Assert.assertTrue(client.getResponseBody().contains("\"unsaved\":true"));
+            request(client, "POST", MANAGER2 + "/api/hosts/persist", token, null, 404);
+            request(client, "POST", MANAGER2 + "/api/config/store", token, "{}", 200);
             Map<String, Object> res = parseObject(client.getResponseBody());
             Assert.assertEquals(Boolean.TRUE, res.get("ok"));
             Assert.assertEquals("conf/server.xml", res.get("file"));
@@ -931,10 +934,476 @@ public class TestManager2ConfigStore extends Manager2ConfigTestBase {
             Assert.assertTrue(new File(conf, backup).isFile());
             String written = readFile(new File(conf, "server.xml"));
             Assert.assertTrue(written, written.contains("saved.hosts.test"));
+            request(client, "GET", MANAGER2 + "/api/hosts", null, null, 200);
+            Assert.assertTrue(client.getResponseBody().contains("\"unsaved\":false"));
         } finally {
             request(client, "DELETE", MANAGER2 + "/api/hosts/saved.hosts.test", token, null, 200);
         }
 
         client.disconnect();
+    }
+
+
+    /*
+     * The page says when the running configuration is not the one in the files. A change makes it so, one that was
+     * refused does not, and a save ends it. A servlet that was added is in no file that a save writes.
+     */
+    @Test
+    public void testChangesThatAreNotSaved() throws Exception {
+        setup();
+
+        File conf = storeConf();
+        try (PrintWriter pw = new PrintWriter(new File(conf, "server.xml"), StandardCharsets.UTF_8)) {
+            pw.println("<Server port=\"8005\" shutdown=\"SHUTDOWN\"></Server>");
+        }
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        String contextId = selfContextId(fetchTree(client));
+        String hostId = hostIdOf(contextId);
+        Assert.assertFalse(unsaved(client));
+
+        request(client, "POST", MANAGER2 + "/api/config/attributes", token,
+                "{\"id\":\"" + hostId + "\",\"values\":{\"startStopThreads\":\"many\"}}", 400);
+        request(client, "POST", MANAGER2 + "/api/config/child", token, "{\"parent\":\"" + contextId +
+                "\",\"type\":\"wrapper\",\"name\":\"added\"," +
+                "\"servletClass\":\"org.apache.catalina.servlets.DefaultServlet\"," +
+                "\"urlPatterns\":[\"/added\"]}", 200);
+        request(client, "POST", MANAGER2 + "/api/config/attributes", token,
+                "{\"id\":\"" + contextId + "/wrapper/added\",\"values\":{\"loadOnStartup\":\"3\"}}", 200);
+        Assert.assertFalse(unsaved(client));
+
+        String[][] changes = {
+                { "POST", "/api/config/attributes", "{\"id\":\"" + hostId + "\",\"values\":{\"copyXML\":true}}" },
+                { "POST", "/api/config/attribute",
+                        "{\"id\":\"" + hostId + "\",\"name\":\"copyXML\",\"value\":false}" },
+                { "POST", "/api/config/child",
+                        "{\"parent\":\"" + hostId + "\",\"type\":\"alias\",\"alias\":\"other.test\"}" },
+                { "DELETE", "/api/config/child",
+                        "{\"id\":\"" + hostId + "/alias/other.test\",\"confirm\":\"other.test\"}" },
+                { "POST", "/api/hosts", "{\"name\":\"unsaved.hosts.test\"}" },
+                { "DELETE", "/api/hosts/unsaved.hosts.test", null } };
+        for (String[] change : changes) {
+            request(client, change[0], MANAGER2 + change[1], token, change[2], 200);
+            Assert.assertTrue(change[0] + " " + change[1], unsaved(client));
+            request(client, "POST", MANAGER2 + "/api/config/store", token, "{}", 200);
+            Assert.assertFalse("after the save", unsaved(client));
+        }
+
+        // A save that does not work does not end it.
+        request(client, "POST", MANAGER2 + "/api/config/attributes", token,
+                "{\"id\":\"" + hostId + "\",\"values\":{\"copyXML\":true}}", 200);
+        File inTheWay = new File(conf, "server.xml.new");
+        Assert.assertTrue(inTheWay.mkdir());
+        try {
+            request(client, "POST", MANAGER2 + "/api/config/store", token, "{}", 500);
+            Assert.assertTrue(unsaved(client));
+        } finally {
+            Assert.assertTrue(inTheWay.delete());
+        }
+        request(client, "POST", MANAGER2 + "/api/config/store", token, "{}", 200);
+        Assert.assertFalse(unsaved(client));
+
+        client.disconnect();
+    }
+
+
+    /*
+     * The page shows what was changed and not saved: the component, the setting with its value before the first change
+     * and the one that it has now, and who did it. What was taken back is no change.
+     */
+    @Test
+    public void testListOfChangesThatAreNotSaved() throws Exception {
+        setup();
+
+        File conf = storeConf();
+        try (PrintWriter pw = new PrintWriter(new File(conf, "server.xml"), StandardCharsets.UTF_8)) {
+            pw.println("<Server port=\"8005\" shutdown=\"SHUTDOWN\"></Server>");
+        }
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        Map<String, Object> tree = fetchTree(client);
+        String hostId = hostIdOf(selfContextId(tree));
+        String connectorId = (String) firstChildOfType(firstChildOfType(tree, "service"), "connector").get("id");
+        Assert.assertEquals(List.of(), changes(client));
+
+        // Changed twice: from the first value to the last one
+        for (String threads : new String[] { "2", "3" }) {
+            request(client, "POST", MANAGER2 + "/api/config/attributes", token, "{\"id\":\"" + hostId +
+                    "\",\"values\":{\"startStopThreads\":\"" + threads + "\"}}", 200);
+        }
+        request(client, "POST", MANAGER2 + "/api/config/attribute", token,
+                "{\"id\":\"" + hostId + "\",\"name\":\"copyXML\",\"value\":true}", 200);
+        // One of these is refused
+        request(client, "POST", MANAGER2 + "/api/config/attributes", token, "{\"id\":\"" + connectorId +
+                "\",\"values\":{\"acceptCount\":\"many\",\"proxyName\":\"www.example.com\"}}", 200);
+        Assert.assertEquals(List.of("changed localhost startStopThreads 1 3", "changed localhost copyXML false true",
+                "changed " + connectorName(client) + " proxyName null www.example.com"), changes(client));
+        Assert.assertEquals("manager1", list(client).get(0).get("user"));
+        Assert.assertEquals("host", list(client).get(0).get("type"));
+        Assert.assertEquals(hostId, list(client).get(0).get("id"));
+        Assert.assertTrue(System.currentTimeMillis() - ((Number) list(client).get(0).get("time")).longValue() < 60000);
+
+        // Back at the old value
+        request(client, "POST", MANAGER2 + "/api/config/attributes", token, "{\"id\":\"" + hostId +
+                "\",\"values\":{\"startStopThreads\":\"1\",\"copyXML\":false}}", 200);
+        request(client, "POST", MANAGER2 + "/api/config/attributes", token,
+                "{\"id\":\"" + connectorId + "\",\"values\":{\"proxyName\":\"\"}}", 200);
+        Assert.assertEquals(List.of(), changes(client));
+        Assert.assertFalse("Everything is as it was", unsaved(client));
+
+        // A component that was added has its settings with it, and leaves nothing behind when it is removed again.
+        request(client, "POST", MANAGER2 + "/api/config/child", token, "{\"parent\":\"" + hostId +
+                "\",\"type\":\"valve\",\"className\":\"org.apache.catalina.valves.StuckThreadDetectionValve\"}", 200);
+        String valveId = (String) findChild(findChildById(fetchTree(client), hostId), "valve",
+                "StuckThreadDetectionValve").get("id");
+        request(client, "POST", MANAGER2 + "/api/config/attribute", token,
+                "{\"id\":\"" + valveId + "\",\"name\":\"threshold\",\"value\":\"77\"}", 200);
+        Assert.assertEquals(List.of("added StuckThreadDetectionValve"), changes(client));
+        Assert.assertEquals("localhost", getMap(list(client).get(0), "parent").get("name"));
+        // The same list comes with what a save would write.
+        requestRaw(client, "GET", MANAGER2 + "/api/config/store/preview", 200);
+        Assert.assertEquals(1, getList(parseObject(client.getResponseBody()), "changes").size());
+        remove(client, token, valveId, 200);
+        Assert.assertEquals(List.of(), changes(client));
+        Assert.assertFalse(unsaved(client));
+
+        // Saved, it is a part of the configuration, and its removal is a change. What was changed in it is not.
+        request(client, "POST", MANAGER2 + "/api/config/child", token, "{\"parent\":\"" + hostId +
+                "\",\"type\":\"valve\",\"className\":\"org.apache.catalina.valves.StuckThreadDetectionValve\"}", 200);
+        request(client, "POST", MANAGER2 + "/api/config/store", token, "{}", 200);
+        Assert.assertEquals(List.of(), changes(client));
+        valveId = (String) findChild(findChildById(fetchTree(client), hostId), "valve", "StuckThreadDetectionValve")
+                .get("id");
+        request(client, "POST", MANAGER2 + "/api/config/attribute", token,
+                "{\"id\":\"" + valveId + "\",\"name\":\"threshold\",\"value\":\"77\"}", 200);
+        remove(client, token, valveId, 200);
+        Assert.assertEquals(List.of("removed StuckThreadDetectionValve"), changes(client));
+
+        // Hosts and their aliases, whichever page they are changed on
+        request(client, "POST", MANAGER2 + "/api/hosts", token, "{\"name\":\"listed.hosts.test\"}", 200);
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + hostId + "\",\"type\":\"alias\",\"alias\":\"other.test\"}", 200);
+        Assert.assertEquals(
+                List.of("removed StuckThreadDetectionValve", "added listed.hosts.test", "added other.test"),
+                changes(client));
+        request(client, "DELETE", MANAGER2 + "/api/hosts/listed.hosts.test", token, null, 200);
+        remove(client, token, hostId + "/alias/other.test", 200);
+        Assert.assertEquals(List.of("removed StuckThreadDetectionValve"), changes(client));
+
+        // A save that does not work leaves the list as it is.
+        File inTheWay = new File(conf, "server.xml.new");
+        Assert.assertTrue(inTheWay.mkdir());
+        try {
+            request(client, "POST", MANAGER2 + "/api/config/store", token, "{}", 500);
+            Assert.assertEquals(List.of("removed StuckThreadDetectionValve"), changes(client));
+        } finally {
+            Assert.assertTrue(inTheWay.delete());
+        }
+        request(client, "POST", MANAGER2 + "/api/config/store", token, "{}", 200);
+        Assert.assertEquals(List.of(), changes(client));
+
+        client.disconnect();
+    }
+
+
+    /*
+     * Whatever is added is one line in the list, under the type that it has in the tree, and none when it is removed
+     * again.
+     */
+    @Test
+    public void testEveryKindOfAdditionIsListed() throws Exception {
+        setup();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        Map<String, Object> tree = fetchTree(client);
+        String serviceId = (String) firstChildOfType(tree, "service").get("id");
+        String contextId = selfContextId(tree);
+        String hostId = hostIdOf(contextId);
+        String engineId = hostId.substring(0, hostId.indexOf("/host/"));
+        String namingId = contextId + "/namingResources/0";
+        String valve = "\"className\":\"org.apache.catalina.valves.StuckThreadDetectionValve\"";
+        String type = "\"jndiType\":\"java.lang.String\"";
+        String[][] additions = { { "server", "service", "\"name\":\"listed\"" },
+                { "server", "listener", "\"className\":\"org.apache.catalina.startup.VersionLoggerListener\"" },
+                { serviceId, "connector", "\"port\":" + freePort() }, { serviceId, "executor", "\"name\":\"listed\"" },
+                { engineId, "host", "\"name\":\"kinds.hosts.test\"" }, { engineId, "valve", valve },
+                { hostId, "alias", "\"alias\":\"kinds.test\"" }, { hostId, "valve", valve },
+                { hostId, "context", "\"path\":\"/listed\"" }, { contextId, "valve", valve },
+                { namingId, "environment", "\"name\":\"a\"," + type + ",\"value\":\"x\"" },
+                { namingId, "resource", "\"name\":\"b\",\"jndiType\":\"javax.sql.DataSource\"" },
+                { namingId, "resourceLink", "\"name\":\"c\",\"global\":\"c\"," + type },
+                { namingId, "resourceEnvRef", "\"name\":\"d\"," + type },
+                { namingId, "ejb", "\"name\":\"e\"," + type + ",\"home\":\"a.B\",\"remote\":\"a.C\"" },
+                { namingId, "localEjb", "\"name\":\"f\"," + type + ",\"home\":\"a.B\",\"local\":\"a.C\"" },
+                { namingId, "serviceRef", "\"name\":\"g\"," + type } };
+        for (String[] addition : additions) {
+            request(client, "POST", MANAGER2 + "/api/config/child", token, "{\"parent\":\"" + addition[0] +
+                    "\",\"type\":\"" + addition[1] + "\"," + addition[2] + "}", 200);
+            List<Map<String, Object>> list = list(client);
+            Assert.assertEquals(addition[1] + ": " + list, 1, list.size());
+            Assert.assertEquals("added", list.get(0).get("action"));
+            Assert.assertEquals(addition[1], list.get(0).get("type"));
+            String confirm = String.valueOf(list.get(0).get("name"));
+            request(client, "DELETE", MANAGER2 + "/api/config/child", token,
+                    "{\"id\":\"" + list.get(0).get("id") + "\",\"confirm\":\"" + confirm + "\"}", 200);
+            Assert.assertEquals(addition[1], List.of(), changes(client));
+            Assert.assertFalse(addition[1], unsaved(client));
+        }
+
+        client.disconnect();
+    }
+
+
+    /*
+     * What is remembered of a change is in the system properties, which many can read: a password is not among it. The
+     * list has the name of the setting and no value.
+     */
+    @Test
+    public void testChangeOfASecretIsListedWithoutIt() throws Exception {
+        setup();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        request(client, "POST", MANAGER2 + "/api/config/attribute", token,
+                "{\"id\":\"server\",\"name\":\"shutdown\",\"value\":\"only-we-know\"}", 200);
+        Assert.assertEquals(List.of("changed StandardServer shutdown - -"), changes(client));
+        Assert.assertFalse(client.getResponseBody(), client.getResponseBody().contains("only-we-know"));
+        for (Object value : System.getProperties().values()) {
+            Assert.assertFalse(String.valueOf(value).contains("only-we-know"));
+        }
+
+        client.disconnect();
+    }
+
+
+    /*
+     * The options of a JNDI entry are kept as text, whatever they are. The list has their values all the same, unless
+     * the text could be a secret, and knows when they are as they were.
+     */
+    @Test
+    public void testChangeOfAResourceIsListedWithItsValues() throws Exception {
+        setup(true);
+        String database = "server/namingResources/0/resource/ListedUsers";
+        String pool = "server/namingResources/0/resource/ListedPool";
+        ContextResource users = new ContextResource();
+        users.setName("ListedUsers");
+        users.setType(UserDatabase.class.getName());
+        users.setDescription("Before");
+        users.setProperty("factory", "org.apache.catalina.users.MemoryUserDatabaseFactory");
+        users.setProperty("pathname", new File(getTemporaryDirectory(), "conf/tomcat-users.xml").getAbsolutePath());
+        users.setProperty("readonly", "false");
+        getTomcatInstance().getServer().getGlobalNamingResources().addResource(users);
+        ContextResource connections = new ContextResource();
+        connections.setName("ListedPool");
+        connections.setType("javax.sql.DataSource");
+        connections.setProperty("factory", "org.apache.tomcat.dbcp.dbcp2.BasicDataSourceFactory");
+        connections.setProperty("maxTotal", "8");
+        connections.setProperty("password", "11111");
+        connections.setProperty("url", "jdbc:test:one");
+        connections.setProperty("someSwitch", "true");
+        getTomcatInstance().getServer().getGlobalNamingResources().addResource(connections);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        // Yes or no is the same as in every other place, and a setting that was not set has no value.
+        set(client, token, database, "\"readonly\":\"true\",\"description\":\"After\",\"watchSource\":\"false\"");
+        Assert.assertEquals(List.of("changed ListedUsers readonly false true",
+                "changed ListedUsers description Before After", "changed ListedUsers watchSource null false"),
+                changes(client));
+        Assert.assertEquals(Boolean.FALSE, list(client).get(0).get("from"));
+        Assert.assertEquals(Boolean.TRUE, list(client).get(0).get("to"));
+        // Not set any more
+        set(client, token, database, "\"description\":\"\"");
+        Assert.assertEquals("After is nowhere", List.of("changed ListedUsers readonly false true",
+                "changed ListedUsers watchSource null false", "changed ListedUsers description Before "),
+                changes(client));
+        // As it was
+        set(client, token, database, "\"readonly\":\"false\",\"description\":\"Before\",\"watchSource\":\"\"");
+        Assert.assertEquals(List.of(), changes(client));
+        Assert.assertFalse("Everything is as it was", unsaved(client));
+
+        // A number and a switch, also one that is not known, and what is or can have a password, also one of digits
+        set(client, token, pool, "\"maxTotal\":\"9\",\"someSwitch\":\"false\",\"password\":\"22222\"," +
+                "\"url\":\"jdbc:test:two?password=only-we-know\"");
+        Assert.assertEquals(List.of("changed ListedPool maxTotal 8 9", "changed ListedPool someSwitch true false",
+                "changed ListedPool password - -", "changed ListedPool url - -"), changes(client));
+        // Once a value was not remembered, the one that is saved is not known any more
+        set(client, token, pool, "\"password\":\"true\"");
+        set(client, token, pool, "\"password\":\"false\"");
+        Assert.assertEquals("Not from true to false", List.of("changed ListedPool maxTotal 8 9",
+                "changed ListedPool someSwitch true false", "changed ListedPool url - -",
+                "changed ListedPool password - -"), changes(client));
+        for (Object value : System.getProperties().values()) {
+            String text = String.valueOf(value);
+            Assert.assertFalse(text, text.contains("11111") || text.contains("22222") || text.contains("jdbc:test:"));
+        }
+
+        client.disconnect();
+    }
+
+
+    private void set(SimpleHttpClient client, String token, String id, String values) throws Exception {
+        request(client, "POST", MANAGER2 + "/api/config/attributes", token,
+                "{\"id\":\"" + id + "\",\"values\":{" + values + "}}", 200);
+    }
+
+
+    /*
+     * The text of server.xml: what is written, what is refused, and what is said about a file that is not the one in
+     * use.
+     */
+    @Test
+    public void testTextOfTheFile() throws Exception {
+        File conf = storeConf();
+        File file = new File(conf, "server.xml");
+        setup();
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+        String api = MANAGER2 + "/api/config/file";
+
+        // A server that was started without one
+        request(client, "GET", api, null, null, 404);
+        Assert.assertEquals("FILE_MISSING", parseObject(client.getResponseBody()).get("error"));
+        request(client, "POST", api, token, "{\"text\":\"<Server/>\"}", 404);
+        Assert.assertFalse(file.exists());
+        Assert.assertEquals(Boolean.FALSE, tree(client).get("hasFile"));
+        Assert.assertEquals(Boolean.FALSE, tree(client).get("fileEdited"));
+
+        // What is in use is written to the file, and that is no change of the file.
+        request(client, "POST", MANAGER2 + "/api/config/store", token, "{}", 200);
+        Assert.assertEquals(Boolean.TRUE, tree(client).get("hasFile"));
+        Assert.assertEquals(Boolean.FALSE, tree(client).get("fileEdited"));
+        request(client, "GET", api, null, null, 200);
+        Map<String, Object> loaded = parseObject(client.getResponseBody());
+        String inUse = readFile(file);
+        Assert.assertEquals(inUse, loaded.get("text"));
+        Assert.assertEquals("conf/server.xml", loaded.get("path"));
+        Assert.assertEquals(file.lastModified(), ((Number) loaded.get("modified")).longValue());
+
+        // Refused, with the line, and nothing is written
+        request(client, "POST", api, token, text("<Server>\n<Service>\n</Server>", null), 400);
+        Map<String, Object> refused = parseObject(client.getResponseBody());
+        Assert.assertEquals("INVALID_XML", refused.get("error"));
+        Assert.assertEquals(3, ((Number) refused.get("line")).intValue());
+        request(client, "POST", api, token, "{}", 400);
+        Assert.assertEquals("INVALID_BODY", parseObject(client.getResponseBody()).get("error"));
+        request(client, "POST", api, token, text("<Server><Listener className='org.example.None'/></Server>", null),
+                400);
+        // Somebody else was faster
+        request(client, "POST", api, token, text("<Server/>", Long.valueOf(file.lastModified() - 1)), 409);
+        Assert.assertEquals("FILE_CHANGED", parseObject(client.getResponseBody()).get("error"));
+        Assert.assertEquals(inUse, readFile(file));
+        Assert.assertEquals(0, backups(conf).length);
+
+        // The same text is not written, and leaves no backup behind.
+        request(client, "POST", api, token, text(inUse, Long.valueOf(file.lastModified())), 200);
+        Assert.assertNull(parseObject(client.getResponseBody()).get("backup"));
+        Assert.assertEquals(0, backups(conf).length);
+
+        // Written with a copy of the old file, for the next start: the running server is as it was.
+        Object before = tree(client).get("tree");
+        String edited = "<Server port=\"-1\">\n  <!-- by hand -->\n  <Listener" +
+                " className=\"org.apache.catalina.startup.VersionLoggerListener\"/>\n</Server>\n";
+        request(client, "POST", api, token, text(edited, Long.valueOf(file.lastModified())), 200);
+        Map<String, Object> saved = parseObject(client.getResponseBody());
+        Assert.assertEquals(edited, readFile(file));
+        Assert.assertEquals(file.lastModified(), ((Number) saved.get("modified")).longValue());
+        Assert.assertArrayEquals(new String[] { (String) saved.get("backup") }, backups(conf));
+        Assert.assertEquals(inUse, readFile(new File(conf, (String) saved.get("backup"))));
+        Assert.assertEquals(before, tree(client).get("tree"));
+        Assert.assertEquals(Boolean.FALSE, tree(client).get("unsaved"));
+
+        // A save of what is in use would take the text away again, and says so before.
+        Assert.assertEquals(Boolean.TRUE, tree(client).get("fileEdited"));
+        requestRaw(client, "GET", MANAGER2 + "/api/config/store/preview", 200);
+        Assert.assertEquals(Boolean.TRUE, parseObject(client.getResponseBody()).get("fileEdited"));
+        // The old text is what is in use, whoever writes it.
+        Files.writeString(file.toPath(), inUse);
+        Assert.assertEquals(Boolean.FALSE, tree(client).get("fileEdited"));
+        Files.writeString(file.toPath(), edited);
+        Assert.assertEquals(Boolean.TRUE, tree(client).get("fileEdited"));
+        request(client, "POST", MANAGER2 + "/api/config/store", token, "{}", 200);
+        Assert.assertEquals(Boolean.FALSE, tree(client).get("fileEdited"));
+
+        // Not for an account that may only look
+        client.disconnect();
+        SimpleHttpClient viewer = new TestClient();
+        viewer.setPort(getPort());
+        viewer.connect();
+        loginAndGetToken(viewer, "status1");
+        request(viewer, "GET", api, null, null, 403);
+        viewer.disconnect();
+    }
+
+
+    private static String text(String text, Long modified) {
+        return "{\"text\":\"" + JSONFilter.escape(text) + "\",\"modified\":" + modified + "}";
+    }
+
+
+    private static String[] backups(File conf) {
+        return conf.list((dir, name) -> name.startsWith("server.xml."));
+    }
+
+
+    private Map<String, Object> tree(SimpleHttpClient client) throws Exception {
+        request(client, "GET", MANAGER2 + "/api/config/tree", null, null, 200);
+        return parseObject(client.getResponseBody());
+    }
+
+
+    private String connectorName(SimpleHttpClient client) throws Exception {
+        return (String) firstChildOfType(firstChildOfType(fetchTree(client), "service"), "connector").get("name");
+    }
+
+
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> list(SimpleHttpClient client) throws Exception {
+        request(client, "GET", MANAGER2 + "/api/config/changes", null, null, 200);
+        List<Map<String, Object>> list = new ArrayList<>();
+        for (Object change : getList(parseObject(client.getResponseBody()), "changes")) {
+            list.add((Map<String, Object>) change);
+        }
+        return list;
+    }
+
+
+    private List<String> changes(SimpleHttpClient client) throws Exception {
+        List<String> changes = new ArrayList<>();
+        for (Map<String, Object> change : list(client)) {
+            String text = change.get("action") + " " + change.get("name");
+            if (change.containsKey("setting")) {
+                text += " " + change.get("setting") + " " + (change.containsKey("from") ? change.get("from") : "-") +
+                        " " + (change.containsKey("to") ? change.get("to") : "-");
+            }
+            changes.add(text);
+        }
+        return changes;
+    }
+
+
+    private boolean unsaved(SimpleHttpClient client) throws Exception {
+        request(client, "GET", MANAGER2 + "/api/config/tree", null, null, 200);
+        return Boolean.TRUE.equals(parseObject(client.getResponseBody()).get("unsaved"));
     }
 }

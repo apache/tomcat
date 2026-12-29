@@ -22,9 +22,12 @@ import java.io.InputStream;
 import java.math.BigInteger;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.security.KeyStore;
 import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 
@@ -42,7 +45,10 @@ import org.apache.catalina.Lifecycle;
 import org.apache.catalina.LifecycleState;
 import org.apache.catalina.Loader;
 import org.apache.catalina.Manager;
+import org.apache.catalina.Service;
+import org.apache.catalina.connector.Connector;
 import org.apache.catalina.startup.SimpleHttpClient;
+import org.apache.coyote.http11.AbstractHttp11Protocol;
 import org.apache.tomcat.util.net.SSLHostConfig;
 import org.apache.tomcat.util.net.SSLHostConfig.CertificateVerification;
 
@@ -601,11 +607,16 @@ public class TestManager2ConfigSsl extends Manager2ConfigTestBase {
      * The serial number of the certificate in a keystore of the tests.
      */
     private static BigInteger serialIn(File keystore) throws Exception {
+        return certificateIn(keystore).getSerialNumber();
+    }
+
+
+    private static X509Certificate certificateIn(File keystore) throws Exception {
         KeyStore store = KeyStore.getInstance("PKCS12");
         try (InputStream in = new FileInputStream(keystore)) {
             store.load(in, "changeit".toCharArray());
         }
-        return ((X509Certificate) store.getCertificate("tomcat")).getSerialNumber();
+        return (X509Certificate) store.getCertificate("tomcat");
     }
 
 
@@ -920,5 +931,259 @@ public class TestManager2ConfigSsl extends Manager2ConfigTestBase {
             throws Exception {
         request(client, "POST", MANAGER2 + "/api/config/lifecycle", token,
                 "{\"id\":\"" + id + "\",\"op\":\"" + op + "\"}", expectedStatus);
+    }
+
+
+    /*
+     * A new certificate and its key belong together. Changed one after the other, the connector would use the new
+     * certificate with the old key in between, and nobody could connect. With one request the connector reads both at
+     * once, and when they cannot be used, both are put back.
+     */
+    @Test
+    public void testCertificateAndItsKeyAtOnce() throws Exception {
+        setup();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        File first = createKeystore(new File(getTemporaryDirectory(), "tls-pair-1"));
+        File second = createKeystore(new File(getTemporaryDirectory(), "tls-pair-2"));
+        File[] firstPair = pemOf(first);
+        File[] secondPair = pemOf(second);
+
+        String serviceId = "server/service/CatalinaPair";
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"server\",\"type\":\"service\",\"name\":\"CatalinaPair\"}", 200);
+        int port = freePort();
+        request(client, "POST", MANAGER2 + "/api/config/child", token, "{\"parent\":\"" + serviceId +
+                "\",\"type\":\"connector\",\"protocol\":\"HTTP/1.1\",\"port\":" + port + "}", 200);
+        String connectorId = serviceId + "/connector/0";
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + connectorId + "\",\"type\":\"sslHostConfig\",\"certificate\":{\"type\":\"RSA\"," +
+                        "\"certificateFile\":\"" + firstPair[0].getPath() + "\",\"certificateKeyFile\":\"" +
+                        firstPair[1].getPath() + "\"}}",
+                200);
+        Assert.assertEquals(serialIn(first), servedSerial(port));
+        String certificateId = connectorId + "/sslHostConfig/_default_/certificate/0";
+        Assert.assertEquals(3, checkMarks(client, findChildById(fetchTree(client), connectorId)));
+
+        // Both, and one of them is not there: neither is changed
+        request(client, "POST", MANAGER2 + "/api/config/attributes", token, "{\"id\":\"" + certificateId +
+                "\",\"values\":{\"certificateFile\":\"" + secondPair[0].getPath() + "\",\"certificateKeyFile\":\"" +
+                secondPair[1].getPath() + ".missing\"}}", 400);
+        Map<String, Object> answer = parseObject(client.getResponseBody());
+        Assert.assertEquals("UPDATE_FAILED", answer.get("error"));
+        Assert.assertEquals(2, getMap(answer, "errors").size());
+        Map<String, Object> node = fetchNode(client, certificateId);
+        Assert.assertEquals(firstPair[0].getPath(), findProperty(node, "certificateFile").get("value"));
+        Assert.assertEquals(firstPair[1].getPath(), findProperty(node, "certificateKeyFile").get("value"));
+        Assert.assertEquals(serialIn(first), servedSerial(port));
+
+        // The new certificate with the old key: refused, for this host name and for another one
+        request(client, "POST", MANAGER2 + "/api/config/attributes", token, "{\"id\":\"" + certificateId +
+                "\",\"values\":{\"certificateFile\":\"" + secondPair[0].getPath() + "\"}}", 400);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("private key"));
+        Assert.assertEquals(firstPair[0].getPath(),
+                findProperty(fetchNode(client, certificateId), "certificateFile").get("value"));
+        Assert.assertEquals(serialIn(first), servedSerial(port));
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + connectorId + "\",\"type\":\"sslHostConfig\",\"hostName\":\"other.tls.test\"," +
+                        "\"certificate\":{\"type\":\"RSA\",\"certificateFile\":\"" + secondPair[0].getPath() +
+                        "\",\"certificateKeyFile\":\"" + firstPair[1].getPath() + "\"}}",
+                400);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("private key"));
+        Assert.assertNull(findChildById(fetchTree(client), connectorId + "/sslHostConfig/other.tls.test"));
+
+        // Both
+        request(client, "POST", MANAGER2 + "/api/config/attributes", token, "{\"id\":\"" + certificateId +
+                "\",\"values\":{\"certificateFile\":\"" + secondPair[0].getPath() + "\",\"certificateKeyFile\":\"" +
+                secondPair[1].getPath() + "\"}}", 200);
+        Assert.assertEquals(2, getList(parseObject(client.getResponseBody()), "changed").size());
+        Assert.assertEquals(serialIn(second), servedSerial(port));
+
+        client.disconnect();
+    }
+
+
+    /*
+     * The SSL tab of Diagnostics: the certificates with the day on which they end, and reading them again. One that
+     * cannot be read is named with the reason, keeps what it had, and does not keep the others from being read. JSSE
+     * takes a key that does not belong to the certificate without a word, and then nobody can connect: these files are
+     * not read at all. The Dashboard says which certificate ends soon.
+     */
+    @Test
+    public void testCertificatesAreReadAgain() throws Exception {
+        setup();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        File first = createKeystore(new File(getTemporaryDirectory(), "tls-read-1"));
+        File second = createKeystore(new File(getTemporaryDirectory(), "tls-read-2"));
+        File shop = createKeystore(new File(getTemporaryDirectory(), "tls-read-shop"));
+        File[] used = pemOf(first);
+        File[] renewed = pemOf(second);
+        File[] shopFiles = pemOf(shop);
+        byte[] firstKey = Files.readAllBytes(used[1].toPath());
+
+        String serviceId = "server/service/CatalinaRead";
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"server\",\"type\":\"service\",\"name\":\"CatalinaRead\"}", 200);
+        int port = freePort();
+        request(client, "POST", MANAGER2 + "/api/config/child", token, "{\"parent\":\"" + serviceId +
+                "\",\"type\":\"connector\",\"protocol\":\"HTTP/1.1\",\"port\":" + port + "}", 200);
+        String connectorId = serviceId + "/connector/0";
+        for (String[] host : new String[][] { { "_default_", used[0].getPath(), used[1].getPath() },
+                { "shop.tls.test", shopFiles[0].getPath(), shopFiles[1].getPath() } }) {
+            request(client, "POST", MANAGER2 + "/api/config/child", token,
+                    "{\"parent\":\"" + connectorId + "\",\"type\":\"sslHostConfig\",\"hostName\":\"" + host[0] +
+                            "\",\"certificate\":{\"type\":\"RSA\",\"certificateFile\":\"" + host[1] +
+                            "\",\"certificateKeyFile\":\"" + host[2] + "\"}}",
+                    200);
+        }
+
+        // The one for any other name is first
+        Map<String, Object> certificate = shownCertificate(client, 0, "_default_");
+        Map<String, Object> leaf = asMap(getList(certificate, "chain").get(0));
+        Assert.assertEquals("localhost", leaf.get("name"));
+        Assert.assertEquals("localhost", leaf.get("issuerName"));
+        Assert.assertEquals("RSA", leaf.get("key"));
+        Assert.assertEquals(2048, getInt(leaf.get("keyBits")).intValue());
+        Assert.assertEquals(certificateIn(first).getNotAfter().getTime(), getInt(leaf.get("until")).longValue());
+        Assert.assertEquals(Boolean.FALSE, certificate.get("wrongKey"));
+        String shopBefore = shownSerial(client, 1, "shop.tls.test");
+
+        request(client, "GET", MANAGER2 + "/api/ssl/ciphers", token, null, 200);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"TLSv1.3\""));
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"TLS_AES_256_GCM_SHA384\""));
+        request(client, "GET", MANAGER2 + "/api/ssl/trusted", token, null, 200);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"trusted\":[]"));
+
+        // Renewed files are used once they are read
+        copy(renewed[0], used[0]);
+        copy(renewed[1], used[1]);
+        Assert.assertEquals(serialIn(first), servedSerial(port));
+        request(client, "POST", MANAGER2 + "/api/ssl/reload", token, "{\"tlsHostName\":\"_DEFAULT_\"}", 200);
+        Assert.assertEquals(serialIn(second), servedSerial(port));
+
+        request(client, "POST", MANAGER2 + "/api/ssl/reload", token, "{\"tlsHostName\":\"other.tls.test\"}", 404);
+        Map<String, Object> answer = parseObject(client.getResponseBody());
+        Assert.assertEquals("TLS_HOST_NOT_FOUND", answer.get("error"));
+
+        // One of the two cannot be read
+        Files.writeString(used[0].toPath(), "no certificate");
+        copy(renewed[0], shopFiles[0]);
+        copy(renewed[1], shopFiles[1]);
+        request(client, "POST", MANAGER2 + "/api/ssl/reload", token, "{}", 400);
+        answer = parseObject(client.getResponseBody());
+        Assert.assertEquals("OPERATION_FAILED", answer.get("error"));
+        String message = String.valueOf(answer.get("message"));
+        Assert.assertTrue(message, message.contains("[any host name]"));
+        Assert.assertFalse(message, message.contains("shop.tls.test"));
+        Assert.assertFalse(message, message.endsWith(": null"));
+        Assert.assertEquals(serialIn(second), servedSerial(port));
+        Assert.assertNotEquals(shopBefore, shownSerial(client, 1, "shop.tls.test"));
+
+        // The new certificate with the old key
+        copy(renewed[0], used[0]);
+        Files.write(used[1].toPath(), firstKey);
+        request(client, "POST", MANAGER2 + "/api/ssl/reload", token, "{}", 400);
+        message = String.valueOf(parseObject(client.getResponseBody()).get("message"));
+        Assert.assertTrue(message, message.contains("[any host name]") && message.contains("private key"));
+        Assert.assertFalse(message, message.contains("shop.tls.test"));
+        Assert.assertEquals(serialIn(second), servedSerial(port));
+        Assert.assertEquals(Boolean.FALSE, shownCertificate(client, 0, "_default_").get("wrongKey"));
+
+        // The connector itself takes them, when Tomcat starts for example: then the page says so
+        Connector connector = null;
+        for (Service service : getTomcatInstance().getServer().findServices()) {
+            for (Connector candidate : service.findConnectors()) {
+                connector = candidate.getPort() == port ? candidate : connector;
+            }
+        }
+        ((AbstractHttp11Protocol<?>) connector.getProtocolHandler()).reloadSslHostConfig("_default_");
+        Assert.assertEquals(Boolean.TRUE, shownCertificate(client, 0, "_default_").get("wrongKey"));
+        Assert.assertEquals(Boolean.FALSE, shownCertificate(client, 1, "shop.tls.test").get("wrongKey"));
+
+        copy(renewed[1], used[1]);
+        request(client, "POST", MANAGER2 + "/api/ssl/reload", token, "{}", 200);
+        Assert.assertEquals(serialIn(second), servedSerial(port));
+
+        // A certificate that is in its last days
+        request(client, "GET", MANAGER2 + "/api/status/history", token, null, 200);
+        Assert.assertEquals(List.of(), getList(parseObject(client.getResponseBody()), "problems"));
+        File old = createKeystore(new File(getTemporaryDirectory(), "tls-read-old"), 27);
+        File[] oldFiles = pemOf(old);
+        copy(oldFiles[0], shopFiles[0]);
+        copy(oldFiles[1], shopFiles[1]);
+        request(client, "POST", MANAGER2 + "/api/ssl/reload", token, "{\"tlsHostName\":\"shop.tls.test\"}", 200);
+        request(client, "GET", MANAGER2 + "/api/status/history", token, null, 200);
+        List<Object> problems = getList(parseObject(client.getResponseBody()), "problems");
+        Assert.assertEquals(client.getResponseBody(), 1, problems.size());
+        Map<String, Object> problem = asMap(problems.get(0));
+        Assert.assertEquals("certificate", problem.get("type"));
+        Assert.assertEquals("localhost", problem.get("name"));
+        Assert.assertEquals("ENDS_SOON", problem.get("validity"));
+        Assert.assertEquals(certificateIn(old).getNotAfter().getTime(), getInt(problem.get("ts")).longValue());
+        Assert.assertEquals(1, getList(problem, "connectors").size());
+
+        client.disconnect();
+    }
+
+
+    /*
+     * The certificate of a TLS host name of the only connector that uses TLS, as Diagnostics shows it.
+     */
+    private Map<String, Object> shownCertificate(SimpleHttpClient client, int index, String hostName) throws Exception {
+        request(client, "GET", MANAGER2 + "/api/ssl/certs", null, null, 200);
+        List<Object> connectors = getList(parseObject(client.getResponseBody()), "connectors");
+        Assert.assertEquals(client.getResponseBody(), 1, connectors.size());
+        Map<String, Object> host = asMap(getList(asMap(connectors.get(0)), "hosts").get(index));
+        Assert.assertEquals(hostName, host.get("name"));
+        return asMap(getList(host, "certificates").get(0));
+    }
+
+
+    private String shownSerial(SimpleHttpClient client, int index, String hostName) throws Exception {
+        return String.valueOf(asMap(getList(shownCertificate(client, index, hostName), "chain").get(0)).get("serial"));
+    }
+
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> asMap(Object value) {
+        return (Map<String, Object>) value;
+    }
+
+
+    private static void copy(File from, File to) throws Exception {
+        Files.copy(from.toPath(), to.toPath(), StandardCopyOption.REPLACE_EXISTING);
+    }
+
+
+    /*
+     * The certificate and the key of a keystore of the tests, each in a file of its own.
+     */
+    private File[] pemOf(File keystore) throws Exception {
+        KeyStore store = KeyStore.getInstance("PKCS12");
+        try (InputStream in = new FileInputStream(keystore)) {
+            store.load(in, "changeit".toCharArray());
+        }
+        File certificate = new File(keystore.getParentFile(), "certificate.pem");
+        File key = new File(keystore.getParentFile(), "key.pem");
+        writePem(certificate, "CERTIFICATE", store.getCertificate("tomcat").getEncoded());
+        writePem(key, "PRIVATE KEY", store.getKey("tomcat", "changeit".toCharArray()).getEncoded());
+        return new File[] { certificate, key };
+    }
+
+
+    private void writePem(File file, String type, byte[] content) throws Exception {
+        Files.writeString(file.toPath(), "-----BEGIN " + type + "-----\n" +
+                Base64.getMimeEncoder(64, new byte[] { '\n' }).encodeToString(content) + "\n-----END " + type +
+                "-----\n");
+        addDeleteOnTearDown(file);
     }
 }

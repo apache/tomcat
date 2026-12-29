@@ -15,352 +15,260 @@
  *  limitations under the License.
  */
 
-import { api, get, isAuthError } from '../api.js';
-import {
-  el, clear, table, stateBadge, toast, modal, confirm, actionMenu,
-  labelFor, hintFor, busy, focusPlace, focusAgain, closeMenus,
-  filterInput, applyRowFilter, searchText,
-} from '../ui.js';
-import { parseList } from '../format.js';
+import { BASE, api } from '../api.js';
+import { appStateBadge, confirm, drawn, el, fieldError, hintFor, itemActions, labelled, modal, pageHead,
+    table, toast, said } from '../ui.js';
+import { freshList } from '../list.js';
+import { navigate } from '../router.js';
+import { unsavedNotice } from '../save.js';
 import { t } from '../i18n.js';
+import { appName, logLink, pageLink, sessionsLost } from './apps.js';
 
-function request(lifecycle, method, path, body) {
-  return api(method, path, body, { signal: lifecycle.signal });
+// How many of the applications that are not running are named, before only their number is said
+const NAMES_FIRST = 3;
+
+const WORKING = {
+  start: 'manager2.ui.apps.working.start',
+  stop: 'manager2.ui.apps.working.stop',
+  remove: 'manager2.ui.hosts.working.remove',
+};
+
+// ============================ The columns ==============================
+
+/** The name of a host and its other names. */
+function hostCell(host, id) {
+  return el('div', { id },
+      el('div', { class: 'app-name' }, host.name),
+      host.aliases.length > 0
+          ? el('div', { class: 'app-place' }, t('manager2.ui.hosts.also', host.aliases.join(', '))) : null,
+      host.default ? el('div', { class: 'app-place' }, t('manager2.ui.hosts.default')) : null);
 }
 
-function messageOf(result) {
-  if (result && result.message !== null && result.message !== undefined) return String(result.message);
-  return typeof result === 'string' ? result : '';
+function stateCell(host, working) {
+  if (working) return el('span', { class: 'badge info' }, t(WORKING[working]));
+  if (host.state !== 'failed') return appStateBadge(host.state);
+  return el('div', { class: 'app-failed' }, appStateBadge(host.state), logLink({}));
 }
 
-function errorText(error) {
-  return error && error.message ? error.message : String(error);
+/** The names of the first applications, and how many more there are. */
+function namesOf(applications) {
+  const names = applications.slice(0, NAMES_FIRST).map(appName).join(', ');
+  const more = applications.length - NAMES_FIRST;
+  return more > 0 ? t('manager2.ui.hosts.appsMore', names, more) : names;
 }
 
-function ignoredError(error, lifecycle) {
-  return !lifecycle.active() || isAuthError(error) || (error && error.name === 'AbortError');
+/**
+ * How many of its applications are running. A host runs whether they do or not: the ones that did not start are named,
+ * with the way to the reason, and the ones that somebody stopped. When the host itself is stopped, that is the reason.
+ */
+function applicationsCell(host) {
+  const { total, running, failed, stopped, log } = host.applications;
+  if (total === 0) return t('manager2.ui.hosts.appsNone');
+  const count = t('manager2.ui.hosts.appsRunning', running, total);
+  if (host.state !== 'running' || failed.length + stopped.length === 0) return count;
+  return el('div', {},
+      el('div', {}, count),
+      failed.length > 0
+          ? el('div', { class: 'app-place' }, t('manager2.ui.hosts.appsFailed', namesOf(failed)), el('br'),
+              logLink({ log })) : null,
+      stopped.length > 0
+          ? el('div', { class: 'app-place' }, t('manager2.ui.hosts.appsStopped', namesOf(stopped))) : null);
 }
 
-function reportError(error, lifecycle) {
-  if (ignoredError(error, lifecycle)) return;
-  toast(errorText(error), 'error');
-}
+// ============================ The page =================================
 
-function showError(node, error) {
-  clear(node);
-  node.append(el('div', { class: 'empty', role: 'alert' }, errorText(error)));
-}
+export async function hosts(container) {
+  // The hosts as the server gave them last
+  let current = [];
+  // What is being done to which host right now
+  const working = new Map();
 
-function field(labelText, control, { wide = false } = {}) {
-  return el('div', { class: 'field' + (wide ? ' span-2' : '') }, labelFor(control, labelText), control);
-}
-
-function checkField(labelText, control, help, { wide = false } = {}) {
-  const label = labelFor(control, labelText);
-  label.classList.add('check');
-  label.prepend(control);
-  const nodes = [label];
-  if (help) {
-    const hintNode = el('span', { class: 'hint' }, help);
-    hintFor(control, hintNode);
-    nodes.push(hintNode);
-  }
-  return el('div', { class: 'field' + (wide ? ' span-2' : '') }, nodes);
-}
-
-function runWithBusy(action, control = document.activeElement) {
-  if (control && control.tagName === 'BUTTON' && control.isConnected && !control.disabled) {
-    if (document.activeElement !== control) control.focus({ preventScroll: true });
-    return busy(control, action);
-  }
-  return action();
-}
-
-function busyActionMenu(actions) {
-  let running = false;
-  const wrapped = actions.map((action) => ({
-    ...action,
-    onclick: () => {
-      if (running) return undefined;
-      running = true;
-      // Keep the opener enabled until confirm() has captured it. The actual
-      // mutation is wrapped by runWithBusy() after confirmation.
-      return Promise.resolve().then(action.onclick).finally(() => {
-        running = false;
-      });
+  const list = freshList({
+    ask: () => api('GET', '/api/hosts'),
+    draw(answer, among) {
+      current = answer.hosts;
+      drawUnsaved(answer.unsaved);
+      return hostsTable(among(current, t('manager2.ui.hosts.find'),
+          (h) => [h.name, ...h.aliases, h.appBase].join(' ')));
     },
-  }));
-  return actionMenu(wrapped);
-}
-
-export async function hosts(container, params, path, lifecycle) {
-  let saveButton;
-  let filterText = '';
-  let searchIndex = new Map();
-  const pollStatus = el('span', { class: 'muted poll-status', role: 'status', 'aria-live': 'polite' });
-  const view = el('div', {},
-      el('div', { class: 'page-head' },
-          el('h1', {}, t('manager2.ui.hosts.title')),
-          el('p', {}, t('manager2.ui.hosts.subtitle')),
-          pollStatus,
-          el('span', { class: 'head-spacer' }),
-          saveButton = el('button', {
-            type: 'button', class: 'btn', onclick: () => persist(saveButton),
-          }, t('manager2.ui.hosts.save')),
-          el('button', {
-            type: 'button', class: 'btn btn-primary', onclick: () => addHostModal(),
-          }, t('manager2.ui.hosts.add'))));
-  const wrap = el('div', { class: 'card' },
-      el('div', { class: 'spinner', role: 'status', 'aria-label': t('manager2.ui.common.loading') }));
-  const listFilter = filterInput(t('manager2.ui.common.filter'), filterText, 'hosts-filter', (value) => {
-    filterText = value;
-    applyRowFilter(wrap, filterText, searchIndex);
   });
-  view.append(listFilter, wrap);
-  container.append(view);
+  const unsaved = el('div', { role: 'status' });
+  const drawUnsaved = drawn(unsaved, (needed) => {
+    if (!needed) return;
+    unsaved.append(unsavedNotice(list.load));
+  });
 
-  let shown = null;
-  let loading = null;
-  let again = false;
+  container.append(el('div', { class: 'hosts-page' },
+      pageHead(t('manager2.ui.nav.hosts'), t('manager2.ui.hosts.subtitle'),
+          el('button', { type: 'button', class: 'btn btn-primary', onclick: addHost }, t('manager2.ui.hosts.add'))),
+      list.outOfDate, unsaved, list.card));
 
-  async function fetchAndRender() {
-    let data;
-    try {
-      data = await get('/api/hosts', { signal: lifecycle.signal });
-    } catch (error) {
-      if (ignoredError(error, lifecycle)) return;
-      if (shown === null) showError(wrap, error);
-      else if (lifecycle.active()) pollStatus.textContent = t('manager2.ui.common.staleData');
-      return;
-    }
-    if (!lifecycle.active()) return;
-    pollStatus.textContent = '';
-    const hostRows = Array.isArray(data) ? data : data && Array.isArray(data.hosts) ? data.hosts : [];
-    const snapshot = JSON.stringify(hostRows);
-    if (snapshot === shown) return;
-    shown = snapshot;
-
-    const place = focusPlace(wrap);
-    closeMenus();
-    clear(wrap);
-    searchIndex = new Map(hostRows.map((host) => [String(host.name),
-      searchText(host.name, host.aliases, host.appBase)]));
-    wrap.append(table({
+  function hostsTable(rows) {
+    const idOf = (host) => 'host-' + current.indexOf(host);
+    return table({
       columns: [
-        { key: 'name', label: t('manager2.ui.col.name') },
-        {
-          key: 'aliases', label: t('manager2.ui.col.aliases'), muted: true,
-          render: (host) => (host.aliases || []).join(', ') || '-',
-        },
-        {
-          key: 'appBase', label: t('manager2.ui.hosts.appBase'), muted: true,
-          render: (host) => el('code', {}, host.appBase || '-'),
-        },
-        {
-          key: 'state', label: t('manager2.ui.col.state'),
-          render: (host) => stateBadge(host.started ? 'STARTED' : 'STOPPED'),
-        },
-        {
-          key: 'self', label: t('manager2.ui.hosts.selfColumn'),
-          render: (host) => host.self
-              ? el('span', { class: 'badge plain' }, t('manager2.ui.hosts.thisHost'))
-              : el('span', { class: 'muted' }, '-'),
-        },
-        {
-          key: 'actions', label: t('manager2.ui.col.actions'),
-          render: (host) => busyActionMenu([
-            host.started
-                ? {
-                  label: t('manager2.ui.common.stop'), disabled: host.self,
-                  onclick: () => startStop(host, 'stop'),
-                }
-                : {
-                  label: t('manager2.ui.common.start'), class: 'btn-primary', disabled: host.self,
-                  onclick: () => startStop(host, 'start'),
-                },
-            {
-              label: t('manager2.ui.common.remove'), class: 'btn-danger', disabled: host.self,
-              title: host.self ? t('manager2.ui.hosts.cannotRemoveSelf') : t('manager2.ui.common.remove'),
-              onclick: () => removeHost(host),
-            },
-          ]),
-        },
+        { key: 'name', label: t('manager2.ui.hosts.host'), part: 'title', place: 'name',
+          render: (h) => hostCell(h, idOf(h)) },
+        { key: 'state', label: t('manager2.ui.col.state'), render: (h) => stateCell(h, working.get(h.name)) },
+        { key: 'applications', label: t('manager2.ui.hosts.applications'), place: 'apps', render: applicationsCell },
+        { key: 'appBase', label: t('manager2.ui.hosts.appBase'), muted: true, place: 'folder',
+          render: (h) => h.appBase || '-' },
+        { key: 'actions', label: t('manager2.ui.col.actions'), part: 'actions',
+          render: (h) => actionsCell(h, idOf(h)) },
       ],
-      rows: hostRows,
-      rowKey: (host) => host.name,
-      empty: t('manager2.ui.hosts.empty'),
+      rows,
+      rowKey: (h) => h.name,
+      empty: t('manager2.ui.common.nothingFound'),
       stackable: true,
-    }));
-    applyRowFilter(wrap, filterText, searchIndex);
-    focusAgain(wrap, place);
-  }
-
-  function load() {
-    if (!lifecycle.active()) return Promise.resolve();
-    if (loading) {
-      again = true;
-      return loading;
-    }
-    loading = (async () => {
-      do {
-        again = false;
-        await fetchAndRender();
-      } while (again && lifecycle.active());
-    })().finally(() => {
-      loading = null;
     });
-    return loading;
   }
 
-  async function startStop(host, action) {
-    // The own-host row is protected in the UI as well as by the API.
-    if (host.self) return;
-    const control = document.activeElement;
-    const ok = action === 'stop'
-        ? await confirm({
-          title: t('manager2.ui.hosts.stopConfirmTitle'),
-          message: t('manager2.ui.hosts.stopConfirm', host.name),
-          confirmLabel: t('manager2.ui.common.stop'),
-          danger: false,
-        })
-        : true;
-    if (!ok || !lifecycle.active()) return;
-    try {
-      const result = await runWithBusy(() => request(lifecycle, 'POST',
-          '/api/hosts/' + encodeURIComponent(host.name) + '/' + action), control);
-      if (!lifecycle.active()) return;
-      toast(messageOf(result), 'ok');
-    } catch (error) {
-      if (ignoredError(error, lifecycle)) return;
-      reportError(error, lifecycle);
-    }
-    if (lifecycle.active()) await load().catch((error) => reportError(error, lifecycle));
-  }
-
-  async function removeHost(host) {
-    if (host.self) return;
-    const control = document.activeElement;
-    const ok = await confirm({
-      title: t('manager2.ui.hosts.removeConfirmTitle'),
-      message: t('manager2.ui.hosts.removeConfirm', host.name),
-      confirmLabel: t('manager2.ui.common.remove'),
-      danger: true,
-      requireText: host.name,
+  function actionsCell(host, id) {
+    const actions = itemActions({
+      shown: [
+        host.state === 'running'
+            ? { label: t('manager2.ui.common.stop'), disabled: host.self, onclick: () => act(host, 'stop') }
+            : { label: t('manager2.ui.common.start'), disabled: host.state === 'starting',
+              onclick: () => act(host, 'start') },
+        { label: t('manager2.ui.hosts.settings'),
+          onclick: () => navigate('/configuration?host=' + encodeURIComponent(host.name)) },
+        { label: t('manager2.ui.common.remove'), class: 'btn-danger', disabled: host.self,
+          onclick: () => act(host, 'remove') },
+      ],
+      busy: working.has(host.name), small: true, describedBy: id + (host.self ? ' ' + id + '-note' : ''),
     });
-    if (!ok || !lifecycle.active()) return;
-    try {
-      const result = await runWithBusy(
-          () => request(lifecycle, 'DELETE', '/api/hosts/' + encodeURIComponent(host.name)), control);
-      if (!lifecycle.active()) return;
-      toast(messageOf(result), 'ok');
-    } catch (error) {
-      if (ignoredError(error, lifecycle)) return;
-      reportError(error, lifecycle);
-    }
-    if (lifecycle.active()) await load().catch((error) => reportError(error, lifecycle));
+    return host.self
+        ? el('div', {}, actions, el('div', { class: 'hint', id: id + '-note' }, t('manager2.ui.hosts.selfNote')))
+        : actions;
   }
 
-  async function persist(button) {
-    const ok = await confirm({
-      title: t('manager2.ui.hosts.save'),
-      message: t('manager2.ui.config.storeWarning'),
-      confirmLabel: t('manager2.ui.hosts.save'),
-      danger: false,
+  // ---------------- Stop, start, remove ----------------
+
+  /** Ask first, by what it costs: nothing for a start, a click for a stop, and the name typed for a removal. */
+  function agreed(host, action) {
+    if (action === 'start') return Promise.resolve(true);
+    const stop = action === 'stop';
+    const running = host.state === 'running';
+    return confirm({
+      title: said(stop ? 'manager2.ui.hosts.stopConfirmTitle' : 'manager2.ui.hosts.removeConfirmTitle', host.name),
+      message: el('div', { class: 'dialog-text' },
+          el('p', {}, t(stop ? 'manager2.ui.hosts.stopConfirm' : 'manager2.ui.hosts.removeConfirm')),
+          running && host.default ? el('p', {}, t('manager2.ui.hosts.defaultStops')) : null,
+          running ? el('p', {}, sessionsLost(host.applications.sessions)) : null),
+      confirmLabel: t(stop ? 'manager2.ui.common.stop' : 'manager2.ui.common.remove'),
+      danger: !stop,
+      requireText: stop ? null : host.name,
     });
-    if (!ok || !lifecycle.active()) return;
+  }
+
+  async function act(host, action) {
+    if (!(await agreed(host, action))) return;
+    const url = '/api/hosts/' + encodeURIComponent(host.name);
+    let failure = null;
+    working.set(host.name, action);
+    list.redraw();
     try {
-      const result = await runWithBusy(() => request(lifecycle, 'POST', '/api/hosts/persist'), button);
-      if (!lifecycle.active()) return;
-      toast(messageOf(result), 'ok');
-    } catch (error) {
-      reportError(error, lifecycle);
+      await (action === 'remove' ? api('DELETE', url) : api('POST', url + '/' + action));
+    } catch (err) {
+      failure = err.message;
+    }
+    working.delete(host.name);
+    list.redraw();
+    // After a failure as well: it may have failed because the page was out of date.
+    await list.load();
+    if (failure !== null) {
+      toast(failure, 'error');
+    } else if (action === 'start' && current.some((h) => h.name === host.name && h.applications.failed.length > 0)) {
+      toast(said('manager2.ui.hosts.done.startSomeApps', host.name), 'warn');
+    } else {
+      toast(action === 'start' ? said('manager2.ui.hosts.done.start', host.name)
+          : action === 'stop' ? said('manager2.ui.hosts.done.stop', host.name)
+              : said('manager2.ui.hosts.done.remove', host.name), 'ok');
     }
   }
 
-  function addHostModal() {
-    const controls = {
-      name: el('input', {
-        type: 'text', required: true, placeholder: t('manager2.ui.hosts.namePlaceholder'), id: 'h-name',
-      }),
-      aliases: el('input', { type: 'text', placeholder: t('manager2.ui.hosts.aliasesPlaceholder'), id: 'h-aliases' }),
-      appBase: el('input', { type: 'text', placeholder: '${catalina.base}/webapps', id: 'h-appbase' }),
-      manager: el('input', { type: 'checkbox', id: 'h-manager' }),
-      autoDeploy: el('input', { type: 'checkbox', checked: true, id: 'h-autodeploy' }),
-      deployOnStartup: el('input', { type: 'checkbox', checked: true, id: 'h-deployonstartup' }),
-      deployXML: el('input', { type: 'checkbox', checked: true, id: 'h-deployxml' }),
-      unpackWARs: el('input', { type: 'checkbox', checked: true, id: 'h-unpackwars' }),
-      copyXML: el('input', { type: 'checkbox', id: 'h-copyxml' }),
+  // ---------------- Add ----------------
+
+  function addHost() {
+    const name = el('input', { type: 'text', id: 'h-name', placeholder: t('manager2.ui.hosts.namePlaceholder') });
+    const aliases = el('input', {
+      type: 'text', id: 'h-aliases', placeholder: t('manager2.ui.hosts.aliasesPlaceholder'),
+    });
+    const appBase = el('input', { type: 'text', id: 'h-appbase' });
+    const check = (id, checked) => el('input', { type: 'checkbox', id, checked });
+    const options = {
+      deployOnStartup: check('h-deployonstartup', true),
+      autoDeploy: check('h-autodeploy', true),
+      unpackWARs: check('h-unpackwars', true),
+      deployXML: check('h-deployxml', true),
+      copyXML: check('h-copyxml', false),
+      manager: check('h-manager', false),
     };
-    controls.name.addEventListener('input', () => controls.name.removeAttribute('aria-invalid'));
+    // The file that would be copied is not looked at without the option before it, and the server copies nothing.
+    options.deployXML.addEventListener('change', () => {
+      options.copyXML.disabled = !options.deployXML.checked;
+      if (options.copyXML.disabled) options.copyXML.checked = false;
+    });
+    const field = (label, input, ...more) => el('div', { class: 'field' }, labelled(label, input), more);
+    // A checkbox is named by the text next to it.
+    const option = (input, text) => el('label', { class: 'check' }, input, text);
 
-    const body = el('div', { class: 'form-grid' },
-        field(t('manager2.ui.col.name'), controls.name),
-        field(t('manager2.ui.hosts.aliasesLabel'), controls.aliases),
-        field(t('manager2.ui.hosts.appBase'), controls.appBase, { wide: true }),
-        checkField(t('manager2.ui.hosts.managerWebapp'), controls.manager,
-            t('manager2.ui.hosts.managerWebappHelp')),
-        checkField(t('manager2.ui.hosts.autoDeploy'), controls.autoDeploy, t('manager2.ui.hosts.autoDeploy')),
-        checkField(t('manager2.ui.hosts.deployOnStartup'), controls.deployOnStartup,
-            t('manager2.ui.hosts.deployOnStartup')),
-        checkField(t('manager2.ui.hosts.deployXml'), controls.deployXML, t('manager2.ui.hosts.deployXml')),
-        checkField(t('manager2.ui.hosts.unpackWars'), controls.unpackWARs, t('manager2.ui.hosts.unpackWars')),
-        checkField(t('manager2.ui.hosts.copyXml'), controls.copyXML, t('manager2.ui.hosts.copyXmlHelp'), { wide: true }));
-
-    let unregister = () => {};
-    const close = modal({
-      title: t('manager2.ui.hosts.addTitle'),
-      content: body,
-      onClose: () => unregister(),
+    modal({
+      title: t('manager2.ui.hosts.add'),
+      content: el('div', {},
+          field(t('manager2.ui.col.name'), name),
+          field(t('manager2.ui.hosts.aliasesLabel'), aliases),
+          field(t('manager2.ui.hosts.appBase'), appBase,
+              hintFor(appBase, el('span', { class: 'hint' }, t('manager2.ui.hosts.appBaseHint')))),
+          option(options.deployOnStartup, t('manager2.ui.hosts.optDeployOnStartup')),
+          option(options.autoDeploy, t('manager2.ui.hosts.optAutoDeploy')),
+          option(options.unpackWARs, t('manager2.ui.hosts.optUnpackWars')),
+          option(options.deployXML, t('manager2.ui.hosts.optDeployXml')),
+          option(options.copyXML, t('manager2.ui.hosts.optCopyXml')),
+          option(options.manager, t('manager2.ui.hosts.optManager'))),
       actions: [
         { label: t('manager2.ui.common.cancel') },
         {
           label: t('manager2.ui.common.add'),
           class: 'btn-primary',
           onClick: async (close) => {
-            const name = controls.name.value.trim();
-            if (!name) {
-              controls.name.setAttribute('aria-invalid', 'true');
-              controls.name.focus();
-              toast(t('manager2.ui.hosts.nameMissing'), 'warn');
+            const wanted = name.value.trim();
+            if (!wanted) {
+              fieldError(name, t('manager2.ui.hosts.nameMissing'));
               return;
             }
-            controls.name.removeAttribute('aria-invalid');
-            const payload = {
-              name,
-              manager: controls.manager.checked,
-              autoDeploy: controls.autoDeploy.checked,
-              deployOnStartup: controls.deployOnStartup.checked,
-              deployXML: controls.deployXML.checked,
-              unpackWARs: controls.unpackWARs.checked,
-              copyXML: controls.copyXML.checked,
+            const body = {
+              name: wanted,
+              aliases: aliases.value.split(',').map((alias) => alias.trim()).filter(Boolean),
+              appBase: appBase.value.trim() || null,
             };
-            const aliases = parseList(controls.aliases.value);
-            if (aliases.length > 0) payload.aliases = aliases;
-            const appBase = controls.appBase.value.trim();
-            if (appBase) payload.appBase = appBase;
+            for (const [key, input] of Object.entries(options)) body[key] = input.checked;
             try {
-              const result = await request(lifecycle, 'POST', '/api/hosts', payload);
-              if (!lifecycle.active()) return;
-              toast(messageOf(result), 'ok');
-              close();
-              await load();
-            } catch (error) {
-              reportError(error, lifecycle);
+              await api('POST', '/api/hosts', body);
+            } catch (err) {
+              // The server says which field it does not take
+              const wrong = { name, aliases, appBase }[err.data && err.data.field];
+              if (wrong) {
+                fieldError(wrong, err.message);
+                return;
+              }
+              toast(err.message, 'error');
+              // The host is there, without its manager: there is nothing left to do here.
+              if (err.code === 'MANAGER_NOT_DEPLOYED') {
+                close();
+                await list.load();
+              }
+              return;
             }
+            toast(body.manager ? said('manager2.ui.hosts.done.addWithManager', wanted, BASE || '/')
+                : said('manager2.ui.hosts.done.add', wanted), 'ok');
+            close();
+            await list.load();
           },
         },
       ],
     });
-    unregister = lifecycle.onCleanup(() => close());
   }
 
-  await load();
-  const stopPolling = lifecycle.poll(load, 10000, {
-    immediate: false,
-    backoff: true,
-    onError: () => {
-      if (lifecycle.active()) pollStatus.textContent = t('manager2.ui.common.staleData');
-    },
-  });
-  return stopPolling;
+  await list.start();
 }

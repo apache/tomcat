@@ -17,6 +17,11 @@
 package org.apache.tomcat.manager2;
 
 import java.io.File;
+import java.util.Locale;
+import java.util.logging.Level;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import org.junit.Assert;
 import org.junit.Test;
@@ -69,9 +74,10 @@ public class TestManager2WebappLogs extends Manager2WebappTestBase {
         String body = client.getResponseBody();
         Assert.assertTrue(body.contains("\"format\":\"text\""));
         Assert.assertTrue(body.contains("\"total\":4"));
-        Assert.assertTrue(body.contains("\"SEVERE\":1"));
-        Assert.assertTrue(body.contains("\"WARNING\":1"));
-        Assert.assertTrue(body.contains("\"INFO\":2"));
+        Assert.assertTrue(body, body.contains("\"levels\":[" +
+                "{\"name\":\"SEVERE\",\"count\":1,\"value\":1000,\"atLeast\":1}," +
+                "{\"name\":\"WARNING\",\"count\":1,\"value\":900,\"atLeast\":2}," +
+                "{\"name\":\"INFO\",\"count\":2,\"value\":800,\"atLeast\":4}]"));
         Assert.assertTrue(body.contains("at org.apache.test.C.fail"));
         // The records are ordered from most recent to least recent.
         Assert.assertTrue(body.indexOf("Server done") < body.indexOf("Server starting"));
@@ -82,6 +88,12 @@ public class TestManager2WebappLogs extends Manager2WebappTestBase {
         Assert.assertTrue(body.contains("\"matched\":1"));
         Assert.assertTrue(body.contains("It broke"));
         Assert.assertFalse(body.contains("Server done"));
+
+        // A level stands for the more severe ones as well.
+        request(client, "GET", MANAGER2 + "/api/logs/file?name=catalina.2026-01-01.log&level=warning", null, null, 200);
+        body = client.getResponseBody();
+        Assert.assertTrue(body, body.contains("\"matched\":2"));
+        Assert.assertTrue(body, body.contains("Something fishy") && body.contains("It broke"));
 
         // The JSON log is parsed as well and can be filtered by level.
         request(client, "GET", MANAGER2 + "/api/logs/file?name=localhost.2026-01-02.log&level=SEVERE", null, null, 200);
@@ -144,11 +156,14 @@ public class TestManager2WebappLogs extends Manager2WebappTestBase {
         request(client, "GET", file, null, null, 200);
         String body = client.getResponseBody();
         Assert.assertTrue(body, body.contains("\"total\":5"));
-        Assert.assertTrue(body, body.contains("\"INFO\":1") && body.contains("\"SEVERE\":1") &&
-                body.contains("\"WARNING\":1") && body.contains("\"AM FEINSTEN\":1"));
+        Assert.assertTrue(body, body.contains("\"name\":\"INFO\",\"count\":1") &&
+                body.contains("\"name\":\"SEVERE\",\"count\":1") &&
+                body.contains("\"name\":\"WARNING\",\"count\":1") &&
+                body.contains("\"name\":\"AM FEINSTEN\",\"count\":1"));
         Assert.assertTrue(body, body.contains("\"thread\":\"Tomcat JDBC Pool Cleaner[1:2]\""));
         Assert.assertTrue(body, body.contains("\"message\":\"Connection abandoned [by] someone\""));
-        Assert.assertTrue(body, body.contains("\"raw\":\"09-Jan-2026 10:00:04.004 begins like a record and is none\""));
+        Assert.assertTrue(body, body.contains(
+                "\"raw\":\"09-Jan-2026 10:00:04.004 begins like a record and is none\",\"position\":514}"));
         // What an application printed is no record: it stays with the record before it.
         Assert.assertTrue(body, body.contains("an application printed"));
 
@@ -158,8 +173,179 @@ public class TestManager2WebappLogs extends Manager2WebappTestBase {
         Assert.assertTrue(body, body.contains("at org.apache.test.B.run"));
         Assert.assertFalse(body, body.contains("Server starting"));
         request(client, "GET", file + "&level=WARNING", null, null, 200);
-        Assert.assertTrue(client.getResponseBody().contains("\"matched\":1"));
+        Assert.assertTrue(client.getResponseBody().contains("\"matched\":2"));
         Assert.assertTrue(client.getResponseBody().contains("json from here"));
+
+        client.disconnect();
+    }
+
+
+    /*
+     * The formatters write the names of the levels in the language of the JVM. A level that java.util.logging does not
+     * know (of another logging library that writes in the same format) is found by its name only: nobody can tell what
+     * is more severe.
+     */
+    @Test
+    public void testLevelsInAnotherLanguageAndUnknownOnes() throws Exception {
+        Locale before = Locale.getDefault();
+        Locale.setDefault(Locale.GERMAN);
+        try {
+            setup(false);
+            String warning = Level.WARNING.getLocalizedName().toUpperCase(Locale.ROOT);
+            Assert.assertNotEquals("WARNING", warning);
+            File logsDir = new File(getTemporaryDirectory(), "logs");
+            Assert.assertTrue(logsDir.isDirectory() || logsDir.mkdirs());
+            writeLogFile(new File(logsDir, "catalina.2026-01-20.log"),
+                    "20-Jan-2026 10:00:00.001 TRACE [main] org.apache.test.A.a one\n" +
+                            "20-Jan-2026 10:00:01.001 INFO [main] org.apache.test.A.a two\n" +
+                            "20-Jan-2026 10:00:02.001 SEVERE [main] org.apache.test.A.a three\n" +
+                            "20-Jan-2026 10:00:03.001 " + warning + " [main] org.apache.test.A.a four\n");
+
+            SimpleHttpClient client = new TestClient();
+            client.setPort(getPort());
+            client.connect();
+            login(client, "manager1");
+            String file = MANAGER2 + "/api/logs/file?name=catalina.2026-01-20.log";
+            request(client, "GET", file, null, null, 200);
+            String body = client.getResponseBody();
+            Assert.assertTrue(body, body.contains("\"levels\":[" +
+                    "{\"name\":\"SEVERE\",\"count\":1,\"value\":1000,\"atLeast\":1}," +
+                    "{\"name\":\"" + warning + "\",\"count\":1,\"value\":900,\"atLeast\":2}," +
+                    "{\"name\":\"INFO\",\"count\":1,\"value\":800,\"atLeast\":3}," +
+                    "{\"name\":\"TRACE\",\"count\":1}]"));
+            request(client, "GET", file + "&level=TRACE", null, null, 200);
+            Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"matched\":1"));
+            request(client, "GET", file + "&level=WARNING", null, null, 200);
+            Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"matched\":2"));
+
+            client.disconnect();
+        } finally {
+            Locale.setDefault(before);
+        }
+    }
+
+
+    /*
+     * Older records are asked for by the place of the last one that is shown, and what happened around a record by its
+     * own place. Both stay right when the log has grown in the meantime.
+     */
+    @Test
+    public void testOlderRecordsAndTheOnesAround() throws Exception {
+        setup(false);
+        File logsDir = new File(getTemporaryDirectory(), "logs");
+        Assert.assertTrue(logsDir.isDirectory() || logsDir.mkdirs());
+        File log = new File(logsDir, "catalina.2026-01-21.log");
+        StringBuilder text = new StringBuilder();
+        for (int i = 100; i < 200; i++) {
+            text.append("21-Jan-2026 10:00:00.").append(i).append(i % 10 == 0 ? " SEVERE" : " INFO")
+                    .append(" [main] org.apache.test.A.a message ").append(i).append('\n');
+            if (i == 150) {
+                text.append("java.lang.IllegalStateException: of 150\n\tat org.apache.test.A.a(A.java:1)\n");
+            }
+        }
+        writeLogFile(log, text.toString());
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        login(client, "manager1");
+        String file = MANAGER2 + "/api/logs/file?name=catalina.2026-01-21.log";
+
+        request(client, "GET", file + "&level=SEVERE&lines=5", null, null, 200);
+        String body = client.getResponseBody();
+        Assert.assertEquals("190 180 170 160 150", messages(body));
+        Assert.assertTrue(body, body.contains("\"older\":5"));
+        String last = value(body.substring(body.indexOf("message 150")), "position");
+
+        text.append("21-Jan-2026 10:00:01.000 SEVERE [main] org.apache.test.A.a message 200\n");
+        writeLogFile(log, text.toString());
+        request(client, "GET", file + "&level=SEVERE&lines=3&before=" + last, null, null, 200);
+        body = client.getResponseBody();
+        Assert.assertEquals("140 130 120", messages(body));
+        Assert.assertTrue(body, body.contains("\"older\":2"));
+        Assert.assertTrue(body, body.contains("\"matched\":11"));
+
+        request(client, "GET", file + "&lines=5&around=" + last, null, null, 200);
+        body = client.getResponseBody();
+        Assert.assertEquals("152 151 150 149 148", messages(body));
+        Assert.assertTrue(body, body.contains("of 150"));
+
+        // The place of a record is nothing that is in the log
+        request(client, "GET", file + "&search=" + last, null, null, 200);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"matched\":0"));
+
+        client.disconnect();
+    }
+
+
+    private static String messages(String body) {
+        return Pattern.compile("\"message\":\"message (\\d+)\"").matcher(body).results().map(m -> m.group(1))
+                .collect(Collectors.joining(" "));
+    }
+
+
+    private static String value(String body, String name) {
+        Matcher matcher = Pattern.compile("\"" + name + "\":(\\d+)").matcher(body);
+        Assert.assertTrue(body, matcher.find());
+        return matcher.group(1);
+    }
+
+
+    /*
+     * What went wrong, without having to know that there are two hundreds for it, and without the requests of the pages
+     * of this web application, which ask the server every few seconds.
+     */
+    @Test
+    public void testAccessLogErrorsAndOwnRequests() throws Exception {
+        setup(false);
+        File logsDir = new File(getTemporaryDirectory(), "logs");
+        Assert.assertTrue(logsDir.isDirectory() || logsDir.mkdirs());
+        String start = "127.0.0.1 - - [01/Jan/2026:10:00:00 +0000] ";
+        writeLogFile(new File(logsDir, "localhost_access_log.2026-01-22.txt"),
+                start + "\"GET /ok HTTP/1.1\" 200 1\n" + start + "\"GET /missing HTTP/1.1\" 404 2\n" +
+                        start + "\"GET /broken HTTP/1.1\" 500 3\n" + start + "\"GET /manager2 HTTP/1.1\" 302 -\n" +
+                        start + "\"GET /manager2/api/status/history?since=1 HTTP/1.1\" 200 4\n" +
+                        start + "\"GET /manager2/nothing HTTP/1.1\" 404 5\n" +
+                        start + "\"GET /manager25 HTTP/1.1\" 200 6\n" + "no request at all\n");
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        login(client, "manager1");
+        String file = MANAGER2 + "/api/access-log/file?name=localhost_access_log.2026-01-22.txt";
+
+        request(client, "GET", file + "&status=errors", null, null, 200);
+        String body = client.getResponseBody();
+        Assert.assertTrue(body, body.contains("\"matched\":3"));
+        Assert.assertTrue(body, body.contains("/missing") && body.contains("/broken") &&
+                body.contains("/manager2/nothing"));
+        Assert.assertTrue(body, body.contains("\"total\":8"));
+        Assert.assertTrue(body, body.contains("\"own\":3"));
+
+        // Left out everywhere, also in the counts
+        request(client, "GET", file + "&own=false", null, null, 200);
+        body = client.getResponseBody();
+        Assert.assertTrue(body, body.contains("\"total\":5") && body.contains("\"matched\":5"));
+        Assert.assertTrue(body, body.contains("\"own\":3"));
+        Assert.assertTrue(body, body.contains("\"2xx\":2,\"3xx\":0,\"4xx\":1,\"5xx\":1"));
+        Assert.assertTrue(body, body.contains("/manager25") && body.contains("no request at all"));
+        Assert.assertFalse(body, body.contains("/manager2\"") || body.contains("/manager2/"));
+        request(client, "GET", file + "&own=false&status=errors", null, null, 200);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"matched\":2"));
+
+        // A file in which nothing can be read says so. One in which only the requests that are left out can be read
+        // is not such a file.
+        writeLogFile(new File(logsDir, "localhost_access_log.2026-01-23.txt"),
+                start + "\"GET /manager2/api/info HTTP/1.1\" 200 4\n" + "no request at all\n");
+        writeLogFile(new File(logsDir, "localhost_access_log.2026-01-24.txt"), "no request at all\n");
+        file = MANAGER2 + "/api/access-log/file?name=localhost_access_log.2026-01-2";
+        request(client, "GET", file + "3.txt&own=false", null, null, 200);
+        body = client.getResponseBody();
+        Assert.assertTrue(body, body.contains("\"total\":1") && body.contains("\"unparsed\":1"));
+        Assert.assertTrue(body, body.contains("\"patternProblem\":null"));
+        request(client, "GET", file + "4.txt", null, null, 200);
+        body = client.getResponseBody();
+        Assert.assertTrue(body, body.contains("in a format that is known for access logs"));
 
         client.disconnect();
     }
