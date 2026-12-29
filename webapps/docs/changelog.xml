@@ -2011,6 +2011,12 @@
         Manager: Report a failure from the <code>reload</code> command when the
         web application fails to start again. (abernal)
       </fix>
+      <fix>
+        Manager: Fix a regression in the fix for <bug>58577</bug> that caused
+        the <code>invoke</code> command of the JMX proxy to fail when an
+        operation without parameters was called with an empty <code>ps</code>
+        parameter, as in the documented example. Patch submitted by HyeonMo Gu.
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Tribes">

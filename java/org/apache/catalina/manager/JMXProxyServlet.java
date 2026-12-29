@@ -289,6 +289,10 @@ public class JMXProxyServlet extends HttpServlet {
         ObjectName oname = new ObjectName(onameStr);
         int paramCount = null == parameters ? 0 : parameters.length;
         MBeanOperationInfo methodInfo = registry.getMethodInfo(oname, operation, paramCount);
+        if (methodInfo == null && paramCount == 1 && parameters[0].isEmpty()) {
+            // An empty ps is used for both "one empty value" and "no parameters"
+            methodInfo = registry.getMethodInfo(oname, operation, 0);
+        }
         if (null == methodInfo) {
             // getMethodInfo returns null for both "object not found" and "operation not found"
             MBeanInfo info;
