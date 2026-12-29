@@ -1928,6 +1928,11 @@
         client follows a redirect to an <code>http</code> or <code>https</code>
         location. (abernal)
       </fix>
+      <fix>
+        Call the <code>PongMessage</code> handler of a server endpoint
+        with the web application class loader as the thread context
+        class loader. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">
