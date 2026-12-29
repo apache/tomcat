@@ -1640,7 +1640,7 @@
         <code>InetAddress.getLocalHost()</code>, may be the address in the other
         family, so the node did not recognise itself. The node now also matches
         the reported address against the addresses bound to its own network
-        interfaces. Pull request <pr>XXXXX</pr> provided by Rajendra Alahari.
+        interfaces. Pull request <pr>1388</pr> provided by Rajendra Alahari.
       </fix>
       <fix>
         When a stopped <code>SimpleTcpCluster</code> is started again, the
