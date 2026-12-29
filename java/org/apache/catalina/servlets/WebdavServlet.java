@@ -1208,10 +1208,12 @@ public class WebdavServlet extends DefaultServlet implements PeriodicEventListen
                                         break;
                                     case Node.ELEMENT_NODE:
                                         if ("prop".equals(getDAVNode(currentNode2))) {
-                                            Node property = getNode(currentNode2);
-                                            if (property != null) {
-                                                operations
-                                                        .add(new ProppatchOperation(PropertyUpdateType.SET, property));
+                                            List<Node> properties = getProperties(currentNode2);
+                                            if (!properties.isEmpty()) {
+                                                for (Node property : properties) {
+                                                    operations.add(
+                                                            new ProppatchOperation(PropertyUpdateType.SET, property));
+                                                }
                                             } else {
                                                 resp.sendError(WebdavStatus.SC_BAD_REQUEST);
                                                 return;
@@ -1230,10 +1232,12 @@ public class WebdavServlet extends DefaultServlet implements PeriodicEventListen
                                         break;
                                     case Node.ELEMENT_NODE:
                                         if ("prop".equals(getDAVNode(currentNode2))) {
-                                            Node property = getNode(currentNode2);
-                                            if (property != null) {
-                                                operations.add(
-                                                        new ProppatchOperation(PropertyUpdateType.REMOVE, property));
+                                            List<Node> properties = getProperties(currentNode2);
+                                            if (!properties.isEmpty()) {
+                                                for (Node property : properties) {
+                                                    operations.add(new ProppatchOperation(PropertyUpdateType.REMOVE,
+                                                            property));
+                                                }
                                             } else {
                                                 resp.sendError(WebdavStatus.SC_BAD_REQUEST);
                                                 return;
@@ -1294,20 +1298,16 @@ public class WebdavServlet extends DefaultServlet implements PeriodicEventListen
 
     }
 
-    private static Node getNode(Node currentNode2) {
-        NodeList propChildList = currentNode2.getChildNodes();
-        Node property = null;
+    private static List<Node> getProperties(Node propNode) {
+        NodeList propChildList = propNode.getChildNodes();
+        List<Node> properties = new ArrayList<>();
         for (int k = 0; k < propChildList.getLength(); k++) {
-            Node currentNode3 = propChildList.item(k);
-            switch (currentNode3.getNodeType()) {
-                case Node.TEXT_NODE:
-                    break;
-                case Node.ELEMENT_NODE:
-                    property = currentNode3;
-                    break;
+            Node child = propChildList.item(k);
+            if (child.getNodeType() == Node.ELEMENT_NODE) {
+                properties.add(child);
             }
         }
-        return property;
+        return properties;
     }
 
 

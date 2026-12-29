@@ -300,7 +300,155 @@ public class TestWebdavServlet extends TomcatBaseTest {
             "    <D:prop><T:othercustomprop/></D:prop>\n" +
             "  </D:remove>\n" +
             "</D:propertyupdate>";
+
+    private static final String PROPPATCH_TWO_PROPS =
+            "<?xml version=\"1.0\" encoding=\"utf-8\" ?>\n" +
+            "<D:propertyupdate xmlns:D=\"DAV:\" xmlns:T=\"http://tomcat.apache.org/testsuite\">\n" +
+            "  <D:set>\n" +
+            "    <D:prop>\n" +
+            "      <T:firstprop>one</T:firstprop>\n" +
+            "      <T:secondprop>two</T:secondprop>\n" +
+            "    </D:prop>\n" +
+            "  </D:set>\n" +
+            "</D:propertyupdate>";
+
+    private static final String PROPPATCH_REMOVE_TWO_PROPS =
+            "<?xml version=\"1.0\" encoding=\"utf-8\" ?>\n" +
+            "<D:propertyupdate xmlns:D=\"DAV:\" xmlns:T=\"http://tomcat.apache.org/testsuite\">\n" +
+            "  <D:remove>\n" +
+            "    <D:prop><T:firstprop/><T:secondprop/></D:prop>\n" +
+            "  </D:remove>\n" +
+            "</D:propertyupdate>";
+
+    private static final String PROPPATCH_PROTECTED_MIX =
+            "<?xml version=\"1.0\" encoding=\"utf-8\" ?>\n" +
+            "<D:propertyupdate xmlns:D=\"DAV:\" xmlns:T=\"http://tomcat.apache.org/testsuite\">\n" +
+            "  <D:set>\n" +
+            "    <D:prop>\n" +
+            "      <T:firstprop>one</T:firstprop>\n" +
+            "      <D:getetag>\"x\"</D:getetag>\n" +
+            "    </D:prop>\n" +
+            "  </D:set>\n" +
+            "</D:propertyupdate>";
+
+    private static final String PROPPATCH_SET_THEN_REMOVE =
+            "<?xml version=\"1.0\" encoding=\"utf-8\" ?>\n" +
+            "<D:propertyupdate xmlns:D=\"DAV:\" xmlns:T=\"http://tomcat.apache.org/testsuite\">\n" +
+            "  <D:set><D:prop><T:firstprop>one</T:firstprop></D:prop></D:set>\n" +
+            "  <D:remove><D:prop><T:firstprop/></D:prop></D:remove>\n" +
+            "</D:propertyupdate>";
+
+    private static final String PROPPATCH_REMOVE_THEN_SET =
+            "<?xml version=\"1.0\" encoding=\"utf-8\" ?>\n" +
+            "<D:propertyupdate xmlns:D=\"DAV:\" xmlns:T=\"http://tomcat.apache.org/testsuite\">\n" +
+            "  <D:remove><D:prop><T:firstprop/></D:prop></D:remove>\n" +
+            "  <D:set><D:prop><T:firstprop>one</T:firstprop></D:prop></D:set>\n" +
+            "</D:propertyupdate>";
     // @formatter:on
+
+    private static final String FIRSTPROP = "<firstprop xmlns=\"http://tomcat.apache.org/testsuite\"/>";
+    private static final String SECONDPROP = "<secondprop xmlns=\"http://tomcat.apache.org/testsuite\"/>";
+
+    private Client createPropertyClient(String dir, String file) throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        File tempWebapp = new File(getTemporaryDirectory(), dir);
+        tempWebapp.deleteOnExit();
+        Assert.assertTrue(tempWebapp.mkdirs());
+        Context ctxt = tomcat.addContext("", tempWebapp.getAbsolutePath());
+        Wrapper webdavServlet = Tomcat.addServlet(ctxt, "webdav", new WebdavServlet());
+        webdavServlet.addInitParameter("listings", "true");
+        webdavServlet.addInitParameter("secret", "foo");
+        webdavServlet.addInitParameter("readonly", "false");
+        ctxt.addServletMapping("/*", "webdav");
+        tomcat.start();
+
+        Client client = new Client();
+        client.setPort(getPort());
+
+        sendMethod(client, "PUT", file, CONTENT);
+        Assert.assertEquals(HttpServletResponse.SC_CREATED, client.getStatusCode());
+        return client;
+    }
+
+    private void sendMethod(Client client, String method, String file, String body) throws Exception {
+        client.setRequest(new String[] {
+                method + " " + file + " HTTP/1.1" + CRLF +
+                    "Host: localhost:" + getPort() + CRLF +
+                    "Content-Length: " + body.length() + CRLF +
+                    "Connection: Close" + CRLF +
+                    CRLF +
+                    body
+                });
+        client.connect();
+        client.processRequest(true);
+    }
+
+    private String propertyNames(Client client, String file) throws Exception {
+        sendMethod(client, "PROPFIND", file, PROPFIND_PROPNAME);
+        Assert.assertEquals(WebdavStatus.SC_MULTI_STATUS, client.getStatusCode());
+        return client.getResponseBody();
+    }
+
+    @Test
+    public void testProppatchMultipleProperties() throws Exception {
+        Client client = createPropertyClient("webdav-proppatch-multi", "/file1.txt");
+
+        sendMethod(client, "PROPPATCH", "/file1.txt", PROPPATCH_TWO_PROPS);
+        Assert.assertEquals(WebdavStatus.SC_MULTI_STATUS, client.getStatusCode());
+        Assert.assertTrue(client.getResponseBody().contains("<T:firstprop"));
+        Assert.assertTrue(client.getResponseBody().contains("<T:secondprop"));
+        validateXml(client.getResponseBody());
+
+        String names = propertyNames(client, "/file1.txt");
+        Assert.assertTrue(names.contains(FIRSTPROP));
+        Assert.assertTrue(names.contains(SECONDPROP));
+
+        sendMethod(client, "PROPPATCH", "/file1.txt", PROPPATCH_REMOVE_TWO_PROPS);
+        Assert.assertEquals(WebdavStatus.SC_MULTI_STATUS, client.getStatusCode());
+        Assert.assertTrue(client.getResponseBody().contains("<T:firstprop"));
+        Assert.assertTrue(client.getResponseBody().contains("<T:secondprop"));
+
+        names = propertyNames(client, "/file1.txt");
+        Assert.assertFalse(names.contains("firstprop"));
+        Assert.assertFalse(names.contains("secondprop"));
+    }
+
+    @Test
+    public void testProppatchProtectedPropertyWithinProp() throws Exception {
+        Client client = createPropertyClient("webdav-proppatch-protected", "/file1.txt");
+
+        sendMethod(client, "PROPPATCH", "/file1.txt", PROPPATCH_PROTECTED_MIX);
+        Assert.assertEquals(WebdavStatus.SC_MULTI_STATUS, client.getStatusCode());
+        String body = client.getResponseBody();
+        Assert.assertTrue(body, body.contains("HTTP/1.1 403"));
+        Assert.assertTrue(body, body.contains("HTTP/1.1 424"));
+        Assert.assertTrue(body, body.contains("cannot-modify-protected-property"));
+        validateXml(body);
+
+        // Nothing is stored when one property of the request is protected
+        Assert.assertFalse(propertyNames(client, "/file1.txt").contains("firstprop"));
+    }
+
+    @Test
+    public void testProppatchSetThenRemove() throws Exception {
+        Client client = createPropertyClient("webdav-proppatch-order1", "/file1.txt");
+
+        sendMethod(client, "PROPPATCH", "/file1.txt", PROPPATCH_SET_THEN_REMOVE);
+        Assert.assertEquals(WebdavStatus.SC_MULTI_STATUS, client.getStatusCode());
+
+        Assert.assertFalse(propertyNames(client, "/file1.txt").contains("firstprop"));
+    }
+
+    @Test
+    public void testProppatchRemoveThenSet() throws Exception {
+        Client client = createPropertyClient("webdav-proppatch-order2", "/file1.txt");
+
+        sendMethod(client, "PROPPATCH", "/file1.txt", PROPPATCH_REMOVE_THEN_SET);
+        Assert.assertEquals(WebdavStatus.SC_MULTI_STATUS, client.getStatusCode());
+
+        Assert.assertTrue(propertyNames(client, "/file1.txt").contains(FIRSTPROP));
+    }
 
     @Test
     public void testBasicProperties() throws Exception {
