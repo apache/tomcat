@@ -722,6 +722,11 @@
         Include the query string in the <code>THE_REQUEST</code> variable of the
         rewrite valve. (abernal)
       </fix>
+      <fix>
+        Apply every property listed in a <code>DAV:prop</code> element
+        of a WebDAV <code>PROPPATCH</code> request rather than only
+        the last one. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
