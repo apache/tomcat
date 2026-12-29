@@ -800,6 +800,12 @@
         of a WebDAV <code>PROPPATCH</code> request rather than only
         the last one. (abernal)
       </fix>
+      <fix>
+        Ignore calls to <code>setCharacterEncoding()</code> made by a
+        servlet that is included using a
+        <code>RequestDispatcher</code>, as the included servlet cannot
+        change the response headers. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">

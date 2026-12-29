@@ -17,6 +17,7 @@
 package org.apache.catalina.core;
 
 import java.io.IOException;
+import java.nio.charset.Charset;
 import java.util.Locale;
 
 import jakarta.servlet.http.Cookie;
@@ -119,6 +120,36 @@ class ApplicationHttpResponse extends HttpServletResponseWrapper {
 
         if (!included) {
             getResponse().setContentType(type);
+        }
+
+    }
+
+
+    /**
+     * Disallow <code>setCharacterEncoding()</code> calls on an included response.
+     *
+     * @param encoding The new character encoding
+     */
+    @Override
+    public void setCharacterEncoding(String encoding) {
+
+        if (!included) {
+            getResponse().setCharacterEncoding(encoding);
+        }
+
+    }
+
+
+    /**
+     * Disallow <code>setCharacterEncoding()</code> calls on an included response.
+     *
+     * @param encoding The new character encoding
+     */
+    @Override
+    public void setCharacterEncoding(Charset encoding) {
+
+        if (!included) {
+            getResponse().setCharacterEncoding(encoding);
         }
 
     }
