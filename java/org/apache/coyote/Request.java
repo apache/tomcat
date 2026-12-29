@@ -1058,7 +1058,7 @@ public final class Request {
             hook.action(ActionCode.PROTOCOL_REQUEST_ID, ref);
             return ref.get();
         } else {
-            return null;
+            return "";
         }
     }
 

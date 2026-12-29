@@ -1159,7 +1159,7 @@ public abstract class AbstractProcessor extends AbstractProcessorLight implement
      * @return The ID associated with this request or the empty string if no such ID is defined
      */
     protected Object getProtocolRequestId() {
-        return null;
+        return "";
     }
 
 
