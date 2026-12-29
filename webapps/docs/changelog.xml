@@ -1502,6 +1502,12 @@
         of an NIO connection is closed, for example when the connector is
         stopped. (abernal)
       </fix>
+      <fix>
+        Return the empty string from
+        <code>ServletRequest.getProtocolRequestId()</code> for
+        protocols such as HTTP/1.1 and AJP that do not define a
+        request identifier, rather than <code>null</code>. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
