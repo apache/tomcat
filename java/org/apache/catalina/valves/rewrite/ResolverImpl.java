@@ -160,7 +160,9 @@ public class ResolverImpl extends Resolver {
         } else if (key.equals("SERVER_SOFTWARE")) {
             return "tomcat";
         } else if (key.equals("THE_REQUEST")) {
-            return request.getMethod() + " " + request.getRequestURI() + " " + request.getProtocol();
+            return request.getMethod() + " " + request.getRequestURI() +
+                    (request.getQueryString() == null ? "" : "?" + request.getQueryString()) + " " +
+                    request.getProtocol();
         } else if (key.equals("REQUEST_URI")) {
             return request.getRequestURI();
         } else if (key.equals("REQUEST_FILENAME")) {
