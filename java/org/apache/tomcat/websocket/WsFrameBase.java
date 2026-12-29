@@ -397,13 +397,7 @@ public abstract class WsFrameBase {
         } else if (opCode == Constants.OPCODE_PONG) {
             MessageHandler.Whole<PongMessage> mhPong = wsSession.getPongMessageHandler();
             if (mhPong != null) {
-                try {
-                    mhPong.onMessage(new WsPongMessage(controlBufferBinary));
-                } catch (Throwable t) {
-                    handleThrowableOnSend(t);
-                } finally {
-                    controlBufferBinary.clear();
-                }
+                sendMessagePong(mhPong);
             }
         } else {
             // Should have caught this earlier but just in case...
@@ -414,6 +408,24 @@ public abstract class WsFrameBase {
         controlBufferBinary.clear();
         newFrame();
         return true;
+    }
+
+
+    /**
+     * Sends a pong message to the pong message handler.
+     *
+     * @param mhPong The pong message handler
+     *
+     * @throws WsIOException If a WebSocket I/O error occurs
+     */
+    protected void sendMessagePong(MessageHandler.Whole<PongMessage> mhPong) throws WsIOException {
+        try {
+            mhPong.onMessage(new WsPongMessage(controlBufferBinary));
+        } catch (Throwable t) {
+            handleThrowableOnSend(t);
+        } finally {
+            controlBufferBinary.clear();
+        }
     }
 
 
