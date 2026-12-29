@@ -18,12 +18,14 @@ package org.apache.catalina.tribes.membership.cloud;
 
 import java.io.StringReader;
 import java.net.InetAddress;
+import java.net.NetworkInterface;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.Assert;
+import org.junit.Assume;
 import org.junit.Test;
 
 import org.apache.catalina.tribes.membership.MemberImpl;
@@ -57,6 +59,25 @@ public class TestKubernetesLocalMember extends KubernetesMembershipProvider {
         Assert.assertTrue(isLocalAddress("10.244.1.5"));
         Assert.assertFalse(isLocalAddress("10.244.1.6"));
         Assert.assertFalse(isLocalAddress("fd00:10:244:1::5"));
+    }
+
+    /*
+     * localIp is a single address from InetAddress.getLocalHost(), so on a dual-stack pod it is only one of the pod's
+     * addresses and the Kubernetes API may report the other family. The pod's own address must still be recognised,
+     * whatever its family. The loopback interface provides an address in each family on a dual-stack host, so it
+     * exercises the same path without a dual-stack cluster.
+     */
+    @Test
+    public void testDualStackLocalAddressIsRecognised() throws Exception {
+        InetAddress ipv6Loopback = InetAddress.getByName("::1");
+        Assume.assumeTrue("IPv6 loopback is not configured on this host",
+                NetworkInterface.getByInetAddress(ipv6Loopback) != null);
+        // getLocalHost() can return the IPv4 loopback while the pod's reported address is the IPv6 one.
+        localIp = "127.0.0.1";
+        Assert.assertTrue(isLocalAddress("::1"));
+        Assert.assertTrue(isLocalAddress("0:0:0:0:0:0:0:1"));
+        // A documentation-range address that is not bound to this host is not local.
+        Assert.assertFalse(isLocalAddress("203.0.113.9"));
     }
 
     @Test
