@@ -1414,6 +1414,10 @@
         protocols such as HTTP/1.1 and AJP that do not define a
         request identifier, rather than <code>null</code>. (abernal)
       </fix>
+      <fix>
+        Do not send a response body for a HEAD request that is
+        upgraded from HTTP/1.1 to HTTP/2 using h2c. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
