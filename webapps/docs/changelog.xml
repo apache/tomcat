@@ -1735,6 +1735,10 @@
         passed to the tag and escape control characters in the attribute names
         and values logged by the session listener. (markt)
       </fix>
+      <fix>
+        Manager: Report a failure from the <code>reload</code> command when the
+        web application fails to start again. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Tribes">
