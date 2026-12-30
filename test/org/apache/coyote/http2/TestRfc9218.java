@@ -302,6 +302,41 @@ public class TestRfc9218 extends Http2TestBase {
     }
 
 
+    @Test
+    public void testPriorityUpdateOverhead() throws Exception {
+        doTestPriorityUpdateOverhead(true);
+    }
+
+
+    /*
+     * A PRIORITY_UPDATE frame with an invalid priority field is ignored but it is still an overhead frame.
+     */
+    @Test
+    public void testPriorityUpdateInvalidOverhead() throws Exception {
+        doTestPriorityUpdateOverhead(false);
+    }
+
+
+    private void doTestPriorityUpdateOverhead(boolean valid) throws Exception {
+        http2Connect();
+
+        // More than enough overhead frames to exceed the default limit
+        try {
+            for (int i = 0; i < 20; i++) {
+                if (valid) {
+                    sendPriorityUpdate(3, 3, false);
+                } else {
+                    sendInvalidPriorityUpdate(3);
+                }
+            }
+        } catch (IOException ioe) {
+            // Expected if the server closed the connection early
+        }
+
+        handleGoAwayResponse(1, Http2Error.ENHANCE_YOUR_CALM);
+    }
+
+
     /*
      * Opens the connection and leaves streams 17, 19 and 21 blocked because the connection window is zero.
      *
