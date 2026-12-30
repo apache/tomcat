@@ -1399,6 +1399,11 @@
         protocols such as HTTP/1.1 and AJP that do not define a
         request identifier, rather than <code>null</code>. (abernal)
       </fix>
+      <fix>
+        Count an HTTP/2 <code>PRIORITY_UPDATE</code> frame with an invalid
+        priority field as an overhead frame. Such frames continue to be ignored.
+        Patch provided by Phan Thành Danh. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
