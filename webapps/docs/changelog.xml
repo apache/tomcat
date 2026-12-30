@@ -1698,6 +1698,14 @@
         failing with a conflict error, as is done for
         <code>default-content-type</code>. (abernal)
       </fix>
+      <fix>
+        When both the <code>class</code> and the <code>type</code> attributes of
+        <code>jsp:useBean</code> are specified, read the property of
+        <code>jsp:getProperty</code> through the <code>type</code> if it has the
+        property, since the object found in the scope only has to be of that
+        type. Previously a <code>ClassCastException</code> was thrown if the
+        object was not an instance of the <code>class</code>. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Cluster">
