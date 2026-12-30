@@ -167,6 +167,14 @@
       <page-encoding>ISO-8859-1</page-encoding>
       <is-xml>true</is-xml>
     </jsp-property-group>
+    <jsp-property-group>
+      <url-pattern>/jsp/buffer-group/*</url-pattern>
+      <buffer>4kb</buffer>
+    </jsp-property-group>
+    <jsp-property-group>
+      <url-pattern>/jsp/buffer-group-none/*</url-pattern>
+      <buffer>none</buffer>
+    </jsp-property-group>
   </jsp-config>
 
   <servlet>

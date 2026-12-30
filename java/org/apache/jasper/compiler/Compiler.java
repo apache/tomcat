@@ -183,11 +183,7 @@ public abstract class Compiler {
         if (jspProperty.isTrimDirectiveWhitespaces() != null) {
             pageInfo.setTrimDirectiveWhitespaces(JspUtil.booleanValue(jspProperty.isTrimDirectiveWhitespaces()));
         }
-        // Default ContentType processing is deferred until after the page has
-        // been parsed
-        if (jspProperty.getBuffer() != null) {
-            pageInfo.setBufferValue(jspProperty.getBuffer(), null, errDispatcher);
-        }
+        // Default ContentType and buffer processing is deferred until after the page has been parsed
         if (jspProperty.isErrorOnUndeclaredNamespace() != null) {
             pageInfo.setErrorOnUndeclaredNamespace(JspUtil.booleanValue(jspProperty.isErrorOnUndeclaredNamespace()));
         }
@@ -231,6 +227,13 @@ public abstract class Compiler {
             // Leave this until now since it can only be set once - bug 49726
             if (pageInfo.getContentType() == null && jspProperty.getDefaultContentType() != null) {
                 pageInfo.setContentType(jspProperty.getDefaultContentType());
+            }
+            if (pageInfo.getBufferValue() == null && jspProperty.getBuffer() != null) {
+                pageInfo.setBufferValue(jspProperty.getBuffer(), null, errDispatcher);
+                // The page directive check could not see the buffer from the property group
+                if (pageInfo.getBuffer() == 0 && !pageInfo.isAutoFlush()) {
+                    errDispatcher.jspError("jsp.error.page.badCombo");
+                }
             }
 
             if (ctxt.isPrototypeMode()) {

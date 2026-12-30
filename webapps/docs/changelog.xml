@@ -1492,6 +1492,12 @@
         or not public, and a specific translation error when the class, or the
         class that declares the method, is not public. (abernal)
       </fix>
+      <fix>
+        Allow the <code>buffer</code> attribute of a page directive to override
+        the <code>buffer</code> of a <code>jsp-property-group</code> rather than
+        failing with a conflict error, as is done for
+        <code>default-content-type</code>. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Cluster">
