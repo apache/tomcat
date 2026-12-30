@@ -1713,6 +1713,12 @@
         were set to an array of empty strings and numeric and character array
         properties failed with a conversion error. (abernal)
       </fix>
+      <fix>
+        <code>ELProcessor.defineFunction(String, String, Method)</code> now uses
+        the method name as the function name when the function name is empty,
+        as documented and as the overload that takes a class name already does.
+        (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Cluster">
