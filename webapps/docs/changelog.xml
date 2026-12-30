@@ -2015,6 +2015,9 @@
         interrupted thread could wait for the thread that returned the
         connection. (markt)
       </fix>
+      <fix>
+        Fix possible race closing cached statements. (remm)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Other">
