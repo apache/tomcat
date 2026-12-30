@@ -1402,6 +1402,12 @@
         content type of the response case-insensitively, as media types are
         case-insensitive. (abernal)
       </fix>
+      <fix>
+        When sending a response with a status code of 204 or 304 over AJP, do
+        not send a <code>Content-Length</code> header and send
+        <code>Content-Length: 0</code> for a 205 response, as is done for
+        HTTP/1.1. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">

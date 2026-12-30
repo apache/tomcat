@@ -686,6 +686,76 @@ public class TestAbstractAjpProcessor extends AjpBaseTest {
 
 
     @Test
+    public void test204WithContentLength() throws Exception {
+        doTestNoBodyContentLength(204, 0, Method.GET, null);
+    }
+
+
+    @Test
+    public void test204WithoutContentLength() throws Exception {
+        doTestNoBodyContentLength(204, -1, Method.GET, null);
+    }
+
+
+    @Test
+    public void test205WithContentLength() throws Exception {
+        doTestNoBodyContentLength(205, 7, Method.GET, "0");
+    }
+
+
+    @Test
+    public void test304WithContentLength() throws Exception {
+        doTestNoBodyContentLength(304, 7, Method.GET, null);
+    }
+
+
+    @Test
+    public void testHeadKeepsContentLength() throws Exception {
+        doTestNoBodyContentLength(200, 7, Method.HEAD, "7");
+    }
+
+
+    private void doTestNoBodyContentLength(int status, int contentLength, String method,
+            String expectedContentLength) throws Exception {
+
+        Tomcat tomcat = getTomcatInstance();
+
+        // No file system docBase required
+        Context ctx = getProgrammaticRootContext();
+
+        Tomcat.addServlet(ctx, "noBody", new TesterNoBodyServlet(status, contentLength));
+        ctx.addServletMapping("/", "noBody");
+
+        tomcat.start();
+
+        SimpleAjpClient ajpClient = new SimpleAjpClient();
+        ajpClient.setPort(getPort());
+        ajpClient.connect();
+
+        validateCpong(ajpClient.cping());
+
+        ajpClient.setMethod(method);
+        TesterAjpMessage forwardMessage = ajpClient.createForwardMessage();
+        forwardMessage.end();
+
+        TesterAjpMessage responseHeaders = ajpClient.sendMessage(forwardMessage, null);
+
+        // Expect 2 messages: headers, end
+        Map<String, List<String>> headers = validateResponseHeaders(responseHeaders, status, Integer.toString(status));
+        List<String> lengths = headers.get("Content-Length");
+        if (expectedContentLength == null) {
+            Assert.assertNull(lengths);
+        } else {
+            Assert.assertEquals(1, lengths.size());
+            Assert.assertEquals(expectedContentLength, lengths.get(0));
+        }
+        validateResponseEnd(ajpClient.readMessage(), true);
+
+        ajpClient.disconnect();
+    }
+
+
+    @Test
     public void testZeroLengthRequestBodyGetA() throws Exception {
         doTestZeroLengthRequestBody(Method.GET, true);
     }
@@ -1149,6 +1219,28 @@ public class TestAbstractAjpProcessor extends AjpBaseTest {
 
             resp.setStatus(304);
             resp.getWriter().print("Body not permitted for 304 response");
+        }
+    }
+
+
+    private static class TesterNoBodyServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        private final int status;
+        private final int contentLength;
+
+        TesterNoBodyServlet(int status, int contentLength) {
+            this.status = status;
+            this.contentLength = contentLength;
+        }
+
+        @Override
+        protected void service(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+            resp.setStatus(status);
+            if (contentLength >= 0) {
+                resp.setContentLength(contentLength);
+            }
         }
     }
 
