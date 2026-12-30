@@ -905,6 +905,43 @@ public class TestGenerator extends TomcatBaseTest {
     }
 
     @Test
+    public void testUseBeanTypeAndClassExistingObject() throws Exception {
+        getTomcatInstanceTestWebapp(false, true);
+
+        ByteChunk res = getUrl("http://localhost:" + getPort() + "/test/jsp/generator/usebean-12.jsp");
+        assertEcho(res.toString(), "name-other");
+    }
+
+    @Test
+    public void testUseBeanTypeAndClassNewObject() throws Exception {
+        getTomcatInstanceTestWebapp(false, true);
+
+        ByteChunk res = getUrl("http://localhost:" + getPort() + "/test/jsp/generator/usebean-13.jsp");
+        assertEcho(res.toString(), "name-default extra-extra");
+    }
+
+    @Test
+    public void testUseBeanTypeAndClassSuperInterfaceProperty() throws Exception {
+        getTomcatInstanceTestWebapp(false, true);
+
+        ByteChunk res = getUrl("http://localhost:" + getPort() + "/test/jsp/generator/usebean-16.jsp");
+        assertEcho(res.toString(), "name-other");
+    }
+
+    @Test
+    public void testUseBeanTypeAndClassUnknownProperty() throws Exception {
+        doTestJsp("usebean-14.jsp", HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+    }
+
+    @Test
+    public void testUseBeanTypeAndClassSessionScope() throws Exception {
+        getTomcatInstanceTestWebapp(false, true);
+
+        ByteChunk res = getUrl("http://localhost:" + getPort() + "/test/jsp/generator/usebean-15.jsp");
+        assertEcho(res.toString(), "name-other");
+    }
+
+    @Test
     public void testUseBean01() throws Exception {
         doTestJsp("usebean-01.jsp", HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
     }

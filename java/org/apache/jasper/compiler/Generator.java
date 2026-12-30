@@ -1267,8 +1267,18 @@ class Generator {
             if (beanInfo.checkVariable(name)) {
                 // Bean is defined using useBean, introspect at compile time
                 Class<?> bean = beanInfo.getBeanType(name);
-                String beanName = bean.getCanonicalName();
                 Method meth = JspRuntimeLibrary.getReadMethod(bean, property);
+                // The object in the scope is only known to be of the declared type, not of the class
+                Class<?> declaredType = beanInfo.getDeclaredType(name);
+                if (declaredType != null) {
+                    try {
+                        declaredType.getMethod(meth.getName());
+                        bean = declaredType;
+                    } catch (NoSuchMethodException e) {
+                        // The declared type does not have the method. Use the class.
+                    }
+                }
+                String beanName = bean.getCanonicalName();
                 String methodName = meth.getName();
                 out.printil("out.write(org.apache.jasper.runtime.JspRuntimeLibrary.toString(" + "(((" + beanName +
                         ")_jspx_page_context.findAttribute(" + quote(name) + "))." + methodName + "())));");
