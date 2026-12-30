@@ -291,6 +291,21 @@ public class TestRequestUtil {
     }
 
 
+    /*
+     * Additional leading slashes are removed and are not part of the returned context path. The search for the context
+     * path has to start from the beginning of what remains.
+     */
+    @Test
+    public void testGetContextPathEncodedMultipleLeadingSlashes() {
+        doTestGetContextPathEncoded("/a", "//a/target", "/a");
+        doTestGetContextPathEncoded("/a", "///a/./target", "/a");
+        doTestGetContextPathEncoded("/ab", "///ab/target", "/ab");
+        doTestGetContextPathEncoded("/a/b", "///a/b/target", "/a/b");
+        doTestGetContextPathEncoded("/examples", "////examples/target", "/examples");
+        doTestGetContextPathEncoded("/test", "//;v=%2f/test/target", "/;v=%2f/test", "decode", "decode");
+    }
+
+
     private static void doTestGetContextPathEncoded(String canonicalContextPath, String requestUri, String expected,
             String encodedSolidusHandling, String encodedReverseSolidusHandling) {
         Connector connector = new Connector();

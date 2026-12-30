@@ -280,6 +280,8 @@ public final class RequestUtil {
             } while (pos < uri.length() && uri.charAt(pos) == '/');
             pos--;
             uri = uri.substring(pos);
+            // The search for the context path starts from the beginning of what remains
+            pos = 0;
         }
 
         char[] uriChars = uri.toCharArray();
