@@ -465,7 +465,7 @@ public class CompressionConfig {
             return false;
         }
         for (String s : sArray) {
-            if (value.startsWith(s)) {
+            if (value.regionMatches(true, 0, s, 0, s.length())) {
                 return true;
             }
         }

@@ -1397,6 +1397,11 @@
         correct two typographical errors in the documentation of the attribute.
         (abernal)
       </fix>
+      <fix>
+        Match the values of <code>compressibleMimeType</code> against the
+        content type of the response case-insensitively, as media types are
+        case-insensitive. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
