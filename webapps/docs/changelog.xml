@@ -723,6 +723,12 @@
         encoded request URI when the URI contains a large number of path
         segments. (markt)
       </fix>
+      <fix>
+        <code>ServletRegistration.addMapping()</code> no longer treats a URL
+        pattern that is already mapped to the same servlet as a conflict. The
+        remaining patterns are now added and only patterns mapped to a
+        different servlet are returned. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
