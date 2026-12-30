@@ -1380,6 +1380,11 @@
         priority field as an overhead frame. Such frames continue to be ignored.
         Patch provided by Phan Thành Danh. (markt)
       </fix>
+      <fix>
+        Apply the configured <code>certificateVerification</code> to the
+        certificate presented by the server when the FFM OpenSSL implementation
+        is used in client mode. Patch provided by Phan Thành Danh. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">

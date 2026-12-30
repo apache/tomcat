@@ -191,10 +191,37 @@ public class OpenSSLContext implements org.apache.tomcat.util.net.SSLContext {
     }
 
 
+    /**
+     * Constructs an OpenSSLContext for the given certificate and protocols.
+     *
+     * @param certificate         The SSL host config certificate
+     * @param negotiableProtocols The list of negotiable protocols
+     *
+     * @throws SSLException if initialization fails
+     */
     public OpenSSLContext(SSLHostConfigCertificate certificate, List<String> negotiableProtocols) throws SSLException {
         this(certificate, negotiableProtocols, false);
     }
 
+    /**
+     * Constructs an OpenSSLContext for the given certificate, protocols and client/server mode.
+     * <p>
+     * Client mode has the following limitations:
+     * <ul>
+     * <li>The certificate presented by the server is only verified if the {@code certificateVerification} attribute of
+     * the {@link SSLHostConfig} is set to {@code required} or {@code optional}. The default is {@code none} which
+     * means that any certificate presented by the server is accepted.</li>
+     * <li>The host name of the server is not verified against the certificate presented by the server. Any endpoint
+     * identification algorithm configured using {@link javax.net.ssl.SSLParameters} is ignored. If the host name needs
+     * to be verified, the caller must do that once the handshake has completed.</li>
+     * </ul>
+     *
+     * @param certificate         The SSL host config certificate
+     * @param negotiableProtocols The list of negotiable protocols
+     * @param clientMode          {@code true} for client mode, otherwise server mode
+     *
+     * @throws SSLException if initialization fails
+     */
     public OpenSSLContext(SSLHostConfigCertificate certificate, List<String> negotiableProtocols, boolean clientMode)
             throws SSLException {
         if (!OpenSSLStatus.isInitialized()) {
