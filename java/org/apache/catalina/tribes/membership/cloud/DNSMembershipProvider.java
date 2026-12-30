@@ -167,7 +167,7 @@ public class DNSMembershipProvider extends CloudMembershipProvider {
         List<MemberImpl> members = new ArrayList<>();
         for (InetAddress inetAddress : inetAddresses) {
             String ip = inetAddress.getHostAddress();
-            byte[] id = digest(ip.getBytes(StandardCharsets.US_ASCII));
+            byte[] id = computeUniqueId(inetAddress);
             // We found ourselves, ignore
             if (ip.equals(localIp)) {
                 // Update the UID on initial lookup
@@ -194,6 +194,15 @@ public class DNSMembershipProvider extends CloudMembershipProvider {
         return members.toArray(new Member[0]);
     }
 
+    /*
+     * Derive a member's unique id from the text form of its address. A member discovered through DNS and the same
+     * member first seen through a message must be given the same id, so both paths use this method. Writing the
+     * address bytes in dotted form instead would only match for IPv4.
+     */
+    private byte[] computeUniqueId(InetAddress address) {
+        return digest(address.getHostAddress().getBytes(StandardCharsets.US_ASCII));
+    }
+
     @Override
     public boolean accept(Serializable msg, Member sender) {
         // Check if the sender is in the member list.
@@ -212,17 +221,13 @@ public class DNSMembershipProvider extends CloudMembershipProvider {
             member.setHost(sender.getHost());
             member.setPort(sender.getPort());
             member.setSecurePort(sender.getSecurePort());
-            byte[] host = sender.getHost();
-            int i = 0;
-            StringBuilder buf = new StringBuilder();
-            if (host.length > 0) {
-                buf.append(host[i++] & 0xff);
-                for (; i < host.length; i++) {
-                    buf.append('.').append(host[i] & 0xff);
-                }
+            InetAddress address;
+            try {
+                address = InetAddress.getByAddress(sender.getHost());
+            } catch (UnknownHostException e) {
+                return false;
             }
-            byte[] id = digest(buf.toString().getBytes(StandardCharsets.US_ASCII));
-            member.setUniqueId(id);
+            member.setUniqueId(computeUniqueId(address));
             member.setMemberAliveTime(-1);
             updateMember(member, true);
         }
