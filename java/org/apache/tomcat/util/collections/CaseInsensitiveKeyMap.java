@@ -22,6 +22,7 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 import org.apache.tomcat.util.res.StringManager;
@@ -90,7 +91,7 @@ public class CaseInsensitiveKeyMap<V> extends AbstractMap<String,V> {
 
     @Override
     public Set<Entry<String,V>> entrySet() {
-        return new EntrySet<>(map.entrySet());
+        return new EntrySet<>(map);
     }
 
 
@@ -168,12 +169,41 @@ public class CaseInsensitiveKeyMap<V> extends AbstractMap<String,V> {
     }
 
 
+    /*
+     * The AbstractSet contains() and remove() implementations compare entries
+     * using Entry.equals(), which compares keys case-sensitively. That is
+     * inconsistent with this Map, where keys are compared case-insensitively,
+     * so both are overridden to look the key up in the backing map and compare
+     * the value.
+     */
     private static class EntrySet<V> extends AbstractSet<Entry<String,V>> {
 
+        private final Map<Key,V> map;
         private final Set<Entry<Key,V>> entrySet;
 
-        EntrySet(Set<Map.Entry<Key,V>> entrySet) {
-            this.entrySet = entrySet;
+        EntrySet(Map<Key,V> map) {
+            this.map = map;
+            this.entrySet = map.entrySet();
+        }
+
+
+        @Override
+        public boolean contains(Object o) {
+            if (!(o instanceof Entry<?,?> entry)) {
+                return false;
+            }
+            Key key = Key.getInstance(entry.getKey());
+            return key != null && map.containsKey(key) && Objects.equals(map.get(key), entry.getValue());
+        }
+
+
+        @Override
+        public boolean remove(Object o) {
+            if (!contains(o)) {
+                return false;
+            }
+            map.remove(Key.getInstance(((Entry<?,?>) o).getKey()));
+            return true;
         }
 
         @Override
