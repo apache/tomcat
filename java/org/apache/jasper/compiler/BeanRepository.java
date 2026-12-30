@@ -27,6 +27,7 @@ import org.apache.jasper.JasperException;
 public class BeanRepository {
 
     private final HashMap<String,String> beanTypes;
+    private final HashMap<String,String> declaredTypes;
     private final ClassLoader loader;
     private final ErrorDispatcher errDispatcher;
 
@@ -40,6 +41,7 @@ public class BeanRepository {
         this.loader = loader;
         this.errDispatcher = err;
         beanTypes = new HashMap<>();
+        declaredTypes = new HashMap<>();
     }
 
     /**
@@ -59,6 +61,11 @@ public class BeanRepository {
         }
 
         beanTypes.put(s, type);
+
+        String declaredType = n.getTextAttribute("type");
+        if (declaredType != null && !declaredType.equals(type)) {
+            declaredTypes.put(s, declaredType);
+        }
     }
 
     /**
@@ -76,6 +83,24 @@ public class BeanRepository {
             throw new JasperException(ex);
         }
         return clazz;
+    }
+
+    /**
+     * Returns the class named by the {@code type} attribute of a registered bean when it differs from the bean class.
+     *
+     * @param bean the bean name
+     * @return the declared type, or {@code null} if there is none or it cannot be loaded
+     */
+    Class<?> getDeclaredType(String bean) {
+        String declaredType = declaredTypes.get(bean);
+        if (declaredType == null) {
+            return null;
+        }
+        try {
+            return loader.loadClass(declaredType);
+        } catch (ClassNotFoundException e) {
+            return null;
+        }
     }
 
     /**
