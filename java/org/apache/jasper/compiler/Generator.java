@@ -3168,6 +3168,10 @@ class Generator {
             Map<String,JspAttribute> jspAttributes = new HashMap<>();
             if (n.getJspAttributes() != null) {
                 for (JspAttribute jspAttr : n.getJspAttributes()) {
+                    if (jspAttr.isExpression() || jspAttr.isNamedAttribute()) {
+                        // Only the standard code can evaluate scriptlet expressions and jsp:attribute
+                        return false;
+                    }
                     jspAttributes.put(jspAttr.getLocalName(), jspAttr);
                 }
             }
@@ -3177,8 +3181,8 @@ class Generator {
                     if (n.hasEmptyBody() && jspAttributes.containsKey("var") && jspAttributes.containsKey("value") &&
                             CORE_LIBS_URI.equals(n.getURI())) {
                         // verify value is not a deferred expression
-                        String valueText = jspAttributes.get("value").getValue();
-                        if (valueText.startsWith("#")) {
+                        JspAttribute valueAttribute = jspAttributes.get("value");
+                        if (valueAttribute.isDeferredInput() && valueAttribute.getValue().contains("#{")) {
                             return false;
                         } else if (jspAttributes.size() == 2 ||
                                 (jspAttributes.size() == 3 && jspAttributes.containsKey("scope"))) {
