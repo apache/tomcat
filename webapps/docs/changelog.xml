@@ -826,6 +826,13 @@
         <code>QUERY_STRING</code> environment variable from the query string of
         the included path when the include has one. (abernal)
       </fix>
+      <fix>
+        When the CGI servlet passes a request header to a script and the request
+        contains more than one header field with that name, combine the values
+        into a single value, separated by a semicolon for <code>Cookie</code>
+        and by a comma otherwise, rather than passing only the first, as
+        required by RFC 3875. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
