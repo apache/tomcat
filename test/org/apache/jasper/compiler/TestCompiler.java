@@ -22,6 +22,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 
+import jakarta.servlet.http.HttpServletResponse;
+
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -66,6 +68,48 @@ public class TestCompiler extends TomcatBaseTest {
         // Check content type
         String contentType = getSingleHeader("Content-Type", headers);
         Assert.assertTrue(contentType.startsWith("text/plain"));
+    }
+
+    @Test
+    public void testBufferFromPropertyGroup() throws Exception {
+        getTomcatInstanceTestWebapp(false, true);
+
+        ByteChunk res = getUrl("http://localhost:" + getPort() + "/test/jsp/buffer-group/default.jsp");
+        Assert.assertEquals("4096", res.toString().trim());
+    }
+
+    @Test
+    public void testPageBufferOverridesPropertyGroup() throws Exception {
+        getTomcatInstanceTestWebapp(false, true);
+
+        ByteChunk res = getUrl("http://localhost:" + getPort() + "/test/jsp/buffer-group/override.jsp");
+        Assert.assertEquals("16384", res.toString().trim());
+    }
+
+    @Test
+    public void testPageBufferSameAsPropertyGroup() throws Exception {
+        getTomcatInstanceTestWebapp(false, true);
+
+        ByteChunk res = getUrl("http://localhost:" + getPort() + "/test/jsp/buffer-group/same.jsp");
+        Assert.assertEquals("4096", res.toString().trim());
+    }
+
+    @Test
+    public void testPageBufferOverridesPropertyGroupNone() throws Exception {
+        getTomcatInstanceTestWebapp(false, true);
+
+        ByteChunk res = getUrl("http://localhost:" + getPort() + "/test/jsp/buffer-group-none/page.jsp");
+        Assert.assertEquals("8192", res.toString().trim());
+    }
+
+    @Test
+    public void testPageAutoFlushFalseWithPropertyGroupNone() throws Exception {
+        getTomcatInstanceTestWebapp(false, true);
+
+        ByteChunk res = new ByteChunk();
+        int rc = getUrl("http://localhost:" + getPort() + "/test/jsp/buffer-group-none/autoflush.jsp", res, null);
+        Assert.assertEquals(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, rc);
+        Assert.assertTrue(res.toString(), res.toString().contains("illegal combination of buffer"));
     }
 
     @Test
