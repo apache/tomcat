@@ -27,6 +27,7 @@ import java.io.UnsupportedEncodingException;
 import java.net.URLDecoder;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
 import java.util.Enumeration;
 import java.util.HashSet;
@@ -1060,11 +1061,13 @@ public final class CGIServlet extends HttpServlet {
             String header;
             while (headers.hasMoreElements()) {
                 header = headers.nextElement().toUpperCase(Locale.ENGLISH);
-                // REMIND: rewrite multiple headers as if received as single
                 // REMIND: change character set
                 // REMIND: I forgot what the previous REMIND means
                 if (envHttpHeadersPattern.matcher(header).matches()) {
-                    envp.put("HTTP_" + header.replace('-', '_'), req.getHeader(header));
+                    // Multiple cookie header fields are combined using a semicolon rather than a comma
+                    String separator = "COOKIE".equals(header) ? "; " : ", ";
+                    envp.put("HTTP_" + header.replace('-', '_'),
+                            String.join(separator, Collections.list(req.getHeaders(header))));
                 }
             }
             /*
