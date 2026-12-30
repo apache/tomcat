@@ -821,6 +821,11 @@
         When the <code>CsrfPreventionFilter</code> replaces a CSRF nonce in a
         URL that ends with an anchor, keep the anchor. (abernal)
       </fix>
+      <fix>
+        When the CGI servlet is called through an include, set the
+        <code>QUERY_STRING</code> environment variable from the query string of
+        the included path when the include has one. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
