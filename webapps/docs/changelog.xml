@@ -711,6 +711,13 @@
         <code>RequestDispatcher</code>, as the included servlet cannot
         change the response headers. (abernal)
       </fix>
+      <fix>
+        Correct the search for the context path in a request URI that starts
+        with more than one <code>/</code>. Depending on the length of the
+        context path, <code>HttpServletRequest.getContextPath()</code> could
+        throw an <code>IllegalStateException</code> or return more of the URI
+        than the context path. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
