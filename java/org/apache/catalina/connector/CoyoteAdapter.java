@@ -170,7 +170,7 @@ public class CoyoteAdapter implements Adapter {
                     try {
                         oldCL = context.bind(null);
                         res.onWritePossible();
-                        if (request.isFinished() && req.sendAllDataReadEvent() && readListener != null) {
+                        if (readListener != null && request.isFinished() && req.sendAllDataReadEvent()) {
                             readListener.onAllDataRead();
                         }
                         // User code may have swallowed an IOException
@@ -349,21 +349,6 @@ public class CoyoteAdapter implements Adapter {
             }
             if (request.isAsync()) {
                 async = true;
-                ReadListener readListener = req.getReadListener();
-                if (readListener != null && request.isFinished()) {
-                    // Possible the all data may have been read during service()
-                    // method so this needs to be checked here
-                    ClassLoader oldCL = null;
-                    try {
-                        oldCL = request.getContext().bind(null);
-                        if (req.sendAllDataReadEvent()) {
-                            req.getReadListener().onAllDataRead();
-                        }
-                    } finally {
-                        request.getContext().unbind(oldCL);
-                    }
-                }
-
                 Throwable throwable = (Throwable) request.getAttribute(RequestDispatcher.ERROR_EXCEPTION);
 
                 // If an async request was started, is not going to end once

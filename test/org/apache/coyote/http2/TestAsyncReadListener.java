@@ -19,9 +19,11 @@ package org.apache.coyote.http2;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import jakarta.servlet.AsyncContext;
 import jakarta.servlet.AsyncEvent;
@@ -41,19 +43,24 @@ import org.apache.catalina.Context;
 import org.apache.catalina.LifecycleException;
 import org.apache.catalina.ThreadBindingListener;
 import org.apache.catalina.Wrapper;
+import org.apache.catalina.connector.Request;
+import org.apache.catalina.connector.Response;
 import org.apache.catalina.core.StandardThreadExecutor;
 import org.apache.catalina.startup.Tomcat;
+import org.apache.catalina.valves.ValveBase;
 
 public class TestAsyncReadListener extends Http2TestBase {
 
     private AsyncServlet asyncServlet;
     private CountingServlet countingServlet;
     private CountingExecutor executor;
+    private ListenerTesterServlet listenerServlet;
 
     @Before
     public void before() {
         asyncServlet = new AsyncServlet();
         countingServlet = new CountingServlet();
+        listenerServlet = new ListenerTesterServlet();
         executor = new CountingExecutor();
         executor.setName("countingExecutor");
     }
@@ -207,6 +214,55 @@ public class TestAsyncReadListener extends Http2TestBase {
     }
 
 
+    /*
+     * A ReadListener set on a non-container thread after the request body has been read from the network, whether or
+     * not the application has read it, must be given the rest of the body and then be told that all the data has been
+     * read. The container thread that serves the stream must not deliver any event twice.
+     */
+    @Test
+    public void testListenerSetAfterBodyReceived() throws Exception {
+        http2Connect();
+        s.setSoTimeout(10000);
+
+        doTestListener(3, "AFTER_SERVICE", 0, 0);
+        doTestListener(5, "AFTER_SERVICE", 4, 0);
+        doTestListener(7, "AFTER_SERVICE", 4, 1);
+        doTestListener(9, "AFTER_SERVICE", 4, 4);
+        doTestListener(11, "DURING_SERVICE", 4, 1);
+        doTestListener(13, "DURING_SERVICE", 0, 0);
+        doTestListener(15, "CONTAINER_THREAD", 4, 1);
+        doTestListener(17, "CONTAINER_THREAD", 0, 0);
+    }
+
+
+    private void doTestListener(int streamId, String mode, int bodyLength, int bytesToRead) throws Exception {
+        byte[] headersFrameHeader = new byte[9];
+        ByteBuffer headersPayload = ByteBuffer.allocate(128);
+        String path = "/listener/" + mode + "/" + bodyLength + "/" + bytesToRead;
+        if (bodyLength == 0) {
+            buildGetRequest(headersFrameHeader, headersPayload, null, streamId, path);
+            writeFrame(headersFrameHeader, headersPayload);
+        } else {
+            byte[] dataFrameHeader = new byte[9];
+            ByteBuffer dataPayload = ByteBuffer.allocate(bodyLength);
+            buildPostRequest(headersFrameHeader, headersPayload, false, null, -1, path, dataFrameHeader, dataPayload,
+                    null, false, streamId);
+            writeFrame(headersFrameHeader, headersPayload);
+            writeFrame(dataFrameHeader, dataPayload);
+        }
+
+        while (!output.getTrace().contains(streamId + "-EndOfStream") &&
+                !output.getTrace().contains(streamId + "-RST")) {
+            parser.readFrame();
+        }
+
+        String trace = output.getTrace();
+        Assert.assertTrue(trace, trace.contains(streamId + "-Header-[:status]-[204]"));
+        Assert.assertEquals(path, 1, listenerServlet.allDataRead.get());
+        Assert.assertEquals(path, 0, listenerServlet.afterAllDataRead.get());
+    }
+
+
     private void awaitListenerWaiting() throws InterruptedException {
         Assert.assertTrue("The listener is not waiting for data",
                 countingServlet.waiting.tryAcquire(10, TimeUnit.SECONDS));
@@ -227,6 +283,19 @@ public class TestAsyncReadListener extends Http2TestBase {
         w.setAsyncSupported(true);
         ctxt.addServletMapping("/count", "count");
         ctxt.setThreadBindingListener(countingServlet);
+        ctxt.getPipeline().addValve(new ValveBase(true) {
+            @Override
+            public void invoke(Request request, Response response) throws IOException, ServletException {
+                getNext().invoke(request, response);
+                Object serviceReturned = request.getAttribute(ListenerTesterServlet.SERVICE_RETURNED);
+                if (serviceReturned instanceof CountDownLatch) {
+                    ((CountDownLatch) serviceReturned).countDown();
+                }
+            }
+        });
+        w = Tomcat.addServlet(ctxt, "listener", listenerServlet);
+        w.setAsyncSupported(true);
+        ctxt.addServletMapping("/listener/*", "listener");
         tomcat.getService().addExecutor(executor);
         tomcat.getConnector().getProtocolHandler().setExecutor(executor);
         tomcat.start();
@@ -287,6 +356,101 @@ public class TestAsyncReadListener extends Http2TestBase {
                 }
             });
             System.out.println("setAsyncListener");
+        }
+    }
+
+
+    /*
+     * Reads part of the request body, then sets a ReadListener as the path requires: /listener/mode/length/bytes to
+     * read.
+     */
+    public static class ListenerTesterServlet extends HttpServlet {
+        private static final long serialVersionUID = 1L;
+
+        private static final String SERVICE_RETURNED = "serviceReturned";
+
+        private final transient AtomicInteger allDataRead = new AtomicInteger();
+        private final transient AtomicInteger afterAllDataRead = new AtomicInteger();
+
+        @Override
+        protected void service(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+            String[] parameters = req.getPathInfo().substring(1).split("/");
+            String mode = parameters[0];
+            int bytesToRead = Integer.parseInt(parameters[2]);
+            int expectedRemaining = Integer.parseInt(parameters[1]) - bytesToRead;
+            final ServletInputStream in = req.getInputStream();
+            for (int i = 0; i < bytesToRead; i++) {
+                if (in.read() == -1) {
+                    throw new IOException("Unexpected end of body");
+                }
+            }
+            allDataRead.set(0);
+            afterAllDataRead.set(0);
+            final AsyncContext asyncContext = req.startAsync();
+            // Fail fast with an error response if onAllDataRead() is not called
+            asyncContext.setTimeout(5000);
+            final AtomicInteger remaining = new AtomicInteger();
+            final ReadListener listener = new ReadListener() {
+                @Override
+                public void onDataAvailable() throws IOException {
+                    if (allDataRead.get() > 0) {
+                        afterAllDataRead.incrementAndGet();
+                    }
+                    byte[] buf = new byte[8];
+                    int len;
+                    while (in.isReady() && (len = in.read(buf)) != -1) {
+                        remaining.addAndGet(len);
+                    }
+                }
+
+                @Override
+                public void onAllDataRead() throws IOException {
+                    allDataRead.incrementAndGet();
+                    if (in.isFinished() && remaining.get() == expectedRemaining) {
+                        resp.setStatus(HttpServletResponse.SC_NO_CONTENT);
+                    } else {
+                        resp.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+                    }
+                    asyncContext.complete();
+                }
+
+                @Override
+                public void onError(Throwable throwable) {
+                    asyncContext.complete();
+                }
+            };
+            if (mode.equals("CONTAINER_THREAD")) {
+                in.setReadListener(listener);
+                return;
+            }
+            CountDownLatch serviceReturned = new CountDownLatch(1);
+            req.setAttribute(SERVICE_RETURNED, serviceReturned);
+            CountDownLatch started = new CountDownLatch(1);
+            AtomicReference<Thread> registering = new AtomicReference<>();
+            asyncContext.start(() -> {
+                registering.set(Thread.currentThread());
+                started.countDown();
+                if (mode.equals("AFTER_SERVICE")) {
+                    await(serviceReturned);
+                }
+                in.setReadListener(listener);
+            });
+            if (mode.equals("DURING_SERVICE")) {
+                // Keep service() running until the other thread is waiting for it
+                await(started);
+                long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                while (registering.get().getState() == Thread.State.RUNNABLE && System.nanoTime() < end) {
+                    Thread.yield();
+                }
+            }
+        }
+
+        private static void await(CountDownLatch latch) {
+            try {
+                latch.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
         }
     }
 

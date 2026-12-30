@@ -39,6 +39,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import javax.net.SocketFactory;
 
@@ -69,6 +70,7 @@ import org.apache.catalina.startup.TesterServlet;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.startup.TomcatBaseTest;
 import org.apache.catalina.valves.TesterAccessLogValve;
+import org.apache.catalina.valves.ValveBase;
 import org.apache.coyote.InputBuffer;
 import org.apache.coyote.Request;
 import org.apache.coyote.http11.Constants;
@@ -676,6 +678,414 @@ public class TestNonBlockingAPI extends TomcatBaseTest {
 
         Assert.assertTrue(client.isResponse200());
         Assert.assertTrue(client.isResponseBodyOK());
+    }
+
+
+    @Test
+    public void testReadListenerAfterService() throws Exception {
+        startReadListenerServlet();
+        // No body at all, then a body with a length of zero
+        doTestReadListener(ListenerMode.AFTER_SERVICE, -1, 0, false);
+        doTestReadListener(ListenerMode.AFTER_SERVICE, 0, 0, false);
+        doTestReadListener(ListenerMode.AFTER_SERVICE, 4, 0, false);
+        doTestReadListener(ListenerMode.AFTER_SERVICE, 4, 1, false);
+        doTestReadListener(ListenerMode.AFTER_SERVICE, 4, 4, false);
+        doTestReadListener(ListenerMode.AFTER_SERVICE, 4, 1, true);
+        doTestReadListener(ListenerMode.AFTER_SERVICE, 4, 4, true);
+    }
+
+
+    @Test
+    public void testReadListenerDuringService() throws Exception {
+        startReadListenerServlet();
+        doTestReadListener(ListenerMode.DURING_SERVICE, -1, 0, false);
+        doTestReadListener(ListenerMode.DURING_SERVICE, 4, 1, false);
+        doTestReadListener(ListenerMode.DURING_SERVICE, 4, 4, false);
+        doTestReadListener(ListenerMode.DURING_SERVICE, 4, 4, true);
+    }
+
+
+    @Test
+    public void testReadListenerContainerThread() throws Exception {
+        startReadListenerServlet();
+        doTestReadListener(ListenerMode.CONTAINER_THREAD, 4, 1, false);
+        doTestReadListener(ListenerMode.CONTAINER_THREAD, 4, 4, false);
+        doTestReadListener(ListenerMode.CONTAINER_THREAD, 4, 1, true);
+        doTestReadListener(ListenerMode.CONTAINER_THREAD, 4, 4, true);
+    }
+
+
+    @Test
+    public void testReadListenerAsyncDispatch() throws Exception {
+        startReadListenerServlet();
+        doTestReadListener(ListenerMode.ASYNC_DISPATCH, 4, 1, false);
+    }
+
+
+    @Test
+    public void testReadListenerInOnWritePossible() throws Exception {
+        startReadListenerServlet();
+        doTestReadListener(ListenerMode.WRITE_LISTENER, 0, 0, false);
+        doTestReadListener(ListenerMode.WRITE_LISTENER, 4, 1, false);
+        doTestReadListener(ListenerMode.WRITE_LISTENER, 4, 4, false);
+    }
+
+
+    @Test
+    public void testReadListenerWriteListenerFirst() throws Exception {
+        startReadListenerServlet();
+        doTestReadListener(ListenerMode.WRITE_LISTENER_FIRST, 0, 0, false);
+        doTestReadListener(ListenerMode.WRITE_LISTENER_FIRST, 4, 1, false);
+    }
+
+
+    @Test
+    public void testReadListenerAndWriteListenerSameThread() throws Exception {
+        startReadListenerServlet();
+        doTestReadListener(ListenerMode.BOTH_LISTENERS, -1, 0, false);
+        doTestReadListener(ListenerMode.BOTH_LISTENERS, 4, 1, false);
+    }
+
+
+    @Test
+    public void testReadListenerThenComplete() throws Exception {
+        startReadListenerServlet();
+        doTestReadListener(ListenerMode.COMPLETE, 4, 1, false);
+    }
+
+
+    @Test
+    public void testReadListenerThenDispatch() throws Exception {
+        startReadListenerServlet();
+        doTestReadListener(ListenerMode.DISPATCH, 4, 1, false);
+    }
+
+
+    @Test
+    public void testReadListenerOnDataAvailableFails() throws Exception {
+        startReadListenerServlet();
+        doTestReadListener(ListenerMode.FAIL_ON_DATA_AVAILABLE, 4, 1, false);
+    }
+
+
+    @Test
+    public void testReadListenerOnAllDataReadFails() throws Exception {
+        startReadListenerServlet();
+        doTestReadListener(ListenerMode.FAIL_ON_ALL_DATA_READ, 4, 4, false);
+    }
+
+
+    private ReadListenerTesterServlet readListenerServlet;
+
+    private void startReadListenerServlet() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        // No file system docBase required
+        Context ctx = getProgrammaticRootContext();
+
+        ctx.getPipeline().addValve(new ValveBase(true) {
+            @Override
+            public void invoke(org.apache.catalina.connector.Request request,
+                    org.apache.catalina.connector.Response response) throws IOException, ServletException {
+                getNext().invoke(request, response);
+                Object serviceReturned = request.getAttribute(SERVICE_RETURNED);
+                if (serviceReturned instanceof CountDownLatch) {
+                    ((CountDownLatch) serviceReturned).countDown();
+                }
+            }
+        });
+
+        readListenerServlet = new ReadListenerTesterServlet();
+        Wrapper wrapper = Tomcat.addServlet(ctx, "servlet", readListenerServlet);
+        wrapper.setAsyncSupported(true);
+        ctx.addServletMapping("/", "servlet");
+
+        tomcat.start();
+    }
+
+
+    /*
+     * A body of bodyLength bytes is sent (a GET request if the length is zero) and the servlet reads bytesToRead
+     * bytes before setting a ReadListener in the way the mode requires. The listener must be given the rest of the
+     * body by onDataAvailable() and then be told once that all the data has been read.
+     */
+    private void doTestReadListener(ListenerMode mode, int bodyLength, int bytesToRead, boolean chunked)
+            throws Exception {
+        StringBuilder request = new StringBuilder();
+        request.append(bodyLength < 0 ? "GET" : "POST");
+        request.append(" /?mode=").append(mode).append("&length=").append(Math.max(bodyLength, 0)).append("&read=")
+                .append(bytesToRead).append(" HTTP/1.1").append(CRLF);
+        request.append("Host: localhost:").append(getPort()).append(CRLF);
+        if (bodyLength < 0) {
+            request.append(CRLF);
+        } else if (bodyLength == 0) {
+            request.append("Content-Length: 0").append(CRLF).append(CRLF);
+        } else if (chunked) {
+            request.append("Transfer-Encoding: chunked").append(CRLF).append(CRLF);
+            request.append("4").append(CRLF).append("abcd").append(CRLF).append("0").append(CRLF).append(CRLF);
+        } else {
+            request.append("Content-Length: 4").append(CRLF).append(CRLF).append("abcd");
+        }
+
+        Client client = new Client();
+        client.setPort(getPort());
+        client.setRequest(new String[] { request.toString() });
+        client.setUseContentLength(true);
+        client.connect(10000, 10000);
+        client.sendRequest();
+        client.readResponse(true);
+
+        String description = mode + " " + bodyLength + " " + bytesToRead + " " + chunked + ": ";
+        Assert.assertTrue(description + client.getResponseLine(), client.isResponse200());
+        Assert.assertTrue(description + client.getResponseBody(), client.isResponseBodyOK());
+
+        ReadListenerState state = readListenerServlet.state;
+        if (mode == ListenerMode.FAIL_ON_DATA_AVAILABLE || mode == ListenerMode.FAIL_ON_ALL_DATA_READ) {
+            // The connection is closed after an error
+            Assert.assertEquals(description + "onError()", 1, state.error.get());
+            Assert.assertEquals(description + "onAllDataRead()",
+                    mode == ListenerMode.FAIL_ON_ALL_DATA_READ ? 1 : 0, state.allDataRead.get());
+            return;
+        }
+
+        // The connection must still be usable. Events that were not expected would have arrived by now.
+        client.resetResponse();
+        client.setRequest(
+                new String[] { "GET /second HTTP/1.1" + CRLF + "Host: localhost:" + getPort() + CRLF + CRLF });
+        client.sendRequest();
+        client.readResponse(true);
+
+        Assert.assertTrue(description + client.getResponseLine(), client.isResponse200());
+        Assert.assertTrue(description + client.getResponseBody(), client.isResponseBodyOK());
+
+        int expectedAllDataRead = mode == ListenerMode.COMPLETE || mode == ListenerMode.DISPATCH ? 0 : 1;
+        Assert.assertEquals(description + "onAllDataRead()", expectedAllDataRead, state.allDataRead.get());
+        Assert.assertEquals(description + "onDataAvailable() after onAllDataRead()", 0, state.afterAllDataRead.get());
+    }
+
+
+    private static final String SERVICE_RETURNED = "serviceReturned";
+
+    private enum ListenerMode {
+        /** Set on a non-container thread once service() has returned */
+        AFTER_SERVICE,
+        /** Set on a non-container thread while service() is still running */
+        DURING_SERVICE,
+        /** Set by the container thread in service() */
+        CONTAINER_THREAD,
+        /** Set in a servlet reached by AsyncContext.dispatch() */
+        ASYNC_DISPATCH,
+        /** Set in WriteListener.onWritePossible() */
+        WRITE_LISTENER,
+        /** A WriteListener is set in service() and the ReadListener on a non-container thread afterwards */
+        WRITE_LISTENER_FIRST,
+        /** A WriteListener and the ReadListener are set on the same non-container thread */
+        BOTH_LISTENERS,
+        /** AsyncContext.complete() is called in service() after the listener is set */
+        COMPLETE,
+        /** AsyncContext.dispatch() is called in service() after the listener is set */
+        DISPATCH,
+        FAIL_ON_DATA_AVAILABLE,
+        FAIL_ON_ALL_DATA_READ
+    }
+
+
+    private static class ReadListenerState {
+        private final AtomicInteger remaining = new AtomicInteger();
+        private final AtomicInteger allDataRead = new AtomicInteger();
+        private final AtomicInteger afterAllDataRead = new AtomicInteger();
+        private final AtomicInteger error = new AtomicInteger();
+    }
+
+
+    private static class ReadListenerTesterServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        private transient volatile ReadListenerState state;
+
+        @Override
+        protected void service(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+            if (req.getRequestURI().equals("/second")) {
+                resp.setContentLength(2);
+                resp.getOutputStream().write("OK".getBytes(StandardCharsets.ISO_8859_1));
+                return;
+            }
+            ListenerMode mode = ListenerMode.valueOf(req.getParameter("mode"));
+            int bodyLength = Integer.parseInt(req.getParameter("length"));
+            int bytesToRead = Integer.parseInt(req.getParameter("read"));
+            ServletInputStream in = req.getInputStream();
+            ServletOutputStream out = resp.getOutputStream();
+            AsyncContext ac;
+            if (req.getDispatcherType() == DispatcherType.ASYNC) {
+                ac = req.startAsync();
+                ac.setTimeout(5000);
+                if (mode == ListenerMode.DISPATCH) {
+                    respond(ac, out, "OK");
+                } else {
+                    in.setReadListener(createListener(mode, bodyLength - bytesToRead, in, out, ac));
+                }
+                return;
+            }
+            for (int i = 0; i < bytesToRead; i++) {
+                if (in.read() == -1) {
+                    throw new IOException("Unexpected end of body");
+                }
+            }
+            state = new ReadListenerState();
+            ac = req.startAsync();
+            // Fail fast with an error response if the listener is not notified
+            ac.setTimeout(5000);
+            ReadListener listener = createListener(mode, bodyLength - bytesToRead, in, out, ac);
+            CountDownLatch serviceReturned = new CountDownLatch(1);
+            req.setAttribute(SERVICE_RETURNED, serviceReturned);
+            switch (mode) {
+                case CONTAINER_THREAD:
+                case FAIL_ON_DATA_AVAILABLE:
+                case FAIL_ON_ALL_DATA_READ:
+                    in.setReadListener(listener);
+                    break;
+                case AFTER_SERVICE:
+                    ac.start(() -> {
+                        await(serviceReturned);
+                        in.setReadListener(listener);
+                    });
+                    break;
+                case BOTH_LISTENERS:
+                    ac.start(() -> {
+                        await(serviceReturned);
+                        out.setWriteListener(new NoOpWriteListener(ac));
+                        in.setReadListener(listener);
+                    });
+                    break;
+                case WRITE_LISTENER_FIRST:
+                    out.setWriteListener(new NoOpWriteListener(ac));
+                    ac.start(() -> {
+                        await(serviceReturned);
+                        in.setReadListener(listener);
+                    });
+                    break;
+                case DURING_SERVICE:
+                    CountDownLatch started = new CountDownLatch(1);
+                    AtomicReference<Thread> registering = new AtomicReference<>();
+                    ac.start(() -> {
+                        registering.set(Thread.currentThread());
+                        started.countDown();
+                        in.setReadListener(listener);
+                    });
+                    // Keep service() running until the other thread is waiting for it
+                    await(started);
+                    long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                    while (registering.get().getState() == Thread.State.RUNNABLE && System.nanoTime() < end) {
+                        Thread.yield();
+                    }
+                    break;
+                case ASYNC_DISPATCH:
+                    ac.dispatch();
+                    break;
+                case WRITE_LISTENER:
+                    out.setWriteListener(new NoOpWriteListener(ac) {
+                        @Override
+                        public void onWritePossible() {
+                            in.setReadListener(listener);
+                        }
+                    });
+                    break;
+                case COMPLETE:
+                    in.setReadListener(listener);
+                    respond(ac, out, "OK");
+                    break;
+                case DISPATCH:
+                    in.setReadListener(listener);
+                    ac.dispatch();
+                    break;
+                default:
+                    throw new IllegalStateException();
+            }
+        }
+
+        private static void await(CountDownLatch latch) {
+            try {
+                latch.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+
+        private ReadListener createListener(ListenerMode mode, int expectedRemaining, ServletInputStream in,
+                ServletOutputStream out, AsyncContext ac) {
+            ReadListenerState state = this.state;
+            return new ReadListener() {
+
+                @Override
+                public void onDataAvailable() throws IOException {
+                    if (state.allDataRead.get() > 0) {
+                        state.afterAllDataRead.incrementAndGet();
+                    }
+                    if (mode == ListenerMode.FAIL_ON_DATA_AVAILABLE) {
+                        throw new IOException();
+                    }
+                    byte[] buf = new byte[8];
+                    int len;
+                    while (in.isReady() && (len = in.read(buf)) != -1) {
+                        state.remaining.addAndGet(len);
+                    }
+                }
+
+                @Override
+                public void onAllDataRead() throws IOException {
+                    state.allDataRead.incrementAndGet();
+                    if (mode == ListenerMode.FAIL_ON_ALL_DATA_READ) {
+                        throw new IOException();
+                    }
+                    if (mode == ListenerMode.COMPLETE || mode == ListenerMode.DISPATCH) {
+                        return;
+                    }
+                    boolean ok = in.isFinished() && state.remaining.get() == expectedRemaining;
+                    respond(ac, out, ok ? "OK" : "remaining=" + state.remaining.get() + ",finished=" + in.isFinished());
+                }
+
+                @Override
+                public void onError(Throwable t) {
+                    state.error.incrementAndGet();
+                    if (mode == ListenerMode.FAIL_ON_DATA_AVAILABLE || mode == ListenerMode.FAIL_ON_ALL_DATA_READ) {
+                        respond(ac, out, "OK");
+                    } else {
+                        ac.complete();
+                    }
+                }
+            };
+        }
+
+        private static void respond(AsyncContext ac, ServletOutputStream out, String result) {
+            try {
+                ac.getResponse().setContentLength(result.length());
+                out.write(result.getBytes(StandardCharsets.ISO_8859_1));
+            } catch (IOException e) {
+                // Ignore. The client sees the failure.
+            }
+            ac.complete();
+        }
+    }
+
+
+    private static class NoOpWriteListener implements WriteListener {
+
+        private final AsyncContext ac;
+
+        NoOpWriteListener(AsyncContext ac) {
+            this.ac = ac;
+        }
+
+        @Override
+        public void onWritePossible() {
+            // NO-OP
+        }
+
+        @Override
+        public void onError(Throwable t) {
+            ac.complete();
+        }
     }
 
 

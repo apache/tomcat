@@ -19,15 +19,23 @@ package org.apache.coyote.ajp;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintWriter;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
+import jakarta.servlet.AsyncContext;
+import jakarta.servlet.ReadListener;
 import jakarta.servlet.ServletContext;
 import jakarta.servlet.ServletException;
+import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -38,7 +46,11 @@ import org.junit.Test;
 
 import org.apache.catalina.Context;
 import org.apache.catalina.Globals;
+import org.apache.catalina.Wrapper;
+import org.apache.catalina.connector.Request;
+import org.apache.catalina.connector.Response;
 import org.apache.catalina.startup.Tomcat;
+import org.apache.catalina.valves.ValveBase;
 import org.apache.tomcat.util.http.Method;
 import org.apache.tomcat.util.res.StringManager;
 
@@ -757,6 +769,94 @@ public class TestAbstractAjpProcessor extends AjpBaseTest {
 
 
     @Test
+    public void testReadListenerAfterService() throws Exception {
+        startReadListenerServlet();
+        doTestReadListener("AFTER_SERVICE", 0, 0);
+        // Unknown length. The end of the body is an empty body message.
+        doTestReadListener("AFTER_SERVICE", -1, 0);
+        doTestReadListener("AFTER_SERVICE", 4, 1);
+        doTestReadListener("AFTER_SERVICE", 4, 4);
+        doTestReadListener("DURING_SERVICE", 0, 0);
+        doTestReadListener("DURING_SERVICE", 4, 1);
+        doTestReadListener("CONTAINER_THREAD", 4, 1);
+        doTestReadListener("CONTAINER_THREAD", 0, 0);
+    }
+
+    private ReadListenerTesterServlet readListenerServlet;
+
+    private void startReadListenerServlet() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        // No file system docBase required
+        Context ctx = getProgrammaticRootContext();
+
+        ctx.getPipeline().addValve(new ValveBase(true) {
+            @Override
+            public void invoke(Request request, Response response) throws IOException, ServletException {
+                getNext().invoke(request, response);
+                Object serviceReturned = request.getAttribute(ReadListenerTesterServlet.SERVICE_RETURNED);
+                if (serviceReturned instanceof CountDownLatch) {
+                    ((CountDownLatch) serviceReturned).countDown();
+                }
+            }
+        });
+
+        readListenerServlet = new ReadListenerTesterServlet();
+        Wrapper w = Tomcat.addServlet(ctx, "ReadListener", readListenerServlet);
+        w.setAsyncSupported(true);
+        ctx.addServletMapping("/", "ReadListener");
+
+        tomcat.start();
+    }
+
+    /*
+     * A length of -1 is an unknown length. The servlet reads bytesToRead bytes before it sets the ReadListener. A
+     * second request on the connection shows that no event or dispatch is left over from the first.
+     */
+    private void doTestReadListener(String mode, int bodyLength, int bytesToRead) throws Exception {
+        SimpleAjpClient ajpClient = new SimpleAjpClient();
+        ajpClient.setPort(getPort());
+        ajpClient.connect();
+        validateCpong(ajpClient.cping());
+        ajpClient.setMethod(Method.POST);
+        ajpClient.setUri("/" + mode + "/" + bodyLength + "/" + bytesToRead);
+        TesterAjpMessage forwardMessage = ajpClient.createForwardMessage();
+        if (bodyLength >= 0) {
+            forwardMessage.addHeader(0xA008, Integer.toString(bodyLength));
+        }
+        forwardMessage.end();
+        TesterAjpMessage bodyMessage = null;
+        if (bodyLength > 0) {
+            bodyMessage = ajpClient.createBodyMessage("abcd".getBytes(StandardCharsets.ISO_8859_1));
+        }
+
+        TesterAjpMessage response = ajpClient.sendMessage(forwardMessage, bodyMessage);
+        // The container asks for more body once it has consumed what it was sent. Signal the end of the body.
+        while (response.buf[4] == 0x06) {
+            response = ajpClient.sendMessage(ajpClient.createBodyMessage(new byte[0]));
+        }
+        validateResponseHeaders(response, 200, "200");
+        validateResponseBody(ajpClient.readMessage(), "OK");
+        validateResponseEnd(ajpClient.readMessage(), true);
+
+        // The connection must still be usable
+        ajpClient.setMethod(Method.GET);
+        ajpClient.setUri("/second");
+        forwardMessage = ajpClient.createForwardMessage();
+        forwardMessage.end();
+        response = ajpClient.sendMessage(forwardMessage);
+        validateResponseHeaders(response, 200, "200");
+        validateResponseBody(ajpClient.readMessage(), "OK");
+        validateResponseEnd(ajpClient.readMessage(), true);
+
+        Assert.assertEquals(mode, 1, readListenerServlet.allDataRead.get());
+        Assert.assertEquals(mode, 0, readListenerServlet.afterAllDataRead.get());
+
+        ajpClient.disconnect();
+    }
+
+
+    @Test
     public void testLargeResponse() throws Exception {
 
         int ajpPacketSize = 16000;
@@ -1234,6 +1334,102 @@ public class TestAbstractAjpProcessor extends AjpBaseTest {
             PrintWriter pw = resp.getWriter();
             for (int i = 0; i < responseSize; i++) {
                 pw.append('X');
+            }
+        }
+    }
+
+
+    private static class ReadListenerTesterServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        private static final String SERVICE_RETURNED = "serviceReturned";
+
+        private final transient AtomicInteger allDataRead = new AtomicInteger();
+        private final transient AtomicInteger afterAllDataRead = new AtomicInteger();
+
+        @Override
+        protected void service(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+            if (req.getRequestURI().equals("/second")) {
+                resp.setContentType("text/plain");
+                resp.getWriter().print("OK");
+                return;
+            }
+            // The URI is /mode/length/bytes to read
+            String[] parameters = req.getRequestURI().substring(1).split("/");
+            String mode = parameters[0];
+            int expectedRemaining = Integer.parseInt(parameters[1]) - Integer.parseInt(parameters[2]);
+            ServletInputStream sis = req.getInputStream();
+            for (int i = 0; i < Integer.parseInt(parameters[2]); i++) {
+                if (sis.read() == -1) {
+                    throw new IOException("Unexpected end of body");
+                }
+            }
+            allDataRead.set(0);
+            afterAllDataRead.set(0);
+            AsyncContext ac = req.startAsync();
+            // Fail fast with an error response if onAllDataRead() is not called
+            ac.setTimeout(5000);
+            AtomicInteger remaining = new AtomicInteger();
+            ReadListener listener = new ReadListener() {
+
+                @Override
+                public void onDataAvailable() throws IOException {
+                    if (allDataRead.get() > 0) {
+                        afterAllDataRead.incrementAndGet();
+                    }
+                    byte[] buf = new byte[8];
+                    int len;
+                    while (sis.isReady() && (len = sis.read(buf)) != -1) {
+                        remaining.addAndGet(len);
+                    }
+                }
+
+                @Override
+                public void onAllDataRead() throws IOException {
+                    allDataRead.incrementAndGet();
+                    boolean ok = sis.isFinished() && (expectedRemaining < 0 || remaining.get() == expectedRemaining);
+                    resp.setContentType("text/plain");
+                    resp.getWriter().print(ok ? "OK" : "remaining=" + remaining.get());
+                    ac.complete();
+                }
+
+                @Override
+                public void onError(Throwable t) {
+                    ac.complete();
+                }
+            };
+            if (mode.equals("CONTAINER_THREAD")) {
+                sis.setReadListener(listener);
+                return;
+            }
+            CountDownLatch serviceReturned = new CountDownLatch(1);
+            req.setAttribute(SERVICE_RETURNED, serviceReturned);
+            CountDownLatch started = new CountDownLatch(1);
+            AtomicReference<Thread> registering = new AtomicReference<>();
+            ac.start(() -> {
+                registering.set(Thread.currentThread());
+                started.countDown();
+                if (mode.equals("AFTER_SERVICE")) {
+                    await(serviceReturned);
+                }
+                sis.setReadListener(listener);
+            });
+            if (mode.equals("DURING_SERVICE")) {
+                // Keep service() running until the other thread is waiting for it
+                await(started);
+                long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                while (registering.get().getState() == Thread.State.RUNNABLE && System.nanoTime() < end) {
+                    Thread.yield();
+                }
+            }
+        }
+
+        private static void await(CountDownLatch latch) {
+            try {
+                latch.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
             }
         }
     }
