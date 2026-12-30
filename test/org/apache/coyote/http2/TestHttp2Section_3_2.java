@@ -19,7 +19,11 @@ package org.apache.coyote.http2;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 
+import org.junit.Assert;
 import org.junit.Test;
+
+import org.apache.catalina.Context;
+import org.apache.catalina.startup.Tomcat;
 
 /**
  * Unit tests for Section 3.2 of <a href="https://tools.ietf.org/html/rfc7540">RFC 7540</a>. <br>
@@ -30,7 +34,110 @@ public class TestHttp2Section_3_2 extends Http2TestBase {
     // Note: Tests for zero/multiple HTTP2-Settings fields can be found below
     // in the tests for section 3.2.1
 
-    // TODO: Test initial requests with bodies of various sizes
+    // Note: Further tests for initial requests with bodies can be found in
+    // TestHttp2UpgradeHandler
+
+    /*
+     * RFC 7540, section 3.2: Requests that contain a payload body MUST be sent in their entirety before the client
+     * can send HTTP/2 frames.
+     */
+    @Test
+    public void testInitialRequestBodyEmpty() throws Exception {
+        doTestInitialRequestBody(-1, "Content-Length: 0\r\n", "", 0);
+    }
+
+
+    @Test
+    public void testInitialRequestBodyOneByte() throws Exception {
+        doTestInitialRequestBody(-1, "Content-Length: 1\r\n", "X", 1);
+    }
+
+
+    @Test
+    public void testInitialRequestBodyAtMaxSavePostSize() throws Exception {
+        doTestInitialRequestBody(10, "Content-Length: 10\r\n", "0123456789", 10);
+    }
+
+
+    @Test
+    public void testInitialRequestBodyExceedsMaxSavePostSize() throws Exception {
+        doTestInitialRequestBody(10, "Content-Length: 11\r\n", "0123456789X", -1);
+    }
+
+
+    @Test
+    public void testInitialRequestBodyLarge() throws Exception {
+        // Larger than the default HTTP/2 initial window size (65,535 bytes) so maxSavePostSize has to be increased
+        int size = 100 * 1024;
+        StringBuilder body = new StringBuilder(size);
+        for (int i = 0; i < size; i++) {
+            body.append((char) ('a' + i % 26));
+        }
+        doTestInitialRequestBody(size, "Content-Length: " + size + "\r\n", body.toString(), size);
+    }
+
+
+    @Test
+    public void testInitialRequestBodyChunked() throws Exception {
+        doTestInitialRequestBody(-1, "Transfer-Encoding: chunked\r\n", "5\r\nHello\r\n6\r\n World\r\n0\r\n\r\n", 11);
+    }
+
+
+    private void doTestInitialRequestBody(int maxSavePostSize, String bodyHeader, String body, int expectedBodySize)
+            throws Exception {
+        enableHttp2();
+
+        Tomcat tomcat = getTomcatInstance();
+        if (maxSavePostSize > -1) {
+            tomcat.getConnector().setProperty("maxSavePostSize", Integer.toString(maxSavePostSize));
+        }
+
+        Context ctxt = getProgrammaticRootContext();
+        Tomcat.addServlet(ctxt, "ReadRequestBodyServlet", new ReadRequestBodyServlet());
+        ctxt.addServletMapping("/", "ReadRequestBodyServlet");
+        tomcat.start();
+
+        openClientConnection();
+        output.setTraceBody(true);
+
+        byte[] upgradeRequest = ("POST / HTTP/1.1\r\n" + "Host: localhost:" + getPort() + "\r\n" + bodyHeader +
+                "Connection: " + DEFAULT_CONNECTION_HEADER_VALUE + "\r\n" + "Upgrade: h2c\r\n" +
+                EMPTY_HTTP2_SETTINGS_HEADER + "\r\n" + body).getBytes(StandardCharsets.ISO_8859_1);
+        os.write(upgradeRequest);
+        os.flush();
+
+        if (expectedBodySize < 0) {
+            // Body too large to buffer so the upgrade must be rejected
+            String[] responseHeaders = readHttpResponseHeaders();
+            Assert.assertNotNull(responseHeaders);
+            Assert.assertNotEquals(0, responseHeaders.length);
+            Assert.assertEquals("HTTP/1.1 413 ", responseHeaders[0]);
+            return;
+        }
+
+        Assert.assertTrue("Failed to read HTTP Upgrade response", readHttpUpgradeResponse());
+
+        sendClientPreface();
+
+        // - settings (server settings - must be first)
+        // - settings ack (for the settings frame in the client preface)
+        // - ping
+        // - headers (for response)
+        // - data (for response body)
+        parser.readFrame();
+        parser.readFrame();
+        parser.readFrame();
+        parser.readFrame();
+        parser.readFrame();
+
+        String responseBody = "Total bytes read from request body [" + expectedBodySize + "]";
+        Assert.assertEquals("0-Settings-[3]-[200]\n" + "0-Settings-End\n" + "0-Settings-Ack\n" +
+                "0-Ping-[0,0,0,0,0,0,0,1]\n" + "1-HeadersStart\n" + "1-Header-[:status]-[200]\n" +
+                "1-Header-[content-type]-[text/plain;charset=UTF-8]\n" + "1-Header-[content-length]-[" +
+                responseBody.length() + "]\n" + "1-Header-[date]-[" + DEFAULT_DATE + "]\n" + "1-HeadersEnd\n" +
+                "1-EndOfStream\n" + "1-Body-" + responseBody + "\n", output.getTrace());
+    }
+
 
     @Test
     public void testConnectionNoHttp2Support() throws Exception {
