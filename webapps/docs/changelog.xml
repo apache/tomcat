@@ -817,6 +817,10 @@
         remaining patterns are now added and only patterns mapped to a
         different servlet are returned. (abernal)
       </fix>
+      <fix>
+        When the <code>CsrfPreventionFilter</code> replaces a CSRF nonce in a
+        URL that ends with an anchor, keep the anchor. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
