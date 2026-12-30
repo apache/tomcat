@@ -234,7 +234,7 @@ public class ELProcessor {
      * Map a method to a function name.
      *
      * @param prefix   Function prefix
-     * @param function Function name
+     * @param function Function name, or empty to use the method name
      * @param method   Method
      *
      * @throws NullPointerException  If any of the arguments are null
@@ -252,6 +252,10 @@ public class ELProcessor {
         if (!Modifier.isStatic(modifiers) || !Util.canAccess(null, method)) {
             throw new NoSuchMethodException(Util.message(context, "elProcessor.defineFunctionInvalidMethod",
                     method.getName(), method.getDeclaringClass().getName()));
+        }
+
+        if (function.isEmpty()) {
+            function = method.getName();
         }
 
         manager.mapFunction(prefix, function, method);

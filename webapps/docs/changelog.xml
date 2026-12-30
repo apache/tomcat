@@ -1536,6 +1536,12 @@
         type. Previously a <code>ClassCastException</code> was thrown if the
         object was not an instance of the <code>class</code>. (abernal)
       </fix>
+      <fix>
+        <code>ELProcessor.defineFunction(String, String, Method)</code> now uses
+        the method name as the function name when the function name is empty,
+        as documented and as the overload that takes a class name already does.
+        (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Cluster">
