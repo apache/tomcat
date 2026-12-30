@@ -77,6 +77,13 @@
   </p>
 
   <p>
+    The sendfile request attributes must not be set when the response must not include a body,
+    such as the response to a HEAD request or a response with a 204, 205 or 304 status code.
+    With HTTP/1.1, Tomcat does not check for this and will send the file content after the
+    response headers.
+  </p>
+
+  <p>
     Note that the use of sendfile will disable any compression that Tomcat may
     otherwise have performed on the response. With HTTP/1.1, any trailer fields
     are not sent when sendfile is used.
