@@ -1898,6 +1898,11 @@
         Manager: Report a failure from the <code>reload</code> command when the
         web application fails to start again. (abernal)
       </fix>
+      <fix>
+        Documentation: Correct the documented default value of the
+        <code>ciphers</code> attribute of the <code>SSLHostConfig</code>
+        element. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Tribes">
