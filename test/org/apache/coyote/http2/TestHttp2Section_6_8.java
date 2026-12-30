@@ -156,13 +156,15 @@ public class TestHttp2Section_6_8 extends Http2TestBase {
         output.clearTrace();
 
         // Stream 3 headers and body once trailer has been read (it is used to create body)
+        // Check the body content so a wrongly decoded trailer value is detected
+        output.setTraceBody(true);
         parser.readFrame();
         parser.readFrame();
 
-        String len = Integer.toString(256 + TRAILER_HEADER_VALUE.length());
+        String body = "x".repeat(256) + TRAILER_HEADER_VALUE;
         String expected = "3-HeadersStart\n" + "3-Header-[:status]-[200]\n" +
-                "3-Header-[content-length]-[" + len + "]\n" + "3-Header-[date]-[" + DEFAULT_DATE + "]\n" +
-                "3-HeadersEnd\n3-Body-" + len + "\n" + "3-EndOfStream\n";
+                "3-Header-[content-length]-[" + body.length() + "]\n" + "3-Header-[date]-[" + DEFAULT_DATE + "]\n" +
+                "3-HeadersEnd\n3-EndOfStream\n3-Body-" + body + "\n";
         Assert.assertEquals(expected, output.getTrace());
         output.clearTrace();
     }
