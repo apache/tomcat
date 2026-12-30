@@ -17,6 +17,7 @@
 package org.apache.catalina.util;
 
 import java.net.URL;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.Enumeration;
 
@@ -285,18 +286,11 @@ public final class RequestUtil {
         }
 
         char[] uriChars = uri.toCharArray();
-        // Need at least the number of slashes in the context path
-        while (lastSlash > 0) {
-            pos = nextSlash(uriChars, pos + 1, encodedSolidusHandling, encodedReverseSolidusHandling);
-            if (pos == -1) {
-                break;
-            }
-            lastSlash--;
-        }
+
         /*
-         * Now allow for path parameters, normalization and/or encoding. Essentially, keep extending the candidate path
-         * up to the next slash until the decoded and normalized candidate path (with the path parameters removed) is
-         * the same as the canonical path.
+         * Allow for path parameters, normalization and/or encoding. Essentially, keep extending the candidate path up
+         * to the next slash until the decoded and normalized candidate path (with the path parameters removed) is the
+         * same as the canonical path.
          *
          * There may be more than one candidate that matches. For example, /examples/../examples matches the context
          * path /examples as does /examples. If the remainder of the URI after the first candidate climbs out of the
@@ -305,34 +299,66 @@ public final class RequestUtil {
          * context. If there isn't one, fall back to the first match, which is what was returned before the remainder
          * was considered. That should only be possible for a URI that the connector would not have mapped to this
          * context in which case no candidate can be used for a dispatch.
+         *
+         * Every slash in the URI may be the end of a candidate so the candidates are not processed from the start of
+         * the URI each time. Each part of the URI between one slash and the next is processed once and used to update
+         * the decoded and normalized form of the candidate. That also shows whether the remainder after an earlier
+         * match stays within the context because a remainder that climbs out of the context has to remove a segment of
+         * the context path.
+         *
+         * As each part is decoded separately, a slash is always a separator. It is never combined with the bytes
+         * around it to form a character. That is consistent with the connector, which normalizes the decoded bytes of
+         * the URI before it converts them to characters.
          */
+        NormalizedCandidate candidate = new NormalizedCandidate(canonicalContextPath, connector);
         int firstMatchPos = NO_MATCH;
+        int matchPos = NO_MATCH;
+        int start = 0;
         while (true) {
-            String candidate = pos == -1 ? uri : uri.substring(0, pos);
-            candidate = removePathParameters(candidate);
-            try {
-                candidate = decode(candidate, connector);
-                candidate = org.apache.tomcat.util.http.RequestUtil.normalize(candidate);
-            } catch (IllegalArgumentException iae) {
-                // Invalid or rejected encoding. This candidate can't match.
-                candidate = null;
+            pos = nextSlash(uriChars, pos + 1, encodedSolidusHandling, encodedReverseSolidusHandling);
+            if (!candidate.append(pos == -1 ? uri.substring(start) : uri.substring(start, pos))) {
+                /*
+                 * Invalid or rejected encoding, a null byte or an attempt to climb out of the root. Neither this
+                 * candidate nor any longer one can match. A request with such a URI would have been rejected before it
+                 * was processed. Don't look for a longer context path. Use the first match, if any.
+                 */
+                matchPos = NO_MATCH;
+                break;
             }
-            if (canonicalContextPath.equals(candidate)) {
+            if (candidate.hasLeftContext()) {
+                // The remainder after the current match, if any, climbs out of the context
+                matchPos = NO_MATCH;
+            }
+            // A candidate needs at least the number of slashes in the context path
+            lastSlash--;
+            if (matchPos == NO_MATCH && (lastSlash <= 0 || pos == -1) && candidate.isContextPath()) {
+                matchPos = pos;
                 if (firstMatchPos == NO_MATCH) {
                     firstMatchPos = pos;
-                }
-                if (pos == -1 || isRemainderWithinContext(uri.substring(pos), connector)) {
-                    return pos == -1 ? uri : uri.substring(0, pos);
+                    /*
+                     * The first match is nearly always the context path. It is faster to test the remainder as a
+                     * whole than a part at a time so do that if it is certain to give the same result. That is the
+                     * case if there is nothing to decode or if the bytes for a separator are never part of another
+                     * character.
+                     */
+                    if (pos != -1 &&
+                            (uri.indexOf('%', pos) == -1 || isSeparatorAlwaysSeparate(connector.getURICharset())) &&
+                            isRemainderWithinContext(uri.substring(pos), connector)) {
+                        return uri.substring(0, pos);
+                    }
                 }
             }
             if (pos == -1) {
                 break;
             }
-            pos = nextSlash(uriChars, pos + 1, encodedSolidusHandling, encodedReverseSolidusHandling);
+            start = pos;
         }
 
-        if (firstMatchPos != NO_MATCH) {
-            return firstMatchPos == -1 ? uri : uri.substring(0, firstMatchPos);
+        if (matchPos == NO_MATCH) {
+            matchPos = firstMatchPos;
+        }
+        if (matchPos != NO_MATCH) {
+            return matchPos == -1 ? uri : uri.substring(0, matchPos);
         }
 
         // Should never happen
@@ -359,6 +385,18 @@ public final class RequestUtil {
             return true;
         }
         return org.apache.tomcat.util.http.RequestUtil.normalize(path) != null;
+    }
+
+
+    /*
+     * Are the bytes for a solidus and a reverse solidus always decoded as those characters, whatever the bytes around
+     * them? That is the case for UTF-8, where they are never part of a multi-byte character, and for ISO-8859-1 and
+     * US-ASCII, where every byte is decoded on its own. It is not the case for some other multi-byte character sets
+     * that the connector accepts, such as Shift_JIS.
+     */
+    private static boolean isSeparatorAlwaysSeparate(Charset charset) {
+        return StandardCharsets.UTF_8.equals(charset) || StandardCharsets.ISO_8859_1.equals(charset) ||
+                StandardCharsets.US_ASCII.equals(charset);
     }
 
 
@@ -433,5 +471,114 @@ public final class RequestUtil {
             pos++;
         }
         return -1;
+    }
+
+
+    /*
+     * The decoded and normalized form of a candidate for the context path, with the path parameters removed, in the
+     * form required to compare it to the canonical context path. It is updated as the candidate is extended so that the
+     * cost of testing every candidate in a URI is proportional to the length of the URI.
+     *
+     * Only the number of segments, and how many of the leading segments are the same as those of the context path,
+     * are tracked. That is sufficient both to test whether the candidate is the context path and to detect a later
+     * part of the URI that climbs out of the context.
+     */
+    private static final class NormalizedCandidate {
+
+        private final String[] contextSegments;
+        private final Connector connector;
+        // Number of segments in the normalized form of the candidate
+        private int depth = 0;
+        // Number of leading segments of the normalized form that are the same as those of the context path
+        private int matched = 0;
+        private boolean endsWithSeparator = false;
+        private boolean leftContext = false;
+
+        NormalizedCandidate(String canonicalContextPath, Connector connector) {
+            // The canonical context path always starts with '/'
+            contextSegments = canonicalContextPath.substring(1).split("/", -1);
+            this.connector = connector;
+        }
+
+        /*
+         * Extend the candidate. Other than at the start of the URI, the part added must start with a separator so that
+         * no path parameter, encoded character or segment is split between two parts.
+         *
+         * Returns false if neither the extended candidate nor any longer one can be decoded and normalized.
+         */
+        boolean append(String part) {
+            leftContext = false;
+            String path = removePathParameters(part);
+            try {
+                path = decode(path, connector);
+            } catch (IllegalArgumentException iae) {
+                // Invalid or rejected encoding
+                return false;
+            }
+            int len = path.length();
+            if (len == 0) {
+                return true;
+            }
+            // Keep behaviour aligned with org.apache.tomcat.util.http.RequestUtil.normalize()
+            int segmentStart = 0;
+            for (int i = 0; i < len; i++) {
+                char c = path.charAt(i);
+                if (c == 0) {
+                    return false;
+                }
+                if (c == '/' || c == '\\') {
+                    if (!appendSegment(path, segmentStart, i)) {
+                        return false;
+                    }
+                    segmentStart = i + 1;
+                }
+            }
+            endsWithSeparator = segmentStart == len;
+            return appendSegment(path, segmentStart, len);
+        }
+
+        private boolean appendSegment(String path, int start, int end) {
+            int length = end - start;
+            if (length == 0 || length == 1 && path.charAt(start) == '.') {
+                // Neither an empty segment nor "." changes the normalized form
+                return true;
+            }
+            if (length == 2 && path.charAt(start) == '.' && path.charAt(start + 1) == '.') {
+                if (depth == 0) {
+                    // Trying to climb out of the root
+                    return false;
+                }
+                if (matched == depth) {
+                    matched--;
+                }
+                depth--;
+                if (depth < contextSegments.length) {
+                    leftContext = true;
+                }
+                return true;
+            }
+            if (matched == depth && depth < contextSegments.length && contextSegments[depth].length() == length &&
+                    path.startsWith(contextSegments[depth], start)) {
+                matched++;
+            }
+            depth++;
+            return true;
+        }
+
+        /*
+         * Is the candidate, once decoded and normalized, the same as the canonical context path?
+         */
+        boolean isContextPath() {
+            return matched == contextSegments.length && depth == matched && !endsWithSeparator;
+        }
+
+        /*
+         * Did the part most recently added to the candidate remove, even if it then restored it, one of the segments
+         * that a candidate that is the same as the canonical context path must have? If it did, the remainder of the
+         * URI after any shorter candidate that matched climbs out of the context.
+         */
+        boolean hasLeftContext() {
+            return leftContext;
+        }
     }
 }
