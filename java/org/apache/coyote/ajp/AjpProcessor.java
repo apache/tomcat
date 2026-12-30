@@ -945,6 +945,11 @@ public class AjpProcessor extends AbstractProcessor {
                 Method.HEAD.equals(request.getMethod())) {
             // No entity body
             swallowResponse = true;
+            if (statusCode == 205) {
+                response.setContentLength(0);
+            } else if (statusCode < 200 || statusCode == 204 || statusCode == 304) {
+                response.setContentLength(-1);
+            }
         }
 
         // Prepare special headers
