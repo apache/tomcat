@@ -176,4 +176,18 @@ public class TestCompressionConfig {
         Assert.assertTrue(newEncodings.contains("br"));
         Assert.assertFalse(newEncodings.contains("gzip"));
     }
+
+    @Test
+    public void testNoCompressionEncodingsCaseInsensitive() {
+        CompressionConfig config = new CompressionConfig();
+        config.setCompression("force");
+        config.setNoCompressionEncodings("BR, Gzip");
+
+        Request request = new Request();
+        request.getMimeHeaders().addValue("accept-encoding").setString("gzip");
+        Response response = new Response();
+        response.getMimeHeaders().addValue("Content-Encoding").setString("br");
+
+        Assert.assertFalse(config.useCompression(request, response));
+    }
 }

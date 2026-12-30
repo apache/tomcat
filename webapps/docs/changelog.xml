@@ -1544,6 +1544,12 @@
         certificate presented by the server when the FFM OpenSSL implementation
         is used in client mode. Patch provided by Phan Thành Danh. (markt)
       </fix>
+      <fix>
+        Compare the values configured with <code>noCompressionEncodings</code>
+        case-insensitively with the content codings of the response. Also
+        correct two typographical errors in the documentation of the attribute.
+        (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">

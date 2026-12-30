@@ -718,7 +718,7 @@
       used.</p>
     </attribute>
 
-    <attribute name="noCompressionEncodings" requried="false">
+    <attribute name="noCompressionEncodings" required="false">
       <p>A comma-separated list of content encodings that indicate
       already-compressed content. When the response already has a
       <code>Content-Encoding</code> header with one of these values, compression
@@ -726,7 +726,7 @@
       used if <strong>compression</strong> is set to <code>on</code> or
       <code>force</code>.</p>
       <p>If not specified, the default values is
-      <code>br,compress,dcb,dcz,deflate,gzip,pack2000-gzip,zstd</code>, which
+      <code>br,compress,dcb,dcz,deflate,gzip,pack200-gzip,zstd</code>, which
       includes all commonly used compression algorithms.</p>
     </attribute>
 
