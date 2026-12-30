@@ -479,6 +479,12 @@ class Http2Parser {
                     Http2Error.PROTOCOL_ERROR);
         }
 
+        /*
+         * A frame with an invalid priority field is ignored but it is still overhead so count the frame before the
+         * priority field is parsed.
+         */
+        output.increaseOverheadCount(FrameType.PRIORITY_UPDATE);
+
         ByteArrayInputStream bais = new ByteArrayInputStream(payload, 4, payloadSize - 4);
         Reader r = new BufferedReader(new InputStreamReader(bais, StandardCharsets.US_ASCII));
 

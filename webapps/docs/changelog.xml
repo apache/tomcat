@@ -1528,6 +1528,11 @@
         Do not send a response body for a HEAD request that is
         upgraded from HTTP/1.1 to HTTP/2 using h2c. (abernal)
       </fix>
+      <fix>
+        Count an HTTP/2 <code>PRIORITY_UPDATE</code> frame with an invalid
+        priority field as an overhead frame. Such frames continue to be ignored.
+        Patch provided by Phan Thành Danh. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
