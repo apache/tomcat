@@ -59,6 +59,10 @@ class TestStatementCache {
     }
 
     @Nested
+    class StatementCacheConcurrentClose extends StatementCacheConcurrentCloseBase {
+    }
+
+    @Nested
     class StatementCacheRacingPark extends StatementCacheRacingParkBase {
     }
 
