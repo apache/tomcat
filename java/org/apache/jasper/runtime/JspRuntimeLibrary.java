@@ -420,7 +420,7 @@ public class JspRuntimeLibrary {
                     }
                     Class<?> t = type.getComponentType();
                     String[] values = request.getParameterValues(param);
-                    if (values == null) {
+                    if (values == null || isAllEmpty(values)) {
                         return;
                     }
                     if (t.equals(String.class)) {
@@ -452,6 +452,16 @@ public class JspRuntimeLibrary {
                         type.getName(), bean.getClass().getName()));
             }
         }
+    }
+
+
+    private static boolean isAllEmpty(String[] values) {
+        for (String value : values) {
+            if (value != null && !value.isEmpty()) {
+                return false;
+            }
+        }
+        return true;
     }
 
 

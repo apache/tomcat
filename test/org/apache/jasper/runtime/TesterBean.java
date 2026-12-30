@@ -50,6 +50,12 @@ public class TesterBean {
 
     private TesterTypeB testerTypeB;
 
+    private int[] intArray;
+
+    private String[] stringArray;
+
+    private char[] charArray;
+
 
     public boolean getBooleanPrimitive() {
         return booleanPrimitive;
@@ -263,6 +269,36 @@ public class TesterBean {
         public void setData(String data) {
             this.data = data;
         }
+    }
+
+
+    public int[] getIntArray() {
+        return intArray;
+    }
+
+
+    public void setIntArray(int[] intArray) {
+        this.intArray = intArray;
+    }
+
+
+    public String[] getStringArray() {
+        return stringArray;
+    }
+
+
+    public void setStringArray(String[] stringArray) {
+        this.stringArray = stringArray;
+    }
+
+
+    public char[] getCharArray() {
+        return charArray;
+    }
+
+
+    public void setCharArray(char[] charArray) {
+        this.charArray = charArray;
     }
 
 

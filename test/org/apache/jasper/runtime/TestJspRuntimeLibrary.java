@@ -32,6 +32,41 @@ public class TestJspRuntimeLibrary extends TomcatBaseTest {
     private PageContext pageContext;
 
     /*
+     * An empty request parameter leaves the property unchanged, as it does for a scalar property.
+     */
+    @Test
+    public void testSetPropertyArrayEmptyParameter() throws Exception {
+        getTomcatInstanceTestWebapp(false, true);
+
+        ByteChunk res = new ByteChunk();
+        int rc = getUrl("http://localhost:" + getPort() +
+                "/test/jsp/generator/setproperty-array-empty.jsp?intArray=&stringArray=&charArray=", res, null);
+        Assert.assertEquals(res.toString(), 200, rc);
+        assertEcho(res.toString(), "array-null");
+        assertEcho(res.toString(), "strings-null");
+        assertEcho(res.toString(), "chars-null");
+
+        res = getUrl("http://localhost:" + getPort() +
+                "/test/jsp/generator/setproperty-array-empty.jsp?intArray=7&stringArray=a&stringArray=b");
+        assertEcho(res.toString(), "array-7");
+        assertEcho(res.toString(), "strings-a");
+        assertEcho(res.toString(), "chars-null");
+    }
+
+    @Test
+    public void testSetPropertyArrayEmptyParameterKeepsValue() throws Exception {
+        getTomcatInstanceTestWebapp(false, true);
+
+        ByteChunk res = getUrl("http://localhost:" + getPort() + "/test/jsp/generator/setproperty-array-param.jsp?p=");
+        assertEcho(res.toString(), "array-5");
+        assertEcho(res.toString(), "strings-keep");
+
+        res = getUrl("http://localhost:" + getPort() + "/test/jsp/generator/setproperty-array-param.jsp?p=9");
+        assertEcho(res.toString(), "array-9");
+        assertEcho(res.toString(), "strings-9");
+    }
+
+    /*
      * Tests successful conversions
      */
     @Test

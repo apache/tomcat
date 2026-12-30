@@ -1567,6 +1567,13 @@
         type. Previously a <code>ClassCastException</code> was thrown if the
         object was not an instance of the <code>class</code>. (abernal)
       </fix>
+      <fix>
+        When <code>jsp:setProperty</code> sets an array property from request
+        parameters that are all empty, leave the property unchanged as is done
+        for other property types. Previously <code>String[]</code> properties
+        were set to an array of empty strings and numeric and character array
+        properties failed with a conversion error. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Cluster">
