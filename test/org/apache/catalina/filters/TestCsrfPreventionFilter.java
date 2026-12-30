@@ -66,6 +66,31 @@ public class TestCsrfPreventionFilter extends TomcatBaseTest {
     }
 
     @Test
+    public void testReplaceNonceKeepsAnchor() throws Exception {
+        String name = Constants.CSRF_NONCE_SESSION_ATTR_NAME;
+        Assert.assertEquals("/test?" + RESULT_NONCE + "#c", wrapper.encodeURL("/test?" + name + "=OLD#c"));
+        Assert.assertEquals("/test?a=b&" + RESULT_NONCE + "#c", wrapper.encodeURL("/test?a=b&" + name + "=OLD#c"));
+        Assert.assertEquals("/test?a=b&" + RESULT_NONCE + "#c", wrapper.encodeURL("/test?" + name + "=OLD&a=b#c"));
+        Assert.assertEquals("/test?a=b&" + RESULT_NONCE + "#c",
+                wrapper.encodeRedirectURL("/test?a=b&" + name + "=OLD#c"));
+    }
+
+    @Test
+    public void testURLCleansingAnchor() {
+        String name = "csrf";
+        Assert.assertEquals("/foo/bar#c", clean("/foo/bar?csrf=abc#c", name));
+        Assert.assertEquals("/foo/bar?bar=foo#c",
+                clean("/foo/bar?bar=foo&csrf=abc#c", name));
+        Assert.assertEquals("/foo/bar#a=b", clean("/foo/bar?csrf#a=b", name));
+        Assert.assertEquals("/foo/bar?a=b#c", clean("/foo/bar?a=b#c", name));
+        Assert.assertEquals("/foo/bar#x?csrf=1", clean("/foo/bar#x?csrf=1", name));
+    }
+
+    private static String clean(String url, String name) {
+        return CsrfPreventionFilter.CsrfResponseWrapper.removeQueryParameters(url, name);
+    }
+
+    @Test
     public void testLruCacheSerializable() throws Exception {
         LruCache<String> cache = new LruCache<>(5);
         cache.add("key1");
@@ -247,7 +272,7 @@ public class TestCsrfPreventionFilter extends TomcatBaseTest {
         String csrfParameterName = "csrf";
 
         for (String url : urls) {
-            String result = CsrfPreventionFilter.CsrfResponseWrapper.removeQueryParameters(url, csrfParameterName);
+            String result = clean(url, csrfParameterName);
 
             Assert.assertEquals("Failed to cleanse URL '" + url + "' properly",
                     dumbButAccurateCleanse(url, csrfParameterName), result);
