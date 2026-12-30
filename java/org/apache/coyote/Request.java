@@ -246,6 +246,15 @@ public final class Request {
                 // Not on a container thread so need to execute the dispatch
                 action(ActionCode.DISPATCH_EXECUTE, null);
             }
+        } else if (isFinished()) {
+            // Data may still be buffered above this layer, so onDataAvailable() has to be called before onAllDataRead()
+            synchronized (nonBlockingStateLock) {
+                fireListener = true;
+            }
+            action(ActionCode.DISPATCH_READ, null);
+            if (!isRequestThread()) {
+                action(ActionCode.DISPATCH_EXECUTE, null);
+            }
         }
     }
 

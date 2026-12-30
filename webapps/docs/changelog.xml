@@ -1523,6 +1523,17 @@
         Do not send a response body for a HEAD request that is
         upgraded from HTTP/1.1 to HTTP/2 using h2c. (abernal)
       </fix>
+      <fix>
+        Ensure that a <code>ReadListener</code> set after the request body has
+        been fully received is notified, regardless of the thread used to set
+        it. Any body data still buffered is passed to
+        <code>onDataAvailable()</code> before <code>onAllDataRead()</code> is
+        called. <code>onAllDataRead()</code> is not called while received body
+        data has not been read by the application, or after
+        <code>complete()</code> or <code>dispatch()</code> in the same
+        <code>service()</code> call. An exception thrown by it is passed to
+        <code>onError()</code>. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">

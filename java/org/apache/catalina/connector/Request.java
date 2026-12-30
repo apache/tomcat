@@ -2491,7 +2491,8 @@ public class Request implements HttpServletRequest {
      * @return {@code true} if the entire request body has been read
      */
     public boolean isFinished() {
-        return coyoteRequest.isFinished();
+        // The input buffer may still hold body data after the coyote request has read all of it
+        return inputBuffer.isFinished();
     }
 
 
