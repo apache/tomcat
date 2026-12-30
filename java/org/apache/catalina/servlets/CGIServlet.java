@@ -1028,7 +1028,11 @@ public final class CGIServlet extends HttpServlet {
 
             envp.put("SCRIPT_NAME", nullsToBlanks(sCGIScriptName));
 
-            envp.put("QUERY_STRING", nullsToBlanks(req.getQueryString()));
+            String queryString = (String) req.getAttribute(RequestDispatcher.INCLUDE_QUERY_STRING);
+            if (queryString == null) {
+                queryString = req.getQueryString();
+            }
+            envp.put("QUERY_STRING", nullsToBlanks(queryString));
 
             envp.put("REMOTE_HOST", nullsToBlanks(req.getRemoteHost()));
 
