@@ -188,6 +188,14 @@
       <url-pattern>/jsp/errorOnELNotFound/web-xml-false.jsp</url-pattern>
       <error-on-el-not-found>false</error-on-el-not-found>
     </jsp-property-group>
+    <jsp-property-group>
+      <url-pattern>/jsp/buffer-group/*</url-pattern>
+      <buffer>4kb</buffer>
+    </jsp-property-group>
+    <jsp-property-group>
+      <url-pattern>/jsp/buffer-group-none/*</url-pattern>
+      <buffer>none</buffer>
+    </jsp-property-group>
   </jsp-config>
 
   <servlet>
