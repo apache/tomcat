@@ -806,6 +806,11 @@
         <code>RequestDispatcher</code>, as the included servlet cannot
         change the response headers. (abernal)
       </fix>
+      <fix>
+        Improve the performance of the search for the context path in an
+        encoded request URI when the URI contains a large number of path
+        segments. (markt)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
