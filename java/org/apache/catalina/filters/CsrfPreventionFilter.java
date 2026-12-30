@@ -683,6 +683,11 @@ public class CsrfPreventionFilter extends CsrfPreventionFilterBase {
          */
         public static String removeQueryParameters(String url, String parameterName) {
             if (null != parameterName) {
+                // The query string ends at the fragment
+                int fragment = url.indexOf('#');
+                if (fragment > -1) {
+                    return removeQueryParameters(url.substring(0, fragment), parameterName) + url.substring(fragment);
+                }
                 // Check for query string
                 int q = url.indexOf('?');
                 if (q > -1) {
