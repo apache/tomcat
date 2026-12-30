@@ -1768,6 +1768,14 @@
         as documented and as the overload that takes a class name already does.
         (abernal)
       </fix>
+      <fix>
+        When the <code>useNonstandardTagOptimizations</code> option is used,
+        fall back to the standard code for a <code>c:set</code> or
+        <code>c:remove</code> tag that has an attribute that is a scriptlet
+        expression or is specified with <code>jsp:attribute</code>, or a
+        <code>c:set</code> value that contains a deferred expression.
+        Previously, such tags failed or stored an expression object. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Cluster">
