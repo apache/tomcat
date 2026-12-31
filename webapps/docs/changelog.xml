@@ -730,6 +730,10 @@
         Make <code>StoreConfig</code> save the <code>sameSiteCookies</code>
         attribute of the <code>CookieProcessor</code>. (abernal)
       </fix>
+      <fix>
+        Make <code>StoreConfig</code> save the <code>Transaction</code> element
+        of a context. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
