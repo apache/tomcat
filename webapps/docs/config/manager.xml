@@ -512,7 +512,7 @@
       <p>Name of the database column, contained in the specified session table,
       that contains the <code>lastAccessedTime</code> property of this session.
       The column type must accept a Java <code>long</code> (64 bits). If not
-      specified the default value of <code>maxinactive</code> will be used.</p>
+      specified the default value of <code>lastaccess</code> will be used.</p>
     </attribute>
 
     <attribute name="sessionMaxInactiveCol" required="false">
