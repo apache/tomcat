@@ -72,6 +72,8 @@ public class TesterContext implements Context {
 
     private static final Log log = LogFactory.getLog(TesterContext.class);
 
+    private CookieProcessor cookieProcessor;
+
     private List<String> securityRoles = new ArrayList<>();
     @Override
     public void addSecurityRole(String role) {
@@ -1242,10 +1244,10 @@ public class TesterContext implements Context {
     public Object getNamingToken() { return null; }
 
     @Override
-    public void setCookieProcessor(CookieProcessor cookieProcessor) { /* NO-OP */ }
+    public void setCookieProcessor(CookieProcessor cookieProcessor) { this.cookieProcessor = cookieProcessor; }
 
     @Override
-    public CookieProcessor getCookieProcessor() { return null; }
+    public CookieProcessor getCookieProcessor() { return cookieProcessor; }
 
     @Override
     public void setValidateClientProvidedNewSessionId(boolean validateClientProvidedNewSessionId) {
