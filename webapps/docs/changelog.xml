@@ -2199,6 +2199,11 @@
         Documentation: Correct the <code>ErrorReportValve</code> example and the
         cookie domain example of the rewrite <code>CO</code> flag. (abernal)
       </fix>
+      <fix>
+        Documentation: Correct the JMX proxy <code>invoke</code> example by
+        removing the empty <code>ps</code> parameter. Patch submitted by
+        HyeonMo Gu.
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Tribes">

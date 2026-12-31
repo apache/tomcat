@@ -1224,7 +1224,7 @@ format.</p>
     <p>For example, to call the <code>findConnectors()</code> method of the
     <strong>Service</strong> use:</p>
 <source>http://localhost:8080/manager/jmxproxy/
- ?invoke=Catalina%3Atype%3DService&amp;op=findConnectors&amp;ps=</source>
+ ?invoke=Catalina%3Atype%3DService&amp;op=findConnectors</source>
   </subsection>
 </section>
 
