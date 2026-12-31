@@ -753,6 +753,10 @@
         Previously, the returned object did not implement
         <code>DataSource</code>. (abernal)
       </fix>
+      <fix>
+        Make <code>StoreConfig</code> save the <code>sameSiteCookies</code>
+        attribute of the <code>CookieProcessor</code>. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
