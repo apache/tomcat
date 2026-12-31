@@ -1266,6 +1266,18 @@ public class TestGenerator extends TomcatBaseTest {
                 + "session value=null" + NEW_LINE
                 + "application value=testValue", body.toString());
         body.recycle();
+        // A null value without a scope removes the variable from all scopes
+        getUrl("http://localhost:" + getPort() + "/test/jsp/generator/nonstandard/set-09.jsp", body, null);
+        Assert.assertEquals(NEW_LINE + NEW_LINE + NEW_LINE
+                + "pageContext value=null" + NEW_LINE
+                + "request value=null" + NEW_LINE
+                + "session value=null" + NEW_LINE
+                + "application value=null", body.toString());
+        body.recycle();
+        // A null value also removes an EL variable created by a deferred expression
+        getUrl("http://localhost:" + getPort() + "/test/jsp/generator/nonstandard/set-10.jsp", body, null);
+        Assert.assertEquals(NEW_LINE + NEW_LINE + "[]", body.toString());
+        body.recycle();
         getUrl("http://localhost:" + getPort() + "/test/jsp/generator/nonstandard/set-06.jsp", body, null);
         Assert.assertEquals(NEW_LINE + NEW_LINE + NEW_LINE
                 + "pageContext value=testValue" + NEW_LINE

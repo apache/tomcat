@@ -1575,6 +1575,14 @@
         <code>c:set</code> value that contains a deferred expression.
         Previously, such tags failed or stored an expression object. (abernal)
       </fix>
+      <fix>
+        When the <code>useNonstandardTagOptimizations</code> option is used and
+        a <code>c:set</code> tag has a <code>null</code> value, remove the
+        variable from all scopes if no scope is specified, rather than only from
+        the page scope, and remove the EL variable created by an earlier
+        deferred expression from the variable mapper, as the standard tag does.
+        (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Cluster">

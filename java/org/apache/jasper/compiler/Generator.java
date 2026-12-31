@@ -3469,8 +3469,13 @@ class Generator {
             String evaluatedAttribute = evaluateAttribute(getTagHandlerInfo(n), valueAttribute, n, null);
 
             // call the multi-line logic equivalent of SetTag
-            out.printil("org.apache.jasper.runtime.JspRuntimeLibrary.nonstandardSetTag(_jspx_page_context, " +
-                    quote(varValue) + ", " + evaluatedAttribute + ", " + scopeValue + ");");
+            if (jspAttributes.containsKey("scope")) {
+                out.printil("org.apache.jasper.runtime.JspRuntimeLibrary.nonstandardSetTag(_jspx_page_context, " +
+                        quote(varValue) + ", " + evaluatedAttribute + ", " + scopeValue + ");");
+            } else {
+                out.printil("org.apache.jasper.runtime.JspRuntimeLibrary.nonstandardSetTag(_jspx_page_context, " +
+                        quote(varValue) + ", " + evaluatedAttribute + ");");
+            }
 
             // Generate end of method
             out.popIndent();
