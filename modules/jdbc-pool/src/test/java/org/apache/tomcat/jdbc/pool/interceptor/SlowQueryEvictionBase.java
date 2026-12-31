@@ -19,6 +19,8 @@ package org.apache.tomcat.jdbc.pool.interceptor;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -26,6 +28,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiFunction;
 
 import javax.management.openmbean.CompositeData;
 import javax.management.openmbean.CompositeType;
@@ -67,8 +70,12 @@ abstract class SlowQueryEvictionBase extends JdbcPoolBaseTest {
         }
 
         @Override
-        public QueryStats remove(Object key) {
-            QueryStats removed = super.remove(key);
+        public QueryStats computeIfPresent(String key,
+                BiFunction<? super String, ? super QueryStats, ? extends QueryStats> remappingFunction) {
+            QueryStats remaining = super.computeIfPresent(key, remappingFunction);
+            if (remaining != null) {
+                return remaining;
+            }
             int inserted = inserts.getAndIncrement();
             if (inserted < limit) {
                 String sql = "raced-" + inserted;
@@ -76,7 +83,7 @@ abstract class SlowQueryEvictionBase extends JdbcPoolBaseTest {
                 stats.add(1, 10000 + inserted);
                 put(sql, stats);
             }
-            return removed;
+            return null;
         }
     }
 
@@ -93,8 +100,45 @@ abstract class SlowQueryEvictionBase extends JdbcPoolBaseTest {
 
         Assertions.assertDoesNotThrow(() -> report.removeOldest(stats),
                 "an eviction that cannot catch up must not fail the caller");
-        Assertions.assertTrue(stats.size() <= 15,
-                "the map must stay bounded, was " + stats.size());
+        Assertions.assertEquals(5, stats.inserts.get(), "one insertion per snapshot entry");
+        Assertions.assertEquals(5, stats.size(), "the map is still over capacity");
+        for (int i = 0; i < 5; i++) {
+            Assertions.assertTrue(stats.containsKey("raced-" + i));
+        }
+    }
+
+    @Test
+    void evictionDoesNotRemoveReplacementStatistics() {
+        SlowQueryReport report = new SlowQueryReport();
+        report.setMaxQueries(1);
+        QueryStats original = new QueryStats("old");
+        original.add(1, 100);
+        QueryStats recent = new QueryStats("recent");
+        recent.add(1, 200);
+        QueryStats replacement = new QueryStats("old");
+        replacement.add(1, 300);
+
+        ConcurrentHashMap<String, QueryStats> stats = new ConcurrentHashMap<String, QueryStats>() {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            public Collection<QueryStats> values() {
+                // Eviction sees the old entries, but another borrower has
+                // replaced the oldest one by the time removal starts.
+                Collection<QueryStats> entries = new ArrayList<>(super.values());
+                Assertions.assertSame(original, remove("old"));
+                Assertions.assertNull(putIfAbsent("old", replacement));
+                return entries;
+            }
+        };
+        stats.put("old", original);
+        stats.put("recent", recent);
+
+        report.removeOldest(stats);
+
+        Assertions.assertSame(replacement, stats.get("old"));
+        Assertions.assertFalse(stats.containsKey("recent"));
+        Assertions.assertEquals(1, stats.size());
     }
 
     @Test

@@ -594,9 +594,9 @@ public class SlowQueryReport extends AbstractQueryReport {
         // the invocation times are updated concurrently, and a comparator
         // that reads mutable state may violate its own contract while the
         // sort is in progress.
-        ArrayList<QueryStats> snapshot = new ArrayList<>(queries.size());
+        ArrayList<EvictionSnapshot> snapshot = new ArrayList<>(queries.size());
         for (QueryStats qs : queries.values()) {
-            snapshot.add(qs.snapshotForEviction());
+            snapshot.add(new EvictionSnapshot(qs));
         }
         Collections.sort(snapshot, queryStatsComparator);
         // The map is shared by all connections of the pool, so it may have
@@ -608,11 +608,13 @@ public class SlowQueryReport extends AbstractQueryReport {
         // concurrently; the next new query evicts further.
         int removeIndex = 0;
         while (queries.size() > maxQueries && removeIndex < snapshot.size()) {
-            String sql = snapshot.get(removeIndex).getQuery();
-            removeIndex++;
-            queries.remove(sql);
-            if (log.isDebugEnabled()) {
-                log.debug("Removing slow query, capacity reached:" + sqlForLog(sql));
+            QueryStats original = snapshot.get(removeIndex++).original;
+            String sql = original.query;
+            // A borrower may have replaced the entry for this SQL. remove(key, value)
+            // would also remove the replacement since QueryStats.equals() compares only the SQL.
+            QueryStats result = queries.computeIfPresent(sql, (key, current) -> current == original ? null : current);
+            if (result == null && log.isDebugEnabled()) {
+                log.debug("Slow query absent after eviction:" + sqlForLog(sql));
             }
         }
     }
@@ -1072,19 +1074,6 @@ public class SlowQueryReport extends AbstractQueryReport {
         }
 
         /**
-         * Returns a snapshot of the data that orders this query for eviction. Only the query and the time of its last
-         * invocation are carried over: the snapshot exists to be sorted, and unlike the live statistics its ordering
-         * does not change while a sort is running.
-         *
-         * @return a snapshot of this query and its last invocation time
-         */
-        private QueryStats snapshotForEviction() {
-            QueryStats result = new QueryStats(query);
-            result.lastInvocation = lastInvocation;
-            return result;
-        }
-
-        /**
          * Records the time taken to prepare this query. Preparation counts as activity on the entry, so the last
          * invocation time that orders the statistics for eviction is updated as well: a statement that is prepared but
          * never executed must age like any other query instead of occupying a statistics slot for ever.
@@ -1228,6 +1217,18 @@ public class SlowQueryReport extends AbstractQueryReport {
             return evictionOrder.compare(this, other) < 0;
         }
     }
+
+    // Freeze the ordering key for the sort but retain the live entry for the identity check.
+    private static final class EvictionSnapshot extends QueryStats {
+        private final QueryStats original;
+
+        EvictionSnapshot(QueryStats original) {
+            super(original.query);
+            super.lastInvocation = original.lastInvocation;
+            this.original = original;
+        }
+    }
+
 
     /**
      * Compares QueryStats by their lastInvocation value. QueryStats that have never been updated have a lastInvocation
