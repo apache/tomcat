@@ -20,11 +20,13 @@ import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.UnsupportedEncodingException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
 import jakarta.servlet.ServletException;
+import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -42,6 +44,7 @@ import org.apache.tomcat.util.buf.ByteChunk;
 import org.apache.tomcat.util.collections.CaseInsensitiveKeyMap;
 import org.apache.tomcat.util.descriptor.web.ErrorPage;
 import org.apache.tomcat.util.http.Method;
+import org.apache.tomcat.util.http.Rfc6265CookieProcessor;
 
 /**
  * Test case for {@link Request}.
@@ -1164,5 +1167,28 @@ public class TestResponse extends TomcatBaseTest {
         Assert.assertEquals(1,
                 response.getHeaderNames().stream().filter(s -> s.equalsIgnoreCase("Content-Length")).count());
         Assert.assertEquals(1, response.getHeaders("Content-Length").size());
+    }
+
+
+    @Test
+    public void testHeaderNamesUnique() throws Exception {
+        Response response = setupResponse();
+        response.getContext().setCookieProcessor(new Rfc6265CookieProcessor());
+
+        response.addCookie(new Cookie("a", "1"));
+        response.addCookie(new Cookie("b", "2"));
+        response.addHeader("Vary", "Accept");
+        response.addHeader("vary", "Origin");
+        response.addHeader("Link", "<a>; rel=preload");
+        response.addHeader("Link", "<a>; rel=preload");
+
+        List<String> names = new ArrayList<>(response.getHeaderNames());
+        Assert.assertEquals(names.toString(), 3, names.size());
+        Assert.assertEquals(1, names.stream().filter(s -> s.equals("Set-Cookie")).count());
+        Assert.assertEquals(1, names.stream().filter(s -> s.equalsIgnoreCase("Vary")).count());
+        Assert.assertTrue(names.contains("Vary"));
+        Assert.assertEquals(1, names.stream().filter(s -> s.equals("Link")).count());
+        Assert.assertEquals(2, response.getHeaders("Set-Cookie").size());
+        Assert.assertEquals(2, response.getHeaders("Vary").size());
     }
 }

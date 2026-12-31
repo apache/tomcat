@@ -761,6 +761,11 @@
         Make <code>StoreConfig</code> save the <code>Transaction</code> element
         of a context. (abernal)
       </fix>
+      <fix>
+        <bug>64166</bug>: Ensure that
+        <code>HttpServletResponse.getHeaderNames()</code> returns each header
+        name only once, ignoring case. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
