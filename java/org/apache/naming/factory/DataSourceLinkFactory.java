@@ -19,9 +19,13 @@ package org.apache.naming.factory;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
 import java.sql.SQLException;
+import java.util.Arrays;
 import java.util.Hashtable;
+import java.util.LinkedHashSet;
+import java.util.Set;
 
 import javax.naming.Context;
 import javax.naming.Name;
@@ -98,7 +102,17 @@ public class DataSourceLinkFactory extends ResourceLinkFactory {
     protected Object wrapDataSource(Object datasource, String username, String password) throws NamingException {
         try {
             DataSourceHandler handler = new DataSourceHandler((DataSource) datasource, username, password);
-            return Proxy.newProxyInstance(datasource.getClass().getClassLoader(), datasource.getClass().getInterfaces(),
+            Set<Class<?>> interfaces = new LinkedHashSet<>(Arrays.asList(datasource.getClass().getInterfaces()));
+            // Interfaces inherited from a super class, if accessible
+            for (Class<?> clazz = datasource.getClass().getSuperclass(); clazz != null; clazz = clazz
+                    .getSuperclass()) {
+                for (Class<?> iface : clazz.getInterfaces()) {
+                    if (Modifier.isPublic(iface.getModifiers())) {
+                        interfaces.add(iface);
+                    }
+                }
+            }
+            return Proxy.newProxyInstance(datasource.getClass().getClassLoader(), interfaces.toArray(new Class<?>[0]),
                     handler);
         } catch (Exception e) {
             if (e instanceof InvocationTargetException) {
