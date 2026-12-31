@@ -745,6 +745,14 @@
         and by a comma otherwise, rather than passing only the first, as
         required by RFC 3875. (abernal)
       </fix>
+      <fix>
+        When a <code>ResourceLink</code> that uses the
+        <code>DataSourceLinkFactory</code> with a user name and password refers
+        to a data source that inherits the <code>DataSource</code> interface
+        from a superclass, return a wrapper that implements that interface.
+        Previously, the returned object did not implement
+        <code>DataSource</code>. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
