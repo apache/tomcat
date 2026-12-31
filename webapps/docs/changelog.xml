@@ -854,6 +854,10 @@
         <code>HttpServletResponse.getHeaderNames()</code> returns each header
         name only once, ignoring case. (abernal)
       </fix>
+      <fix>
+        Allow a CORS preflight request to bypass authentication when any
+        mapping of the CORS filter matches, not only the first one. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
