@@ -38,6 +38,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.regex.Matcher;
@@ -140,6 +142,11 @@ public class HostConfig implements LifecycleListener {
      * Set of applications which are being serviced, and shouldn't be deployed/undeployed/redeployed at the moment.
      */
     private final Set<String> servicedSet = ConcurrentHashMap.newKeySet();
+
+    /**
+     * Held for reading by {@link #check(String)} and for writing before the Host stops.
+     */
+    private final ReentrantReadWriteLock deploymentLock = new ReentrantReadWriteLock();
 
     /**
      * The <code>Digester</code> instance used to parse context descriptors.
@@ -284,6 +291,7 @@ public class HostConfig implements LifecycleListener {
         switch (event.getType()) {
             case Lifecycle.PERIODIC_EVENT -> check();
             case Lifecycle.BEFORE_START_EVENT -> beforeStart();
+            case Lifecycle.BEFORE_STOP_EVENT -> beforeStop();
             case Lifecycle.START_EVENT -> start();
             case Lifecycle.STOP_EVENT -> stop();
         }
@@ -1624,6 +1632,18 @@ public class HostConfig implements LifecycleListener {
     }
 
 
+    private void beforeStop() {
+        // A deployment on this thread is stopping the Host and would wait for itself
+        if (deploymentLock.getReadHoldCount() > 0) {
+            return;
+        }
+        // Wait for deployments started by check(String) to complete
+        Lock writeLock = deploymentLock.writeLock();
+        writeLock.lock();
+        writeLock.unlock();
+    }
+
+
     /**
      * Perform actions before the Host starts, including creating required directories.
      */
@@ -1699,7 +1719,10 @@ public class HostConfig implements LifecycleListener {
             for (DeployedApplication app : apps) {
                 if (tryAddServiced(app.name)) {
                     try {
-                        checkResources(app, false);
+                        // Skip an application replaced by a concurrent deployment
+                        if (deployed.get(app.name) == app) {
+                            checkResources(app, false);
+                        }
                     } finally {
                         removeServiced(app.name);
                     }
@@ -1722,25 +1745,30 @@ public class HostConfig implements LifecycleListener {
      * with functionality such as management web applications that upload new/updated web applications and need to
      * trigger the appropriate action to deploy them. This method assumes that any uploading/updating has been completed
      * before this method is called. Any action taken as a result of the checks will complete before this method
-     * returns.
+     * returns. If the application is already being serviced by another thread, this method returns without
+     * action.
      *
      * @param name The name of the web application to check
      */
     public void check(String name) {
+        Lock readLock = deploymentLock.readLock();
         synchronized (host) {
-            if (!host.getState().isAvailable()) {
+            if (!host.getState().isAvailable() || !tryAddServiced(name)) {
                 return;
             }
-            if (tryAddServiced(name)) {
-                try {
-                    DeployedApplication app = deployed.get(name);
-                    if (app != null) {
-                        checkResources(app, true);
-                    }
-                    deployApps(name);
-                } finally {
-                    removeServiced(name);
-                }
+            readLock.lock();
+        }
+        try {
+            DeployedApplication app = deployed.get(name);
+            if (app != null) {
+                checkResources(app, true);
+            }
+            deployApps(name);
+        } finally {
+            try {
+                removeServiced(name);
+            } finally {
+                readLock.unlock();
             }
         }
     }
@@ -1785,12 +1813,14 @@ public class HostConfig implements LifecycleListener {
                                         log.info(sm.getString("hostConfig.undeployVersion", previous.getName()));
                                     }
                                     DeployedApplication app = deployed.get(previous.getName());
-                                    String[] resources = app.redeployResources.keySet().toArray(new String[0]);
-                                    // Version is unused - undeploy it completely
-                                    // The -1 is a 'trick' to ensure all redeploy
-                                    // resources are removed
-                                    undeploy(app);
-                                    deleteRedeployResources(app, resources, -1, true);
+                                    if (app != null) {
+                                        String[] resources = app.redeployResources.keySet().toArray(new String[0]);
+                                        // Version is unused - undeploy it completely
+                                        // The -1 is a 'trick' to ensure all redeploy
+                                        // resources are removed
+                                        undeploy(app);
+                                        deleteRedeployResources(app, resources, -1, true);
+                                    }
                                 }
                             }
                         } finally {

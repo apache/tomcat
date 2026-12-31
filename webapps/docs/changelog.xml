@@ -858,6 +858,10 @@
         Allow a CORS preflight request to bypass authentication when any
         mapping of the CORS filter matches, not only the first one. (abernal)
       </fix>
+      <fix>
+        <bug>70433</bug>: Allow web applications to be deployed in parallel
+        again through the Manager. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
