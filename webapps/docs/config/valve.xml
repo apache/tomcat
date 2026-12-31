@@ -2437,8 +2437,8 @@ RequestHeader unset SSL_CLIENT_ESCAPED_CERT</source>
         occurred and the <code>jakarta.servlet.error.exception</code> request
         attribute has been set to an instance of
         <code>fullyQualifiedClassName</code> or a sub-class of it. For example,
-        <code>errorCode.java.io.IOException</code> specifies the file to return
-        for an <code>IOException</code>. The location may be relative or
+        <code>exceptionType.java.io.IOException</code> specifies the file to
+        return for an <code>IOException</code>. The location may be relative or
         absolute. If relative, it must be relative to
         <code>$CATALINA_BASE</code>. If no matching error page is found, the
         default <strong>Error Report Valve</strong> response will be
