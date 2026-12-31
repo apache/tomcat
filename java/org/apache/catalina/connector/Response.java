@@ -28,8 +28,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Enumeration;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -829,19 +829,21 @@ public class Response implements HttpServletResponse {
     public Collection<String> getHeaderNames() {
         MimeHeaders headers = getCoyoteResponse().getMimeHeaders();
         int n = headers.size();
-        List<String> result = new ArrayList<>(n);
+        // Names are case-insensitive, keep the first spelling
+        Map<String,String> result = new LinkedHashMap<>(n);
         for (int i = 0; i < n; i++) {
-            result.add(headers.getName(i).toString());
+            String name = headers.getName(i).toString();
+            result.putIfAbsent(name.toLowerCase(Locale.ENGLISH), name);
         }
         if (!getCoyoteResponse().isCommitted()) {
             if (getCoyoteResponse().getContentType() != null) {
-                result.add("Content-Type");
+                result.putIfAbsent("content-type", "Content-Type");
             }
             if (getCoyoteResponse().getContentLengthLong() != -1) {
-                result.add("Content-Length");
+                result.putIfAbsent("content-length", "Content-Length");
             }
         }
-        return result;
+        return new ArrayList<>(result.values());
     }
 
 
