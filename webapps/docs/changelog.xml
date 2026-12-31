@@ -1593,6 +1593,11 @@
         <code>Content-Length: 0</code> for a 205 response, as is done for
         HTTP/1.1. (abernal)
       </fix>
+      <fix>
+        Send the <code>Content-Type</code> and <code>Content-Language</code>
+        headers of a 204 response over HTTP/2, as is already done for HTTP/1.1.
+        (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">

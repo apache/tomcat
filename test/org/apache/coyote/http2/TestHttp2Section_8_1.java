@@ -20,6 +20,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import jakarta.servlet.AsyncContext;
@@ -883,6 +884,79 @@ public class TestHttp2Section_8_1 extends Http2TestBase {
         String trace = output.getTrace();
         Assert.assertTrue(trace, trace.contains("3-Header-[:status]-[" + status + "]\n"));
         Assert.assertTrue(trace, trace.endsWith("3-HeadersEnd\n3-EndOfStream\n"));
+    }
+
+
+    @Test
+    public void testEntityHeadersWithStatus204() throws Exception {
+        doTestEntityHeaders(204, true);
+    }
+
+
+    @Test
+    public void testEntityHeadersWithStatus205() throws Exception {
+        doTestEntityHeaders(205, false);
+    }
+
+
+    @Test
+    public void testEntityHeadersWithStatus304() throws Exception {
+        doTestEntityHeaders(304, false);
+    }
+
+
+    private void doTestEntityHeaders(int status, boolean expectEntityHeaders) throws Exception {
+        enableHttp2();
+
+        Tomcat tomcat = getTomcatInstance();
+
+        Context ctxt = getProgrammaticRootContext();
+        Tomcat.addServlet(ctxt, "simple", new SimpleServlet());
+        ctxt.addServletMapping("/simple", "simple");
+        Tomcat.addServlet(ctxt, "entityHeaders", new EntityHeadersServlet(status));
+        ctxt.addServletMapping("/entityHeaders", "entityHeaders");
+
+        tomcat.start();
+
+        openClientConnection();
+        doHttpUpgrade();
+        sendClientPreface();
+        validateHttp2InitialResponse();
+
+        byte[] frameHeader = new byte[9];
+        ByteBuffer headersPayload = ByteBuffer.allocate(128);
+        buildGetRequest(frameHeader, headersPayload, null, 3, "/entityHeaders");
+        writeFrame(frameHeader, headersPayload);
+
+        // The headers frame must end the stream
+        parser.readFrame();
+
+        String trace = output.getTrace();
+        Assert.assertTrue(trace, trace.contains("3-Header-[:status]-[" + status + "]\n"));
+        Assert.assertEquals(trace, expectEntityHeaders, trace.contains("3-Header-[content-type]-[application/json"));
+        Assert.assertEquals(trace, expectEntityHeaders, trace.contains("3-Header-[content-language]-[fr]"));
+        Assert.assertFalse(trace, trace.contains("3-Header-[content-length]"));
+        Assert.assertTrue(trace, trace.endsWith("3-HeadersEnd\n3-EndOfStream\n"));
+    }
+
+
+    private static class EntityHeadersServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        private final int status;
+
+        EntityHeadersServlet(int status) {
+            this.status = status;
+        }
+
+        @Override
+        protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+            resp.setStatus(status);
+            resp.setContentType("application/json");
+            resp.setLocale(Locale.FRENCH);
+            resp.setContentLength(5);
+        }
     }
 
 
