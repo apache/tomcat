@@ -1784,6 +1784,11 @@
         deferred expression from the variable mapper, as the standard tag does.
         (abernal)
       </fix>
+      <fix>
+        Correct the default values of the <code>-source</code> and
+        <code>-target</code> options shown in the <code>JspC</code> usage text.
+        (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Cluster">
