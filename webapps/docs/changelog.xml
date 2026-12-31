@@ -1826,6 +1826,12 @@
         <code>ciphers</code> attribute of the <code>SSLHostConfig</code>
         element. (abernal)
       </fix>
+      <fix>
+        Documentation: Correct the documented default values of the
+        <code>sessionLastAccessedCol</code> attribute of the
+        <code>DataSourceStore</code> and of the <code>scanAllDirectories</code>
+        attribute of the <code>JarScanner</code>. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Tribes">
