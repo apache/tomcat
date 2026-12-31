@@ -47,6 +47,7 @@ import org.apache.catalina.startup.TomcatBaseTest;
 import org.apache.catalina.util.IOTools;
 import org.apache.catalina.util.SessionIdGeneratorBase;
 import org.apache.catalina.valves.AccessLogValve;
+import org.apache.tomcat.util.http.Rfc6265CookieProcessor;
 import org.apache.tomcat.util.net.SSLHostConfig;
 import org.apache.tomcat.util.net.SSLHostConfigCertificate;
 import org.apache.tomcat.util.net.SSLHostConfigPreSharedKey;
@@ -398,6 +399,63 @@ public class TestStoreConfig extends TomcatBaseTest {
         Assert.assertFalse(serverXmlDump, serverXmlDump.contains("<Manager"));
         Assert.assertFalse(serverXmlDump, serverXmlDump.contains("StandardManager"));
         Assert.assertFalse(serverXmlDump, serverXmlDump.contains("SessionIdGenerator"));
+    }
+
+    /**
+     * Verify that the sameSiteCookies attribute of the cookie processor is stored.
+     *
+     * @throws Exception if the test experiences an unexpected error
+     */
+    @Test
+    public void testSameSiteCookiesStored() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+        StoreConfigLifecycleListener storeConfigListener = new StoreConfigLifecycleListener();
+        tomcat.getServer().addLifecycleListener(storeConfigListener);
+
+        // Use a storable realm. The default embedded realm (Tomcat.SimpleRealm) is an inner class that the store
+        // path cannot instantiate a default instance of.
+        tomcat.getEngine().setRealm(new LockOutRealm());
+
+        File appDir = new File(getTemporaryDirectory(), "webapps/samesite");
+        if (!appDir.mkdirs()) {
+            Assert.fail("Unable to create the webapp directory");
+        }
+        Context context = tomcat.addContext("/samesite", appDir.getAbsolutePath());
+        ((StandardContext) context).setDeployedFromServerXml(true);
+        Rfc6265CookieProcessor cookieProcessor = new Rfc6265CookieProcessor();
+        cookieProcessor.setSameSiteCookies("strict");
+        context.setCookieProcessor(cookieProcessor);
+
+        File conf = new File(getTemporaryDirectory(), "conf");
+        if (!conf.isDirectory() && !conf.mkdirs()) {
+            Assert.fail("Unable to create conf directory");
+        }
+        addDeleteOnTearDown(conf);
+
+        tomcat.start();
+
+        IStoreConfig storeConfig = storeConfigListener.getStoreConfig();
+        StoreDescription desc = storeConfig.getRegistry().findDescription(StandardContext.class);
+        Assert.assertNotNull(desc);
+        boolean oldSeparate = desc.isStoreSeparate();
+        boolean oldExternalAllowed = desc.isExternalAllowed();
+        boolean oldExternalOnly = desc.isExternalOnly();
+        String serverXmlDump;
+        try {
+            desc.setStoreSeparate(true);
+            desc.setExternalAllowed(true);
+            desc.setExternalOnly(false);
+            StringWriter buffer = new StringWriter();
+            storeConfig.store(new PrintWriter(buffer), -2, tomcat.getServer());
+            serverXmlDump = buffer.toString();
+        } finally {
+            desc.setStoreSeparate(oldSeparate);
+            desc.setExternalAllowed(oldExternalAllowed);
+            desc.setExternalOnly(oldExternalOnly);
+        }
+
+        Assert.assertTrue(serverXmlDump, serverXmlDump.contains("<CookieProcessor"));
+        Assert.assertTrue(serverXmlDump, serverXmlDump.contains("sameSiteCookies=\"Strict\""));
     }
 
     /**
