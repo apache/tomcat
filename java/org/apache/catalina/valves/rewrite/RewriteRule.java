@@ -222,7 +222,7 @@ public class RewriteRule {
 
     /**
      * This sets a cookie on the client's browser. The cookie's name is specified by NAME and the value is VAL. The
-     * domain field is the domain of the cookie, such as '.apache.org',the optional lifetime is the lifetime of the
+     * domain field is the domain of the cookie, such as 'apache.org',the optional lifetime is the lifetime of the
      * cookie in seconds, and the optional path is the path of the cookie
      */
     protected boolean cookie = false;

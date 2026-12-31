@@ -1951,6 +1951,10 @@
         commands and the description of the <code>persist</code> command.
         (abernal)
       </fix>
+      <fix>
+        Documentation: Correct the <code>ErrorReportValve</code> example and the
+        cookie domain example of the rewrite <code>CO</code> flag. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Tribes">
