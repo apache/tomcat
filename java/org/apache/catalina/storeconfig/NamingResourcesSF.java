@@ -28,6 +28,7 @@ import org.apache.tomcat.util.descriptor.web.ContextResource;
 import org.apache.tomcat.util.descriptor.web.ContextResourceEnvRef;
 import org.apache.tomcat.util.descriptor.web.ContextResourceLink;
 import org.apache.tomcat.util.descriptor.web.ContextService;
+import org.apache.tomcat.util.descriptor.web.ContextTransaction;
 
 /**
  * Store server.xml element NamingResources
@@ -92,6 +93,12 @@ public class NamingResourcesSF extends StoreFactoryBase {
             // Store nested <ServiceRef> elements
             ContextService[] services = resources.findServices();
             storeElementArray(aWriter, indent, services);
+
+            // Store nested <Transaction> element
+            ContextTransaction transaction = resources.getTransaction();
+            if (transaction != null) {
+                storeElement(aWriter, indent, transaction);
+            }
         }
     }
 }
