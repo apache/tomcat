@@ -16,6 +16,8 @@
  */
 package org.apache.catalina.core;
 
+import java.util.Set;
+
 import jakarta.servlet.ServletRegistration;
 
 import org.junit.Assert;
@@ -42,6 +44,41 @@ public class TestApplicationServletRegistration extends TomcatBaseTest {
         Assert.assertTrue(registration.addMapping("/servlet%25").isEmpty());
         // Ensure pattern has not been decoded
         Assert.assertEquals("servlet", context.findServletMapping("/servlet%25"));
+    }
+
+
+    @Test
+    public void testAddMappingAlreadyMappedToSameServlet() {
+        StandardContext context = new StandardContext();
+
+        Wrapper wrapper = context.createWrapper();
+        wrapper.setName("servlet");
+        context.addChild(wrapper);
+
+        ApplicationServletRegistration registration = new ApplicationServletRegistration(wrapper, context);
+        Assert.assertTrue(registration.addMapping("/a").isEmpty());
+        Assert.assertTrue(registration.addMapping("/a", "/b").isEmpty());
+        Assert.assertEquals("servlet", context.findServletMapping("/a"));
+        Assert.assertEquals("servlet", context.findServletMapping("/b"));
+    }
+
+
+    @Test
+    public void testAddMappingAlreadyMappedToDifferentServlet() {
+        StandardContext context = new StandardContext();
+
+        Wrapper wrapper1 = context.createWrapper();
+        wrapper1.setName("servlet1");
+        context.addChild(wrapper1);
+        Wrapper wrapper2 = context.createWrapper();
+        wrapper2.setName("servlet2");
+        context.addChild(wrapper2);
+
+        Assert.assertTrue(new ApplicationServletRegistration(wrapper1, context).addMapping("/a").isEmpty());
+        Set<String> conflicts = new ApplicationServletRegistration(wrapper2, context).addMapping("/a", "/b");
+        Assert.assertEquals(Set.of("/a"), conflicts);
+        Assert.assertEquals("servlet1", context.findServletMapping("/a"));
+        Assert.assertNull(context.findServletMapping("/b"));
     }
 
 

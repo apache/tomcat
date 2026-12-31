@@ -24,6 +24,7 @@ import java.net.InetAddress;
 import java.util.Iterator;
 
 import org.apache.tomcat.util.IntrospectionUtils;
+import org.apache.tomcat.util.descriptor.web.ContextTransaction;
 import org.apache.tomcat.util.descriptor.web.ResourceBase;
 import org.apache.tomcat.util.security.Escape;
 
@@ -215,6 +216,16 @@ public class StoreAppender {
                 }
                 printValue(writer, indent, name, value);
 
+            }
+        }
+
+        if (bean instanceof ContextTransaction transaction) {
+            for (Iterator<String> iter = transaction.listProperties(); iter.hasNext();) {
+                String name = iter.next();
+                Object value = transaction.getProperty(name);
+                if (isPersistable(value.getClass()) && !desc.isTransientAttribute(name)) {
+                    printValue(writer, indent, name, value);
+                }
             }
         }
     }

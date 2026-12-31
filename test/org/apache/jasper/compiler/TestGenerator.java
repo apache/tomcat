@@ -447,6 +447,35 @@ public class TestGenerator extends TomcatBaseTest {
                 + "session value=null" + NEW_LINE
                 + "application value=testValue", body.toString());
         body.recycle();
+        // A null value without a scope removes the variable from all scopes
+        getUrl("http://localhost:" + getPort() + "/test/jsp/generator/nonstandard/set-09.jsp", body, null);
+        Assert.assertEquals(NEW_LINE + NEW_LINE + NEW_LINE
+                + "pageContext value=null" + NEW_LINE
+                + "request value=null" + NEW_LINE
+                + "session value=null" + NEW_LINE
+                + "application value=null", body.toString());
+        body.recycle();
+        // A null value also removes an EL variable created by a deferred expression
+        getUrl("http://localhost:" + getPort() + "/test/jsp/generator/nonstandard/set-10.jsp", body, null);
+        Assert.assertEquals(NEW_LINE + NEW_LINE + "[]", body.toString());
+        body.recycle();
+        getUrl("http://localhost:" + getPort() + "/test/jsp/generator/nonstandard/set-06.jsp", body, null);
+        Assert.assertEquals(NEW_LINE + NEW_LINE + NEW_LINE
+                + "pageContext value=testValue" + NEW_LINE
+                + "request value=null" + NEW_LINE
+                + "session value=null" + NEW_LINE
+                + "application value=null", body.toString());
+        body.recycle();
+        getUrl("http://localhost:" + getPort() + "/test/jsp/generator/nonstandard/set-07.jsp", body, null);
+        Assert.assertEquals(NEW_LINE + NEW_LINE + NEW_LINE
+                + "pageContext value=testValue" + NEW_LINE
+                + "request value=null" + NEW_LINE
+                + "session value=null" + NEW_LINE
+                + "application value=null", body.toString());
+        body.recycle();
+        getUrl("http://localhost:" + getPort() + "/test/jsp/generator/nonstandard/set-08.jsp", body, null);
+        Assert.assertEquals(NEW_LINE + NEW_LINE + NEW_LINE + "value=[xy]", body.toString());
+        body.recycle();
     }
 
     private void doTestJspId(boolean document) throws Exception {
@@ -965,6 +994,43 @@ public class TestGenerator extends TomcatBaseTest {
     }
 
     @Test
+    public void testUseBeanTypeAndClassExistingObject() throws Exception {
+        getTomcatInstanceTestWebapp(false, true);
+
+        ByteChunk res = getUrl("http://localhost:" + getPort() + "/test/jsp/generator/usebean-12.jsp");
+        assertEcho(res.toString(), "name-other");
+    }
+
+    @Test
+    public void testUseBeanTypeAndClassNewObject() throws Exception {
+        getTomcatInstanceTestWebapp(false, true);
+
+        ByteChunk res = getUrl("http://localhost:" + getPort() + "/test/jsp/generator/usebean-13.jsp");
+        assertEcho(res.toString(), "name-default extra-extra");
+    }
+
+    @Test
+    public void testUseBeanTypeAndClassSuperInterfaceProperty() throws Exception {
+        getTomcatInstanceTestWebapp(false, true);
+
+        ByteChunk res = getUrl("http://localhost:" + getPort() + "/test/jsp/generator/usebean-16.jsp");
+        assertEcho(res.toString(), "name-other");
+    }
+
+    @Test
+    public void testUseBeanTypeAndClassUnknownProperty() throws Exception {
+        doTestJsp("usebean-14.jsp", HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+    }
+
+    @Test
+    public void testUseBeanTypeAndClassSessionScope() throws Exception {
+        getTomcatInstanceTestWebapp(false, true);
+
+        ByteChunk res = getUrl("http://localhost:" + getPort() + "/test/jsp/generator/usebean-15.jsp");
+        assertEcho(res.toString(), "name-other");
+    }
+
+    @Test
     public void testUseBean01() throws Exception {
         doTestJsp("usebean-01.jsp", HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
     }
@@ -1292,6 +1358,13 @@ public class TestGenerator extends TomcatBaseTest {
                 + "application value=null", body.toString());
         body.recycle();
         getUrl("http://localhost:" + getPort() + "/test/jsp/generator/nonstandard/remove-05.jsp", body, null);
+        Assert.assertEquals(NEW_LINE + NEW_LINE + NEW_LINE + NEW_LINE + NEW_LINE + NEW_LINE + NEW_LINE
+                + "pageContext value=null" + NEW_LINE
+                + "request value=null" + NEW_LINE
+                + "session value=null" + NEW_LINE
+                + "application value=null", body.toString());
+        body.recycle();
+        getUrl("http://localhost:" + getPort() + "/test/jsp/generator/nonstandard/remove-06.jsp", body, null);
         Assert.assertEquals(NEW_LINE + NEW_LINE + NEW_LINE + NEW_LINE + NEW_LINE + NEW_LINE + NEW_LINE
                 + "pageContext value=null" + NEW_LINE
                 + "request value=null" + NEW_LINE

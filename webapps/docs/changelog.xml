@@ -795,6 +795,69 @@
         Include the query string in the <code>THE_REQUEST</code> variable of the
         rewrite valve. (abernal)
       </fix>
+      <fix>
+        Apply every property listed in a <code>DAV:prop</code> element
+        of a WebDAV <code>PROPPATCH</code> request rather than only
+        the last one. (abernal)
+      </fix>
+      <fix>
+        Ignore calls to <code>setCharacterEncoding()</code> made by a
+        servlet that is included using a
+        <code>RequestDispatcher</code>, as the included servlet cannot
+        change the response headers. (abernal)
+      </fix>
+      <fix>
+        Improve the performance of the search for the context path in an
+        encoded request URI when the URI contains a large number of path
+        segments. (markt)
+      </fix>
+      <fix>
+        <code>ServletRegistration.addMapping()</code> no longer treats a URL
+        pattern that is already mapped to the same servlet as a conflict. The
+        remaining patterns are now added and only patterns mapped to a
+        different servlet are returned. (abernal)
+      </fix>
+      <fix>
+        When the <code>CsrfPreventionFilter</code> replaces a CSRF nonce in a
+        URL that ends with an anchor, keep the anchor. (abernal)
+      </fix>
+      <fix>
+        When the CGI servlet is called through an include, set the
+        <code>QUERY_STRING</code> environment variable from the query string of
+        the included path when the include has one. (abernal)
+      </fix>
+      <fix>
+        When the CGI servlet passes a request header to a script and the request
+        contains more than one header field with that name, combine the values
+        into a single value, separated by a semicolon for <code>Cookie</code>
+        and by a comma otherwise, rather than passing only the first, as
+        required by RFC 3875. (abernal)
+      </fix>
+      <fix>
+        When a <code>ResourceLink</code> that uses the
+        <code>DataSourceLinkFactory</code> with a user name and password refers
+        to a data source that inherits the <code>DataSource</code> interface
+        from a superclass, return a wrapper that implements that interface.
+        Previously, the returned object did not implement
+        <code>DataSource</code>. (abernal)
+      </fix>
+      <fix>
+        Make <code>StoreConfig</code> save the <code>sameSiteCookies</code>
+        attribute of the <code>CookieProcessor</code>. (abernal)
+      </fix>
+      <fix>
+        Make <code>StoreConfig</code> save the <code>Transaction</code> element
+        of a context. (abernal)
+      </fix>
+      <fix>
+        <bug>64166</bug>: Ensure that
+        <code>HttpServletResponse.getHeaderNames()</code> returns each header
+        name only once, ignoring case. (abernal)
+      </fix>
+      <fix>
+        Allow a CORS preflight request to bypass authentication when any
+        mapping of the CORS filter matches, not only the first one. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">
@@ -1502,6 +1565,48 @@
         of an NIO connection is closed, for example when the connector is
         stopped. (abernal)
       </fix>
+      <fix>
+        Return the empty string from
+        <code>ServletRequest.getProtocolRequestId()</code> for
+        protocols such as HTTP/1.1 and AJP that do not define a
+        request identifier, rather than <code>null</code>. (abernal)
+      </fix>
+      <fix>
+        Do not send a response body for a HEAD request that is
+        upgraded from HTTP/1.1 to HTTP/2 using h2c. (abernal)
+      </fix>
+      <fix>
+        Count an HTTP/2 <code>PRIORITY_UPDATE</code> frame with an invalid
+        priority field as an overhead frame. Such frames continue to be ignored.
+        Patch provided by Phan Thành Danh. (markt)
+      </fix>
+      <fix>
+        Apply the configured <code>certificateVerification</code> to the
+        certificate presented by the server when the FFM OpenSSL implementation
+        is used in client mode. Patch provided by Phan Thành Danh. (markt)
+      </fix>
+      <fix>
+        Compare the values configured with <code>noCompressionEncodings</code>
+        case-insensitively with the content codings of the response. Also
+        correct two typographical errors in the documentation of the attribute.
+        (abernal)
+      </fix>
+      <fix>
+        Match the values of <code>compressibleMimeType</code> against the
+        content type of the response case-insensitively, as media types are
+        case-insensitive. (abernal)
+      </fix>
+      <fix>
+        When sending a response with a status code of 204 or 304 over AJP, do
+        not send a <code>Content-Length</code> header and send
+        <code>Content-Length: 0</code> for a 205 response, as is done for
+        HTTP/1.1. (abernal)
+      </fix>
+      <fix>
+        Send the <code>Content-Type</code> and <code>Content-Language</code>
+        headers of a 204 response over HTTP/2, as is already done for HTTP/1.1.
+        (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Jasper">
@@ -1650,6 +1755,54 @@
         or not public, and a specific translation error when the class, or the
         class that declares the method, is not public. (abernal)
       </fix>
+      <fix>
+        Allow the <code>buffer</code> attribute of a page directive to override
+        the <code>buffer</code> of a <code>jsp-property-group</code> rather than
+        failing with a conflict error, as is done for
+        <code>default-content-type</code>. (abernal)
+      </fix>
+      <fix>
+        When both the <code>class</code> and the <code>type</code> attributes of
+        <code>jsp:useBean</code> are specified, read the property of
+        <code>jsp:getProperty</code> through the <code>type</code> if it has the
+        property, since the object found in the scope only has to be of that
+        type. Previously a <code>ClassCastException</code> was thrown if the
+        object was not an instance of the <code>class</code>. (abernal)
+      </fix>
+      <fix>
+        When <code>jsp:setProperty</code> sets an array property from request
+        parameters that are all empty, leave the property unchanged as is done
+        for other property types. Previously <code>String[]</code> properties
+        were set to an array of empty strings and numeric and character array
+        properties failed with a conversion error. (abernal)
+      </fix>
+      <fix>
+        <code>ELProcessor.defineFunction(String, String, Method)</code> now uses
+        the method name as the function name when the function name is empty,
+        as documented and as the overload that takes a class name already does.
+        (abernal)
+      </fix>
+      <fix>
+        When the <code>useNonstandardTagOptimizations</code> option is used,
+        fall back to the standard code for a <code>c:set</code> or
+        <code>c:remove</code> tag that has an attribute that is a scriptlet
+        expression or is specified with <code>jsp:attribute</code>, or a
+        <code>c:set</code> value that contains a deferred expression.
+        Previously, such tags failed or stored an expression object. (abernal)
+      </fix>
+      <fix>
+        When the <code>useNonstandardTagOptimizations</code> option is used and
+        a <code>c:set</code> tag has a <code>null</code> value, remove the
+        variable from all scopes if no scope is specified, rather than only from
+        the page scope, and remove the EL variable created by an earlier
+        deferred expression from the variable mapper, as the standard tag does.
+        (abernal)
+      </fix>
+      <fix>
+        Correct the default values of the <code>-source</code> and
+        <code>-target</code> options shown in the <code>JspC</code> usage text.
+        (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Cluster">
@@ -1712,6 +1865,15 @@
         them in compressed form, which did not match the local address, so
         the node added itself to the membership as another member. Pull request
         <pr>1380</pr> provided by Rajendra Alahari.
+      </fix>
+      <fix>
+        After the <code>FarmWarDeployer</code> received a message to undeploy an
+        application, the receiving node left the context stopped in the host and
+        the expanded directory in the <code>appBase</code> when
+        <code>autoDeploy</code> was disabled. Also, do not deploy
+        an application that is present in the <code>appBase</code> but is not
+        deployed when an undeploy message or a local remove is processed.
+        (abernal)
       </fix>
     </changelog>
   </subsection>
@@ -1907,6 +2069,11 @@
         client follows a redirect to an <code>http</code> or <code>https</code>
         location. (abernal)
       </fix>
+      <fix>
+        Call the <code>PongMessage</code> handler of a server endpoint
+        with the web application class loader as the thread context
+        class loader. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Web applications">
@@ -2012,10 +2179,25 @@
         web application fails to start again. (abernal)
       </fix>
       <fix>
-        Manager: Fix a regression in the fix for <bug>58577</bug> that caused
-        the <code>invoke</code> command of the JMX proxy to fail when an
-        operation without parameters was called with an empty <code>ps</code>
-        parameter, as in the documented example. Patch submitted by HyeonMo Gu.
+        Documentation: Correct the documented default value of the
+        <code>ciphers</code> attribute of the <code>SSLHostConfig</code>
+        element. (abernal)
+      </fix>
+      <fix>
+        Documentation: Correct the documented default values of the
+        <code>sessionLastAccessedCol</code> attribute of the
+        <code>DataSourceStore</code> and of the <code>scanAllDirectories</code>
+        attribute of the <code>JarScanner</code>. (abernal)
+      </fix>
+      <fix>
+        Documentation: Correct the Host Manager <code>add</code> and
+        <code>persist</code> examples, the example responses of the other
+        commands and the description of the <code>persist</code> command.
+        (abernal)
+      </fix>
+      <fix>
+        Documentation: Correct the <code>ErrorReportValve</code> example and the
+        cookie domain example of the rewrite <code>CO</code> flag. (abernal)
       </fix>
     </changelog>
   </subsection>
@@ -2190,6 +2372,9 @@
         and its pool slot unreachable and, on platforms other than Linux, the
         interrupted thread could wait for the thread that returned the
         connection. (markt)
+      </fix>
+      <fix>
+        Fix possible race closing cached statements. (remm)
       </fix>
     </changelog>
   </subsection>

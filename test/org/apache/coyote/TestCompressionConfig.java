@@ -176,4 +176,41 @@ public class TestCompressionConfig {
         Assert.assertTrue(newEncodings.contains("br"));
         Assert.assertFalse(newEncodings.contains("gzip"));
     }
+
+    @Test
+    public void testNoCompressionEncodingsCaseInsensitive() {
+        CompressionConfig config = new CompressionConfig();
+        config.setCompression("force");
+        config.setNoCompressionEncodings("BR, Gzip");
+
+        Request request = new Request();
+        request.getMimeHeaders().addValue("accept-encoding").setString("gzip");
+        Response response = new Response();
+        response.getMimeHeaders().addValue("Content-Encoding").setString("br");
+
+        Assert.assertFalse(config.useCompression(request, response));
+    }
+
+
+    @Test
+    public void testCompressibleMimeTypeCaseInsensitive() {
+        Assert.assertTrue(useCompressionFor("text/html", "Text/HTML; charset=UTF-8"));
+        Assert.assertTrue(useCompressionFor("TEXT/HTML", "text/html"));
+        Assert.assertFalse(useCompressionFor("text/html", "image/png"));
+    }
+
+
+    private static boolean useCompressionFor(String compressibleMimeType, String contentType) {
+        CompressionConfig config = new CompressionConfig();
+        config.setCompression("on");
+        config.setCompressibleMimeType(compressibleMimeType);
+
+        Request request = new Request();
+        request.getMimeHeaders().addValue("accept-encoding").setString("gzip");
+        Response response = new Response();
+        response.setContentType(contentType);
+        response.setContentLength(10000);
+
+        return config.useCompression(request, response);
+    }
 }

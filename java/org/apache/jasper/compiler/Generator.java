@@ -1256,8 +1256,18 @@ class Generator {
             if (beanInfo.checkVariable(name)) {
                 // Bean is defined using useBean, introspect at compile time
                 Class<?> bean = beanInfo.getBeanType(name);
-                String beanName = bean.getCanonicalName();
                 Method meth = JspRuntimeLibrary.getReadMethod(bean, property);
+                // The object in the scope is only known to be of the declared type, not of the class
+                Class<?> declaredType = beanInfo.getDeclaredType(name);
+                if (declaredType != null) {
+                    try {
+                        declaredType.getMethod(meth.getName());
+                        bean = declaredType;
+                    } catch (NoSuchMethodException e) {
+                        // The declared type does not have the method. Use the class.
+                    }
+                }
+                String beanName = bean.getCanonicalName();
                 String methodName = meth.getName();
                 out.printil("out.write(org.apache.jasper.runtime.JspRuntimeLibrary.toString(" + "(((" + beanName +
                         ")_jspx_page_context.findAttribute(" + quote(name) + "))." + methodName + "())));");
@@ -3139,6 +3149,10 @@ class Generator {
             Map<String,JspAttribute> jspAttributes = new HashMap<>();
             if (n.getJspAttributes() != null) {
                 for (JspAttribute jspAttr : n.getJspAttributes()) {
+                    if (jspAttr.isExpression() || jspAttr.isNamedAttribute()) {
+                        // Only the standard code can evaluate scriptlet expressions and jsp:attribute
+                        return false;
+                    }
                     jspAttributes.put(jspAttr.getLocalName(), jspAttr);
                 }
             }
@@ -3148,8 +3162,8 @@ class Generator {
                     if (n.hasEmptyBody() && jspAttributes.containsKey("var") && jspAttributes.containsKey("value") &&
                             CORE_LIBS_URI.equals(n.getURI())) {
                         // verify value is not a deferred expression
-                        String valueText = jspAttributes.get("value").getValue();
-                        if (valueText.startsWith("#")) {
+                        JspAttribute valueAttribute = jspAttributes.get("value");
+                        if (valueAttribute.isDeferredInput() && valueAttribute.getValue().contains("#{")) {
                             return false;
                         } else if (jspAttributes.size() == 2 ||
                                 (jspAttributes.size() == 3 && jspAttributes.containsKey("scope"))) {
@@ -3221,8 +3235,13 @@ class Generator {
             String evaluatedAttribute = evaluateAttribute(getTagHandlerInfo(n), valueAttribute, n, null);
 
             // call the multi-line logic equivalent of SetTag
-            out.printil("org.apache.jasper.runtime.JspRuntimeLibrary.nonstandardSetTag(_jspx_page_context, " +
-                    quote(varValue) + ", " + evaluatedAttribute + ", " + scopeValue + ");");
+            if (jspAttributes.containsKey("scope")) {
+                out.printil("org.apache.jasper.runtime.JspRuntimeLibrary.nonstandardSetTag(_jspx_page_context, " +
+                        quote(varValue) + ", " + evaluatedAttribute + ", " + scopeValue + ");");
+            } else {
+                out.printil("org.apache.jasper.runtime.JspRuntimeLibrary.nonstandardSetTag(_jspx_page_context, " +
+                        quote(varValue) + ", " + evaluatedAttribute + ");");
+            }
 
             // Generate end of method
             out.popIndent();

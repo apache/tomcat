@@ -493,7 +493,8 @@
         standard="false"
         default="false"
         tagClass="org.apache.tomcat.util.http.CookieProcessor"
-        storeFactoryClass="org.apache.catalina.storeconfig.StoreFactoryBase">
+        storeFactoryClass="org.apache.catalina.storeconfig.StoreFactoryBase"
+        storeAppenderClass="org.apache.catalina.storeconfig.CookieProcessorStoreAppender">
      </Description>
      <Description
         tag="SessionIdGenerator"

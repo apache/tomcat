@@ -67,6 +67,10 @@ public interface SSLContext {
 
     /**
      * Creates a new SSL engine for the requested mode.
+     * <p>
+     * The verification of the server that is performed by an engine in client mode depends on the implementation. The
+     * OpenSSL based implementations only verify the certificate presented by the server if configured to do so and do
+     * not verify the host name of the server.
      *
      * @param clientMode {@code true} for client mode, otherwise server mode
      *

@@ -23,6 +23,7 @@ import java.util.Arrays;
 import java.util.Enumeration;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.StringTokenizer;
 import java.util.regex.Pattern;
@@ -86,7 +87,7 @@ public class CompressionConfig {
             while (tokens.hasMoreTokens()) {
                 String token = tokens.nextToken().strip();
                 if (!token.isEmpty()) {
-                    newEncodings.add(token);
+                    newEncodings.add(token.toLowerCase(Locale.ENGLISH));
                 }
             }
         }
@@ -429,7 +430,7 @@ public class CompressionConfig {
             return false;
         }
         for (String s : sArray) {
-            if (value.startsWith(s)) {
+            if (value.regionMatches(true, 0, s, 0, s.length())) {
                 return true;
             }
         }

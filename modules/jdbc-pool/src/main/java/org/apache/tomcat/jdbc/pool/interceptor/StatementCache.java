@@ -825,6 +825,12 @@ public class StatementCache extends StatementDecoratorInterceptor implements Sta
          */
         CacheKey key;
         /**
+         * Whether this logical handle has started closing. The close that wins
+         * the claim is the only one that may reset, park or physically close
+         * the delegate. Other closes are repeated closes and must be no-ops.
+         */
+        private final AtomicBoolean closeStarted = new AtomicBoolean();
+        /**
          * The physical connection this statement was prepared on. Cached statements are bound to the connection they
          * were prepared on; if the pooled connection is reconnected, the entries become stale and must neither be
          * cached nor handed out.
@@ -948,6 +954,21 @@ public class StatementCache extends StatementDecoratorInterceptor implements Sta
 
         @Override
         public void closeInvoked() throws SQLException {
+            if (!closeStarted.compareAndSet(false, true)) {
+                // The close that won the claim owns retirement of this handle.
+                // In particular, do not create a second cache proxy for the
+                // same physical statement or close its delegate again.
+                return;
+            }
+            try {
+                closeInvokedInternal();
+            } finally {
+                closed = true;
+                this.delegate = null;
+            }
+        }
+
+        private void closeInvokedInternal() throws SQLException {
             // Should we cache it. Read the counter once, as getCacheSize()
             // does: a disposal (reset(null, null) from a finalize or from an
             // abandoned or closed session) nulls the field, and a handle the
@@ -1051,18 +1072,14 @@ public class StatementCache extends StatementDecoratorInterceptor implements Sta
                     }
                 }
             }
-            try {
-                if (shouldClose) {
-                    // The physical close belongs to the superclass, and so does the
-                    // retirement of this handle: a driver that refuses the close
-                    // throws from there and the application hears about it. The
-                    // statement never reached the cache in this branch, so nothing
-                    // here has to be unwound for it.
-                    super.closeInvoked();
-                }
-            } finally {
-                closed = true;
-                delegate = null;
+            if (shouldClose) {
+                // The physical close belongs to the superclass, and so does the
+                // retirement of this handle: a driver that refuses the close
+                // throws from there and the application hears about it. The
+                // statement never reached the cache in this branch, so nothing
+                // here has to be unwound for it. The wrapper above retires the
+                // handle on every exit, including a failed recycle.
+                super.closeInvoked();
             }
         }
 
@@ -1106,8 +1123,14 @@ public class StatementCache extends StatementDecoratorInterceptor implements Sta
          * not keep the entries after it from being dropped as well.
          */
         public void forceClose() {
-            removeStatement(this);
+            if (!closeStarted.compareAndSet(false, true)) {
+                // A normal close already owns this handle. It will either park
+                // a replacement or close the delegate; a forced close must not
+                // race it and close the delegate underneath that replacement.
+                return;
+            }
             try {
+                removeStatement(this);
                 super.closeInvoked();
             } catch (Throwable x) {
                 // A non-fatal Error from the driver's close is a failed close
@@ -1115,6 +1138,9 @@ public class StatementCache extends StatementDecoratorInterceptor implements Sta
                 ExceptionUtils.handleThrowable(x);
                 log.warn(MessageFactory.get("statementCache.unableToCloseDiscardedStatement", sqlForLog(getSql())),
                         PoolUtilities.maskCredentials(x));
+            } finally {
+                closed = true;
+                this.delegate = null;
             }
         }
 
