@@ -743,6 +743,10 @@
         Allow a CORS preflight request to bypass authentication when any
         mapping of the CORS filter matches, not only the first one. (abernal)
       </fix>
+      <fix>
+        Avoid a <code>NullPointerException</code> when a rewrite rule uses the
+        <code>CO</code> flag without a domain. (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Coyote">

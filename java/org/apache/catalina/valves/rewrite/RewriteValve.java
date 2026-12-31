@@ -528,7 +528,9 @@ public class RewriteValve extends ValveBase {
                 // - cookie
                 if (rule.isCookie() && newtest != null) {
                     Cookie cookie = new Cookie(rule.getCookieName(), rule.getCookieResult());
-                    cookie.setDomain(rule.getCookieDomain());
+                    if (rule.getCookieDomain() != null) {
+                        cookie.setDomain(rule.getCookieDomain());
+                    }
                     cookie.setMaxAge(rule.getCookieLifetime());
                     cookie.setPath(rule.getCookiePath());
                     cookie.setSecure(rule.isCookieSecure());

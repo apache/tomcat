@@ -1509,6 +1509,43 @@ public class TestRewriteValve extends TomcatBaseTest {
 
 
     @Test
+    public void testCookieFlagWithoutDomain() throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        // No file system docBase required
+        Context ctx = tomcat.addContext("", null);
+
+        RewriteValve rewriteValve = new RewriteValve();
+        ctx.getPipeline().addValve(rewriteValve);
+
+        rewriteValve.setConfiguration("RewriteRule ^/source /target [CO=name:value]");
+
+        Tomcat.addServlet(ctx, "tester", new HttpServlet() {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+                resp.setContentType("text/plain");
+                resp.getWriter().print("OK");
+            }
+        });
+        ctx.addServletMappingDecoded("/target", "tester");
+
+        tomcat.start();
+
+        ByteChunk res = new ByteChunk();
+        Map<String, List<String>> resHead = new HashMap<>();
+        int rc = getUrl("http://localhost:" + getPort() + "/source", res, resHead);
+
+        Assert.assertEquals(HttpServletResponse.SC_OK, rc);
+        List<String> setCookie = resHead.get("Set-Cookie");
+        Assert.assertNotNull(setCookie);
+        Assert.assertEquals(1, setCookie.size());
+        Assert.assertTrue(setCookie.get(0), setCookie.get(0).startsWith("name=value"));
+    }
+
+
+    @Test
     public void testEncodedUriSimple() throws Exception {
         doTestRewriteWithEncoding("aaa");
     }
