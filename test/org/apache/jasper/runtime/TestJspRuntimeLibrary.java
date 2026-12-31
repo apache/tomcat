@@ -16,7 +16,10 @@
  */
 package org.apache.jasper.runtime;
 
+import jakarta.el.ELContext;
 import jakarta.el.ELManager;
+import jakarta.el.ExpressionFactory;
+import jakarta.el.ValueExpression;
 import jakarta.servlet.jsp.PageContext;
 import jakarta.servlet.jsp.TesterPageContextWithAttributes;
 
@@ -189,14 +192,51 @@ public class TestJspRuntimeLibrary extends TomcatBaseTest {
 
     @Test
     public void testNonstandardSetWithUndefinedScope() {
-        JspRuntimeLibrary.nonstandardSetTag(pageContext, "var", "value", PageContext.PAGE_SCOPE);
+        JspRuntimeLibrary.nonstandardSetTag(pageContext, "var", "value");
         Assert.assertEquals("value", pageContext.getAttribute("var"));
         Assert.assertEquals("value", pageContext.getAttribute("var", PageContext.PAGE_SCOPE));
         Assert.assertEquals(null, pageContext.getAttribute("var", PageContext.REQUEST_SCOPE));
 
-        JspRuntimeLibrary.nonstandardSetTag(pageContext, "var", null, PageContext.PAGE_SCOPE);
+        JspRuntimeLibrary.nonstandardSetTag(pageContext, "var", null);
         Assert.assertEquals(null, pageContext.getAttribute("var"));
 
+    }
+
+    @Test
+    public void testNonstandardSetNullWithUndefinedScope() {
+        final int[] scopes = { PageContext.PAGE_SCOPE, PageContext.REQUEST_SCOPE, PageContext.SESSION_SCOPE,
+                PageContext.APPLICATION_SCOPE };
+        for (int scope : scopes) {
+            pageContext.setAttribute("var", "value", scope);
+        }
+
+        JspRuntimeLibrary.nonstandardSetTag(pageContext, "var", null);
+
+        for (int scope : scopes) {
+            Assert.assertEquals(null, pageContext.getAttribute("var", scope));
+        }
+    }
+
+    @Test
+    public void testNonstandardSetNullClearsVariableMapper() {
+        doTestNonstandardSetNullClearsVariableMapper(true);
+        doTestNonstandardSetNullClearsVariableMapper(false);
+    }
+
+    private void doTestNonstandardSetNullClearsVariableMapper(boolean scopeSpecified) {
+        ELContext elContext = pageContext.getELContext();
+        ValueExpression ve = ExpressionFactory.newInstance().createValueExpression(elContext, "#{'deferred'}",
+                Object.class);
+        elContext.getVariableMapper().setVariable("var", ve);
+        Assert.assertNotNull(elContext.getVariableMapper().resolveVariable("var"));
+
+        if (scopeSpecified) {
+            JspRuntimeLibrary.nonstandardSetTag(pageContext, "var", null, PageContext.PAGE_SCOPE);
+        } else {
+            JspRuntimeLibrary.nonstandardSetTag(pageContext, "var", null);
+        }
+
+        Assert.assertNull(elContext.getVariableMapper().resolveVariable("var"));
     }
 
     @Test
