@@ -103,12 +103,12 @@
   </p>
   <source><![CDATA[<user username="test" password="chang3m3N#w" roles="admin-script"/>]]></source>
   <p>
-    No further settings is needed. When you now access
-    <code>{server}:{port}/host-manager/text/${COMMAND}</code>,you are able to
+    No further settings are needed. When you now access
+    <code>{server}:{port}/host-manager/text/${COMMAND}</code>, you are able to
     log in with the created credentials. For example:
     <source>$ curl -u ${USERNAME}:${PASSWORD} http://localhost:8080/host-manager/text/list
 OK - Listed hosts
-localhost:</source>
+[localhost]:[]</source>
   </p>
   <p>
     If you are using a different realm you will need to add the necessary role
@@ -140,7 +140,7 @@ localhost:</source>
     <code>curl -u test:test http://localhost:8080/host-manager/text/list</code>
     <p><i>Example response</i>:</p>
     <source>OK - Listed hosts
-localhost:</source>
+[localhost]:[]</source>
   </subsection>
   <subsection name="Add command">
     <p>
@@ -165,9 +165,9 @@ localhost:</source>
       <i>/META-INF/context.xml</i> file.</li>
     </ul>
     <p><i>Example command</i>:</p>
-    <source><![CDATA[curl -u test:test http://localhost:8080/host-manager/text/add?name=www.awesomeserver.com&aliases=awesomeserver.com&appBase/mnt/appDir&deployOnStartup=true]]></source>
+    <source><![CDATA[curl -u test:test 'http://localhost:8080/host-manager/text/add?name=www.awesomeserver.com&aliases=awesomeserver.com&appBase=/mnt/appDir&deployOnStartup=true']]></source>
     <p><i>Example response</i>:</p>
-    <source>add: Adding host [www.awesomeserver.com]</source>
+    <source>OK - Host [www.awesomeserver.com] added</source>
   </subsection>
   <subsection name="Remove command">
     <p>
@@ -181,7 +181,7 @@ localhost:</source>
     <p><i>Example command</i>:</p>
     <source><![CDATA[curl -u test:test http://localhost:8080/host-manager/text/remove?name=www.awesomeserver.com]]></source>
     <p><i>Example response</i>:</p>
-    <source>remove: Removing host [www.awesomeserver.com]</source>
+    <source>OK - Removed host [www.awesomeserver.com]</source>
   </subsection>
   <subsection name="Start command">
     <p>
@@ -195,7 +195,7 @@ localhost:</source>
     <p><i>Example command</i>:</p>
     <source><![CDATA[curl -u test:test http://localhost:8080/host-manager/text/start?name=www.awesomeserver.com]]></source>
     <p><i>Example response</i>:</p>
-    <source>OK - Host www.awesomeserver.com started</source>
+    <source>OK - Host [www.awesomeserver.com] started</source>
   </subsection>
   <subsection name="Stop command">
     <p>
@@ -209,17 +209,14 @@ localhost:</source>
     <p><i>Example command</i>:</p>
     <source><![CDATA[curl -u test:test http://localhost:8080/host-manager/text/stop?name=www.awesomeserver.com]]></source>
     <p><i>Example response</i>:</p>
-    <source>OK - Host www.awesomeserver.com stopped</source>
+    <source>OK - Host [www.awesomeserver.com] stopped</source>
   </subsection>
   <subsection name="Persist command">
     <p>
-      Use the <b>persist</b> command to persist a virtual host into
-      <b>server.xml</b>. Parameters used for the <b>persist</b> command:
+      Use the <b>persist</b> command to store the current configuration,
+      including all virtual hosts, in <b>server.xml</b>. The <b>persist</b>
+      command takes no parameters.
     </p>
-    <ul>
-      <li>String <b>name</b>: Name of the virtual host to be persist.
-      <b>REQUIRED</b></li>
-    </ul>
     <p>
       This functionality is disabled by default. To enable this option, you must
       configure the <code>StoreConfigLifecycleListener</code> listener first.
@@ -227,11 +224,12 @@ localhost:</source>
     </p>
     <source><![CDATA[<Listener className="org.apache.catalina.storeconfig.StoreConfigLifecycleListener"/>]]></source>
     <p><i>Example command</i>:</p>
-    <source><![CDATA[curl -u test:test http://localhost:8080/host-manager/text/persist?name=www.awesomeserver.com]]></source>
+    <source><![CDATA[curl -u test:test http://localhost:8080/host-manager/text/persist]]></source>
     <p><i>Example response</i>:</p>
     <source>OK - Configuration persisted</source>
-    <p><i>Example manual entry</i>:</p>
-    <source><![CDATA[<Host appBase="www.awesomeserver.com" name="www.awesomeserver.com" deployXML="false" unpackWARs="false">
+    <p><i>Example entry written to server.xml</i>:</p>
+    <source><![CDATA[<Host appBase="/mnt/appDir" name="www.awesomeserver.com">
+  <Alias>awesomeserver.com</Alias>
 </Host>]]></source>
   </subsection>
 </section>

@@ -1906,6 +1906,12 @@
         <code>DataSourceStore</code> and of the <code>scanAllDirectories</code>
         attribute of the <code>JarScanner</code>. (abernal)
       </fix>
+      <fix>
+        Documentation: Correct the Host Manager <code>add</code> and
+        <code>persist</code> examples, the example responses of the other
+        commands and the description of the <code>persist</code> command.
+        (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="Tribes">
