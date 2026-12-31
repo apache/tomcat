@@ -57,33 +57,52 @@ public class TestAuthenticatorBaseCorsPreflight extends TomcatBaseTest {
     private static final String ALLOWED_METHOD = Method.GET;
     private static final String BLOCKED_METHOD = Method.POST;
     private static final String EMPTY_METHOD = "";
+    private static final String OTHER_MAPPING = "/other";
 
     @Parameterized.Parameters(name = "{index}: input[{0}]")
     public static Collection<Object[]> parameters() {
         List<Object[]> parameterSets = new ArrayList<>();
 
-        parameterSets.add(new Object[] { AllowCorsPreflight.NEVER, "/*", Method.OPTIONS, null, null, Boolean.FALSE });
-        parameterSets.add(new Object[] { AllowCorsPreflight.ALWAYS, "/*", Method.OPTIONS, null, null, Boolean.FALSE });
+        parameterSets.add(new Object[] { AllowCorsPreflight.NEVER, "/*", Method.OPTIONS, null, null, Boolean.FALSE,
+                OTHER_MAPPING, null, null });
+        parameterSets.add(new Object[] { AllowCorsPreflight.ALWAYS, "/*", Method.OPTIONS, null, null, Boolean.FALSE,
+                OTHER_MAPPING, null, null });
         parameterSets.add(new Object[] { AllowCorsPreflight.ALWAYS, "/*", Method.OPTIONS, ALLOWED_ORIGIN, ALLOWED_METHOD,
-                Boolean.TRUE });
+                Boolean.TRUE, OTHER_MAPPING, null, null });
         parameterSets.add(new Object[] { AllowCorsPreflight.ALWAYS, "/*", Method.OPTIONS, EMPTY_ORIGIN, ALLOWED_METHOD,
-                Boolean.FALSE });
+                Boolean.FALSE, OTHER_MAPPING, null, null });
         parameterSets.add(new Object[] { AllowCorsPreflight.ALWAYS, "/*", Method.OPTIONS, INVALID_ORIGIN, ALLOWED_METHOD,
-                Boolean.FALSE });
+                Boolean.FALSE, OTHER_MAPPING, null, null });
         parameterSets.add(new Object[] { AllowCorsPreflight.ALWAYS, "/*", Method.OPTIONS, SAME_ORIGIN, ALLOWED_METHOD,
-                Boolean.FALSE });
+                Boolean.FALSE, OTHER_MAPPING, null, null });
         parameterSets.add(new Object[] { AllowCorsPreflight.ALWAYS, "/*", Method.GET, ALLOWED_ORIGIN, ALLOWED_METHOD,
-                Boolean.FALSE });
+                Boolean.FALSE, OTHER_MAPPING, null, null });
         parameterSets.add(new Object[] { AllowCorsPreflight.ALWAYS, "/*", Method.OPTIONS, ALLOWED_ORIGIN, BLOCKED_METHOD,
-                Boolean.FALSE });
+                Boolean.FALSE, OTHER_MAPPING, null, null });
         parameterSets.add(new Object[] { AllowCorsPreflight.ALWAYS, "/*", Method.OPTIONS, ALLOWED_ORIGIN, EMPTY_METHOD,
-                Boolean.FALSE });
+                Boolean.FALSE, OTHER_MAPPING, null, null });
         parameterSets
-                .add(new Object[] { AllowCorsPreflight.ALWAYS, "/*", Method.OPTIONS, ALLOWED_ORIGIN, null, Boolean.FALSE });
+                .add(new Object[] { AllowCorsPreflight.ALWAYS, "/*", Method.OPTIONS, ALLOWED_ORIGIN, null, Boolean.FALSE,
+                        OTHER_MAPPING, null, null });
         parameterSets.add(new Object[] { AllowCorsPreflight.FILTER, "/*", Method.OPTIONS, ALLOWED_ORIGIN, ALLOWED_METHOD,
-                Boolean.TRUE });
+                Boolean.TRUE, OTHER_MAPPING, null, null });
         parameterSets.add(new Object[] { AllowCorsPreflight.FILTER, "/x", Method.OPTIONS, ALLOWED_ORIGIN, ALLOWED_METHOD,
-                Boolean.FALSE });
+                Boolean.FALSE, OTHER_MAPPING, null, null });
+        // The CORS filter is mapped twice, the first mapping does not match
+        parameterSets.add(new Object[] { AllowCorsPreflight.FILTER, "/*", Method.OPTIONS, ALLOWED_ORIGIN, ALLOWED_METHOD,
+                Boolean.TRUE, OTHER_MAPPING, "/first/*", null });
+        parameterSets.add(new Object[] { AllowCorsPreflight.FILTER, "/x", Method.OPTIONS, ALLOWED_ORIGIN, ALLOWED_METHOD,
+                Boolean.FALSE, OTHER_MAPPING, "/first/*", null });
+        // The CORS filter is defined twice, only one of the definitions is mapped to the path
+        parameterSets.add(new Object[] { AllowCorsPreflight.FILTER, "/first/*", Method.OPTIONS, ALLOWED_ORIGIN,
+                ALLOWED_METHOD, Boolean.TRUE, OTHER_MAPPING, null, "/*" });
+        parameterSets.add(new Object[] { AllowCorsPreflight.FILTER, "/*", Method.OPTIONS, ALLOWED_ORIGIN, ALLOWED_METHOD,
+                Boolean.TRUE, OTHER_MAPPING, null, "/first/*" });
+        parameterSets.add(new Object[] { AllowCorsPreflight.FILTER, "/first/*", Method.OPTIONS, ALLOWED_ORIGIN,
+                ALLOWED_METHOD, Boolean.FALSE, OTHER_MAPPING, null, "/second/*" });
+        // A filter that is not the CORS filter is mapped to the path
+        parameterSets.add(new Object[] { AllowCorsPreflight.FILTER, "/x", Method.OPTIONS, ALLOWED_ORIGIN, ALLOWED_METHOD,
+                Boolean.FALSE, "/target", null, null });
 
         return parameterSets;
     }
@@ -100,6 +119,12 @@ public class TestAuthenticatorBaseCorsPreflight extends TomcatBaseTest {
     public String accessControl;
     @Parameter(5)
     public boolean allow;
+    @Parameter(6)
+    public String otherFilterMapping;
+    @Parameter(7)
+    public String firstCorsFilterMapping;
+    @Parameter(8)
+    public String secondCorsFilterDefMapping;
 
 
     @BeforeClass
@@ -143,7 +168,7 @@ public class TestAuthenticatorBaseCorsPreflight extends TomcatBaseTest {
         otherFilter.setFilterClass(AddDefaultCharsetFilter.class.getName());
         FilterMap otherMap = new FilterMap();
         otherMap.setFilterName("other");
-        otherMap.addURLPattern("/other");
+        otherMap.addURLPattern(otherFilterMapping);
         ctx.addFilterDef(otherFilter);
         ctx.addFilterMap(otherMap);
 
@@ -156,7 +181,25 @@ public class TestAuthenticatorBaseCorsPreflight extends TomcatBaseTest {
         corsFilterMap.setFilterName("cors");
         corsFilterMap.addURLPattern(filterMapping);
         ctx.addFilterDef(corsFilter);
+        if (firstCorsFilterMapping != null) {
+            FilterMap firstCorsFilterMap = new FilterMap();
+            firstCorsFilterMap.setFilterName("cors");
+            firstCorsFilterMap.addURLPattern(firstCorsFilterMapping);
+            ctx.addFilterMap(firstCorsFilterMap);
+        }
         ctx.addFilterMap(corsFilterMap);
+        if (secondCorsFilterDefMapping != null) {
+            FilterDef corsFilter2 = new FilterDef();
+            corsFilter2.setFilterName("cors2");
+            corsFilter2.setFilterClass(CorsFilter.class.getName());
+            corsFilter2.addInitParameter(CorsFilter.PARAM_CORS_ALLOWED_ORIGINS, ALLOWED_ORIGIN);
+            corsFilter2.addInitParameter(CorsFilter.PARAM_CORS_ALLOWED_METHODS, ALLOWED_METHOD);
+            FilterMap corsFilterMap2 = new FilterMap();
+            corsFilterMap2.setFilterName("cors2");
+            corsFilterMap2.addURLPattern(secondCorsFilterDefMapping);
+            ctx.addFilterDef(corsFilter2);
+            ctx.addFilterMap(corsFilterMap2);
+        }
 
         tomcat.start();
 
