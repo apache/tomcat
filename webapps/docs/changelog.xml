@@ -1624,6 +1624,15 @@
         the node added itself to the membership as another member. Pull request
         <pr>1380</pr> provided by Rajendra Alahari.
       </fix>
+      <fix>
+        After the <code>FarmWarDeployer</code> received a message to undeploy an
+        application, the receiving node left the context stopped in the host and
+        the expanded directory in the <code>appBase</code> when
+        <code>autoDeploy</code> was disabled. Also, do not deploy
+        an application that is present in the <code>appBase</code> but is not
+        deployed when an undeploy message or a local remove is processed.
+        (abernal)
+      </fix>
     </changelog>
   </subsection>
   <subsection name="WebSocket">
