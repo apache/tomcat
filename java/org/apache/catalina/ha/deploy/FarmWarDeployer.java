@@ -272,10 +272,15 @@ public class FarmWarDeployer extends ClusterListener implements ClusterDeployer,
                         log.trace(sm.getString("farmWarDeployer.msgRxUndeploy", contextName));
                     }
                     if (tryAddServiced(contextName)) {
+                        boolean deployed = host.findChild(contextName) != null;
                         try {
                             remove(contextName);
                         } finally {
                             removeServiced(contextName);
+                        }
+                        // Do not deploy an application that was never deployed
+                        if (deployed) {
+                            check(contextName);
                         }
                         if (log.isTraceEnabled()) {
                             log.trace(sm.getString("farmWarDeployer.undeployEnd", contextName));
@@ -408,12 +413,15 @@ public class FarmWarDeployer extends ClusterListener implements ClusterDeployer,
         if (undeploy) {
             try {
                 if (tryAddServiced(contextName)) {
+                    boolean deployed = host.findChild(contextName) != null;
                     try {
                         remove(contextName);
                     } finally {
                         removeServiced(contextName);
                     }
-                    check(contextName);
+                    if (deployed) {
+                        check(contextName);
+                    }
                 } else {
                     log.error(sm.getString("farmWarDeployer.removeFailRemote", contextName));
                 }
