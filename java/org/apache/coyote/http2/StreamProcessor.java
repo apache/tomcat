@@ -312,7 +312,8 @@ class StreamProcessor extends AbstractProcessor implements NonPipeliningProcesso
             stream.addOutputFilter(new GzipOutputFilter());
         }
 
-        if (entityBody) {
+        // A SC_NO_CONTENT response may include entity headers
+        if (entityBody || statusCode == HttpServletResponse.SC_NO_CONTENT) {
             String contentType = coyoteResponse.getContentType();
             if (contentType != null) {
                 headers.setValue("content-type").setString(contentType);
@@ -321,6 +322,9 @@ class StreamProcessor extends AbstractProcessor implements NonPipeliningProcesso
             if (contentLanguage != null) {
                 headers.setValue("content-language").setString(contentLanguage);
             }
+        }
+
+        if (entityBody) {
             // Add a content-length header if a content length has been set unless
             // the application has already added one
             long contentLength = coyoteResponse.getContentLengthLong();
