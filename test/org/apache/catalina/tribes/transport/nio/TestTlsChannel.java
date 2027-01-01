@@ -21,6 +21,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
 import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
@@ -233,6 +234,39 @@ public class TestTlsChannel {
     public void testPeerClosesWithoutHandshake() throws Exception {
         try (TribesSslContext server = createContext()) {
             doTestHandshakeFailure(server, null, EOFException.class, null, false);
+        }
+    }
+
+    /*
+     * A peer that connects and then stalls mid-handshake - it never sends the bytes the handshake needs and does
+     * not close the connection - must not block the receiving thread for as long as it keeps the socket open. The
+     * receiver sets a socket timeout before the handshake, so the read fails with a SocketTimeoutException and the
+     * connection (and its slot in the receiver) is released. This complements testPeerClosesWithoutHandshake, where
+     * the peer closes the connection rather than holding it open.
+     */
+    @Test
+    public void testPeerStallsDuringHandshake() throws Exception {
+        try (TribesSslContext server = createContext();
+                ServerSocketChannel ssc = ServerSocketChannel.open()) {
+            ssc.bind(new InetSocketAddress("localhost", 0));
+            FutureTask<IOException> serverTask = new FutureTask<>(() -> {
+                try (SocketChannel socket = ssc.accept()) {
+                    socket.socket().setSoTimeout(1000);
+                    try (TlsChannel tls = new TlsChannel(socket.socket(), server.createServerEngine())) {
+                        return null;
+                    } catch (IOException e) {
+                        return e;
+                    }
+                }
+            });
+            new Thread(serverTask).start();
+            // Connect but never send anything. The connection is held open until the server has timed out.
+            try (SocketChannel socket = SocketChannel.open(ssc.getLocalAddress())) {
+                IOException serverException = serverTask.get(10, TimeUnit.SECONDS);
+                Assert.assertNotNull("A stalled handshake must fail rather than block the receiver", serverException);
+                Assert.assertEquals(serverException.toString(), SocketTimeoutException.class,
+                        serverException.getClass());
+            }
         }
     }
 
