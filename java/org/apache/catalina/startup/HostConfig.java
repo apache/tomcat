@@ -1801,7 +1801,8 @@ public class HostConfig implements LifecycleListener {
                             tryAddServiced(previous.getName())) {
                         try {
                             Manager manager = previousContext.getManager();
-                            if (manager != null) {
+                            // The old version may have been redeployed before it was claimed
+                            if (manager != null && host.findChild(previous.getName()) == previousContext) {
                                 int sessionCount;
                                 if (manager instanceof DistributedManager) {
                                     sessionCount = ((DistributedManager) manager).getActiveSessionsFull();

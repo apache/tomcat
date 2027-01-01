@@ -62,6 +62,8 @@ public class TestHostConfigConcurrentDeployment extends TomcatBaseTest {
     private static volatile CountDownLatch startEntered;
     private static volatile CountDownLatch startRelease;
     private static volatile boolean stopHostOnStart;
+    private static volatile CountDownLatch contextStopEntered;
+    private static volatile CountDownLatch contextStopRelease;
     private static final AtomicInteger starts = new AtomicInteger();
 
     private StandardHost host;
@@ -82,6 +84,8 @@ public class TestHostConfigConcurrentDeployment extends TomcatBaseTest {
         startEntered = new CountDownLatch(1);
         startRelease = null;
         stopHostOnStart = false;
+        contextStopEntered = new CountDownLatch(1);
+        contextStopRelease = null;
         starts.set(0);
         stopEntered = new CountDownLatch(1);
 
@@ -138,6 +142,10 @@ public class TestHostConfigConcurrentDeployment extends TomcatBaseTest {
         CountDownLatch release = startRelease;
         if (release != null) {
             release.countDown();
+        }
+        CountDownLatch stopRelease = contextStopRelease;
+        if (stopRelease != null) {
+            stopRelease.countDown();
         }
         CyclicBarrier barrier = startBarrier;
         if (barrier != null) {
@@ -341,10 +349,76 @@ public class TestHostConfigConcurrentDeployment extends TomcatBaseTest {
     }
 
 
+    @Test
+    public void testUndeployOldVersionRedeployedBeforeClaim() throws Exception {
+        host.setUndeployOldVersions(true);
+        File descriptor = new File(host.getConfigBaseFile(), "v##1.xml");
+        Assert.assertTrue(descriptor.getParentFile().isDirectory() || descriptor.getParentFile().mkdirs());
+        addDeleteOnTearDown(descriptor);
+        try (FileWriter writer = new FileWriter(descriptor)) {
+            writer.write("<Context/>");
+        } catch (IOException e) {
+            Assert.fail(e.getMessage());
+        }
+        long past = System.currentTimeMillis() - 60000;
+        Assert.assertTrue(descriptor.setLastModified(past));
+        getTomcatInstance().start();
+
+        hostConfig.check("/v##1");
+        hostConfig.check("/v##2");
+        Context old = (Context) host.findChild("/v##1");
+        Assert.assertNotNull(old);
+        Assert.assertNotNull(host.findChild("/v##2"));
+        Assert.assertEquals(2, starts.get());
+
+        // The Manager redeploys the old version and is held while the old context stops
+        contextStopRelease = new CountDownLatch(1);
+        Assert.assertTrue(descriptor.setLastModified(past + 5000));
+        Future<?> redeploy = executor.submit(() -> hostConfig.check("/v##1"));
+        Assert.assertTrue(contextStopEntered.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+
+        // The periodic check finds the old context and waits before claiming it
+        gateArmed.set(true);
+        Future<?> periodic = executor.submit(() -> {
+            periodicThread = Thread.currentThread();
+            hostConfig.checkUndeploy();
+        });
+        Assert.assertTrue(atGate.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+
+        contextStopRelease.countDown();
+        redeploy.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        Context redeployed = (Context) host.findChild("/v##1");
+        Assert.assertNotNull(redeployed);
+        Assert.assertNotSame(old, redeployed);
+
+        gate.countDown();
+        periodic.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+
+        // The periodic check must not undeploy the new version on behalf of the old one
+        Assert.assertSame(redeployed, host.findChild("/v##1"));
+        Assert.assertEquals(LifecycleState.STARTED, redeployed.getState());
+        Assert.assertTrue(descriptor.exists());
+    }
+
+
     public static class BlockingContext extends StandardContext {
 
         public BlockingContext() {
             ((StandardJarScanner) getJarScanner()).setScanClassPath(false);
+        }
+
+        @Override
+        protected synchronized void stopInternal() throws LifecycleException {
+            CountDownLatch release = contextStopRelease;
+            if (release != null) {
+                contextStopEntered.countDown();
+                try {
+                    release.await(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            super.stopInternal();
         }
 
         @Override
