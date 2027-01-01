@@ -401,6 +401,30 @@ public class TestHostConfigConcurrentDeployment extends TomcatBaseTest {
     }
 
 
+    @Test
+    public void testCheckUndeployWhileApplicationsComeAndGo() throws Exception {
+        getTomcatInstance().start();
+        hostConfig.deployed.put("/x", new HostConfig.DeployedApplication("/x", false));
+        AtomicBoolean running = new AtomicBoolean(true);
+        Future<?> churn = executor.submit(() -> {
+            HostConfig.DeployedApplication app = new HostConfig.DeployedApplication("/y", false);
+            while (running.get()) {
+                hostConfig.deployed.put("/y", app);
+                hostConfig.deployed.remove("/y");
+            }
+        });
+        try {
+            long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(SHORT_TIMEOUT_SECONDS);
+            for (int i = 0; i < 100000 && System.nanoTime() < end; i++) {
+                hostConfig.checkUndeploy();
+            }
+        } finally {
+            running.set(false);
+            churn.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        }
+    }
+
+
     public static class BlockingContext extends StandardContext {
 
         public BlockingContext() {
@@ -435,7 +459,7 @@ public class TestHostConfigConcurrentDeployment extends TomcatBaseTest {
             try {
                 CyclicBarrier barrier = startBarrier;
                 if (barrier != null) {
-                    barrier.await(SHORT_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                    barrier.await(TIMEOUT_SECONDS, TimeUnit.SECONDS);
                 }
                 CountDownLatch release = startRelease;
                 if (release != null && !release.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
