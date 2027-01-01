@@ -1779,12 +1779,12 @@ public class HostConfig implements LifecycleListener {
      */
     public void checkUndeploy() {
         synchronized (host) {
-            if (deployed.size() < 2) {
-                return;
-            }
-
             // Need ordered set of names
             SortedSet<String> sortedAppNames = new TreeSet<>(deployed.keySet());
+
+            if (sortedAppNames.size() < 2) {
+                return;
+            }
 
             Iterator<String> iter = sortedAppNames.iterator();
 
