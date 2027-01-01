@@ -61,6 +61,14 @@ public class TestELProcessor extends ELBaseTest {
 
 
     @Test
+    public void testDefineFunctionMethodEmptyName() throws Exception {
+        ELProcessor elp = new ELProcessor();
+        elp.defineFunction("fn", "", Boolean.class.getMethod("valueOf", String.class));
+        Assert.assertEquals(Boolean.valueOf(true), elp.eval("fn:valueOf(true)"));
+    }
+
+
+    @Test
     public void testDefineFunctionName01() throws Exception {
         ELProcessor elp = new ELProcessor();
         // java.lang should be automatically imported so no need for full class

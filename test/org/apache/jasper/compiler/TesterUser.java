@@ -14,12 +14,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+package org.apache.jasper.compiler;
 
-// The application can be deployed below any context path. Keep this in a
-// module which does not import the API or i18n modules: both of those need
-// the base path, and importing it from api.js would create a cycle.
-export const BASE = new URL('../', import.meta.url).pathname.replace(/\/$/, '');
+public interface TesterUser {
 
-export function appUrl(path) {
-  return BASE + (path.startsWith('/') ? path : '/' + path);
+    String getName();
 }

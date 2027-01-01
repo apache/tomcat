@@ -201,8 +201,10 @@ public abstract class Manager2WebappTestBase extends TomcatBaseTest {
     protected void login(SimpleHttpClient client, String user) throws Exception {
         // Establish a session (and the "saved request") via a protected
         // resource.
-        client.setRequest(new String[] { "GET " + MANAGER2 + "/api/info HTTP/1.1" + CRLF,
-                "Host: localhost:" + getPort() + CRLF, "Connection: Close" + CRLF, CRLF });
+        // In one part: the client waits for a second between two parts of a request.
+        String first = "GET " + MANAGER2 + "/api/info HTTP/1.1" + CRLF + "Host: localhost:" + getPort() + CRLF +
+                "Connection: Close" + CRLF + CRLF;
+        client.setRequest(new String[] { first });
         client.connect();
         client.processRequest(true);
 
@@ -210,11 +212,11 @@ public abstract class Manager2WebappTestBase extends TomcatBaseTest {
 
         // Submit the login form.
         String body = "j_username=" + user + "&j_password=secret";
-        client.setRequest(new String[] { "POST " + MANAGER2 + "/j_security_check HTTP/1.1" + CRLF,
-                "Host: localhost:" + getPort() + CRLF, "Cookie: JSESSIONID=" + client.getSessionId() + CRLF,
-                "Content-Type: application/x-www-form-urlencoded" + CRLF,
-                "Content-Length: " + body.getBytes(StandardCharsets.UTF_8).length + CRLF, "Connection: Close" + CRLF,
-                CRLF, body });
+        String second = "POST " + MANAGER2 + "/j_security_check HTTP/1.1" + CRLF + "Host: localhost:" + getPort() +
+                CRLF + "Cookie: JSESSIONID=" + client.getSessionId() + CRLF +
+                "Content-Type: application/x-www-form-urlencoded" + CRLF + "Content-Length: " +
+                body.getBytes(StandardCharsets.UTF_8).length + CRLF + "Connection: Close" + CRLF + CRLF + body;
+        client.setRequest(new String[] { second });
         client.connect();
         client.processRequest(true);
 

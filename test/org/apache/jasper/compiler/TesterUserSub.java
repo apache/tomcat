@@ -14,19 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+package org.apache.jasper.compiler;
 
-// Apply the stored theme before the stylesheet paints the page. The template
-// starts with data-theme="auto" so a dark operating-system preference works
-// even when this script is not run.
-(function () {
-  var theme = 'auto';
-  try {
-    var stored = window.localStorage.getItem('manager2.theme');
-    if (stored === 'light' || stored === 'dark') {
-      theme = stored;
-    }
-  } catch (error) {
-    // Storage can be blocked; automatic theme selection still works.
-  }
-  document.documentElement.setAttribute('data-theme', theme);
-})();
+public interface TesterUserSub extends TesterUser {
+}

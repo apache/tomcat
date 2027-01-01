@@ -16,14 +16,23 @@
  */
 package org.apache.tomcat.manager2;
 
+import java.io.IOException;
+import java.net.ServerSocket;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+
+import jakarta.servlet.http.HttpServlet;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 
 import org.junit.Assert;
 import org.junit.Test;
 
 import static org.apache.catalina.startup.SimpleHttpClient.CRLF;
 import org.apache.catalina.Context;
+import org.apache.catalina.LifecycleState;
 import org.apache.catalina.connector.Connector;
 import org.apache.catalina.core.StandardContext;
 import org.apache.catalina.core.StandardThreadExecutor;
@@ -50,13 +59,79 @@ public class TestManager2WebappStatus extends Manager2WebappTestBase {
         Assert.assertTrue(client.getResponseBody().contains("\"jvm\""));
         Assert.assertTrue(client.getResponseBody().contains("\"memory\""));
 
+        // The request that asks is one of the requests in progress
         request(client, "GET", MANAGER2 + "/api/status/workers", null, null, 200);
         Assert.assertTrue(client.getResponseBody().startsWith("["));
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("/api/status/workers"));
 
         request(client, "GET", MANAGER2 + "/api/status/apps/testapp?path=%2Ftestapp", null, null, 200);
         Assert.assertTrue(client.getResponseBody().contains("\"wrappers\""));
         Assert.assertTrue(client.getResponseBody().contains("\"state\":\"STARTED\""));
 
+        client.disconnect();
+    }
+
+
+    /*
+     * A request that takes its time is in the list for as long as it does, with what was asked for and for how long
+     * it has been running.
+     */
+    @Test
+    public void testRequestInProgress() throws Exception {
+        setup(false);
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch finish = new CountDownLatch(1);
+        Context testapp = (Context) getTomcatInstance().getHost().findChild(TESTAPP);
+        Tomcat.addServlet(testapp, "slow", new HttpServlet() {
+
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+                started.countDown();
+                try {
+                    finish.await(60, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    throw new IOException(e);
+                }
+                resp.getWriter().print("done");
+            }
+        });
+        testapp.addServletMapping("/slow", "slow");
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        login(client, "manager1");
+
+        SimpleHttpClient slow = new TestClient();
+        slow.setPort(getPort());
+        slow.connect();
+        Thread waiting = new Thread(() -> {
+            try {
+                requestRaw(slow, "GET", TESTAPP + "/slow?report=stock", 200);
+            } catch (Exception e) {
+                // What the list says is what is tested
+            }
+        });
+        waiting.start();
+        try {
+            Assert.assertTrue(started.await(30, TimeUnit.SECONDS));
+            Thread.sleep(50);
+            request(client, "GET", MANAGER2 + "/api/status/workers", null, null, 200);
+            String body = client.getResponseBody();
+            Matcher matcher = Pattern.compile("\\{\"stage\":\"S\",\"time\":(\\d+),[^}]*\"method\":\"GET\"," +
+                    "\"uri\":\"/testapp/slow\",\"queryString\":\"report=stock\"").matcher(body);
+            Assert.assertTrue(body, matcher.find());
+            Assert.assertTrue(body, Long.parseLong(matcher.group(1)) >= 50);
+        } finally {
+            finish.countDown();
+            waiting.join(30000);
+        }
+        request(client, "GET", MANAGER2 + "/api/status/workers", null, null, 200);
+        Assert.assertFalse(client.getResponseBody(), client.getResponseBody().contains("/testapp/slow"));
+
+        slow.disconnect();
         client.disconnect();
     }
 
@@ -155,7 +230,11 @@ public class TestManager2WebappStatus extends Manager2WebappTestBase {
         Assert.assertTrue(body, pools.find());
         Assert.assertEquals(pool, pools.group(1));
         // The stopped connector has no figures.
-        Assert.assertTrue(body, body.contains("\"threads\":{\"max\":null,\"current\":null,\"busy\":null"));
+        Assert.assertTrue(body, body.contains(
+                "\"running\":false,\"threads\":{\"max\":null,\"current\":null,\"busy\":null"));
+        // It is the only one that does not run.
+        Assert.assertEquals(body, 3, body.split("\"running\":true", -1).length - 1);
+        Assert.assertEquals(body, 1, body.split("\"running\":false", -1).length - 1);
 
         client.disconnect();
     }
@@ -202,7 +281,8 @@ public class TestManager2WebappStatus extends Manager2WebappTestBase {
         client.connect();
         login(client, "manager1");
 
-        // The instant CPU and memory snapshot.
+        // The instant CPU and memory snapshot, after a garbage collection: how much was in use then is reported.
+        System.gc();
         request(client, "GET", MANAGER2 + "/api/status/system", null, null, 200);
         String body = client.getResponseBody();
         Assert.assertTrue(body.contains("\"cpu\""));
@@ -220,6 +300,7 @@ public class TestManager2WebappStatus extends Manager2WebappTestBase {
         Assert.assertFalse(body.contains("\"availableProcessors\":0"));
         // The heap is always present and in use by the running webapp.
         Assert.assertFalse(body.contains("\"heap\":{\"used\":0,"));
+        Assert.assertTrue(body, Pattern.compile("\"heap\":\\{[^}]*\"afterCollection\":[1-9]\\d+").matcher(body).find());
 
         // Physical memory: the total and free of the MXBean. The "available"
         // figure read from /proc/meminfo is platform dependent; where it is
@@ -283,6 +364,69 @@ public class TestManager2WebappStatus extends Manager2WebappTestBase {
         // What is no time gets the window
         request(client, "GET", MANAGER2 + "/api/status/history?since=yesterday", null, null, 200);
         Assert.assertTrue(client.getResponseBody().contains("\"ts\":" + lastTs.group(1)));
+
+        client.disconnect();
+    }
+
+
+    /*
+     * What the first line of the Dashboard says: which applications and connectors do not run, and why.
+     */
+    @Test
+    public void testProblems() throws Exception {
+        setup(false);
+        Tomcat tomcat = getTomcatInstance();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        login(client, "manager1");
+        String history = MANAGER2 + "/api/status/history";
+        request(client, "GET", history, null, null, 200);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().endsWith("\"problems\":[]}"));
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"path\":\"/testapp\"," +
+                "\"version\":\"\",\"displayName\":\"Manager2 Test App\",\"state\":\"running\",\"activeSessions\":0}"));
+
+        // An application and a connector that somebody has stopped, and ones that did not start
+        Context testapp = (Context) tomcat.getHost().findChild(TESTAPP);
+        testapp.stop();
+        Context bad = tomcat.addContext("/bad", null);
+        bad.stop();
+        bad.addApplicationListener("org.example.NoSuchListener");
+        bad.start();
+        Connector stopped = new Connector("HTTP/1.1");
+        stopped.setPort(0);
+        tomcat.getService().addConnector(stopped);
+        stopped.stop();
+        Connector failed = new Connector("HTTP/1.1");
+        failed.setThrowOnFailure(false);
+        try (ServerSocket taken = new ServerSocket(0)) {
+            failed.setPort(taken.getLocalPort());
+            tomcat.getService().addConnector(failed);
+        }
+        Assert.assertEquals(LifecycleState.FAILED, failed.getState());
+
+        request(client, "GET", history, null, null, 200);
+        String body = client.getResponseBody();
+        String apps = body.substring(body.indexOf("\"apps\""), body.indexOf("\"problems\""));
+        Assert.assertTrue(apps, apps.matches(".*\"path\":\"/bad\"[^}]*\"state\":\"failed\".*" +
+                "\"path\":\"/manager2\"[^}]*\"state\":\"running\".*\"path\":\"/testapp\"[^}]*\"state\":\"stopped\".*"));
+        // What somebody has stopped is no problem when it is an application, and is one when it is a connector: the
+        // clients of a whole port are waiting.
+        String problems = body.substring(body.indexOf("\"problems\""));
+        Assert.assertEquals(problems, 3, problems.split("\"type\"", -1).length - 1);
+        Assert.assertTrue(problems, problems.contains(
+                "{\"type\":\"application\",\"host\":\"localhost\",\"path\":\"/bad\",\"version\":\"\"," +
+                        "\"displayName\":null,\"log\":"));
+        Assert.assertTrue(problems, problems.contains("{\"type\":\"connector\",\"name\":\"HTTP/1.1 (port " +
+                failed.getPort() + ")\",\"state\":\"failed\",\"log\":"));
+        Assert.assertTrue(problems, problems.matches(
+                ".*\\{\"type\":\"connector\",\"name\":\"HTTP/1.1 \\(port \\d+\\)\",\"state\":\"stopped\"}.*"));
+
+        // The name of a connector without the quotes that it has in the name of its MBean
+        request(client, "GET", MANAGER2 + "/api/status", null, null, 200);
+        body = client.getResponseBody();
+        Assert.assertTrue(body, body.contains("\"connectors\":[{\"name\":\"http"));
 
         client.disconnect();
     }

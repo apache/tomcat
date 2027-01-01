@@ -19,6 +19,7 @@ package org.apache.tomcat.manager2;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.List;
@@ -35,11 +36,14 @@ import static org.apache.catalina.startup.SimpleHttpClient.CRLF;
 import org.apache.catalina.Context;
 import org.apache.catalina.Engine;
 import org.apache.catalina.Host;
+import org.apache.catalina.Manager;
 import org.apache.catalina.Session;
 import org.apache.catalina.Valve;
 import org.apache.catalina.Wrapper;
+import org.apache.catalina.session.StandardSession;
 import org.apache.catalina.startup.SimpleHttpClient;
 import org.apache.catalina.valves.RemoteCIDRValve;
+import org.apache.tomcat.util.buf.ByteChunk;
 
 /**
  * The application lifecycle API of the manager2 webapp: listing, start/stop/undeploy, deployment from a server-side
@@ -201,12 +205,118 @@ public class TestManager2WebappApps extends Manager2WebappTestBase {
 
         request(client, "GET", MANAGER2 + "/api/hosts", null, null, 200);
         Assert.assertTrue(client.getResponseBody().contains("\"name\":\"localhost\""));
-        // The default host is up, so it must be reported as started
-        // (state STARTED is not the same thing as the raw state name the
-        // UI used to match on).
-        Assert.assertTrue(client.getResponseBody().contains("\"state\":\"STARTED\""));
-        Assert.assertTrue(client.getResponseBody().contains("\"started\":true"));
+        Assert.assertTrue(client.getResponseBody().contains("\"state\":\"running\""));
         Assert.assertTrue(client.getResponseBody().contains("\"self\":true"));
+        Assert.assertTrue(client.getResponseBody().contains("\"default\":true"));
+
+        client.disconnect();
+    }
+
+
+    /*
+     * A host starts whether its applications do or not, and says nothing about them: the list has how many are
+     * running and which ones are not.
+     */
+    @Test
+    public void testApplicationsOfAHost() throws Exception {
+        setup(false);
+        File appBase = new File(getTemporaryDirectory(), "apps.hosts.test");
+        addDeleteOnTearDown(appBase);
+        for (String name : new String[] { "good", "bad" }) {
+            File webInf = new File(appBase, name + "/WEB-INF");
+            Assert.assertTrue(webInf.mkdirs());
+            Files.writeString(new File(webInf, "web.xml").toPath(),
+                    "<web-app xmlns=\"https://jakarta.ee/xml/ns/jakartaee\" version=\"6.1\">" +
+                            ("bad".equals(name) ? "<listener><listener-class>no.Such</listener-class></listener>" :
+                                    "") +
+                            "</web-app>");
+        }
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+        String hosts = MANAGER2 + "/api/hosts";
+
+        request(client, "POST", hosts, token, "{\"name\":\"apps.hosts.test\"}", 200);
+        request(client, "GET", hosts, null, null, 200);
+        String body = client.getResponseBody();
+        Assert.assertTrue(body, body.contains("\"state\":\"running\",\"self\":false,\"default\":false," +
+                "\"applications\":{\"total\":2,\"running\":1,\"sessions\":0,\"failed\":[{" +
+                "\"host\":\"apps.hosts.test\",\"path\":\"/bad\""));
+        Assert.assertTrue(body, body.contains("\"stopped\":[],\"log\":"));
+
+        Context good = (Context) getTomcatInstance().getEngine().findChild("apps.hosts.test").findChild("/good");
+        good.getManager().createSession(null);
+        request(client, "GET", hosts, null, null, 200);
+        body = client.getResponseBody();
+        Assert.assertTrue(body, body.contains("{\"total\":2,\"running\":1,\"sessions\":1,"));
+
+        // One that somebody stopped is no failure
+        good.stop();
+        request(client, "GET", hosts, null, null, 200);
+        body = client.getResponseBody();
+        Assert.assertTrue(body, body.contains("\"stopped\":[{\"host\":\"apps.hosts.test\",\"path\":\"/good\""));
+        Assert.assertTrue(body, body.contains("\"failed\":[{\"host\":\"apps.hosts.test\",\"path\":\"/bad\""));
+        good.start();
+
+        // The applications of a stopped host stop with it
+        request(client, "POST", hosts + "/apps.hosts.test/stop", token, "{}", 200);
+        request(client, "GET", hosts, null, null, 200);
+        body = client.getResponseBody();
+        Assert.assertTrue(body, body.contains("\"state\":\"stopped\",\"self\":false,\"default\":false," +
+                "\"applications\":{\"total\":2,\"running\":0,\"sessions\":0,"));
+
+        // The files are there when the host is not any more, as the page says
+        request(client, "DELETE", hosts + "/apps.hosts.test", token, null, 200);
+        Assert.assertTrue(new File(appBase, "good/WEB-INF/web.xml").isFile());
+
+        client.disconnect();
+    }
+
+
+    /*
+     * Any text was taken as the name of a host. One with a name that no request can ask for was created, with a
+     * folder, and never reached.
+     */
+    @Test
+    public void testNewHostNeedsANameThatARequestCanHave() throws Exception {
+        setup(false);
+        Engine engine = getTomcatInstance().getEngine();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+        String hosts = MANAGER2 + "/api/hosts";
+
+        for (String name : new String[] { "", ".", "..", "my host", "http://name.hosts.test", "name.hosts.test:8080",
+                "name.hosts.test/shop", "name..hosts.test", "-name.hosts.test", "*.hosts.test" }) {
+            request(client, "POST", hosts, token, "{\"name\":\"" + name + "\"}", 400);
+            Assert.assertTrue(name, client.getResponseBody().contains("\"error\":\"INVALID_NAME\""));
+            Assert.assertTrue(name, client.getResponseBody().contains("\"field\":\"name\""));
+        }
+        for (String alias : new String[] { "http://name.hosts.test", "name.hosts.test:8080", "*", "*.", "a.*.test" }) {
+            request(client, "POST", hosts, token,
+                    "{\"name\":\"name.hosts.test\",\"aliases\":[\"free.hosts.test\",\"" + alias + "\"]}", 400);
+            Assert.assertTrue(alias, client.getResponseBody().contains("\"error\":\"INVALID_NAME\""));
+            Assert.assertTrue(alias, client.getResponseBody().contains("\"field\":\"aliases\""));
+        }
+        // A folder outside of the one of the server has to be given with its whole path
+        request(client, "POST", hosts, token, "{\"name\":\"name.hosts.test\",\"appBase\":\"../elsewhere\"}", 400);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"INVALID_PATH\""));
+        Assert.assertTrue(client.getResponseBody().contains("\"field\":\"appBase\""));
+        Assert.assertEquals(1, engine.findChildren().length);
+        Assert.assertFalse(new File(getTemporaryDirectory(), "name.hosts.test").exists());
+
+        File outside = new File(getTemporaryDirectory(), "../" + getTemporaryDirectory().getName() + "-outside");
+        addDeleteOnTearDown(outside.getCanonicalFile());
+        addDeleteOnTearDown(new File(getTemporaryDirectory(), "10.1.2.3"));
+        request(client, "POST", hosts, token, "{\"name\":\"Name-1.hosts.test\",\"aliases\":[\"*.name.hosts.test\"]," +
+                "\"appBase\":\"" + outside.getCanonicalPath().replace("\\", "\\\\") + "\"}", 200);
+        request(client, "POST", hosts, token, "{\"name\":\"10.1.2.3\",\"aliases\":[\"[2001:db8::1]\"]}", 200);
+        request(client, "DELETE", hosts + "/name-1.hosts.test", token, null, 200);
+        request(client, "DELETE", hosts + "/10.1.2.3", token, null, 200);
 
         client.disconnect();
     }
@@ -242,9 +352,10 @@ public class TestManager2WebappApps extends Manager2WebappTestBase {
             Assert.assertEquals(body, 1, engine.findChildren().length);
         }
 
-        // A host that is there is refused as before, by the host manager.
-        request(client, "POST", MANAGER2 + "/api/hosts", token, "{\"name\":\"LOCALHOST\"}", 400);
-        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"OPERATION_FAILED\""));
+        // So is the name of a host
+        request(client, "POST", MANAGER2 + "/api/hosts", token, "{\"name\":\"LOCALHOST\"}", 409);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"DUPLICATE\""));
+        Assert.assertTrue(client.getResponseBody().contains("\"field\":\"name\""));
 
         // Names that are free are given to the new host.
         request(client, "POST", MANAGER2 + "/api/hosts", token,
@@ -553,6 +664,94 @@ public class TestManager2WebappApps extends Manager2WebappTestBase {
 
 
     /*
+     * An application can have more sessions than a page can show: it asks for the first ones and is told how many
+     * there are.
+     */
+    @Test
+    public void testSessionListWithALimit() throws Exception {
+        setup(false);
+
+        // Each one without a cookie, and so with a session of its own
+        for (int i = 0; i < 3; i++) {
+            Assert.assertEquals(200, getUrl("http://localhost:" + getPort() + TESTAPP + "/session.jsp",
+                    new ByteChunk(), null));
+        }
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        loginAndGetToken(client, "manager1");
+        String sessions = MANAGER2 + "/api/apps/testapp/sessions?path=%2Ftestapp";
+
+        for (int[] expected : new int[][] { { 2, 2 }, { 3, 3 }, { 4, 3 } }) {
+            request(client, "GET", sessions + "&limit=" + expected[0], null, null, 200);
+            String body = client.getResponseBody();
+            Assert.assertTrue(body, body.contains("\"total\":3"));
+            Assert.assertEquals(body, expected[1], body.split("\"id\":", -1).length - 1);
+        }
+        request(client, "GET", sessions, null, null, 200);
+        Assert.assertEquals(3, client.getResponseBody().split("\"id\":", -1).length - 1);
+        for (String limit : new String[] { "", "0", "-1", "ten", "1.5", "99999999999" }) {
+            request(client, "GET", sessions + "&limit=" + limit, null, null, 400);
+            Assert.assertTrue(client.getResponseBody().contains("\"error\":\"INVALID_VALUE\""));
+        }
+
+        client.disconnect();
+    }
+
+
+    /*
+     * The page shows the first sessions only, so it is the server that finds the one of a user: also the one that is
+     * not among the first ones. A part of the id finds a session too.
+     */
+    @Test
+    public void testSessionListWithATextToFind() throws Exception {
+        setup(false);
+
+        for (int i = 0; i < 3; i++) {
+            Assert.assertEquals(200, getUrl("http://localhost:" + getPort() + TESTAPP + "/session.jsp",
+                    new ByteChunk(), null));
+        }
+        Manager manager = ((Context) getTomcatInstance().getHost().findChild(TESTAPP)).getManager();
+        Session[] all = manager.findSessions();
+        Assert.assertEquals(3, all.length);
+        // The one that was not used for the longest time is the last one of the list
+        Session own = all[0];
+        for (Session session : all) {
+            if (session.getLastAccessedTimeInternal() < own.getLastAccessedTimeInternal()) {
+                own = session;
+            }
+        }
+        own.getSession().setAttribute("userName", "Anna Example");
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        loginAndGetToken(client, "manager1");
+        String sessions = MANAGER2 + "/api/apps/testapp/sessions?path=%2Ftestapp&limit=1&find=";
+
+        String id = own.getIdInternal();
+        for (String find : new String[] { "anna", "ANNA%20ex", "%20example%20", id, id.substring(4, 20),
+                id.toLowerCase(Locale.ENGLISH) }) {
+            request(client, "GET", sessions + find, null, null, 200);
+            String body = client.getResponseBody();
+            Assert.assertTrue(find + ": " + body, body.contains("\"all\":3"));
+            Assert.assertTrue(find + ": " + body, body.contains("\"total\":1"));
+            Assert.assertTrue(find + ": " + body, body.contains("\"id\":\"" + id + "\""));
+        }
+        request(client, "GET", sessions + "nobody", null, null, 200);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"total\":0"));
+        Assert.assertFalse(client.getResponseBody(), client.getResponseBody().contains("\"id\":"));
+        // Nothing to find is no filter
+        for (String find : new String[] { "", "%20" }) {
+            request(client, "GET", sessions + find, null, null, 200);
+            Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"total\":3"));
+        }
+
+        client.disconnect();
+    }
+
+
+    /*
      * Sessions end all the time: a user signs out, a session expires. One that ends after the list of sessions was
      * taken and before its row is written is still in the list and no longer answers questions about itself. One such
      * session turned the whole list, and its own detail, into a server error; the classic manager leaves it out.
@@ -717,6 +916,70 @@ public class TestManager2WebappApps extends Manager2WebappTestBase {
         Assert.assertEquals(0, testapp.getManager().findSessions().length);
 
         client.disconnect();
+    }
+
+
+    /*
+     * The page says how many sessions will end before it ends the unused ones. The list with the same number of minutes
+     * is where it gets that number from, so both have to mean the same sessions.
+     */
+    @Test
+    public void testListOfUnusedSessionsIsWhatExpireIdleEnds() throws Exception {
+        setup(false);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        requestRaw(client, "GET", TESTAPP + "/session.jsp", 200);
+        String token = loginAndGetToken(client, "manager1");
+        Context testapp = (Context) getTomcatInstance().getHost().findChild(TESTAPP);
+        Assert.assertEquals(1, testapp.getManager().findSessions().length);
+
+        // Two more, which nobody used for just over 15 minutes and for almost 15 minutes
+        String over = unusedFor(testapp, 15 * 60 + 5);
+        String under = unusedFor(testapp, 14 * 60 + 30);
+
+        String sessions = MANAGER2 + "/api/apps/testapp/sessions?path=%2Ftestapp";
+        request(client, "GET", sessions, null, null, 200);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"total\":3"));
+        request(client, "GET", sessions + "&idle=0", null, null, 200);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"total\":3"));
+        request(client, "GET", sessions + "&idle=15", null, null, 200);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"total\":1"));
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains(over));
+        request(client, "GET", sessions + "&idle=14&limit=1", null, null, 200);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"total\":2"));
+        request(client, "GET", sessions + "&idle=60", null, null, 200);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"total\":0"));
+
+        for (String idle : new String[] { "-1", "0.5", "4294967296", "x", "" }) {
+            request(client, "GET", sessions + "&idle=" + idle, null, null, 400);
+            Assert.assertTrue(idle, client.getResponseBody().contains("\"error\":\"INVALID_VALUE\""));
+        }
+
+        // The one that was listed is the one that ends.
+        request(client, "POST", MANAGER2 + "/api/apps/testapp/expire?path=%2Ftestapp", token, "{\"idle\":15}", 200);
+        Assert.assertNull(testapp.getManager().findSession(over));
+        Assert.assertNotNull(testapp.getManager().findSession(under));
+        Assert.assertEquals(2, testapp.getManager().findSessions().length);
+
+        client.disconnect();
+    }
+
+
+    /**
+     * A session of an application that nobody used for some time.
+     */
+    private static String unusedFor(Context context, int seconds) throws Exception {
+        StandardSession session = (StandardSession) context.getManager().createSession(null);
+        session.setMaxInactiveInterval(24 * 60 * 60);
+        long then = System.currentTimeMillis() - seconds * 1000L;
+        for (String name : new String[] { "lastAccessedTime", "thisAccessedTime" }) {
+            Field field = StandardSession.class.getDeclaredField(name);
+            field.setAccessible(true);
+            field.setLong(session, then);
+        }
+        return session.getIdInternal();
     }
 
 
@@ -954,13 +1217,13 @@ public class TestManager2WebappApps extends Manager2WebappTestBase {
         // The connector of the test has no TLS: it is listed, and said to have none
         for (String what : new String[] { "ciphers", "certs", "trusted" }) {
             request(client, "GET", MANAGER2 + "/api/ssl/" + what, token, null, 200);
-            Assert.assertTrue(what + ": " + client.getResponseBody(), client.getResponseBody().contains("http-nio"));
             Assert.assertTrue(what + ": " + client.getResponseBody(),
-                    client.getResponseBody().contains("SSL is not enabled for this connector"));
+                    client.getResponseBody().contains("\"connectors\":[]"));
+            Assert.assertTrue(what + ": " + client.getResponseBody(),
+                    client.getResponseBody().contains("\"withoutTls\":[\"http-nio"));
         }
         request(client, "POST", MANAGER2 + "/api/ssl/reload", token, "{}", 400);
-        Assert.assertTrue(client.getResponseBody(),
-                client.getResponseBody().contains("\"error\":\"OPERATION_FAILED\""));
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"error\":\"NO_TLS\""));
 
         // Looking for leaks runs a garbage collection: it is a POST with the token, not something a link can start
         request(client, "GET", MANAGER2 + "/api/leaks", token, null, 405);
@@ -1005,7 +1268,7 @@ public class TestManager2WebappApps extends Manager2WebappTestBase {
         request(client, "POST", hosts + "/life.hosts.test/stop", token, "{}", 200);
         Assert.assertFalse(added.getState().isAvailable());
         request(client, "GET", hosts, token, null, 200);
-        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"started\":false"));
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"state\":\"stopped\""));
         request(client, "POST", hosts + "/life.hosts.test/stop", token, "{}", 400);
         Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains(failed));
         Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("already stopped"));

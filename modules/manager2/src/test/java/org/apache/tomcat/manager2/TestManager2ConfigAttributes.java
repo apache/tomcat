@@ -16,16 +16,21 @@
  */
 package org.apache.tomcat.manager2;
 
+import java.io.File;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.logging.Handler;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
+
+import jakarta.servlet.SessionTrackingMode;
 
 import org.junit.Assert;
 import org.junit.Test;
@@ -39,6 +44,7 @@ import org.apache.catalina.core.StandardHost;
 import org.apache.catalina.servlets.DefaultServlet;
 import org.apache.catalina.startup.SimpleHttpClient;
 import org.apache.catalina.startup.Tomcat;
+import org.apache.catalina.valves.AccessLogValve;
 import org.apache.catalina.valves.RemoteCIDRValve;
 import org.apache.catalina.valves.RemoteHostValve;
 import org.apache.tomcat.util.net.SSLHostConfig;
@@ -282,9 +288,9 @@ public class TestManager2ConfigAttributes extends Manager2ConfigTestBase {
         try {
             int wanted = freePort();
             setAttribute(client, token, connectorId, "port", String.valueOf(wanted), 200);
-            // The answer says that the connector stays where it is, and until when.
+            // The answer says what has to be done for the new port to be used.
             String message = String.valueOf(parseObject(client.getResponseBody()).get("message"));
-            Assert.assertTrue(message, message.contains("port " + port) && message.contains("started again"));
+            Assert.assertTrue(message, message.contains("To use [port]") && message.contains("restart Tomcat"));
 
             // The setting is the new port; the connector is shown, and found, where it listens.
             Map<String, Object> node = fetchNode(client, connectorId);
@@ -303,13 +309,105 @@ public class TestManager2ConfigAttributes extends Manager2ConfigTestBase {
 
             // Another setting is answered as before.
             setAttribute(client, token, connectorId, "maxThreads", "50", 200);
-            Assert.assertFalse(client.getResponseBody().contains("started again"));
+            Assert.assertFalse(client.getResponseBody().contains("To use"));
         } finally {
             request(client, "DELETE", MANAGER2 + "/api/config/child", token,
                     "{\"id\":\"" + connectorId + "\",\"confirm\":\"" + label + "\"}", 200);
         }
 
         client.disconnect();
+    }
+
+
+    /*
+     * Tomcat reads some settings only when something starts. The answer said that they were updated, and the setting
+     * showed the new value, while the old one stayed in use. Both say now what has to be restarted, and that is
+     * enough.
+     */
+    @Test
+    public void testSettingsThatAreReadAtAStart() throws Exception {
+        setup();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        String serviceId = (String) firstChildOfType(fetchTree(client), "service").get("id");
+        int port = freePort();
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + serviceId + "\",\"type\":\"connector\",\"port\":" + port + "}", 200);
+        String connectorId = serviceId + "/connector/1";
+        String label = "HTTP/1.1 (port " + port + ")";
+        try {
+            Map<String, Object> node = fetchNode(client, connectorId);
+            Assert.assertEquals("tomcat", findProperty(node, "acceptCount").get("usedAfter"));
+            Assert.assertEquals("component", findProperty(node, "threadPriority").get("usedAfter"));
+            Assert.assertNull(findProperty(node, "maxThreads").get("usedAfter"));
+            // One that cannot be changed on its own needs no note, although it is read when the port is opened.
+            Assert.assertEquals(Boolean.FALSE, findProperty(node, "portOffset").get("writable"));
+            Assert.assertNull(findProperty(node, "portOffset").get("usedAfter"));
+
+            // Each kind of restart is named with its own settings, and the others are not named.
+            Map<String, Object> answer = setAttributes(client, token, connectorId,
+                    "\"acceptCount\":\"77\",\"threadPriority\":\"3\",\"maxSwallowSize\":\"4096\"," +
+                            "\"maxThreads\":\"50\"", 200);
+            Assert.assertEquals("[4] settings of [" + label + "] have been updated. " +
+                    "To use [acceptCount, maxSwallowSize], choose Keep after restart, then restart Tomcat. " +
+                    "To use [threadPriority], restart this component.", answer.get("message"));
+
+            // What the answer says is what happens.
+            Assert.assertEquals(Set.of(Integer.valueOf(Thread.NORM_PRIORITY)), prioritiesOfThreads(port));
+            request(client, "POST", MANAGER2 + "/api/config/lifecycle", token,
+                    "{\"id\":\"" + connectorId + "\",\"op\":\"restart\"}", 200);
+            Assert.assertEquals(Set.of(Integer.valueOf(3)), prioritiesOfThreads(port));
+
+            // A connector that is stopped takes the priority when it is started. Its port is open all the same.
+            request(client, "POST", MANAGER2 + "/api/config/lifecycle", token,
+                    "{\"id\":\"" + connectorId + "\",\"op\":\"stop\"}", 200);
+            answer = setAttributes(client, token, connectorId, "\"threadPriority\":\"4\"", 200);
+            Assert.assertFalse(client.getResponseBody(), String.valueOf(answer.get("message")).contains("To use"));
+            answer = setAttributes(client, token, connectorId, "\"acceptCount\":\"78\"", 200);
+            Assert.assertTrue(client.getResponseBody(),
+                    String.valueOf(answer.get("message")).contains("restart Tomcat"));
+        } finally {
+            request(client, "DELETE", MANAGER2 + "/api/config/child", token,
+                    "{\"id\":\"" + connectorId + "\",\"confirm\":\"" + label + "\"}", 200);
+        }
+
+        // A setting of an application, and one of a part of it, whose settings the page has from a list of its own
+        Context context = getTomcatInstance().addContext("/restarted", null);
+        String contextId = hostIdOf(selfContextId(fetchTree(client))) + "/context/+restarted";
+        Assert.assertEquals("application", findProperty(fetchNode(client, contextId), "cookies").get("usedAfter"));
+        Map<String, Object> answer = setAttributes(client, token, contextId, "\"cookies\":false", 200);
+        Assert.assertTrue(client.getResponseBody(),
+                String.valueOf(answer.get("message")).endsWith("To use [cookies], restart the application."));
+        Assert.assertTrue(cookiesAreUsed(context));
+        request(client, "POST", MANAGER2 + "/api/config/lifecycle", token,
+                "{\"id\":\"" + contextId + "\",\"op\":\"restart\"}", 200);
+        Assert.assertFalse(cookiesAreUsed(context));
+        String loaderId = (String) firstChildOfType(fetchNode(client, contextId), "loader").get("id");
+        setAttribute(client, token, loaderId, "delegate", "true", 200);
+        Assert.assertTrue(client.getResponseBody(),
+                client.getResponseBody().contains("To use [delegate], restart the application."));
+
+        client.disconnect();
+    }
+
+
+    private static Set<Integer> prioritiesOfThreads(int port) {
+        Set<Integer> priorities = new HashSet<>();
+        for (Thread thread : Thread.getAllStackTraces().keySet()) {
+            if (thread.getName().contains("-" + port + "-exec-")) {
+                priorities.add(Integer.valueOf(thread.getPriority()));
+            }
+        }
+        return priorities;
+    }
+
+
+    private static boolean cookiesAreUsed(Context context) {
+        return context.getServletContext().getEffectiveSessionTrackingModes().contains(SessionTrackingMode.COOKIE);
     }
 
 
@@ -686,5 +784,222 @@ public class TestManager2ConfigAttributes extends Manager2ConfigTestBase {
         Assert.assertTrue(app.getReloadable());
 
         client.disconnect();
+    }
+
+
+    /*
+     * The page sends whatever was changed in a component with one request. What the server refuses is named with its
+     * reason and stays as it was, and the others are changed all the same.
+     */
+    @Test
+    public void testSeveralSettingsAtOnce() throws Exception {
+        setup();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        Map<String, Object> tree = fetchTree(client);
+        String serviceId = (String) firstChildOfType(tree, "service").get("id");
+        request(client, "POST", MANAGER2 + "/api/config/child", token,
+                "{\"parent\":\"" + serviceId + "\",\"type\":\"connector\",\"port\":" + freePort() + "}", 200);
+        String connectorId = serviceId + "/connector/1";
+        Connector connector = getTomcatInstance().getService().findConnectors()[1];
+
+        Map<String, Object> answer = setAttributes(client, token, connectorId,
+                "\"maxThreads\":\"123\",\"tcpNoDelay\":false,\"URIEncoding\":\"ISO-8859-1\"", 200);
+        Assert.assertEquals(Boolean.TRUE, answer.get("ok"));
+        Assert.assertEquals(List.of("maxThreads", "tcpNoDelay", "URIEncoding"), getList(answer, "changed"));
+        Assert.assertEquals(connectorId, answer.get("id"));
+        Assert.assertTrue(client.getResponseBody(), String.valueOf(answer.get("message")).startsWith("[3] "));
+        Assert.assertEquals("123", String.valueOf(connector.getProperty("maxThreads")));
+        Assert.assertEquals("false", String.valueOf(connector.getProperty("tcpNoDelay")));
+        Assert.assertEquals("ISO-8859-1", connector.getURIEncoding());
+
+        // One is no number, one cannot be changed and one does not exist: the fourth is changed.
+        answer = setAttributes(client, token, connectorId,
+                "\"maxThreads\":\"many\",\"localPort\":\"1\",\"noSuchSetting\":\"1\",\"redirectPort\":\"9443\"", 200);
+        Assert.assertEquals(Boolean.FALSE, answer.get("ok"));
+        Assert.assertEquals(List.of("redirectPort"), getList(answer, "changed"));
+        Assert.assertEquals(Set.of("maxThreads", "localPort", "noSuchSetting"), getMap(answer, "errors").keySet());
+        Assert.assertTrue(client.getResponseBody(), String.valueOf(answer.get("message")).startsWith("[1] of [4] "));
+        Assert.assertEquals("123", String.valueOf(connector.getProperty("maxThreads")));
+        Assert.assertEquals(9443, connector.getRedirectPort());
+
+        // Nothing was changed: that is an error, and it has the reasons as well.
+        answer = setAttributes(client, token, connectorId, "\"maxThreads\":\"many\",\"localPort\":\"1\"", 400);
+        Assert.assertEquals(Set.of("maxThreads", "localPort"), getMap(answer, "errors").keySet());
+        answer = setAttributes(client, token, connectorId, "\"maxThreads\":\"many\"", 400);
+        Assert.assertEquals("INVALID_VALUE", answer.get("error"));
+        Assert.assertEquals("Enter a whole number.", getMap(answer, "errors").get("maxThreads"));
+        Assert.assertEquals("maxThreads: Enter a whole number.", answer.get("message"));
+        answer = setAttributes(client, token, connectorId, "\"maxThreads\":\"99999999999\"", 400);
+        Assert.assertEquals("This number is too large.", getMap(answer, "errors").get("maxThreads"));
+
+        // Requests that name no setting, or no component
+        answer = setAttributes(client, token, connectorId, "", 400);
+        Assert.assertEquals("INVALID_VALUE", answer.get("error"));
+        request(client, "POST", MANAGER2 + "/api/config/attributes", token, "{\"id\":\"" + connectorId + "\"}", 400);
+        request(client, "POST", MANAGER2 + "/api/config/attributes", token, "{\"values\":{\"port\":1}}", 400);
+        setAttributes(client, token, serviceId + "/connector/7", "\"maxThreads\":\"5\"", 404);
+        // A component that is not the one the page was shown
+        request(client, "POST", MANAGER2 + "/api/config/attributes", token,
+                "{\"id\":\"" + connectorId + "\",\"ref\":\"another\",\"values\":{\"maxThreads\":\"5\"}}", 409);
+        Assert.assertEquals("STALE_ID", parseObject(client.getResponseBody()).get("error"));
+        Assert.assertEquals("123", String.valueOf(connector.getProperty("maxThreads")));
+
+        client.disconnect();
+    }
+
+
+    /*
+     * Some settings only fit together: the type and the value of an environment entry. Which of the two has to be
+     * changed first depends on the values, and whoever fills in the page does not have to know. The name goes last,
+     * since the entry is found by it, and the answer has the id that the entry has from then on.
+     */
+    @Test
+    public void testSettingsThatFitTogetherAndANewName() throws Exception {
+        setup(true);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        String namingId = selfContextId(fetchTree(client)) + "/namingResources/0";
+        request(client, "POST", MANAGER2 + "/api/config/child", token, "{\"parent\":\"" + namingId +
+                "\",\"type\":\"environment\",\"name\":\"limit\",\"jndiType\":\"java.lang.Integer\",\"value\":\"5\"}",
+                200);
+        String entryId = namingId + "/environment/limit";
+
+        // "hello" is no number, and "Boolean" does not fit to 5
+        setAttributes(client, token, entryId, "\"value\":\"hello\",\"type\":\"java.lang.String\"", 200);
+        Assert.assertEquals("hello", findProperty(fetchNode(client, entryId), "value").get("value"));
+        setAttributes(client, token, entryId, "\"type\":\"java.lang.Integer\",\"value\":\"7\"", 200);
+        Assert.assertEquals("java.lang.Integer", findProperty(fetchNode(client, entryId), "type").get("value"));
+
+        // A new name asks for a confirmation, and only the name does.
+        Map<String, Object> answer = setAttributes(client, token, entryId, "\"name\":\"most\",\"value\":\"8\"", 200);
+        Assert.assertEquals(List.of("value"), getList(answer, "changed"));
+        Assert.assertEquals(Set.of("name"), getMap(answer, "errors").keySet());
+        Assert.assertEquals(entryId, answer.get("id"));
+
+        request(client, "POST", MANAGER2 + "/api/config/attributes", token, "{\"id\":\"" + entryId +
+                "\",\"confirm\":\"limit\",\"values\":" +
+                "{\"name\":\"most\",\"value\":\"9\",\"description\":\"The most\"}}", 200);
+        answer = parseObject(client.getResponseBody());
+        Assert.assertEquals(List.of("value", "description", "name"), getList(answer, "changed"));
+        Assert.assertEquals(namingId + "/environment/most", answer.get("id"));
+        Map<String, Object> node = fetchNode(client, namingId + "/environment/most");
+        Assert.assertEquals("9", findProperty(node, "value").get("value"));
+        Assert.assertEquals("The most", findProperty(node, "description").get("value"));
+
+        client.disconnect();
+    }
+
+
+    /*
+     * The page says what a setting would be if nobody had set it. A server has its settings from the start-up of
+     * Tomcat, and a parameter of a JNDI entry has no value before it is given one.
+     */
+    @Test
+    public void testDefaultsOfTheSettings() throws Exception {
+        setup();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        Map<String, Object> tree = fetchTree(client);
+        String connectorId = (String) firstChildOfType(firstChildOfType(tree, "service"), "connector").get("id");
+        Connector connector = getTomcatInstance().getConnector();
+        Object before = connector.getProperty("maxThreads");
+        setAttribute(client, token, connectorId, "maxThreads", "77", 200);
+        try {
+            Map<String, Object> property = findProperty(fetchNode(client, connectorId), "maxThreads");
+            Assert.assertEquals(77, getInt(property.get("value")).intValue());
+            Assert.assertEquals(200, getInt(property.get("default")).intValue());
+            // What cannot be changed has no default
+            Assert.assertFalse(findProperty(fetchNode(client, connectorId), "localPort").containsKey("default"));
+            // A connector without an open port says that this is 1, whatever its setting is.
+            Assert.assertFalse(
+                    findProperty(fetchNode(client, connectorId), "maxKeepAliveRequests").containsKey("default"));
+        } finally {
+            setAttribute(client, token, connectorId, "maxThreads", String.valueOf(before), 200);
+        }
+        Map<String, Object> host = fetchNode(client, hostIdOf(selfContextId(tree)));
+        Assert.assertEquals("webapps", findProperty(host, "appBase").get("default"));
+        // An attribute without a descriptor
+        Assert.assertEquals("false", String.valueOf(findProperty(
+                fetchNode(client, selfContextId(tree) + "/cookieProcessor/0"), "partitioned").get("default")));
+        Assert.assertFalse(findProperty(fetchNode(client, "server"), "port").containsKey("default"));
+
+        client.disconnect();
+    }
+
+
+    /*
+     * For how many days the files of an access log are kept is a setting of the valve that its descriptor does not
+     * have. The page of the access logs changes it, and adds an access log in one step with all of its settings.
+     */
+    @Test
+    public void testAccessLogWithItsSettings() throws Exception {
+        setup();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+        String hostId = hostIdOf(selfContextId(fetchTree(client)));
+
+        File logs = new File(getTemporaryDirectory(), "manager2-access-logs");
+        addDeleteOnTearDown(logs);
+        String add = "{\"parent\":\"" + hostId + "\",\"type\":\"valve\",\"className\":\"" + AccessLogValve.class.getName() +
+                "\",\"attributes\":{\"directory\":\"" + logs.getAbsolutePath().replace('\\', '/') +
+                "\",\"prefix\":\"one\",\"suffix\":\".txt\",\"pattern\":\"common\",\"maxDays\":%s}}";
+        request(client, "POST", MANAGER2 + "/api/config/child", token, String.format(add, "\"many\""), 400);
+        Assert.assertNull("A valve that was refused stays", accessLog());
+        request(client, "POST", MANAGER2 + "/api/config/child", token, String.format(add, "30"), 200);
+        AccessLogValve valve = accessLog();
+        Assert.assertNotNull(valve);
+        Assert.assertEquals("one", valve.getPrefix());
+        Assert.assertEquals(30, valve.getMaxDays());
+        Assert.assertEquals("It writes nothing", 1, logs.list().length);
+
+        String id = (String) findChild(findChildById(fetchTree(client), hostId), "valve", "AccessLogValve").get("id");
+        Map<String, Object> maxDays = findProperty(fetchNode(client, id), "maxDays");
+        Assert.assertEquals(30, getInt(maxDays.get("value")).intValue());
+        Assert.assertEquals(-1, getInt(maxDays.get("default")).intValue());
+        setAttribute(client, token, id, "maxDays", "14", 200);
+        Assert.assertEquals(14, valve.getMaxDays());
+        setAttribute(client, token, id, "maxDays", "a week", 400);
+        Assert.assertEquals(14, valve.getMaxDays());
+
+        requestRaw(client, "GET", MANAGER2 + "/api/config/store/preview", 200);
+        String xml = (String) parseObject(client.getResponseBody()).get("xml");
+        Assert.assertTrue(xml, xml.contains("maxDays=\"14\""));
+
+        remove(client, token, id, 200);
+        client.disconnect();
+    }
+
+
+    private AccessLogValve accessLog() {
+        for (Valve valve : getTomcatInstance().getHost().getPipeline().getValves()) {
+            if (valve instanceof AccessLogValve log) {
+                return log;
+            }
+        }
+        return null;
+    }
+
+
+    private Map<String, Object> setAttributes(SimpleHttpClient client, String token, String id, String values,
+            int expectedStatus) throws Exception {
+        request(client, "POST", MANAGER2 + "/api/config/attributes", token,
+                "{\"id\":\"" + id + "\",\"values\":{" + values + "}}", expectedStatus);
+        return parseObject(client.getResponseBody());
     }
 }

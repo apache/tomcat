@@ -718,7 +718,7 @@
       used.</p>
     </attribute>
 
-    <attribute name="noCompressionEncodings" requried="false">
+    <attribute name="noCompressionEncodings" required="false">
       <p>A comma-separated list of content encodings that indicate
       already-compressed content. When the response already has a
       <code>Content-Encoding</code> header with one of these values, compression
@@ -726,7 +726,7 @@
       used if <strong>compression</strong> is set to <code>on</code> or
       <code>force</code>.</p>
       <p>If not specified, the default values is
-      <code>br,compress,dcb,dcz,deflate,gzip,pack2000-gzip,zstd</code>, which
+      <code>br,compress,dcb,dcz,deflate,gzip,pack200-gzip,zstd</code>, which
       includes all commonly used compression algorithms.</p>
     </attribute>
 
@@ -1369,7 +1369,7 @@
       avoided by providing an explicit list of TLSv1.2 and below ciphers that
       are supported by the configured SSL implementation.</p>
       <p>If not specified, a default (using the OpenSSL notation) of
-      <code>HIGH:!aNULL:!eNULL:!EXPORT:!DES:!RC4:!MD5:!kRSA:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256</code>
+      <code>HIGH:!aNULL:!eNULL:!DES:!RC4:!MD5:!kRSA</code>
       will be used.</p>
       <p>Note that, by default, the order in which ciphers are defined is
       not treated as an order of preference. See

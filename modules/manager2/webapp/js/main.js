@@ -1,25 +1,25 @@
 /*
  * Licensed to the Apache Software Foundation (ASF) under one or more
- * contributor license agreements.  See the NOTICE file distributed with
- * this work for additional information regarding copyright ownership.
- * The ASF licenses this file to You under the Apache License, Version 2.0
- * (the "License"); you may not use this file except in compliance with
- * the License.  You may obtain a copy of the License at
+ *  contributor license agreements.  See the NOTICE file distributed with
+ *  this work for additional information regarding copyright ownership.
+ *  The ASF licenses this file to You under the Apache License, Version 2.0
+ *  (the "License"); you may not use this file except in compliance with
+ *  the License.  You may obtain a copy of the License at
  *
- *     http://www.apache.org/licenses/LICENSE-2.0
+ *      http://www.apache.org/licenses/LICENSE-2.0
  *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
  */
 
-import { appUrl } from './config.js';
-import { get, isAuthError, resetAuthenticationState } from './api.js';
-import { loadMessages, t } from './i18n.js';
-import { register, setNotFound, render, setNavUpdater, navigate } from './router.js';
-import { el, icon, formatDuration, toast, oneAtATime, clearToasts } from './ui.js';
+import { BASE, account, get } from './api.js';
+import { t, loadMessages } from './i18n.js';
+import { leavePage, pageEnd } from './page.js';
+import { register, setNotFound, render, setNavUpdater, mayLeave, navigate } from './router.js';
+import { el, clear, icon, svgPath, toast, formatDuration, focusPlace, focusAgain, menu, marked } from './ui.js';
 import { dashboard } from './pages/dashboard.js';
 import { apps, appDetail } from './pages/apps.js';
 import { hosts } from './pages/hosts.js';
@@ -31,57 +31,72 @@ import { accessLog } from './pages/accesslog.js';
 import { users } from './pages/users.js';
 import { configuration } from './pages/configuration.js';
 
-const NAV_ITEMS = [
-  { route: '/', icon: 'dashboard', labelKey: 'manager2.ui.nav.dashboard' },
-  { route: '/apps', icon: 'apps', labelKey: 'manager2.ui.nav.apps' },
-  { route: '/hosts', icon: 'hosts', labelKey: 'manager2.ui.nav.hosts' },
-  { route: '/configuration', icon: 'config', labelKey: 'manager2.ui.nav.configuration' },
-  { route: '/users', icon: 'users', labelKey: 'manager2.ui.nav.users' },
-  { route: '/monitoring', icon: 'monitoring', labelKey: 'manager2.ui.nav.monitoring' },
-  { route: '/cluster', icon: 'cluster', labelKey: 'manager2.ui.nav.cluster' },
-  { route: '/diagnostics', icon: 'diagnostics', labelKey: 'manager2.ui.nav.diagnostics' },
-  { route: '/logs', icon: 'logs', labelKey: 'manager2.ui.nav.logs' },
-  { route: '/access-log', icon: 'access-log', labelKey: 'manager2.ui.nav.accessLog' },
+// The menu: the pages in groups, by what somebody comes for. The primary ones are in the bar at the bottom of a phone
+// (is the server well, the applications, what went wrong); the others are behind its "More" button. An account that can
+// only look at the status has the pages that show it, and no others.
+const NAV_GROUPS = [
+  {
+    id: 'overview', labelKey: 'manager2.ui.nav.group.overview', items: [
+      { route: '/', icon: 'dashboard', labelKey: 'manager2.ui.nav.dashboard', primary: true, status: true },
+      {
+        route: '/monitoring', icon: 'monitoring', labelKey: 'manager2.ui.nav.monitoring', primary: true, status: true,
+      },
+    ],
+  },
+  {
+    id: 'deployment', labelKey: 'manager2.ui.nav.group.deployment', items: [
+      { route: '/apps', icon: 'apps', labelKey: 'manager2.ui.nav.apps', primary: true },
+      { route: '/hosts', icon: 'hosts', labelKey: 'manager2.ui.nav.hosts' },
+    ],
+  },
+  {
+    id: 'troubleshooting', labelKey: 'manager2.ui.nav.group.troubleshooting', items: [
+      { route: '/logs', icon: 'logs', labelKey: 'manager2.ui.nav.logs', primary: true },
+      { route: '/access-log', icon: 'access-log', labelKey: 'manager2.ui.nav.accessLog' },
+      { route: '/diagnostics', icon: 'diagnostics', labelKey: 'manager2.ui.nav.diagnostics' },
+    ],
+  },
+  {
+    id: 'server', labelKey: 'manager2.ui.nav.group.server', items: [
+      { route: '/configuration', icon: 'config', labelKey: 'manager2.ui.nav.configuration' },
+      { route: '/users', icon: 'users', labelKey: 'manager2.ui.nav.users' },
+      { route: '/cluster', icon: 'cluster', labelKey: 'manager2.ui.nav.cluster', status: true },
+    ],
+  },
 ];
+const NAV_ITEMS = NAV_GROUPS.flatMap((group) => group.items);
 
-function activeRoute(route, path) {
-  return route === '/' ? path === '/' : path === route || path.startsWith(route + '/');
-}
+let serverInfo = null;
 
-function buildNav() {
-  const nav = document.querySelector('.sidenav');
-  for (const item of NAV_ITEMS) {
-    const button = nav.querySelector('[data-nav="' + item.route + '"]');
-    if (!button) continue;
-    const label = t(item.labelKey);
-    button.classList.add('nav-tab-' + item.icon);
-    button.setAttribute('aria-label', label);
-    button.setAttribute('title', label);
-    button.replaceChildren(icon(item.icon, 18), el('span', { class: 'nav-label' }, label));
-    button.addEventListener('click', () => navigate(item.route));
+// ============================ What the user chose ======================
+
+// Kept in the browser. One that blocks its storage forgets the choice, and shows the page all the same.
+
+function chosen(name) {
+  try {
+    return window.localStorage.getItem('manager2.' + name);
+  } catch (e) {
+    return null;
   }
 }
 
-function updateNav(path) {
-  let found = null;
-  document.querySelectorAll('.nav-item').forEach((button) => {
-    const active = activeRoute(button.dataset.nav, path);
-    button.classList.toggle('active', active);
-    if (active) {
-      button.setAttribute('aria-current', 'page');
-      found = button;
+function choose(name, value) {
+  try {
+    if (value === null) {
+      window.localStorage.removeItem('manager2.' + name);
     } else {
-      button.removeAttribute('aria-current');
+      window.localStorage.setItem('manager2.' + name, value);
     }
-  });
-  if (found) {
-    // On phones the bottom bar scrolls horizontally; keep the active
-    // destination visible, especially for deep links to Logs/Access log.
-    const nav = found.closest('.sidenav');
-    if (nav && nav.scrollWidth > nav.clientWidth) {
-      found.scrollIntoView({ block: 'nearest', inline: 'center' });
-    }
+  } catch (e) {
+    // Not kept.
   }
+}
+
+// ============================ Theme ====================================
+
+function applyTheme(theme) {
+  document.documentElement.setAttribute('data-theme', theme);
+  updateThemeIcon();
 }
 
 function currentTheme() {
@@ -89,159 +104,293 @@ function currentTheme() {
 }
 
 function updateThemeIcon() {
-  const button = document.getElementById('theme-toggle');
-  if (!button) return;
-  const dark = currentTheme() === 'dark'
-      || (currentTheme() === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-  button.replaceChildren(icon(dark ? 'sun' : 'moon', 18));
-}
-
-function notifyThemeChange() {
-  updateThemeIcon();
-  document.dispatchEvent(new CustomEvent('manager2:themechange'));
-}
-
-function applyTheme(theme) {
-  document.documentElement.setAttribute('data-theme', theme);
-  notifyThemeChange();
+  const btn = document.getElementById('theme-toggle');
+  const theme = currentTheme();
+  const dark = theme === 'dark'
+      || (theme === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  btn.replaceChildren();
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', '18');
+  svg.setAttribute('height', '18');
+  // The button has its name; the picture in it is for the eye, and was one more picture without a name on every
+  // page for a screen reader.
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', dark ? svgPath('sun') : svgPath('moon'));
+  svg.append(path);
+  btn.append(svg);
 }
 
 function initTheme() {
-  let stored = null;
-  try {
-    stored = localStorage.getItem('manager2.theme');
-  } catch (error) {
-    // The selected theme still works for this document when storage is blocked.
-  }
-  applyTheme(stored === 'light' || stored === 'dark' ? stored : 'auto');
-  const button = document.getElementById('theme-toggle');
-  button.addEventListener('click', () => {
-    const dark = currentTheme() === 'dark'
-        || (currentTheme() !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-    const next = dark ? 'light' : 'dark';
-    try {
-      localStorage.setItem('manager2.theme', next);
-    } catch (error) {
-      // Ignore storage failures; the visual toggle still works.
+  applyTheme(currentTheme());
+  const system = window.matchMedia('(prefers-color-scheme: dark)');
+  document.getElementById('theme-toggle').addEventListener('click', () => {
+    const theme = currentTheme();
+    const next = theme === 'dark' || (theme === 'auto' && system.matches) ? 'light' : 'dark';
+    // Back to what the system has is back to following it: only the choice that differs is kept.
+    if ((next === 'dark') === system.matches) {
+      choose('theme', null);
+      applyTheme('auto');
+    } else {
+      choose('theme', next);
+      applyTheme(next);
     }
-    applyTheme(next);
   });
-  const media = window.matchMedia('(prefers-color-scheme: dark)');
-  if (media.addEventListener) media.addEventListener('change', notifyThemeChange);
-  else if (media.addListener) media.addListener(notifyThemeChange);
+  system.addEventListener('change', updateThemeIcon);
 }
 
-function initLogout() {
-  const button = document.getElementById('logout');
-  const label = button.textContent;
-  button.setAttribute('aria-label', t('manager2.ui.shell.logout'));
-  button.replaceChildren(icon('logout', 18), el('span', { class: 'logout-label' }, label));
-  button.addEventListener('click', oneAtATime(async () => {
-    try {
-      await fetch(appUrl('/logout'), { method: 'POST', credentials: 'same-origin' });
-    } catch (error) {
-      // The redirect below still ends the browser's session where possible.
-    }
-    window.location.href = appUrl('/');
-  }));
+// ============================ Navigation ===============================
+
+function isActive(route, path) {
+  if (route === '/') return path === '/';
+  return path === route || path.startsWith(route + '/');
 }
 
-let uptimeTimer = 0;
-let uptimeUpdate = null;
-
-function startUptimeTimer() {
-  if (uptimeTimer || !uptimeUpdate) return;
-  uptimeTimer = setInterval(() => {
-    if (!document.hidden && uptimeUpdate) uptimeUpdate();
-  }, 1000);
+function navLabel(text) {
+  return el('span', { class: 'nav-label' }, text);
 }
 
-function stopUptimeTimer() {
-  if (!uptimeTimer) return;
-  clearInterval(uptimeTimer);
-  uptimeTimer = 0;
-}
-
-function showServerInfo(info) {
-  const version = document.getElementById('server-version');
-  const status = document.getElementById('server-status');
-  if (info.server && info.server.info) {
-    version.textContent = info.server.info.replace(/^Apache Tomcat /, '');
-    version.title = info.server.info;
+function buildNav() {
+  const nav = document.getElementById('menu');
+  const isUsable = (item) => account.manage || item.status;
+  for (const group of NAV_GROUPS) {
+    const items = group.items.filter(isUsable);
+    if (items.length === 0) continue;
+    const titleId = 'nav-group-' + group.id;
+    nav.append(el('div', { class: 'nav-group', role: 'group', 'aria-labelledby': titleId },
+        el('span', { class: 'nav-group-title', id: titleId }, t(group.labelKey)),
+        items.map((item) => el('a', {
+          class: 'nav-item nav-' + item.icon + (item.primary ? ' nav-primary' : ''),
+          href: BASE + item.route,
+          dataset: { nav: item.route },
+          'aria-label': t(item.labelKey),
+          onclick: (event) => {
+            // A click that asks for a new tab or window is the business of the browser.
+            if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            navigate(item.route);
+          },
+        }, icon(item.icon, 18), navLabel(t(item.labelKey))))));
   }
-  if (!info.runtime || !info.host) return;
-  const answered = Date.now();
-  const uptime = el('span', {});
-  uptimeUpdate = () => {
-    const text = t('manager2.ui.shell.uptime', formatDuration(info.runtime.uptimeMs + Date.now() - answered));
-    if (uptime.textContent !== text) uptime.textContent = text;
-  };
-  uptimeUpdate();
-  stopUptimeTimer();
-  startUptimeTimer();
-  status.replaceChildren(el('span', {}, info.host.name || '-'),
-      el('span', { class: 'text-faint', 'aria-hidden': 'true' }, '·'), uptime);
+
+  const more = el('button', {
+    type: 'button', class: 'nav-item nav-more', 'aria-haspopup': 'menu', 'aria-expanded': 'false',
+    onclick: () => {
+      menu({
+        trigger: more,
+        items: NAV_ITEMS.filter((item) => !item.primary && isUsable(item))
+            .map((item) => ({ label: t(item.labelKey), onClick: () => navigate(item.route) })),
+      });
+    },
+  }, icon('more', 18), navLabel(t('manager2.ui.nav.more')));
+  nav.append(more, buildMenuPin());
+  openUnderPointer(nav);
 }
+
+// The menu is a rail of icons that opens over the page. This button keeps it open next to the page.
+function buildMenuPin() {
+  const shell = document.getElementById('app');
+  let pinned = chosen('menu') === 'pinned';
+  const label = navLabel('');
+  const button = el('button', {
+    type: 'button', class: 'nav-item nav-toggle',
+    onclick: () => {
+      pinned = !pinned;
+      choose('menu', pinned ? 'pinned' : null);
+      show();
+    },
+  }, icon('collapse', 18), label);
+  function show() {
+    shell.classList.toggle('menu-pinned', pinned);
+    label.textContent = pinned ? t('manager2.ui.nav.collapse') : t('manager2.ui.nav.keepOpen');
+  }
+  show();
+  return button;
+}
+
+// Not for a finger: it has no way to leave again, and gets there with the button that keeps the menu open.
+function openUnderPointer(nav) {
+  const show = (open) => nav.classList.toggle('nav-open', open);
+  nav.addEventListener('pointerenter', (event) => { if (event.pointerType !== 'touch') show(true); });
+  nav.addEventListener('pointerleave', () => show(nav.querySelector(':focus-visible') !== null));
+  nav.addEventListener('focusin', (event) => { if (event.target.matches(':focus-visible')) show(true); });
+  nav.addEventListener('focusout', (event) => { if (!nav.contains(event.relatedTarget)) show(false); });
+  // It can lie over what somebody wants to read
+  document.addEventListener('keydown', (event) => { if (event.key === 'Escape') show(false); });
+}
+
+function updateNav(path) {
+  let current = null;
+  document.querySelectorAll('.nav-item[data-nav]').forEach((link) => {
+    const active = isActive(link.dataset.nav, path);
+    link.classList.toggle('active', active);
+    // Said to a screen reader as well: the colour alone says it to the eye only.
+    if (active) {
+      link.setAttribute('aria-current', 'page');
+      current = link;
+    } else {
+      link.removeAttribute('aria-current');
+    }
+  });
+  // On a phone, a page that is not in the bar is behind the "More" button.
+  document.querySelector('.nav-more')
+      .classList.toggle('active', current !== null && !current.classList.contains('nav-primary'));
+}
+
+// ============================ Routing ==================================
+
+// Start a navigation: the page that is shown is over, and the next one gets an empty view.
+// Every navigation gets a view element of its own: a copy of the current one,
+// without its content. A handler of an earlier navigation that is still at
+// work keeps the element it was given, which is no longer part of the page,
+// so whatever it still adds or replaces is not shown.
+function nextView() {
+  leavePage();
+  const previous = document.getElementById('view');
+  const container = previous.cloneNode(false);
+  previous.replaceWith(container);
+  return container;
+}
+
+// The address of the page that is shown.
+let shownPath = null;
+
+// The title of the browser tab says which page is shown, in the form the login page and the error pages have
+// ("Log in \u00b7 Tomcat Manager"): it was "Tomcat Manager" on every page, so that tabs and the history of the
+// browser could not be told apart, and a screen reader, which reads the title first, said the same for all of them.
+// The page is called what its own heading calls it.
+function titlePage(container, fallback) {
+  const heading = container.querySelector('h1');
+  const name = heading && heading.textContent.trim() ? heading.textContent.trim() : fallback;
+  document.title = name
+      ? t('manager2.ui.shell.title', name, t('manager2.ui.brand.name'))
+      : t('manager2.ui.brand.name');
+}
+
+function pageRoute(pattern, handler) {
+  register(pattern, async (params, path) => {
+    // A page is drawn again after an action on it (an application was stopped, for example). The keyboard keeps
+    // the place it had: put on the page as a whole, as it is after going to another page, it was back at the start
+    // after every action.
+    const place = path === shownPath ? focusPlace(document.getElementById('view')) : null;
+    const container = nextView();
+    shownPath = path;
+    const end = pageEnd();
+    container.append(el('div', { class: 'spinner', role: 'status', 'aria-label': t('manager2.ui.common.loading') }));
+    try {
+      clear(container);
+      await handler(container, params, path);
+      if (end.aborted) return;
+    } catch (err) {
+      if (end.aborted) return;
+      clear(container);
+      container.append(el('div', { class: 'card' },
+          el('h3', {}, t('manager2.ui.common.errorTitle')),
+          el('p', { style: 'color:var(--text-soft);' }, marked(err.message))));
+    }
+    const nav = document.querySelector('.nav-item[data-nav="' + NAV_ITEMS.map((item) => item.route)
+        .filter((route) => isActive(route, path)).pop() + '"]');
+    titlePage(container, nav ? nav.getAttribute('aria-label') : null);
+    if (!focusAgain(container, place)) {
+      container.focus({ preventScroll: true });
+    }
+  });
+}
+
+// ============================ Boot =====================================
 
 async function boot() {
-  // The locale bundle and server identity are independent; request them in
-  // parallel so a slow connection does not serialize two round trips before
-  // the shell appears.
-  const messagesLoaded = loadMessages();
-  resetAuthenticationState();
-  let info = null;
-  let infoError = null;
-  const infoLoaded = get('/api/info').then((value) => {
-    info = value;
-  }).catch((error) => {
-    infoError = error;
-  });
-
-  await messagesLoaded;
+  await loadMessages();
   initTheme();
-  buildNav();
   setNavUpdater(updateNav);
-  initLogout();
 
-  register('/', dashboard);
-  register('/apps', apps);
-  register('/apps/{host}/{path}', appDetail);
-  register('/hosts', hosts);
-  register('/configuration', configuration);
-  register('/monitoring', monitoring);
-  register('/cluster', cluster);
-  register('/diagnostics', diagnostics);
-  register('/logs', logs);
-  register('/access-log', accessLog);
-  register('/users', users);
+  // Rebuild the logout button as icon + label: on narrow screens the label
+  // is hidden and the icon takes its place (see the CSS).
+  const logoutBtn = document.getElementById('logout');
+  logoutBtn.setAttribute('aria-label', t('manager2.ui.shell.logout'));
+  const logoutLabel = document.createElement('span');
+  logoutLabel.className = 'logout-label';
+  logoutLabel.textContent = logoutBtn.textContent;
+  logoutBtn.textContent = '';
+  logoutBtn.append(icon('logout', 18), logoutLabel);
 
-  setNotFound((container, path) => {
-    container.replaceChildren(el('div', { class: 'card empty' },
-        el('h1', {}, t('manager2.ui.error.404.heading')),
-        el('p', { class: 'muted' }, t('manager2.ui.common.notFoundPath', path))));
-  });
-
+  // A page that the browser brings back from its memory (Back, after a logout for example) is shown as it was,
+  // with what was on it, and the server is not asked. Asking for the page again lets the server decide: it shows
+  // the page to who is signed in, and the login to who is not.
   window.addEventListener('pageshow', (event) => {
-    if (event.persisted) window.location.reload();
-  });
-  window.addEventListener('pagehide', () => {
-    clearToasts();
-    stopUptimeTimer();
-  });
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) stopUptimeTimer();
-    else {
-      if (uptimeUpdate) uptimeUpdate();
-      startUptimeTimer();
+    if (event.persisted) {
+      window.location.reload();
     }
   });
 
-  await infoLoaded;
-  if (infoError) {
-    if (isAuthError(infoError)) return;
-    toast(infoError.message || String(infoError), 'error');
+  document.getElementById('logout').addEventListener('click', async () => {
+    if (!(await mayLeave())) return;
+    leavePage();
+    try {
+      await fetch(BASE + '/logout', { method: 'POST', credentials: 'same-origin' });
+    } catch (e) {
+      // ignore; the redirect below ends the session on the server anyway
+    }
+    window.location.href = BASE + '/';
+  });
+
+  pageRoute('/', dashboard);
+  pageRoute('/apps', apps);
+  pageRoute('/apps/{host}/{path}', appDetail);
+  pageRoute('/hosts', hosts);
+  pageRoute('/configuration', configuration);
+  pageRoute('/monitoring', monitoring);
+  pageRoute('/cluster', cluster);
+  pageRoute('/diagnostics', diagnostics);
+  pageRoute('/logs', logs);
+  pageRoute('/access-log', accessLog);
+  pageRoute('/users', users);
+
+  setNotFound((path) => {
+    const container = nextView();
+    shownPath = path;
+    container.append(el('div', { class: 'card empty' },
+        el('p', {}, t('manager2.ui.common.notFoundPath', path))));
+    titlePage(container, t('manager2.ui.error.404.heading'));
+    container.focus({ preventScroll: true });
+  });
+
+  try {
+    serverInfo = await get('/api/info');
+  } catch (err) {
+    // api() already redirected to the login page on 401/redirect
+    return;
   }
-  if (info) showServerInfo(info);
+  account.manage = serverInfo.manage;
+  buildNav();
+
+  const version = document.getElementById('server-version');
+  const status = document.getElementById('server-status');
+  if (serverInfo.server && serverInfo.server.info) {
+    version.textContent = serverInfo.server.info.replace(/^Apache Tomcat /, '');
+    version.title = serverInfo.server.info;
+  }
+  if (serverInfo.runtime && serverInfo.host) {
+    // The server said how long it has been up when the page was loaded. The time goes on, and the bar with it: it
+    // showed the figure of that moment for as long as the page stayed open.
+    const answered = Date.now();
+    const uptime = el('span', {});
+    const showUptime = () => {
+      const text = t('manager2.ui.shell.uptime',
+          formatDuration(serverInfo.runtime.uptimeMs + (Date.now() - answered)));
+      if (uptime.textContent !== text) {
+        uptime.textContent = text;
+      }
+    };
+    showUptime();
+    window.setInterval(showUptime, 1000);
+    status.append(
+        el('span', {}, serverInfo.host.name),
+        el('span', { style: 'color:var(--text-faint);' }, '·'),
+        uptime);
+  }
+
   document.getElementById('app').hidden = false;
   await render();
 }

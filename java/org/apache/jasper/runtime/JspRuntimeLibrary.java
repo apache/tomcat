@@ -420,7 +420,7 @@ public class JspRuntimeLibrary {
                     }
                     Class<?> t = type.getComponentType();
                     String[] values = request.getParameterValues(param);
-                    if (values == null) {
+                    if (values == null || isAllEmpty(values)) {
                         return;
                     }
                     if (t.equals(String.class)) {
@@ -452,6 +452,16 @@ public class JspRuntimeLibrary {
                         type.getName(), bean.getClass().getName()));
             }
         }
+    }
+
+
+    private static boolean isAllEmpty(String[] values) {
+        for (String value : values) {
+            if (value != null && !value.isEmpty()) {
+                return false;
+            }
+        }
+        return true;
     }
 
 
@@ -1260,6 +1270,24 @@ public class JspRuntimeLibrary {
     }
 
     /**
+     * This method parallels the logic of {@code SetSupport.doEndTag()} for a tag with no scope specified.
+     *
+     * @param pageContext pageContext
+     * @param var         name of the variable
+     * @param value       value to store
+     */
+    public static void nonstandardSetTag(jakarta.servlet.jsp.PageContext pageContext, String var, Object value) {
+        if (value == null) {
+            // matches SetTag and removes the key from all scopes
+            clearVariable(pageContext, var);
+            pageContext.removeAttribute(var);
+        } else {
+            nonstandardSetTag(pageContext, var, value, PageContext.PAGE_SCOPE);
+        }
+    }
+
+
+    /**
      * This method parallels the logic of {@code SetSupport.doEndTag()}.
      *
      * @param pageContext pageContext
@@ -1271,17 +1299,23 @@ public class JspRuntimeLibrary {
             int scope) {
         if (value == null) {
             // matches SetTag and removes the key from the specified scope
+            clearVariable(pageContext, var);
             pageContext.removeAttribute(var, scope);
         } else {
             if (scope == PageContext.PAGE_SCOPE) {
                 // matches SetTag and cleans up the VariableMapper
-                VariableMapper vm = pageContext.getELContext().getVariableMapper();
-                if (vm != null) {
-                    vm.setVariable(var, null);
-                }
+                clearVariable(pageContext, var);
             }
             // does the all-important set of the correct scope
             pageContext.setAttribute(var, value, scope);
+        }
+    }
+
+
+    private static void clearVariable(jakarta.servlet.jsp.PageContext pageContext, String var) {
+        VariableMapper vm = pageContext.getELContext().getVariableMapper();
+        if (vm != null && vm.resolveVariable(var) != null) {
+            vm.setVariable(var, null);
         }
     }
 }

@@ -28,6 +28,7 @@ import org.junit.Assert;
 import org.junit.Test;
 
 import org.apache.catalina.Context;
+import org.apache.catalina.Engine;
 import org.apache.catalina.Host;
 import org.apache.catalina.LifecycleState;
 import org.apache.catalina.core.StandardContext;
@@ -488,6 +489,48 @@ public class TestManager2ConfigTree extends Manager2ConfigTestBase {
      * An alias that was "added" to a second host was therefore shown there without ever leading to it, and removing
      * it took the name away from the host that had it.
      */
+    /*
+     * As on the Hosts page: a name that no request can ask for is no name of a host. Any text was taken as the name of
+     * a host, and nearly any as an alias.
+     */
+    @Test
+    public void testNameOfAHostIsOneThatARequestCanHave() throws Exception {
+        setup();
+        Engine engine = getTomcatInstance().getEngine();
+        Host localhost = getTomcatInstance().getHost();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        String localhostId = hostIdOf(selfContextId(fetchTree(client)));
+        String engineId = localhostId.substring(0, localhostId.lastIndexOf("/host/"));
+        String add = "{\"parent\":\"" + engineId + "\",\"type\":\"host\",\"name\":\"";
+
+        for (String name : new String[] { "http://name.test", "name.test:8080", "my name.test", "name.test/shop", "",
+                ".", "..", "name..test", "-name.test" }) {
+            addAlias(client, token, localhostId, name, 400);
+            Assert.assertEquals("INVALID_NAME", parseObject(client.getResponseBody()).get("error"));
+            request(client, "POST", MANAGER2 + "/api/config/child", token, add + name + "\"}", 400);
+            Assert.assertEquals("INVALID_NAME", parseObject(client.getResponseBody()).get("error"));
+            Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("such as shop.example.com"));
+            // (An empty text in a list is left out.)
+            request(client, "POST", MANAGER2 + "/api/config/child", token,
+                    add + "name.test\",\"aliases\":[\"" + (name.isEmpty() ? "*" : name) + "\"]}", 400);
+            Assert.assertEquals("INVALID_NAME", parseObject(client.getResponseBody()).get("error"));
+        }
+        // All the names of a domain are an alias, and not a name.
+        request(client, "POST", MANAGER2 + "/api/config/child", token, add + "*.name.test\"}", 400);
+        Assert.assertEquals(0, localhost.findAliases().length);
+        Assert.assertEquals(1, engine.findChildren().length);
+        addAlias(client, token, localhostId, "*.name.test", 200);
+        Assert.assertEquals(List.of("*.name.test"), List.of(localhost.findAliases()));
+
+        client.disconnect();
+    }
+
+
     @Test
     public void testAliasIsANameOfOneHost() throws Exception {
         setup();
@@ -937,6 +980,70 @@ public class TestManager2ConfigTree extends Manager2ConfigTestBase {
                     "{\"id\":\"" + id + "\",\"op\":\"stop\"}", 404);
             Assert.assertEquals(id, "NOT_FOUND", parseObject(client.getResponseBody()).get("error"));
         }
+
+        client.disconnect();
+    }
+
+
+    /*
+     * The page leaves out what Tomcat adds to a component by itself, and has to be told which listeners these are. One
+     * that was configured is not among them.
+     */
+    @Test
+    public void testListenersThatTomcatAddsItself() throws Exception {
+        setup();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        String contextId = selfContextId(fetchTree(client));
+        request(client, "POST", MANAGER2 + "/api/config/child", token, "{\"parent\":\"" + contextId +
+                "\",\"type\":\"listener\"," +
+                "\"className\":\"org.apache.catalina.core.JreMemoryLeakPreventionListener\"}", 200);
+
+        Map<String, Object> context = findChildById(fetchTree(client), contextId);
+        Assert.assertNull(findChild(context, "listener", "JreMemoryLeakPreventionListener").get("internal"));
+        Assert.assertEquals(Boolean.TRUE, findChild(context, "listener", "MapperListener").get("internal"));
+
+        client.disconnect();
+    }
+
+
+    /*
+     * Many parts are found by their position, which is that of another part after one before it was removed. The mark of
+     * a part stays the same, and the tree has it as well, so that the page can follow a part.
+     */
+    @Test
+    public void testMarksFollowTheParts() throws Exception {
+        setup();
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        String hostId = hostIdOf(selfContextId(fetchTree(client)));
+        for (String child : new String[] { "\"type\":\"alias\",\"alias\":\"one.test\"",
+                "\"type\":\"alias\",\"alias\":\"two.test\"",
+                "\"type\":\"valve\",\"className\":\"org.apache.catalina.valves.RemoteIpValve\"",
+                "\"type\":\"valve\",\"className\":\"org.apache.catalina.valves.StuckThreadDetectionValve\"" }) {
+            request(client, "POST", MANAGER2 + "/api/config/child", token,
+                    "{\"parent\":\"" + hostId + "\"," + child + "}", 200);
+        }
+        Map<String, Object> tree = fetchTree(client);
+        Assert.assertTrue(checkMarks(client, tree) > 20);
+
+        Map<String, Object> host = findChildById(tree, hostId);
+        Assert.assertNotEquals(findChild(host, "alias", "one.test").get("ref"),
+                findChild(host, "alias", "two.test").get("ref"));
+        Map<String, Object> second = findChild(host, "valve", "StuckThreadDetectionValve");
+        remove(client, token, (String) findChild(host, "valve", "RemoteIpValve").get("id"), 200);
+        Map<String, Object> moved =
+                findChild(findChildById(fetchTree(client), hostId), "valve", "StuckThreadDetectionValve");
+        Assert.assertNotEquals(second.get("id"), moved.get("id"));
+        Assert.assertEquals(second.get("ref"), moved.get("ref"));
 
         client.disconnect();
     }

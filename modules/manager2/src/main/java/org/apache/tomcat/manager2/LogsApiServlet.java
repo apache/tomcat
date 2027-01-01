@@ -27,6 +27,8 @@ import java.nio.file.Files;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -34,6 +36,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.function.Predicate;
+import java.util.logging.Level;
 import java.util.regex.Pattern;
 
 import jakarta.servlet.ServletException;
@@ -103,14 +106,34 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
     private static final Pattern SAFE_NAME = Pattern.compile("[A-Za-z0-9._-]+");
 
     /**
-     * What the status filter of the access log takes: a status ({@code 404}) or the hundred it is in ({@code 4xx}).
+     * What the status filter of the access log takes for the requests that went wrong: a status of 400 or higher.
+     */
+    private static final String STATUS_ERRORS = "errors";
+
+    /**
+     * What the status filter of the access log takes otherwise: a status ({@code 404}) or the hundred it is in
+     * ({@code 4xx}).
      */
     private static final Pattern STATUS_FILTER = Pattern.compile("[1-5][0-9][0-9]|[1-5][xX][xX]");
 
     /**
-     * The canonical order of the log levels in the level counts.
+     * The field of a record that says where in the file it begins, in bytes. A log is only added to, so the place of
+     * a record stays the same while the file grows, which its number among those that are read does not.
      */
-    private static final String[] LEVEL_ORDER = { "SEVERE", "WARNING", "INFO", "CONFIG", "FINE", "FINER", "FINEST" };
+    private static final String POSITION = "position";
+
+    /**
+     * How severe a level is, by the names a log can have for it: its own, and the one in the language of the JVM, which
+     * is what the formatters write.
+     */
+    private static final Map<String, Integer> SEVERITIES = new HashMap<>();
+    static {
+        for (Level level : new Level[] { Level.SEVERE, Level.WARNING, Level.INFO, Level.CONFIG, Level.FINE, Level.FINER,
+                Level.FINEST }) {
+            SEVERITIES.put(level.getName().toUpperCase(Locale.ROOT), Integer.valueOf(level.intValue()));
+            SEVERITIES.put(level.getLocalizedName().toUpperCase(Locale.ROOT), Integer.valueOf(level.intValue()));
+        }
+    }
 
 
     private transient Wrapper wrapper = null;
@@ -238,7 +261,7 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
         // A status filter that is none is said to be none. It matched no record, and the answer was an empty list:
         // "4XX" or "40" looked like a log without such requests.
         String status = param(request, "status");
-        if (access && status != null && !STATUS_FILTER.matcher(status).matches()) {
+        if (access && status != null && !STATUS_ERRORS.equals(status) && !STATUS_FILTER.matcher(status).matches()) {
             Api.error(response, HttpServletResponse.SC_BAD_REQUEST, "INVALID_FILTER",
                     Strings.sm().getString("manager2.logsStatusFilter", status));
             return;
@@ -251,6 +274,8 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
             lines = DEFAULT_LINES;
         }
         lines = Math.max(1, Math.min(MAX_LINES, lines));
+        Long before = position(request, "before");
+        Long around = position(request, "around");
 
         // The part of the file that is read is held once, as its bytes. A line becomes text when it is its turn, and
         // of the records only the most recent ones that were asked for are kept (see Lines and Window).
@@ -259,11 +284,18 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
 
         Map<String, Object> payload;
         if (access) {
-            payload = readAccessLog(file, rawLines, lines, truncated, param(request, "method"), status,
-                    param(request, "user"), param(request, "session"), param(request, "search"));
+            String method = param(request, "method");
+            String user = param(request, "user");
+            String session = param(request, "session");
+            String search = param(request, "search");
+            Window window = new Window(lines, before, around,
+                    record -> matches(record, method, status, user, session, search));
+            payload = readAccessLog(file, rawLines, window, truncated, !"false".equals(param(request, "own")));
         } else {
-            payload = readServerLog(file, rawLines, lines, truncated, param(request, "level"),
-                    param(request, "search"));
+            String level = param(request, "level");
+            String search = param(request, "search");
+            Window window = new Window(lines, before, around, record -> matches(record, level, search));
+            payload = readServerLog(file, rawLines, window, truncated);
         }
         Api.json(response, payload);
     }
@@ -390,16 +422,16 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
     }
 
 
-    private Map<String, Object> readServerLog(File file, Lines rawLines, int lines, boolean truncated, String level,
-            String search) {
+    private Map<String, Object> readServerLog(File file, Lines rawLines, Window window, boolean truncated) {
 
         String format = detectFormat(file);
         // A record goes to the window when the next one begins: until then, lines can still be added to it.
-        Window window = new Window(lines, record -> matches(record, level, search));
         Map<String, Integer> levels = new LinkedHashMap<>();
         Map<String, Object> previous = null;
         Continuation continuation = null;
-        for (String line : rawLines) {
+        Lines.Cursor cursor = rawLines.iterator();
+        while (cursor.hasNext()) {
+            String line = cursor.next();
             Map<String, Object> record = LogParser.parseLogLine(line, "json".equals(format));
             if (record == null) {
                 // Continuation line of a stack trace (plain format) or an
@@ -417,6 +449,7 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
                     }
                     record = new LinkedHashMap<>();
                     record.put("raw", line);
+                    record.put(POSITION, Long.valueOf(cursor.position()));
                     previous = record;
                     continue;
                 }
@@ -437,6 +470,7 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
             if (previous != null) {
                 window.add(previous);
             }
+            record.put(POSITION, Long.valueOf(cursor.position()));
             previous = record;
         }
         if (continuation != null) {
@@ -446,21 +480,14 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
             window.add(previous);
         }
 
-        for (String levelName : LEVEL_ORDER) {
-            Integer count = levels.remove(levelName);
-            if (count != null) {
-                levels.put(levelName, count);
-            }
-        }
-
-
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("name", file.getName());
         payload.put("format", format);
         payload.put("fields", List.of("time", "level", "thread", "source", "message"));
-        payload.put("levels", levels);
+        payload.put("levels", levelCounts(levels));
         payload.put("total", Long.valueOf(window.total()));
         payload.put("matched", Long.valueOf(window.matched()));
+        payload.put("older", Long.valueOf(window.older()));
         payload.put("readBytes", Long.valueOf(rawLines.byteCount()));
         payload.put("totalBytes", Long.valueOf(file.length()));
         payload.put("truncated", Boolean.valueOf(truncated));
@@ -469,11 +496,64 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
     }
 
 
+    /**
+     * The levels of the messages of a log, the most severe first.
+     *
+     * @param counts how many messages have each level
+     *
+     * @return for each level its {@code name}, the {@code count} of its messages, how severe it is ({@code value}, the
+     *             number of the level in {@code java.util.logging}: the name can be in any language) and in
+     *             {@code atLeast} the count of the messages that the level filter finds with it, those of the level and
+     *             of the more severe ones. A level that is none of {@code java.util.logging} has neither of the two and
+     *             comes last
+     */
+    private static List<Map<String, Object>> levelCounts(Map<String, Integer> counts) {
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Map.Entry<String, Integer> entry : counts.entrySet()) {
+            Map<String, Object> level = new LinkedHashMap<>();
+            level.put("name", entry.getKey());
+            level.put("count", entry.getValue());
+            Integer severity = severity(entry.getKey());
+            if (severity != null) {
+                int atLeast = 0;
+                for (Map.Entry<String, Integer> other : counts.entrySet()) {
+                    Integer otherSeverity = severity(other.getKey());
+                    if (otherSeverity != null && otherSeverity.intValue() >= severity.intValue()) {
+                        atLeast += other.getValue().intValue();
+                    }
+                }
+                level.put("value", severity);
+                level.put("atLeast", Integer.valueOf(atLeast));
+            }
+            result.add(level);
+        }
+        result.sort(Comparator.comparing(level -> severity((String) level.get("name")),
+                Comparator.nullsFirst(Comparator.<Integer>naturalOrder()).reversed()));
+        return result;
+    }
+
+
+    /**
+     * How severe a level is.
+     *
+     * @param level the name of the level in the log
+     *
+     * @return its number in {@code java.util.logging}, or {@code null} when it is none of the levels known there
+     */
+    private static Integer severity(String level) {
+        return SEVERITIES.get(level.toUpperCase(Locale.ROOT));
+    }
+
+
     // ---------------------------------------------------------- Access logs
 
 
-    private Map<String, Object> readAccessLog(File file, Lines rawLines, int lines, boolean truncated, String method,
-            String status, String user, String session, String search) {
+    /**
+     * @param withOwn whether the requests to this web application are among the records. Its pages ask the server
+     *                    every few seconds, and on a server with little to do there is hardly anything else in the log
+     */
+    private Map<String, Object> readAccessLog(File file, Lines rawLines, Window window, boolean truncated,
+            boolean withOwn) {
 
         String format = detectFormat(file);
         LogParser.AccessParser parser = null;
@@ -506,14 +586,16 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
             }
         }
 
-        Window window = new Window(lines, record -> matches(record, method, status, user, session, search));
         Map<String, Integer> statusClasses = new LinkedHashMap<>();
         for (String bucket : new String[] { "1xx", "2xx", "3xx", "4xx", "5xx", "other" }) {
             statusClasses.put(bucket, 0);
         }
         Map<String, Integer> methodCounts = new LinkedHashMap<>();
         long unparsed = 0;
-        for (String line : rawLines) {
+        long own = 0;
+        Lines.Cursor cursor = rawLines.iterator();
+        while (cursor.hasNext()) {
+            String line = cursor.next();
             // A line is JSON when it can be read as JSON, whatever the other lines of the file are, and any other
             // line is read with the pattern.
             Map<String, Object> record = LogParser.parseJsonAccessLine(line);
@@ -530,6 +612,13 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
                 record.put("raw", line);
                 unparsed++;
             }
+            if (isOwnRequest(record)) {
+                own++;
+                if (!withOwn) {
+                    continue;
+                }
+            }
+            record.put(POSITION, Long.valueOf(cursor.position()));
             Object statusCode = record.get("statusCode");
             if (statusCode instanceof Number n) {
                 int value = n.intValue();
@@ -549,10 +638,10 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
             pattern = null;
             problem = null;
         }
-        if (problem == null && pattern != null && unparsed > 0 && unparsed == window.total()) {
-            problem = Strings.sm().getString("manager2.accessPatternMismatch", pattern);
+        if (problem == null && unparsed > 0 && unparsed == window.total() + (withOwn ? 0 : own)) {
+            problem = pattern == null ? Strings.sm().getString("manager2.accessPatternUnknown") :
+                    Strings.sm().getString("manager2.accessPatternMismatch", pattern);
         }
-
 
         List<Map<String, Object>> methods = new ArrayList<>();
         methodCounts.entrySet().stream().sorted((a, b) -> b.getValue() - a.getValue()).limit(20).forEach(entry -> {
@@ -572,7 +661,9 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
         payload.put("methods", methods);
         payload.put("total", Long.valueOf(window.total()));
         payload.put("unparsed", Long.valueOf(unparsed));
+        payload.put("own", Long.valueOf(own));
         payload.put("matched", Long.valueOf(window.matched()));
+        payload.put("older", Long.valueOf(window.older()));
         payload.put("readBytes", Long.valueOf(rawLines.byteCount()));
         payload.put("totalBytes", Long.valueOf(file.length()));
         payload.put("truncated", Boolean.valueOf(truncated));
@@ -581,17 +672,38 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
     }
 
 
+    /**
+     * Whether a request of the access log was one to this web application.
+     */
+    private boolean isOwnRequest(Map<String, Object> record) {
+        String own = context == null ? "" : context.getPath();
+        // At the root of the host every path would begin like that
+        return !own.isEmpty() && record.get("path") instanceof String path &&
+                (path.equals(own) || path.startsWith(own + "/"));
+    }
+
+
     // -------------------------------------------------------------- Filters
 
 
     private static boolean matches(Map<String, Object> record, String level, String search) {
         if (level != null && !level.isEmpty()) {
-            Object recordLevel = record.get("level");
-            if (!(recordLevel instanceof String l) || !l.equalsIgnoreCase(level)) {
+            if (!(record.get("level") instanceof String l) || !l.equalsIgnoreCase(level) && !isAbove(l, level)) {
                 return false;
             }
         }
         return search == null || search.isEmpty() || containsSearch(record, search);
+    }
+
+
+    /**
+     * Whether a level is at least as severe as another one. Of a level that is none of {@code java.util.logging}
+     * nobody can tell.
+     */
+    private static boolean isAbove(String level, String other) {
+        Integer severity = severity(level);
+        Integer otherSeverity = severity(other);
+        return severity != null && otherSeverity != null && severity.intValue() >= otherSeverity.intValue();
     }
 
 
@@ -622,6 +734,9 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
             return false;
         }
         int status = n.intValue();
+        if (STATUS_ERRORS.equals(wanted)) {
+            return status >= 400;
+        }
         if (!STATUS_FILTER.matcher(wanted).matches()) {
             return false;
         }
@@ -654,6 +769,10 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
         String needle = wanted.toLowerCase(Locale.ROOT);
         for (Map.Entry<String, Object> entry : record.entrySet()) {
             Object value = entry.getValue();
+            if (POSITION.equals(entry.getKey())) {
+                // Not in the log: a search for 404 would find the record that begins at 114040
+                continue;
+            }
             if (value instanceof String s) {
                 if (s.toLowerCase(Locale.ROOT).contains(needle)) {
                     return true;
@@ -675,6 +794,30 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
 
 
     // ------------------------------------------------------------- Helpers
+
+
+    /**
+     * The most recent server log whose name starts with a prefix, as {@link #list} would list it.
+     *
+     * @param prefix the start of the name
+     *
+     * @return the name of the file, or {@code null} when there is none
+     */
+    static String newestLog(String prefix) {
+        File dir = logsDirectory();
+        File[] children = dir == null ? null : dir.listFiles();
+        File newest = null;
+        if (children != null) {
+            for (File file : children) {
+                String name = file.getName();
+                if (name.startsWith(prefix) && isLogName(name, false) && resolveLogFile(dir, name) != null &&
+                        (newest == null || file.lastModified() > newest.lastModified())) {
+                    newest = file;
+                }
+            }
+        }
+        return newest == null ? null : newest.getName();
+    }
 
 
     /**
@@ -770,14 +913,14 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
                 raf.readFully(buffer);
             }
             if (offset == 0) {
-                return new Lines(buffer, 0);
+                return new Lines(buffer, 0, 0);
             }
             // The part begins in the middle of a line: the lines begin after it.
             int i = 0;
             while (i < buffer.length && buffer[i] != '\n') {
                 i++;
             }
-            return new Lines(buffer, Math.min(buffer.length, i + 1));
+            return new Lines(buffer, Math.min(buffer.length, i + 1), offset);
         }
     }
 
@@ -791,10 +934,17 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
 
         private final byte[] data;
         private final int from;
+        private final long offset;
 
-        Lines(byte[] data, int from) {
+        /**
+         * @param data   the part of the file
+         * @param from   where the first line begins in it
+         * @param offset where the part begins in the file
+         */
+        Lines(byte[] data, int from, long offset) {
             this.data = data;
             this.from = from;
+            this.offset = offset;
         }
 
         /**
@@ -832,62 +982,92 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
         }
 
         @Override
-        public Iterator<String> iterator() {
-            return new Iterator<>() {
+        public Cursor iterator() {
+            return new Cursor();
+        }
 
-                private int position = from;
-                private String next = advance();
 
-                private String advance() {
-                    while (position < data.length) {
-                        int start = position;
-                        int end = start;
-                        while (end < data.length && data[end] != '\n') {
-                            end++;
-                        }
-                        position = end + 1;
-                        String line = text(start, end);
-                        if (line != null) {
-                            return line;
-                        }
+        /**
+         * Goes from line to line, and knows where in the file each of them begins.
+         */
+        final class Cursor implements Iterator<String> {
+
+            private int end = from - 1;
+            private int nextStart;
+            private int start;
+            private String next = advance();
+
+            private String advance() {
+                while (end + 1 < data.length) {
+                    nextStart = end + 1;
+                    end = nextStart;
+                    while (end < data.length && data[end] != '\n') {
+                        end++;
                     }
-                    return null;
-                }
-
-                @Override
-                public boolean hasNext() {
-                    return next != null;
-                }
-
-                @Override
-                public String next() {
-                    if (next == null) {
-                        throw new NoSuchElementException();
+                    String line = text(nextStart, end);
+                    if (line != null) {
+                        return line;
                     }
-                    String line = next;
-                    next = advance();
-                    return line;
                 }
-            };
+                return null;
+            }
+
+            @Override
+            public boolean hasNext() {
+                return next != null;
+            }
+
+            @Override
+            public String next() {
+                if (next == null) {
+                    throw new NoSuchElementException();
+                }
+                String line = next;
+                start = nextStart;
+                next = advance();
+                return line;
+            }
+
+            /**
+             * @return where in the file the line begins that {@link #next()} returned last
+             */
+            long position() {
+                return offset + start;
+            }
         }
     }
 
 
     /**
      * What a request wants of the records of a file: how many there are, how many of them it asked for, and the most
-     * recent of those. A record that is not among them is let go as soon as it is counted, so that a request holds
-     * as many records as it shows and not as many as the file has.
+     * recent of those, or the most recent before a place in the file, or the ones around a place. A record that is not
+     * among them is let go as soon as it is counted, so that a request holds as many records as it shows and not as
+     * many as the file has.
      */
     static final class Window {
 
         private final int limit;
+        private final Long before;
+        private final Long around;
         private final Predicate<Map<String, Object>> wanted;
         private final ArrayDeque<Map<String, Object>> kept = new ArrayDeque<>();
         private long total = 0;
         private long matched = 0;
+        private long older = 0;
+        // How many of the kept records come after the one they are around, or -1 as long as that one has not come
+        private int later = -1;
+        private boolean complete = false;
 
-        Window(int limit, Predicate<Map<String, Object>> wanted) {
+        /**
+         * @param limit  how many records are kept
+         * @param before keep the most recent that begin before this place of the file, or {@code null}
+         * @param around keep the record that begins at this place and as many before it as after it, or {@code null}
+         * @param wanted which records are asked for
+         */
+        Window(int limit, Long before, Long around, Predicate<Map<String, Object>> wanted) {
             this.limit = limit;
+            this.before = before;
+            this.around = around;
             this.wanted = wanted;
         }
 
@@ -902,10 +1082,23 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
                 return;
             }
             matched++;
+            if (before != null && record.get(POSITION) instanceof Long position && position.compareTo(before) >= 0) {
+                complete = true;
+            }
+            if (complete) {
+                return;
+            }
             kept.addLast(record);
             if (kept.size() > limit) {
                 kept.removeFirst();
+                older++;
             }
+            if (later >= 0) {
+                later++;
+            } else if (around != null && around.equals(record.get(POSITION))) {
+                later = 0;
+            }
+            complete = later >= limit / 2;
         }
 
         long total() {
@@ -914,6 +1107,13 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
 
         long matched() {
             return matched;
+        }
+
+        /**
+         * @return how many of the records that were asked for are older than the ones that are kept
+         */
+        long older() {
+            return older;
         }
 
         /**
@@ -1082,6 +1282,20 @@ public class LogsApiServlet extends HttpServlet implements ContainerServlet {
             }
         }
         return null;
+    }
+
+
+    /**
+     * A place in the file that a request names.
+     *
+     * @return the place, or {@code null} when the request names none
+     */
+    private static Long position(HttpServletRequest request, String name) {
+        try {
+            return Long.valueOf(request.getParameter(name));
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
 

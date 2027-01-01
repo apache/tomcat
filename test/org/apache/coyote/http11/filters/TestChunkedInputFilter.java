@@ -171,6 +171,64 @@ public class TestChunkedInputFilter extends TomcatBaseTest {
 
 
     @Test
+    public void testTrailerFieldNamesAreLowerCase() throws Exception {
+        doTestTrailerFieldNames("X-Trailer1: TestValue1" + CRLF + "X-TRAILER2: TestValue2" + CRLF,
+                "nullnull7TestValue1TestValue2");
+    }
+
+
+    @Test
+    public void testTrailerFieldNamesDifferingInCaseAreMerged() throws Exception {
+        doTestTrailerFieldNames("X-Trailer1: a" + CRLF + "x-trailer1: b" + CRLF, "nullnull7a,bnull");
+    }
+
+
+    private void doTestTrailerFieldNames(String trailers, String expectedBody) throws Exception {
+        // Setup Tomcat instance
+        Tomcat tomcat = getTomcatInstance();
+
+        // No file system docBase required
+        Context ctx = getProgrammaticRootContext();
+
+        // Configure allowed trailer headers
+        Assert.assertTrue(tomcat.getConnector().setProperty("allowedTrailerHeaders", "x-trailer1,x-trailer2"));
+
+        EchoHeaderServlet servlet = new EchoHeaderServlet(true);
+        Tomcat.addServlet(ctx, "servlet", servlet);
+        ctx.addServletMapping("/", "servlet");
+
+        tomcat.start();
+
+        // @formatter:off
+        String[] request = new String[] {
+                "POST /echo-params.jsp HTTP/1.1" + CRLF +
+                    "Host: any" + CRLF +
+                    "Transfer-encoding: chunked" + CRLF +
+                    SimpleHttpClient.HTTP_HEADER_CONTENT_TYPE_FORM_URL_ENCODING +
+                    "Connection: close" + CRLF +
+                    CRLF +
+                    "3" + CRLF +
+                    "a=0" + CRLF +
+                    "4" + CRLF +
+                    "&b=1" + CRLF +
+                    "0" + CRLF +
+                    trailers +
+                    CRLF
+        };
+        // @formatter:on
+
+        TrailerClient client = new TrailerClient(tomcat.getConnector().getLocalPort());
+        client.setRequest(request);
+
+        client.connect();
+        client.processRequest();
+
+        Assert.assertTrue(client.isResponse200());
+        Assert.assertEquals(expectedBody, client.getResponseBody());
+    }
+
+
+    @Test
     public void testTrailingHeadersSizeLimitBelowLimit() throws Exception {
         doTestTrailingHeadersSizeLimit(17, "x-trailer: Test", false);
     }

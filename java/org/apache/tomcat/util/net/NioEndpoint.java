@@ -1707,6 +1707,15 @@ public class NioEndpoint extends AbstractNetworkChannelEndpoint<NioChannel,Socke
                 socketBufferHandler = SocketBufferHandler.EMPTY;
                 nonBlockingWriteBuffer.clear();
                 reset(NioChannel.CLOSED_NIO_CHANNEL);
+                // The Poller does not release blocked reads and writes for a closed socket
+                synchronized (readLock) {
+                    readBlocking = false;
+                    readLock.notifyAll();
+                }
+                synchronized (writeLock) {
+                    writeBlocking = false;
+                    writeLock.notifyAll();
+                }
             }
             try {
                 SendfileData data = getSendfileData();
@@ -1747,31 +1756,49 @@ public class NioEndpoint extends AbstractNetworkChannelEndpoint<NioChannel,Socke
                             throw new SocketTimeoutException();
                         }
                     }
+                    boolean register = false;
                     synchronized (readLock) {
-                        n = getSocket().read(buffer);
+                        NioChannel channel = getSocket();
+                        if (channel == NioChannel.CLOSED_NIO_CHANNEL) {
+                            throw new ClosedChannelException();
+                        }
+                        n = channel.read(buffer);
                         if (n == -1) {
                             return -1;
                         } else if (n == 0) {
-                            // Ensure a spurious wake-up doesn't trigger a duplicate registration
+                            if (timeout > 0) {
+                                startNanos = Long.valueOf(System.nanoTime());
+                            }
+                            // Only register once so a spurious wake-up doesn't trigger a duplicate registration
                             if (!readBlocking) {
                                 readBlocking = true;
                                 // Time spent before the read started must not count towards the time spent waiting
                                 // for the client
                                 updateLastRead();
-                                registerReadInterest();
+                                register = true;
                             }
-                            try {
-                                if (timeout > 0) {
-                                    startNanos = Long.valueOf(System.nanoTime());
-                                    readLock.wait(timeout);
-                                } else {
-                                    readLock.wait();
+                        }
+                    }
+                    if (register) {
+                        // Not under readLock as a stopping Poller processes the socket, and may close it, inline
+                        registerReadInterest();
+                    }
+                    if (n == 0) {
+                        synchronized (readLock) {
+                            // The Poller or close() may already have released this read
+                            if (readBlocking) {
+                                try {
+                                    if (timeout > 0) {
+                                        readLock.wait(timeout);
+                                    } else {
+                                        readLock.wait();
+                                    }
+                                } catch (InterruptedException ignore) {
+                                    /*
+                                     * Most likely the Poller signalling there is data to read but could be spurious.
+                                     * Exit the wait, check status and proceed accordingly.
+                                     */
                                 }
-                            } catch (InterruptedException ignore) {
-                                /*
-                                 * Most likely the Poller signalling there is data to read but could be spurious. Exit
-                                 * the wait, check status and proceed accordingly.
-                                 */
                             }
                         }
                     }
@@ -1878,6 +1905,8 @@ public class NioEndpoint extends AbstractNetworkChannelEndpoint<NioChannel,Socke
                             throw previousIOException;
                         }
                     }
+                    boolean register = false;
+                    boolean waitForWrite = false;
                     synchronized (writeLock) {
                         n = getSocket().write(buffer);
                         // n == 0 could be an incomplete write, but it could also
@@ -1885,31 +1914,49 @@ public class NioEndpoint extends AbstractNetworkChannelEndpoint<NioChannel,Socke
                         // outbound buffer (for TLS) has now completed. Only
                         // block if there is still data to write.
                         if (n == 0 && (buffer.hasRemaining() || getSocket().getOutboundRemaining() > 0)) {
-                            // Ensure a spurious wake-up doesn't trigger a duplicate registration
+                            waitForWrite = true;
+                            if (timeout > 0) {
+                                startNanos = Long.valueOf(System.nanoTime());
+                            }
+                            // Only register once so a spurious wake-up doesn't trigger a duplicate registration
                             if (!writeBlocking) {
                                 writeBlocking = true;
                                 // Time since the previous write must not count towards the time spent waiting for the
                                 // client
                                 updateLastWrite();
-                                registerWriteInterest();
-                            }
-                            try {
-                                if (timeout > 0) {
-                                    startNanos = Long.valueOf(System.nanoTime());
-                                    writeLock.wait(timeout);
-                                } else {
-                                    writeLock.wait();
-                                }
-                            } catch (InterruptedException ignore) {
-                                /*
-                                 * Most likely the Poller signalling that data can be written but could be spurious.
-                                 * Exit the wait, check status and proceed accordingly.
-                                 */
+                                register = true;
                             }
                         } else if (startNanos != null) {
                             // If something was written, reset timeout
                             timeout = getWriteTimeout();
                             startNanos = null;
+                        }
+                    }
+                    if (register) {
+                        // Not under writeLock as a stopping Poller processes the socket, and may close it, inline
+                        registerWriteInterest();
+                    }
+                    if (waitForWrite) {
+                        synchronized (writeLock) {
+                            // The Poller or close() may already have released this write
+                            if (writeBlocking) {
+                                try {
+                                    if (timeout > 0) {
+                                        writeLock.wait(timeout);
+                                    } else {
+                                        writeLock.wait();
+                                    }
+                                } catch (InterruptedException ignore) {
+                                    /*
+                                     * Most likely the Poller signalling that data can be written but could be
+                                     * spurious. Exit the wait, check status and proceed accordingly.
+                                     */
+                                }
+                            }
+                        }
+                        // close() may have released this write before all the data was written
+                        if (getSocket() == NioChannel.CLOSED_NIO_CHANNEL) {
+                            throw new ClosedChannelException();
                         }
                     }
                 } while (buffer.hasRemaining() || getSocket().getOutboundRemaining() > 0);

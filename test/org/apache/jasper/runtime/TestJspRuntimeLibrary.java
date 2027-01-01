@@ -16,7 +16,10 @@
  */
 package org.apache.jasper.runtime;
 
+import jakarta.el.ELContext;
 import jakarta.el.ELManager;
+import jakarta.el.ExpressionFactory;
+import jakarta.el.ValueExpression;
 import jakarta.servlet.jsp.PageContext;
 import jakarta.servlet.jsp.TesterPageContextWithAttributes;
 
@@ -30,6 +33,41 @@ import org.apache.tomcat.util.buf.ByteChunk;
 public class TestJspRuntimeLibrary extends TomcatBaseTest {
 
     private PageContext pageContext;
+
+    /*
+     * An empty request parameter leaves the property unchanged, as it does for a scalar property.
+     */
+    @Test
+    public void testSetPropertyArrayEmptyParameter() throws Exception {
+        getTomcatInstanceTestWebapp(false, true);
+
+        ByteChunk res = new ByteChunk();
+        int rc = getUrl("http://localhost:" + getPort() +
+                "/test/jsp/generator/setproperty-array-empty.jsp?intArray=&stringArray=&charArray=", res, null);
+        Assert.assertEquals(res.toString(), 200, rc);
+        assertEcho(res.toString(), "array-null");
+        assertEcho(res.toString(), "strings-null");
+        assertEcho(res.toString(), "chars-null");
+
+        res = getUrl("http://localhost:" + getPort() +
+                "/test/jsp/generator/setproperty-array-empty.jsp?intArray=7&stringArray=a&stringArray=b");
+        assertEcho(res.toString(), "array-7");
+        assertEcho(res.toString(), "strings-a");
+        assertEcho(res.toString(), "chars-null");
+    }
+
+    @Test
+    public void testSetPropertyArrayEmptyParameterKeepsValue() throws Exception {
+        getTomcatInstanceTestWebapp(false, true);
+
+        ByteChunk res = getUrl("http://localhost:" + getPort() + "/test/jsp/generator/setproperty-array-param.jsp?p=");
+        assertEcho(res.toString(), "array-5");
+        assertEcho(res.toString(), "strings-keep");
+
+        res = getUrl("http://localhost:" + getPort() + "/test/jsp/generator/setproperty-array-param.jsp?p=9");
+        assertEcho(res.toString(), "array-9");
+        assertEcho(res.toString(), "strings-9");
+    }
 
     /*
      * Tests successful conversions
@@ -154,14 +192,51 @@ public class TestJspRuntimeLibrary extends TomcatBaseTest {
 
     @Test
     public void testNonstandardSetWithUndefinedScope() {
-        JspRuntimeLibrary.nonstandardSetTag(pageContext, "var", "value", PageContext.PAGE_SCOPE);
+        JspRuntimeLibrary.nonstandardSetTag(pageContext, "var", "value");
         Assert.assertEquals("value", pageContext.getAttribute("var"));
         Assert.assertEquals("value", pageContext.getAttribute("var", PageContext.PAGE_SCOPE));
         Assert.assertEquals(null, pageContext.getAttribute("var", PageContext.REQUEST_SCOPE));
 
-        JspRuntimeLibrary.nonstandardSetTag(pageContext, "var", null, PageContext.PAGE_SCOPE);
+        JspRuntimeLibrary.nonstandardSetTag(pageContext, "var", null);
         Assert.assertEquals(null, pageContext.getAttribute("var"));
 
+    }
+
+    @Test
+    public void testNonstandardSetNullWithUndefinedScope() {
+        final int[] scopes = { PageContext.PAGE_SCOPE, PageContext.REQUEST_SCOPE, PageContext.SESSION_SCOPE,
+                PageContext.APPLICATION_SCOPE };
+        for (int scope : scopes) {
+            pageContext.setAttribute("var", "value", scope);
+        }
+
+        JspRuntimeLibrary.nonstandardSetTag(pageContext, "var", null);
+
+        for (int scope : scopes) {
+            Assert.assertEquals(null, pageContext.getAttribute("var", scope));
+        }
+    }
+
+    @Test
+    public void testNonstandardSetNullClearsVariableMapper() {
+        doTestNonstandardSetNullClearsVariableMapper(true);
+        doTestNonstandardSetNullClearsVariableMapper(false);
+    }
+
+    private void doTestNonstandardSetNullClearsVariableMapper(boolean scopeSpecified) {
+        ELContext elContext = pageContext.getELContext();
+        ValueExpression ve = ExpressionFactory.newInstance().createValueExpression(elContext, "#{'deferred'}",
+                Object.class);
+        elContext.getVariableMapper().setVariable("var", ve);
+        Assert.assertNotNull(elContext.getVariableMapper().resolveVariable("var"));
+
+        if (scopeSpecified) {
+            JspRuntimeLibrary.nonstandardSetTag(pageContext, "var", null, PageContext.PAGE_SCOPE);
+        } else {
+            JspRuntimeLibrary.nonstandardSetTag(pageContext, "var", null);
+        }
+
+        Assert.assertNull(elContext.getVariableMapper().resolveVariable("var"));
     }
 
     @Test

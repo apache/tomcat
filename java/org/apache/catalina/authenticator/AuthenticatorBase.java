@@ -741,28 +741,7 @@ public abstract class AuthenticatorBase extends ValveBase implements Authenticat
                             allowBypass = true;
                         } else if (allowCorsPreflight == AllowCorsPreflight.FILTER) {
                             if (DispatcherType.REQUEST == request.getDispatcherType()) {
-                                // Look at Filter configuration for the Context
-                                // Can't cache this unless we add a listener to
-                                // the Context to clear the cache on reload
-                                for (FilterDef filterDef : request.getContext().findFilterDefs()) {
-                                    if (CorsFilter.class.getName().equals(filterDef.getFilterClass())) {
-                                        for (FilterMap filterMap : context.findFilterMaps()) {
-                                            if (filterMap.getFilterName().equals(filterDef.getFilterName())) {
-                                                if ((filterMap.getDispatcherMapping() & FilterMap.REQUEST) > 0) {
-                                                    String requestPath = FilterUtil.getRequestPath(request);
-                                                    if (FilterUtil.matchFiltersURL(filterMap, requestPath)) {
-                                                        allowBypass = true;
-                                                    }
-                                                }
-                                                // Found mappings for CORS filter.
-                                                // No need to look further
-                                                break;
-                                            }
-                                        }
-                                        // Found the CORS filter. No need to look further.
-                                        break;
-                                    }
-                                }
+                                allowBypass = isCorsFilterMapped(request);
                             }
                         } else {
                             // Unexpected enum type
@@ -772,6 +751,32 @@ public abstract class AuthenticatorBase extends ValveBase implements Authenticat
             }
         }
         return allowBypass;
+    }
+
+
+    /**
+     * Checks if any mapping of a CORS filter defined for the Context matches the request for the REQUEST dispatcher.
+     *
+     * @param request the request to check
+     *
+     * @return {@code true} if a mapping of a CORS filter matches the request
+     */
+    private boolean isCorsFilterMapped(Request request) {
+        // Can't cache this unless we add a listener to the Context to clear the cache on reload
+        FilterMap[] filterMaps = context.findFilterMaps();
+        String requestPath = FilterUtil.getRequestPath(request);
+        for (FilterDef filterDef : request.getContext().findFilterDefs()) {
+            if (CorsFilter.class.getName().equals(filterDef.getFilterClass())) {
+                for (FilterMap filterMap : filterMaps) {
+                    if (filterMap.getFilterName().equals(filterDef.getFilterName()) &&
+                            (filterMap.getDispatcherMapping() & FilterMap.REQUEST) > 0 &&
+                            FilterUtil.matchFiltersURL(filterMap, requestPath)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
 

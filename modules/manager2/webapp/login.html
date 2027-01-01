@@ -15,16 +15,17 @@
    See the License for the specific language governing permissions and
    limitations under the License.
 -->
-<html lang="{{lang}}" data-theme="auto">
+<html lang="{{lang}}">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>#{manager2.ui.login.title}</title>
   <!-- MANAGER2_BASE -->
-  <script src="js/theme-init.js"></script>
   <link rel="icon" href="images/favicon.ico" type="image/x-icon">
   <link rel="stylesheet" href="css/manager2.css">
+  <script src="js/theme.js"></script>
+  <script type="module" src="js/login.js"></script>
 </head>
 <body class="login-body">
   <main class="login-card">
@@ -45,7 +46,9 @@
       </div>
       <div class="field">
         <label for="j_password">#{manager2.ui.login.password}</label>
-        <input type="password" id="j_password" name="j_password" autocomplete="current-password" required>
+        <div class="with-eye">
+          <input type="password" id="j_password" name="j_password" autocomplete="current-password" required>
+        </div>
       </div>
       <button type="submit" class="btn btn-primary btn-block">#{manager2.ui.login.submit}</button>
     </form>

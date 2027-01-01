@@ -960,6 +960,19 @@ public class TestRewriteValve extends TomcatBaseTest {
 
 
     @Test
+    public void testTheRequestWithQueryString() throws Exception {
+        doTestRewrite("RewriteCond %{THE_REQUEST} ^GET\\s/c/b\\?a=1\\sHTTP/1\\.1$\nRewriteRule ^/c/b$ /c/x", "/c/b?a=1",
+                "/c/x", "a=1");
+    }
+
+
+    @Test
+    public void testTheRequestWithoutQueryString() throws Exception {
+        doTestRewrite("RewriteCond %{THE_REQUEST} ^GET\\s/c/b\\sHTTP/1\\.1$\nRewriteRule ^/c/b$ /c/x", "/c/b", "/c/x");
+    }
+
+
+    @Test
     public void testDefaultRedirect() throws Exception {
         doTestRedirect("RewriteRule ^/from/a$ /to/b [R]", "/redirect/from/a", "/redirect/to/b", 302);
     }

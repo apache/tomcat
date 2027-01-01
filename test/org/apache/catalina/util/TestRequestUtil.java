@@ -16,10 +16,13 @@
  */
 package org.apache.catalina.util;
 
+import java.nio.charset.Charset;
+
 import jakarta.servlet.ServletContext;
 import jakarta.servlet.http.HttpServletRequest;
 
 import org.junit.Assert;
+import org.junit.Assume;
 import org.junit.Test;
 
 import org.apache.catalina.connector.Connector;
@@ -285,6 +288,115 @@ public class TestRequestUtil {
     public void testGetContextPathEncodedEncodedSeparatorsNotDecoded() {
         // Neither is a separator unless the connector decodes it
         doTestGetContextPathEncoded("/test", "/test/x%2fy%5cz", "/test", "passthrough", "passthrough");
+    }
+
+
+    /*
+     * A candidate that matches the context path is not used if a later part of the URI removes one of the segments of
+     * the context path, even if the URI then returns to the context.
+     */
+    @Test
+    public void testGetContextPathEncodedMultiSegmentLeavesAndReturnsToContext() {
+        doTestGetContextPathEncoded("/a/b", "/a/b/../c/../b/target", "/a/b/../c/../b");
+        doTestGetContextPathEncoded("/a/b", "/a/b/../../a/b/target", "/a/b/../../a/b");
+        doTestGetContextPathEncoded("/a/b", "/a/b/../b/../../a/b/target", "/a/b/../b/../../a/b");
+        doTestGetContextPathEncoded("/a/a", "/a/a/../a/target", "/a/a/../a");
+    }
+
+
+    /*
+     * Such requests are rejected before this method would be called. It must not fail and it does not look for a
+     * longer context path.
+     */
+    @Test
+    public void testGetContextPathEncodedInvalidEncodingAfterMatch() {
+        doTestGetContextPathEncoded("/test", "/test/target%zz", "/test");
+        doTestGetContextPathEncoded("/test", "/test/../test/target%zz", "/test");
+    }
+
+
+    @Test
+    public void testGetContextPathEncodedNullByteAfterMatch() {
+        doTestGetContextPathEncoded("/test", "/test/../test/%00", "/test");
+    }
+
+
+    /*
+     * The connector normalizes the decoded bytes of the URI before it converts them to characters so a separator is
+     * always a separator. It is never the second byte of a multi-byte character. In Shift_JIS, 0x83 0x5c and 0x81 0x5c
+     * are each a single character.
+     */
+    @Test
+    public void testGetContextPathEncodedSeparatorAfterMultiByteLeadByte() {
+        Assume.assumeTrue(Charset.isSupported("Shift_JIS"));
+        Connector connector = new Connector();
+        connector.setURIEncoding("Shift_JIS");
+        connector.setEncodedReverseSolidusHandling("decode");
+        doTestGetContextPathEncoded("/a/b", "/%83%5c../a/b/target", "/%83%5c../a/b", connector);
+        doTestGetContextPathEncoded("/test", "/test/x%81%5cy/../../test/target", "/test", connector);
+    }
+
+
+    /*
+     * In EUC-JP, 0xa4 is the first byte of a two byte character. The solidus that follows it is still a separator so
+     * the remainder after the first match climbs out of the context.
+     */
+    @Test
+    public void testGetContextPathEncodedSeparatorAfterIncompleteMultiByteCharacter() {
+        Assume.assumeTrue(Charset.isSupported("EUC-JP"));
+        Connector connector = new Connector();
+        connector.setURIEncoding("EUC-JP");
+        doTestGetContextPathEncoded("/a", "/a/x%a4/../../a/target", "/a/x%a4/../../a", connector);
+    }
+
+
+    /*
+     * With these encodings, the remainder after the first match is tested as a whole when it has to be decoded.
+     */
+    @Test
+    public void testGetContextPathEncodedSingleByteEncodings() {
+        for (String encoding : new String[] { "ISO-8859-1", "US-ASCII" }) {
+            Connector connector = new Connector();
+            connector.setURIEncoding(encoding);
+            doTestGetContextPathEncoded("/test", "/test/a%20b/%e9/target", "/test", connector);
+            doTestGetContextPathEncoded("/test", "/test/%2e%2e/test/a%20b", "/test/%2e%2e/test", connector);
+            doTestGetContextPathEncoded("/test", "/test/x%e9/../../test/target", "/test/x%e9/../../test", connector);
+        }
+    }
+
+
+    /*
+     * The cost of finding the context path must be proportional to the length of the URI. There is no timing check as
+     * that would not be reliable. With these URIs, each test takes several seconds, rather than a few milliseconds, if
+     * every candidate for the context path is processed from the start of the URI.
+     */
+    @Test
+    public void testGetContextPathEncodedManyDotSegmentsBeforeContext() {
+        String prefix = repeat("/.", 20000);
+        doTestGetContextPathEncoded("/test", prefix + "/test/target", prefix + "/test");
+    }
+
+
+    @Test
+    public void testGetContextPathEncodedManyEncodedDotSegmentsBeforeContext() {
+        String prefix = repeat("/%2e", 10000);
+        doTestGetContextPathEncoded("/test", prefix + "/test/target", prefix + "/test");
+    }
+
+
+    @Test
+    public void testGetContextPathEncodedManyMatchingCandidates() {
+        String prefix = repeat("/test/..", 10000);
+        doTestGetContextPathEncoded("/test", prefix + "/test/target", prefix + "/test");
+    }
+
+
+    private static String repeat(String input, int count) {
+        StringBuilder result = new StringBuilder(input.length() * count);
+        for (int i = 0; i < count; i++) {
+            result.append(input);
+        }
+        return result.toString();
     }
 
 

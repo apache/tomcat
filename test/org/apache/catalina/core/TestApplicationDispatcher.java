@@ -18,10 +18,19 @@ package org.apache.catalina.core;
 
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
+import jakarta.servlet.GenericServlet;
 import jakarta.servlet.RequestDispatcher;
 import jakarta.servlet.ServletException;
+import jakarta.servlet.ServletRequest;
+import jakarta.servlet.ServletResponse;
+import jakarta.servlet.ServletResponseWrapper;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -38,6 +47,10 @@ import org.apache.tomcat.util.http.Method;
 
 
 public class TestApplicationDispatcher extends TomcatBaseTest {
+
+    private static final int PLAIN = 0;
+    private static final int WRAPPED = 1;
+    private static final int NON_HTTP = 2;
 
     @Test
     public void testDispatchErrorToServlet() throws Exception {
@@ -101,6 +114,94 @@ public class TestApplicationDispatcher extends TomcatBaseTest {
 
         Assert.assertEquals(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, rc);
         Assert.assertEquals("OK", response.toString().strip());
+    }
+
+
+    @Test
+    public void testIncludeCannotChangeCharacterEncoding() throws Exception {
+        doTestIncludeCannotChangeCharacterEncoding("/includer");
+    }
+
+
+    @Test
+    public void testIncludeWithPlainWrapperCannotChangeCharacterEncoding() throws Exception {
+        doTestIncludeCannotChangeCharacterEncoding("/includer-wrapped");
+    }
+
+
+    @Test
+    public void testIncludeWithNonHttpResponseCannotChangeCharacterEncoding() throws Exception {
+        doTestIncludeCannotChangeCharacterEncoding("/includer-non-http");
+    }
+
+
+    private void doTestIncludeCannotChangeCharacterEncoding(String path) throws Exception {
+        Tomcat tomcat = getTomcatInstance();
+
+        Context ctx = getProgrammaticRootContext();
+
+        Tomcat.addServlet(ctx, "includer", new IncluderServlet(PLAIN));
+        ctx.addServletMapping("/includer", "includer");
+        Tomcat.addServlet(ctx, "includer-wrapped", new IncluderServlet(WRAPPED));
+        ctx.addServletMapping("/includer-wrapped", "includer-wrapped");
+        Tomcat.addServlet(ctx, "includer-non-http", new IncluderServlet(NON_HTTP));
+        ctx.addServletMapping("/includer-non-http", "includer-non-http");
+        Tomcat.addServlet(ctx, "included", new EncodingChangingServlet());
+        ctx.addServletMapping("/included", "included");
+
+        tomcat.start();
+
+        ByteChunk response = new ByteChunk();
+        response.setCharset(StandardCharsets.UTF_8);
+        Map<String,List<String>> headers = new HashMap<>();
+        int rc = getUrl("http://localhost:" + getPort() + path, response, headers);
+
+        Assert.assertEquals(HttpServletResponse.SC_OK, rc);
+        Assert.assertEquals("text/plain;charset=UTF-8", headers.get("Content-Type").get(0));
+        Assert.assertEquals("\u20ac", response.toString());
+    }
+
+
+    private static class IncluderServlet extends HttpServlet {
+        private static final long serialVersionUID = 1L;
+
+        private final int mode;
+
+        IncluderServlet(int mode) {
+            this.mode = mode;
+        }
+
+        @Override
+        protected void service(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+            resp.setContentType("text/plain;charset=UTF-8");
+            ServletResponse target = resp;
+            if (mode == WRAPPED) {
+                target = new ServletResponseWrapper(resp);
+            } else if (mode == NON_HTTP) {
+                // A response that is not an HttpServletResponse is wrapped in an ApplicationResponse
+                target = (ServletResponse) Proxy.newProxyInstance(ServletResponse.class.getClassLoader(),
+                        new Class<?>[] { ServletResponse.class }, (proxy, method, args) -> {
+                            try {
+                                return method.invoke(resp, args);
+                            } catch (InvocationTargetException e) {
+                                throw e.getCause();
+                            }
+                        });
+            }
+            req.getRequestDispatcher("/included").include(req, target);
+            resp.getWriter().print("\u20ac");
+        }
+    }
+
+
+    private static class EncodingChangingServlet extends GenericServlet {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        public void service(ServletRequest req, ServletResponse resp) throws ServletException, IOException {
+            resp.setCharacterEncoding("ISO-8859-1");
+            resp.setCharacterEncoding(StandardCharsets.ISO_8859_1);
+        }
     }
 
 

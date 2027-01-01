@@ -189,9 +189,10 @@ public class ApplicationServletRegistration implements ServletRegistration.Dynam
 
         for (int i = 0; i < urlPatterns.length; i++) {
             String wrapperName = context.findServletMapping(urlPatterns[i]);
-            if (wrapperName != null) {
-                Wrapper wrapper = (Wrapper) context.findChild(wrapperName);
-                if (wrapper.isOverridable()) {
+            // Only a pattern mapped to a different servlet is a conflict
+            if (wrapperName != null && !wrapperName.equals(wrapper.getName())) {
+                Wrapper mapped = (Wrapper) context.findChild(wrapperName);
+                if (mapped.isOverridable()) {
                     /*
                      * Some Wrappers (from global and host web.xml) may be overridden rather than generating a conflict.
                      * Changes as a result of this method should be all or nothing so note the overrides until the check

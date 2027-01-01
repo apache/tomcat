@@ -83,6 +83,26 @@ public class TestClusterSnapshot {
     }
 
 
+    /*
+     * What the other nodes say about themselves has the bytes of their address, and such a member is called
+     * {10, 20, 30, 41} by the cluster.
+     */
+    @Test
+    public void testAddressOfAMemberThatWasFound() throws Exception {
+        StandardHost host = hostWithEngine();
+        FakeCluster cluster = new FakeCluster("found");
+        Member found = MemberImpl.getMember(new MemberImpl("10.20.30.41", 4000, 1L).getData());
+        Assert.assertTrue(found.getName(), found.getName().contains("{10, 20, 30, 41}"));
+        cluster.members = new Member[] { found };
+        host.setCluster(cluster);
+
+        Map<String, Object> entry = clusters(ClusterSnapshot.snapshot(host)).get(0);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> members = (List<Map<String, Object>>) entry.get("members");
+        Assert.assertEquals("10.20.30.41", members.get(0).get("host"));
+    }
+
+
     @Test
     public void testMemberFieldMappingAndFlags() throws Exception {
         StandardHost host = hostWithEngine();

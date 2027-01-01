@@ -187,6 +187,76 @@ public class TestStatusSnapshot {
     }
 
 
+    /*
+     * All threads of a connector busy at one moment is a moment with many requests. For ten seconds it is a problem:
+     * new requests have to wait.
+     */
+    @Test
+    public void testPoolsWithoutAFreeThread() {
+        StatusHistory history = new StatusHistory(1000, 60000);
+        Assert.assertEquals(List.of(), history.busyPools());
+        history.record(threads(1000, connector("a", "pool-1", 5, 5), connector("b", "pool-1", 5, 5),
+                connector("free", "pool-2", 200, 199), connector("virtual", null, null, null)));
+        Assert.assertEquals(List.of(), history.busyPools());
+        history.record(threads(10999, connector("a", "pool-1", 5, 5), connector("b", "pool-1", 5, 5)));
+        Assert.assertEquals(List.of(), history.busyPools());
+        // The two connectors that share the pool are one problem
+        history.record(threads(11000, connector("a", "pool-1", 5, 5), connector("b", "pool-1", 5, 5)));
+        Assert.assertEquals(List.of(Map.of("connectors", List.of("a", "b"), "max", Long.valueOf(5))),
+                history.busyPools());
+
+        // One free thread, and the time begins again
+        history.record(threads(12000, connector("a", "pool-1", 5, 4), connector("b", "pool-1", 5, 4)));
+        Assert.assertEquals(List.of(), history.busyPools());
+        history.record(threads(13000, connector("a", "pool-1", 5, 5)));
+        history.record(threads(22999, connector("a", "pool-1", 5, 5)));
+        Assert.assertEquals(List.of(), history.busyPools());
+        // A connector that is not said to have a pool stands for its own
+        history.record(threads(30000, connector("own", null, 3, 3)));
+        history.record(threads(40000, connector("own", null, 3, 3)));
+        Assert.assertEquals(List.of(Map.of("connectors", List.of("own"), "max", Long.valueOf(3))),
+                history.busyPools());
+    }
+
+
+    private static Map<String, Object> threads(long ts, Object... connectors) {
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("ts", Long.valueOf(ts));
+        snapshot.put("connectors", List.of(connectors));
+        return snapshot;
+    }
+
+
+    /*
+     * A heap is almost full when nine tenths of it are still in use after a garbage collection.
+     */
+    @Test
+    public void testMemoryThatIsAlmostFull() {
+        Assert.assertNull(Health.memory(899, 1000));
+        Map<String, Object> problem = Health.memory(900, 1000);
+        Assert.assertEquals(Map.of("type", "memory", "used", Long.valueOf(900), "max", Long.valueOf(1000)), problem);
+        // A heap without a limit
+        Assert.assertNull(Health.memory(900, -1));
+        Assert.assertNull(Health.memory(0, 0));
+    }
+
+
+    /*
+     * A certificate ends soon in its last 30 days, and one that is for a short time in the last quarter of it.
+     */
+    @Test
+    public void testValidityOfACertificate() {
+        long day = 24 * 60 * 60 * 1000L;
+        Assert.assertEquals(TlsConnectors.Validity.VALID, TlsConnectors.validity(0, 365 * day, 335 * day));
+        Assert.assertEquals(TlsConnectors.Validity.ENDS_SOON, TlsConnectors.validity(0, 365 * day, 335 * day + 1));
+        Assert.assertEquals(TlsConnectors.Validity.VALID, TlsConnectors.validity(0, 40 * day, 30 * day));
+        Assert.assertEquals(TlsConnectors.Validity.ENDS_SOON, TlsConnectors.validity(0, 40 * day, 30 * day + 1));
+        Assert.assertEquals(TlsConnectors.Validity.ENDS_SOON, TlsConnectors.validity(0, 40 * day, 40 * day));
+        Assert.assertEquals(TlsConnectors.Validity.EXPIRED, TlsConnectors.validity(0, 40 * day, 40 * day + 1));
+        Assert.assertEquals(TlsConnectors.Validity.NOT_YET, TlsConnectors.validity(day, 40 * day, day - 1));
+    }
+
+
     private static Map<String, Object> requests(long ts, long count) {
         Map<String, Object> requests = new LinkedHashMap<>();
         requests.put("count", Long.valueOf(count));
@@ -332,13 +402,14 @@ public class TestStatusSnapshot {
             Map<String, Object> requests =
                     StatusSnapshot.requestsOf(registry.getMBeanServer(), names, "\"http-test-1\"");
             Assert.assertEquals("{maxTime=40, processingTime=4300, count=260, errors=6, bytesReceived=8000, " +
-                    "bytesSent=92000}", String.valueOf(requests));
+                    "bytesSent=92000, http2=250}", String.valueOf(requests));
 
             // A connector without counters has none, and a group that has gone since it was listed adds nothing
             Assert.assertNull(StatusSnapshot.requestsOf(registry.getMBeanServer(), names, "\"http-test-3\""));
             registry.unregisterComponent(http2);
             requests = StatusSnapshot.requestsOf(registry.getMBeanServer(), names, "\"http-test-1\"");
             Assert.assertEquals(Long.valueOf(10), requests.get("count"));
+            Assert.assertEquals(Long.valueOf(0), requests.get("http2"));
         } finally {
             for (ObjectName name : names) {
                 registry.unregisterComponent(name);

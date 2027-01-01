@@ -83,6 +83,8 @@ public class StatusApiServlet extends HttpServlet implements ContainerServlet, N
 
     private transient StatusHistory history = null;
 
+    private transient StartFailures startFailures = null;
+
     private transient ScheduledFuture<?> historyTask = null;
 
     private transient ScheduledExecutorService ownExecutor = null;
@@ -121,6 +123,9 @@ public class StatusApiServlet extends HttpServlet implements ContainerServlet, N
         if (!missing.isEmpty()) {
             log(Strings.sm().getString("manager2.librariesMissing", String.join(", ", missing)));
         }
+
+        startFailures = new StartFailures(host);
+        startFailures.watch();
 
         mBeanServer = Registry.getRegistry(null).getMBeanServer();
 
@@ -175,6 +180,10 @@ public class StatusApiServlet extends HttpServlet implements ContainerServlet, N
             ownExecutor.shutdown();
             ownExecutor = null;
         }
+        if (startFailures != null) {
+            // Kept: a collection that has begun still asks it
+            startFailures.unwatch();
+        }
         try {
             mBeanServer.removeNotificationListener(new ObjectName("JMImplementation:type=MBeanServerDelegate"), this,
                     null, null);
@@ -198,7 +207,7 @@ public class StatusApiServlet extends HttpServlet implements ContainerServlet, N
 
         try {
             if (path.equals("/api/info")) {
-                Api.json(response, info());
+                Api.json(response, info(request));
             } else if (path.equals("/api/csrf")) {
                 String token = (String) request.getSession(false).getAttribute(Constants.CSRF_TOKEN_SESSION_KEY);
                 Map<String, Object> payload = new LinkedHashMap<>();
@@ -249,7 +258,10 @@ public class StatusApiServlet extends HttpServlet implements ContainerServlet, N
                     Api.error(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, "NOT_AVAILABLE",
                             Strings.sm().getString("manager2.historyNotAvailable"));
                 } else {
-                    Api.json(response, history.payload(since(request)));
+                    Map<String, Object> payload = history.payload(since(request));
+                    payload.put("apps", StatusSnapshot.apps(host, startFailures));
+                    payload.put("problems", Health.problems(host, startFailures, history.busyPools()));
+                    Api.json(response, payload);
                 }
             } else if (path.equals("/api/status/system")) {
                 Api.json(response, StatusSnapshot.system());
@@ -261,7 +273,8 @@ public class StatusApiServlet extends HttpServlet implements ContainerServlet, N
                 // The address itself: whatever began with it used to be answered with the status as well, so that a
                 // misspelled address looked like a working one.
                 Api.json(response,
-                        StatusSnapshot.snapshot(mBeanServer, threadPools, globalRequestProcessors, host));
+                        StatusSnapshot.snapshot(mBeanServer, threadPools, globalRequestProcessors, host,
+                                startFailures));
             } else {
                 Api.notFound(response);
             }
@@ -272,7 +285,7 @@ public class StatusApiServlet extends HttpServlet implements ContainerServlet, N
     }
 
 
-    private Map<String, Object> info() {
+    private Map<String, Object> info(HttpServletRequest request) {
 
         Map<String, Object> result = new LinkedHashMap<>();
 
@@ -307,6 +320,9 @@ public class StatusApiServlet extends HttpServlet implements ContainerServlet, N
         }
         result.put("host", hostInfo);
 
+        // Whether the account can do more than look at the status: the pages leave out what it can never use.
+        result.put("manage", Boolean.valueOf(Api.mayCall(context, "/api/apps", "GET", request::isUserInRole)));
+
         return result;
     }
 
@@ -335,7 +351,7 @@ public class StatusApiServlet extends HttpServlet implements ContainerServlet, N
      */
     private void recordHistory() {
         Throwable failure = history.collect(
-                () -> StatusSnapshot.snapshot(mBeanServer, threadPools, globalRequestProcessors, host));
+                () -> StatusSnapshot.snapshot(mBeanServer, threadPools, globalRequestProcessors, host, startFailures));
         if (failure != null) {
             log(Strings.sm().getString("manager2.error.status"), failure);
         }

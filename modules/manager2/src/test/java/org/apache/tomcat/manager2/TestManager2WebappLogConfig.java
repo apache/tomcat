@@ -369,9 +369,7 @@ public class TestManager2WebappLogConfig extends Manager2WebappTestBase {
     public void testLogConfigLevelRoundTrip() throws Exception {
         setup(false);
 
-        // A logger that certainly exists once the server has started. The
-        // test JVM uses the default LogManager, for which the class loader
-        // contexts coincide, so the system context addresses it.
+        // A logger that certainly exists once the server has started.
         String name = "org.apache.catalina.core.StandardContext";
         Logger logger = Logger.getLogger(name);
 
@@ -382,14 +380,14 @@ public class TestManager2WebappLogConfig extends Manager2WebappTestBase {
 
         try {
             request(client, "POST", MANAGER2 + "/api/logs/config/level", token,
-                    "{\"context\":\"system\",\"name\":\"" + name + "\",\"level\":\"FINE\"}", 200);
+                    "{\"name\":\"" + name + "\",\"level\":\"FINE\"}", 200);
             String body = client.getResponseBody();
             Assert.assertTrue(body.contains("\"level\":\"FINE\""));
             Assert.assertEquals(Level.FINE, logger.getLevel());
 
             // INHERIT clears the level again.
             request(client, "POST", MANAGER2 + "/api/logs/config/level", token,
-                    "{\"context\":\"system\",\"name\":\"" + name + "\",\"level\":\"INHERIT\"}", 200);
+                    "{\"name\":\"" + name + "\",\"level\":\"INHERIT\"}", 200);
             Assert.assertNull(logger.getLevel());
         } finally {
             logger.setLevel(null);
@@ -397,6 +395,273 @@ public class TestManager2WebappLogConfig extends Manager2WebappTestBase {
 
         client.disconnect();
     }
+
+
+    /*
+     * The log manager keeps the loggers of each class loader apart, and a level in the file counts for all of them. A
+     * level that was set on the running server counted for the loggers of one class loader only: the one of an
+     * application, which is what an administrator looks for, could not be set at all.
+     */
+    @Test
+    public void testLevelCountsForTheWholeServerUntilItIsSavedOrUndone() throws Exception {
+        File file = startWithOwnFile("manager2-loglevels", ".level = INFO\ncom.example.saved.level = WARNING\n");
+        Context own = (Context) getTomcatInstance().getHost().findChild(MANAGER2);
+        String original = readFile(file);
+        String name = "com.example.shop.Orders";
+        // A logger of a class of the web application, below the one whose level is set, and one that nobody has used
+        Logger used = loggerOf(own, name);
+        Assert.assertNotSame(used, Logger.getLogger(name));
+        Assert.assertFalse(used.isLoggable(Level.FINE));
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+        String level = MANAGER2 + "/api/logs/config/level";
+
+        Assert.assertEquals("WARNING", logger(client, "com.example.saved").get("level"));
+        Assert.assertEquals(Boolean.FALSE, logger(client, "com.example.saved").get("used"));
+        Assert.assertEquals(Boolean.FALSE, logger(client, "com.example.saved").get("unsaved"));
+        Assert.assertNull(logger(client, "com.example.shop").get("level"));
+        Assert.assertEquals("INFO", logger(client, "com.example.shop").get("inherited"));
+
+        request(client, "POST", level, token, "{\"name\":\"com.example.shop\",\"level\":\"FINE\"}", 200);
+        Assert.assertTrue(used.isLoggable(Level.FINE));
+        Assert.assertTrue(Logger.getLogger(name).isLoggable(Level.FINE));
+        Assert.assertEquals("FINE", logger(client, "com.example.shop").get("level"));
+        Assert.assertEquals(Boolean.TRUE, logger(client, "com.example.shop").get("unsaved"));
+        Assert.assertEquals("FINE", logger(client, name).get("inherited"));
+        // One that no class has asked for yet has the level when one does.
+        request(client, "POST", level, token, "{\"name\":\"com.example.later\",\"level\":\"FINER\"}", 200);
+        Assert.assertEquals(Level.FINER, loggerOf(own, "com.example.later").getLevel());
+        // The root logger
+        request(client, "POST", level, token, "{\"name\":\"\",\"level\":\"SEVERE\"}", 200);
+        Assert.assertFalse(loggerOf(own, "org.example.Other").isLoggable(Level.WARNING));
+        Assert.assertEquals(Boolean.TRUE, logger(client, "").get("unsaved"));
+        Assert.assertEquals(original, readFile(file));
+
+        // Undone: the server is told what the file says.
+        request(client, "POST", MANAGER2 + "/api/logs/config/apply", token, "{}", 200);
+        Assert.assertFalse(used.isLoggable(Level.FINE));
+        Assert.assertNull(loggerOf(own, "com.example.later").getLevel());
+        Assert.assertTrue(loggerOf(own, "org.example.Other").isLoggable(Level.INFO));
+        Assert.assertEquals(Boolean.FALSE, logger(client, "").get("unsaved"));
+
+        // Saved: the file has them, and an apply changes nothing any more.
+        request(client, "POST", level, token, "{\"name\":\"com.example.shop\",\"level\":\"FINE\"}", 200);
+        request(client, "POST", level, token, "{\"name\":\"com.example.saved\",\"level\":\"INFO\"}", 200);
+        request(client, "POST", level, token, "{\"name\":\"\",\"level\":\"WARNING\"}", 200);
+        request(client, "POST", MANAGER2 + "/api/logs/config/levels", token, "{}", 200);
+        Assert.assertEquals(original.replace("\n.level = INFO", "\n.level = WARNING").replace("saved.level = WARNING",
+                "saved.level = INFO") + "com.example.shop.level = FINE\n", readFile(file));
+        Assert.assertEquals(Boolean.FALSE, logger(client, "com.example.shop").get("unsaved"));
+        request(client, "POST", MANAGER2 + "/api/logs/config/apply", token, "{}", 200);
+        Assert.assertTrue(used.isLoggable(Level.FINE));
+        Assert.assertFalse(loggerOf(own, "org.example.Other").isLoggable(Level.INFO));
+
+        // Taken away again, from the file as well
+        request(client, "POST", level, token, "{\"name\":\"com.example.shop\",\"level\":\"INHERIT\"}", 200);
+        Assert.assertEquals(Boolean.TRUE, logger(client, "com.example.shop").get("unsaved"));
+        request(client, "POST", MANAGER2 + "/api/logs/config/levels", token, "{}", 200);
+        Assert.assertFalse(readFile(file).contains("com.example.shop"));
+        Assert.assertFalse(used.isLoggable(Level.FINE));
+
+        client.disconnect();
+    }
+
+
+    /*
+     * The settings of the log files. They are used at once, and the configuration is applied for that: a level that was
+     * set on the running server a moment before, and not saved, must not be gone because of it.
+     */
+    @Test
+    public void testSettingsOfTheLogFiles() throws Exception {
+        File file = startWithOwnFile("manager2-logfiles", ".level = INFO\norg.apache.juli.FileHandler.maxDays = 7\n");
+        Context own = (Context) getTomcatInstance().getHost().findChild(MANAGER2);
+        Assert.assertTrue(loggerOf(own, "org.example.Other").isLoggable(Level.INFO));
+        String original = readFile(file);
+        String id = "1own.org.apache.juli.FileHandler";
+        String logs = MANAGER2 + "/api/logs/config/logs";
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        Map<?,?> log = log(client, id);
+        Assert.assertEquals("file", log.get("type"));
+        Assert.assertEquals("own.", log.get("name"));
+        Assert.assertEquals("ALL", log.get("level"));
+        // The one for all handlers of the class, since this handler has none of its own
+        Assert.assertEquals("7", String.valueOf(log.get("days")));
+        Assert.assertEquals("org.apache.juli.OneLineFormatter", log.get("format"));
+        Assert.assertEquals("console", log(client, "java.util.logging.ConsoleHandler").get("type"));
+
+        // What is no level, no number of days, no format and no log file
+        for (String wrong : new String[] { "\"level\":\"LOUD\"", "\"level\":null", "\"days\":0", "\"days\":-1",
+                "\"days\":0.5", "\"days\":4294967297", "\"days\":\"x\"", "\"format\":\"java.lang.String\"",
+                "\"format\":null" }) {
+            request(client, "POST", logs, token, "{\"logs\":[{\"id\":\"" + id + "\"," + wrong + "}]}", 400);
+            Assert.assertTrue(wrong, client.getResponseBody().contains("\"error\":\"INVALID_VALUE\""));
+        }
+        request(client, "POST", logs, token,
+                "{\"logs\":[{\"id\":\"java.util.logging.ConsoleHandler\",\"days\":3}]}", 400);
+        request(client, "POST", logs, token, "{\"logs\":[{\"id\":\"no.such.Handler\",\"days\":3}]}", 404);
+        request(client, "POST", logs, token, "{}", 400);
+        // A file that somebody has changed since the page has read it
+        request(client, "POST", logs, token,
+                "{\"modified\":1,\"logs\":[{\"id\":\"" + id + "\",\"level\":\"FINE\"}]}", 409);
+        Assert.assertEquals(original, readFile(file));
+
+        // What it is already is not written.
+        request(client, "POST", logs, token, "{\"logs\":[{\"id\":\"" + id +
+                "\",\"level\":\"ALL\",\"days\":7,\"format\":\"org.apache.juli.OneLineFormatter\"}]}", 200);
+        Assert.assertEquals(original, readFile(file));
+
+        // A level that is not saved, for a logger that has none in the file and for one that has
+        for (String name : new String[] { "com.example.unsaved", "com.example.infile" }) {
+            request(client, "POST", MANAGER2 + "/api/logs/config/level", token,
+                    "{\"name\":\"" + name + "\",\"level\":\"FINE\"}", 200);
+        }
+        request(client, "POST", logs, token, "{\"logs\":[{\"id\":\"" + id +
+                "\",\"level\":\"INFO\",\"days\":null,\"format\":\"org.apache.juli.JsonFormatter\"}]}", 200);
+        Assert.assertEquals(
+                original.replace(id + ".prefix = own.\n", id + ".prefix = own.\n" + id + ".level = INFO\n" + id +
+                        ".formatter = org.apache.juli.JsonFormatter\n" + id + ".maxDays = -1\n"),
+                readFile(file));
+        log = log(client, id);
+        Assert.assertEquals("INFO", log.get("level"));
+        Assert.assertNull(log.get("days"));
+        // In use at once
+        Handler handler = Logger.getLogger("").getHandlers()[0];
+        Assert.assertEquals(Level.INFO, handler.getLevel());
+        Assert.assertEquals("org.apache.juli.JsonFormatter", handler.getFormatter().getClass().getName());
+        // The levels are still what they were set to, and still not saved.
+        for (String name : new String[] { "com.example.unsaved", "com.example.infile" }) {
+            Assert.assertEquals(name, "FINE", logger(client, name).get("level"));
+            Assert.assertEquals(name, Boolean.TRUE, logger(client, name).get("unsaved"));
+        }
+
+        // The text of the file, saved and used in one request: a level that it changes is the one that counts.
+        request(client, "POST", MANAGER2 + "/api/logs/config/file", token, "{\"apply\":true,\"text\":" +
+                quoted(original.replace("infile.level = SEVERE", "infile.level = WARNING")) + "}", 200);
+        Assert.assertEquals("WARNING", logger(client, "com.example.infile").get("level"));
+        Assert.assertEquals("FINE", logger(client, "com.example.unsaved").get("level"));
+        Assert.assertEquals(Level.ALL, Logger.getLogger("").getHandlers()[0].getLevel());
+
+        // The level of the root logger counts for a web application that has been logging for a while as well.
+        request(client, "POST", MANAGER2 + "/api/logs/config/file", token,
+                "{\"apply\":true,\"text\":" + quoted(original.replace("\n.level = INFO", "\n.level = WARNING")) + "}",
+                200);
+        Assert.assertFalse(loggerOf(own, "org.example.Other").isLoggable(Level.INFO));
+
+        client.disconnect();
+    }
+
+
+    /*
+     * A web application with a logging.properties of its own does not use the file of the server: neither a level that is
+     * set for the server nor an apply changes the levels it has given its loggers.
+     */
+    @Test
+    public void testWebApplicationWithItsOwnConfigurationKeepsItsLevels() throws Exception {
+        startWithOwnFile("manager2-owncfg", ".level = INFO\n");
+        File docBase = new File(getTemporaryDirectory(), "manager2-owncfg-app");
+        deleteRecursive(docBase);
+        File classes = new File(docBase, "WEB-INF/classes");
+        Assert.assertTrue(classes.mkdirs());
+        addDeleteOnTearDown(docBase);
+        writeLogFile(new File(classes, "logging.properties"), ".level = SEVERE\ncom.example.app.level = FINER\n");
+        Context app = getTomcatInstance().addContext("/own-logging", docBase.getAbsolutePath());
+        Assert.assertEquals(Level.SEVERE, rootLoggerOf(app).getLevel());
+        Assert.assertEquals(Level.FINER, loggerOf(app, "com.example.app").getLevel());
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+        for (String name : new String[] { "", "com.example.app" }) {
+            request(client, "POST", MANAGER2 + "/api/logs/config/level", token,
+                    "{\"name\":\"" + name + "\",\"level\":\"WARNING\"}", 200);
+        }
+        Assert.assertEquals(Level.WARNING, Logger.getLogger("com.example.app").getLevel());
+        Assert.assertEquals(Level.SEVERE, rootLoggerOf(app).getLevel());
+        Assert.assertEquals(Level.FINER, loggerOf(app, "com.example.app").getLevel());
+
+        request(client, "POST", MANAGER2 + "/api/logs/config/apply", token, "{}", 200);
+        Assert.assertEquals(Level.SEVERE, rootLoggerOf(app).getLevel());
+        Assert.assertEquals(Level.FINER, loggerOf(app, "com.example.app").getLevel());
+
+        client.disconnect();
+    }
+
+
+    private String startedWith = null;
+
+
+    /*
+     * Start Tomcat with a logging configuration of the shape that a server has, in a file for this test: a log file
+     * and the console, and one logger with a level. What the test does to the log manager is undone by tearDown().
+     */
+    private File startWithOwnFile(String directory, String more) throws Exception {
+        File base = new File(getTemporaryDirectory(), directory);
+        deleteRecursive(base);
+        Assert.assertTrue(base.mkdirs());
+        addDeleteOnTearDown(base);
+        File file = new File(base, "logging.properties");
+        String id = "1own.org.apache.juli.FileHandler";
+        String handlers = id + ", java.util.logging.ConsoleHandler\n";
+        writeLogFile(file, "# The log files\nhandlers = " + handlers + ".handlers = " + handlers + id +
+                ".directory = " + base.getAbsolutePath().replace('\\', '/') + "\n" + id + ".prefix = own.\n\n# The levels\n" +
+                "com.example.infile.level = SEVERE\n" + more);
+        startedWith = useLoggingFile(file);
+        reconfigure(file);
+        setup(false);
+        return file;
+    }
+
+
+    @Override
+    public void tearDown() throws Exception {
+        try {
+            super.tearDown();
+        } finally {
+            if (startedWith != null) {
+                restoreLoggingFile(startedWith);
+                reconfigure(new File(startedWith));
+                startedWith = null;
+            }
+        }
+    }
+
+
+    private static void reconfigure(File file) throws IOException {
+        try (InputStream is = new FileInputStream(file)) {
+            ((ClassLoaderLogManager) LogManager.getLogManager()).reconfigure(is, ClassLoader.getSystemClassLoader());
+        }
+    }
+
+
+    private Map<?,?> logger(SimpleHttpClient client, String name) throws Exception {
+        return entry(client, "loggers", "name", name);
+    }
+
+
+    private Map<?,?> log(SimpleHttpClient client, String id) throws Exception {
+        return entry(client, "logs", "id", id);
+    }
+
+
+    private Map<?,?> entry(SimpleHttpClient client, String list, String key, String value) throws Exception {
+        request(client, "GET", MANAGER2 + "/api/logs/config", null, null, 200);
+        for (Object item : (List<?>) new JSONParser(client.getResponseBody()).parseObject().get(list)) {
+            if (value.equals(((Map<?,?>) item).get(key))) {
+                return (Map<?,?>) item;
+            }
+        }
+        throw new AssertionError("No [" + value + "] in " + client.getResponseBody());
+    }
+
 
     /*
      * A web application without a logging configuration of its own logs through the handlers of the server: its root
@@ -411,9 +676,7 @@ public class TestManager2WebappLogConfig extends Manager2WebappTestBase {
         // class may have applied another one to this JVM, so it is put in place before the web application starts:
         // that is when the root logger of the web application is given its handlers.
         File stock = new File(System.getProperty("java.util.logging.config.file"));
-        try (InputStream is = new FileInputStream(stock)) {
-            ((ClassLoaderLogManager) LogManager.getLogManager()).reconfigure(is, ClassLoader.getSystemClassLoader());
-        }
+        reconfigure(stock);
         setup(false);
 
         File base = new File(getTemporaryDirectory(), "manager2-logapply");
@@ -488,11 +751,16 @@ public class TestManager2WebappLogConfig extends Manager2WebappTestBase {
      * asked as the web application would ask.
      */
     private static Logger rootLoggerOf(Context context) {
+        return loggerOf(context, "");
+    }
+
+
+    private static Logger loggerOf(Context context, String name) {
         Thread thread = Thread.currentThread();
         ClassLoader original = thread.getContextClassLoader();
         thread.setContextClassLoader(context.getLoader().getClassLoader());
         try {
-            return Logger.getLogger("");
+            return Logger.getLogger(name);
         } finally {
             thread.setContextClassLoader(original);
         }

@@ -19,7 +19,16 @@ package org.apache.coyote.http2;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServlet;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+
+import org.junit.Assert;
 import org.junit.Test;
+
+import org.apache.catalina.Context;
+import org.apache.catalina.startup.Tomcat;
 
 /**
  * Unit tests for Section 3.2 of <a href="https://tools.ietf.org/html/rfc7540">RFC 7540</a>. <br>
@@ -214,5 +223,49 @@ public class TestHttp2Section_3_2 extends Http2TestBase {
         // "AQID" is valid base64url and decodes to 3 bytes, which is not a multiple of 6
         doHttpUpgrade(DEFAULT_CONNECTION_HEADER_VALUE, "h2c", "HTTP2-Settings: AQID\r\n", false);
         parseHttp11Response();
+    }
+
+
+    /*
+     * RFC 9110, section 9.3.2: The server MUST NOT send content in the response to a HEAD request.
+     */
+    @Test
+    public void testUpgradeHeadRequestNoBody() throws Exception {
+        enableHttp2();
+        Context ctxt = getProgrammaticRootContext();
+        Tomcat.addServlet(ctxt, "body", new BodyOnAnyMethodServlet());
+        ctxt.addServletMapping("/body", "body");
+        getTomcatInstance().start();
+        openClientConnection();
+
+        byte[] upgradeRequest = ("HEAD /body HTTP/1.1\r\n" + "Host: localhost:" + getPort() + "\r\n" +
+                "Connection: " + DEFAULT_CONNECTION_HEADER_VALUE + "\r\n" + "Upgrade: h2c\r\n" +
+                EMPTY_HTTP2_SETTINGS_HEADER + "\r\n").getBytes(StandardCharsets.ISO_8859_1);
+        os.write(upgradeRequest);
+        os.flush();
+        Assert.assertTrue("Failed to read HTTP Upgrade response", readHttpUpgradeResponse());
+        sendClientPreface();
+
+        // Settings, settings ack, ping, headers
+        for (int i = 0; i < 4; i++) {
+            parser.readFrame();
+        }
+        String trace = output.getTrace();
+        Assert.assertTrue(trace, trace.contains("1-HeadersEnd\n"));
+        // The end of the stream must be signalled without a body
+        Assert.assertTrue(trace, trace.contains("1-EndOfStream\n"));
+        Assert.assertFalse(trace, trace.contains("1-Body-"));
+    }
+
+
+    private static class BodyOnAnyMethodServlet extends HttpServlet {
+
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected void service(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+            resp.setContentType("text/plain");
+            resp.getWriter().print("body");
+        }
     }
 }

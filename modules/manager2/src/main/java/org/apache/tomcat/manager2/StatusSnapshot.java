@@ -25,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -101,22 +102,24 @@ public final class StatusSnapshot {
      *                          every collection and every request)
      * @param host          the Host the API is installed in (may be null, in which case the application summary is
      *                          empty)
+     * @param failures      knows which applications did not start
      *
      * @return the snapshot
      */
     public static Map<String, Object> snapshot(MBeanServer mBeanServer, List<ObjectName> threadPools,
-            List<ObjectName> requestGroups, Host host) throws Exception {
+            List<ObjectName> requestGroups, Host host, StartFailures failures) throws Exception {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("ts", Long.valueOf(System.currentTimeMillis()));
         result.put("jvm", jvm());
-        result.put("connectors", connectors(mBeanServer, threadPools, copyOf(requestGroups), executors(host)));
-        result.put("apps", apps(host));
+        result.put("connectors", connectors(mBeanServer, threadPools, copyOf(requestGroups), listening(host)));
+        result.put("apps", apps(host, failures));
         return result;
     }
 
 
     /**
-     * Build the live per-socket (RequestProcessor) table served by {@code GET /api/status/workers}.
+     * Build the live per-socket (RequestProcessor) table served by {@code GET /api/status/workers}. The request that
+     * asks for it is in it as well: without it the table of a server with nothing to do was empty, and looked broken.
      *
      * @param mBeanServer       the MBean server
      * @param requestProcessors ObjectNames of the request processors
@@ -270,6 +273,8 @@ public final class StatusSnapshot {
         heapMap.put("used", Long.valueOf(heap.getUsed()));
         heapMap.put("committed", Long.valueOf(heap.getCommitted()));
         heapMap.put("max", Long.valueOf(heap.getMax()));
+        long afterCollection = Health.usedAfterCollection();
+        heapMap.put("afterCollection", afterCollection > 0 ? Long.valueOf(afterCollection) : null);
         result.put("heap", heapMap);
 
         MemoryUsage nonHeap = ManagementFactory.getMemoryMXBean().getNonHeapMemoryUsage();
@@ -525,17 +530,18 @@ public final class StatusSnapshot {
 
 
     private static List<Map<String, Object>> connectors(MBeanServer mBeanServer, List<ObjectName> threadPools,
-            List<ObjectName> requestGroups, Map<Integer, Executor> executors) throws Exception {
+            List<ObjectName> requestGroups, Map<Integer, Connector> listening) throws Exception {
         List<Map<String, Object>> result = new ArrayList<>();
         for (ObjectName pool : copyOf(threadPools)) {
             try {
-                Executor executor = null;
+                Connector connector = null;
                 try {
-                    executor = executors.get(Integer.valueOf(number(mBeanServer.getAttribute(pool, "localPort")).intValue()));
+                    int port = number(mBeanServer.getAttribute(pool, "localPort")).intValue();
+                    connector = listening.get(Integer.valueOf(port));
                 } catch (AttributeNotFoundException e) {
                     // Not an endpoint that says where it listens: its threads are taken as its own.
                 }
-                result.add(connector(mBeanServer, pool, requestGroups, executor));
+                result.add(connector(mBeanServer, pool, requestGroups, connector));
             } catch (InstanceNotFoundException e) {
                 // The connector was removed while it was read: it is not listed.
             }
@@ -545,21 +551,20 @@ public final class StatusSnapshot {
 
 
     /**
-     * The executor of each connector of the server that listens, by the port it listens on. The port is what a
+     * The connectors of the server that have a port, by that port, which a stopped one keeps. The port is what a
      * connector and its thread pool MBean both know for certain: the name of the MBean is fixed when the connector
      * is initialised, and the name the connector gives itself changes once it knows its port.
      */
-    private static Map<Integer, Executor> executors(Host host) {
-        Map<Integer, Executor> result = new HashMap<>();
+    private static Map<Integer, Connector> listening(Host host) {
+        Map<Integer, Connector> result = new HashMap<>();
         if (host == null || !(host.getParent() instanceof Engine engine) || engine.getService() == null ||
                 engine.getService().getServer() == null) {
             return result;
         }
         for (Service service : engine.getService().getServer().findServices()) {
             for (Connector connector : service.findConnectors()) {
-                Executor executor = connector.getProtocolHandler().getExecutor();
-                if (executor != null && connector.getLocalPort() > 0) {
-                    result.put(Integer.valueOf(connector.getLocalPort()), executor);
+                if (connector.getLocalPort() > 0) {
+                    result.put(Integer.valueOf(connector.getLocalPort()), connector);
                 }
             }
         }
@@ -579,12 +584,15 @@ public final class StatusSnapshot {
 
 
     private static Map<String, Object> connector(MBeanServer mBeanServer, ObjectName pool,
-            List<ObjectName> requestGroups, Executor executor)
-            throws Exception {
+            List<ObjectName> requestGroups, Connector source) throws Exception {
         String name = pool.getKeyProperty("name");
+        Executor executor = source != null ? source.getProtocolHandler().getExecutor() : null;
 
         Map<String, Object> connector = new LinkedHashMap<>();
-        connector.put("name", name);
+        // In quotes when it is a part of the name of an MBean, which is not how a person writes it
+        connector.put("name", name.startsWith("\"") ? ObjectName.unquote(name) : name);
+        // Unknown when the server does not have the connector any more
+        connector.put("running", source != null ? Boolean.valueOf(source.getState().isAvailable()) : null);
 
         Map<String, Object> threads = new LinkedHashMap<>();
         Long max = threadFigure(mBeanServer.getAttribute(pool, "maxThreads"));
@@ -616,20 +624,81 @@ public final class StatusSnapshot {
     }
 
 
-    private static List<Map<String, Object>> apps(Host host) {
-        List<Map<String, Object>> result = new ArrayList<>();
-        if (host == null) {
-            return result;
+    /**
+     * A human readable name for a connector: the configured protocol when known, otherwise the simple name of the
+     * protocol handler class.
+     *
+     * @param connector the connector
+     *
+     * @return the name, e.g. {@code HTTP/1.1 (port 8080)}
+     */
+    static String connectorLabel(Connector connector) {
+        String protocol = connector.getProtocol();
+        if (protocol == null || protocol.isEmpty()) {
+            String handler = connector.getProtocolHandlerClassName();
+            int separator = handler != null ? handler.lastIndexOf('.') : -1;
+            protocol = (separator >= 0) ? handler.substring(separator + 1) : "connector";
         }
-        Container[] children = host.findChildren();
-        for (Container child : children) {
-            Context context = (Context) child;
-            Map<String, Object> app = new LinkedHashMap<>();
-            app.put("path", context.getPath());
-            // The versions of an application share its path.
-            app.put("version", context.getWebappVersion());
-            app.put("host", host.getName());
-            app.put("state", context.getState().toString());
+        // The port the connector listens on, when it does. The setting can be another one: a connector opens its
+        // port when Tomcat starts and keeps it.
+        int port = connector.getLocalPort();
+        return protocol + " (port " + (port > 0 ? port : connector.getPortWithOffset()) + ")";
+    }
+
+
+    /**
+     * The applications of a host, by path, and the versions of an application by version: an order that does not change
+     * from one request to the next.
+     *
+     * @param host the host, may be {@code null}
+     *
+     * @return the applications
+     */
+    static List<Context> applications(Host host) {
+        List<Context> result = new ArrayList<>();
+        if (host != null) {
+            for (Container child : host.findChildren()) {
+                result.add((Context) child);
+            }
+        }
+        result.sort(Comparator.comparing((Context application) -> String.valueOf(application.getPath()))
+                .thenComparing(application -> String.valueOf(application.getWebappVersion())));
+        return result;
+    }
+
+
+    /**
+     * What tells an application from the others, and what it calls itself.
+     *
+     * @param host        the host of the application
+     * @param application the application
+     *
+     * @return its host, path, version and display name
+     */
+    static Map<String, Object> nameOf(Host host, Context application) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("host", host.getName());
+        result.put("path", application.getPath());
+        // The versions of an application share its path.
+        result.put("version", application.getWebappVersion());
+        result.put("displayName", application.getDisplayName());
+        return result;
+    }
+
+
+    /**
+     * The applications of a host with their state and their sessions.
+     *
+     * @param host     the host, may be {@code null}
+     * @param failures knows which applications did not start
+     *
+     * @return the applications
+     */
+    static List<Map<String, Object>> apps(Host host, StartFailures failures) {
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Context context : applications(host)) {
+            Map<String, Object> app = nameOf(host, context);
+            app.put("state", failures.stateOf(context));
             Manager manager = context.getManager();
             app.put("activeSessions", manager != null ? Long.valueOf(manager.getActiveSessions()) : 0L);
             result.add(app);
@@ -663,6 +732,7 @@ public final class StatusSnapshot {
         long errors = 0;
         long bytesReceived = 0;
         long bytesSent = 0;
+        long http2 = 0;
         for (ObjectName group : requestGroups) {
             if (!connectorName.equals(group.getKeyProperty("name"))) {
                 continue;
@@ -686,6 +756,9 @@ public final class StatusSnapshot {
             errors += figures[3];
             bytesReceived += figures[4];
             bytesSent += figures[5];
+            if (group.getKeyProperty("Upgrade") != null) {
+                http2 += figures[2];
+            }
         }
         if (!found) {
             return null;
@@ -697,6 +770,8 @@ public final class StatusSnapshot {
         requests.put("errors", Long.valueOf(errors));
         requests.put("bytesReceived", Long.valueOf(bytesReceived));
         requests.put("bytesSent", Long.valueOf(bytesSent));
+        // How many of them came over HTTP/2: those are never in the table of the workers
+        requests.put("http2", Long.valueOf(http2));
         return requests;
     }
 

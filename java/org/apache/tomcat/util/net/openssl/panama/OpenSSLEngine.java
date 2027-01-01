@@ -226,12 +226,19 @@ public final class OpenSSLEngine extends SSLEngine implements SSLUtil.ProtocolIn
         this.alpn = alpn;
         this.initialized = initialized;
         this.certificateVerificationOptionalNoCA = certificateVerification == CertificateVerification.OPTIONAL_NO_CA;
-        if (!clientMode) {
-            setClientAuth(switch (certificateVerification) {
-                case NONE -> ClientAuthMode.NONE;
-                case OPTIONAL, OPTIONAL_NO_CA -> ClientAuthMode.OPTIONAL;
-                case REQUIRED -> ClientAuthMode.REQUIRE;
-            });
+        ClientAuthMode mode = switch (certificateVerification) {
+            case NONE -> ClientAuthMode.NONE;
+            case OPTIONAL, OPTIONAL_NO_CA -> ClientAuthMode.OPTIONAL;
+            case REQUIRED -> ClientAuthMode.REQUIRE;
+        };
+        if (clientMode) {
+            /*
+             * setClientAuth() is not used in client mode, but the verify callback needs the configured verification
+             * mode to decide whether certificate errors must be rejected.
+             */
+            state.certificateVerifyMode = getCertificateVerifyMode(mode);
+        } else {
+            setClientAuth(mode);
         }
         cleanable = cleaner.register(this, state);
     }
@@ -1134,17 +1141,24 @@ public final class OpenSSLEngine extends SSLEngine implements SSLUtil.ProtocolIn
         return clientAuth == ClientAuthMode.OPTIONAL;
     }
 
+    /*
+     * The value used by the verify callback to decide how the result of verifying a certificate is handled.
+     */
+    private int getCertificateVerifyMode(ClientAuthMode mode) {
+        return switch (mode) {
+            case NONE -> SSL_VERIFY_NONE();
+            case REQUIRE -> SSL_VERIFY_FAIL_IF_NO_PEER_CERT();
+            case OPTIONAL -> certificateVerificationOptionalNoCA ? OpenSSLContext.OPTIONAL_NO_CA : SSL_VERIFY_PEER();
+        };
+    }
+
+
     private void setClientAuth(ClientAuthMode mode) {
         if (clientMode) {
             return;
         }
         synchronized (this) {
-            state.certificateVerifyMode = switch (mode) {
-                case NONE -> SSL_VERIFY_NONE();
-                case REQUIRE -> SSL_VERIFY_FAIL_IF_NO_PEER_CERT();
-                case OPTIONAL ->
-                        certificateVerificationOptionalNoCA ? OpenSSLContext.OPTIONAL_NO_CA : SSL_VERIFY_PEER();
-            };
+            state.certificateVerifyMode = getCertificateVerifyMode(mode);
             // Set int verify_callback(int preverify_ok, X509_STORE_CTX *x509_ctx) callback
             int value = switch (mode) {
                 case NONE -> SSL_VERIFY_NONE();

@@ -46,6 +46,7 @@ import org.apache.catalina.Context;
 import org.apache.catalina.Role;
 import org.apache.catalina.Server;
 import org.apache.catalina.User;
+import org.apache.catalina.realm.UserDatabaseRealm;
 import org.apache.catalina.startup.SimpleHttpClient;
 import org.apache.catalina.users.DataSourceUserDatabase;
 import org.apache.catalina.users.MemoryUserDatabase;
@@ -150,19 +151,19 @@ public class TestManager2WebappUsers extends Manager2WebappTestBase {
         Assert.assertTrue(body.contains("\"rolename\":\"ops\""));
 
         // The password can be changed and is persisted.
-        request(client, "POST", MANAGER2 + "/api/users/alice/password", token, "{\"password\":\"newsecret\"}", 200);
+        request(client, "POST", MANAGER2 + "/api/users/alice", token, "{\"password\":\"newsecret\"}", 200);
         Assert.assertTrue(readFile(xmlFile).contains("password=\"newsecret\""));
 
         // The roles of a user can be replaced.
-        request(client, "POST", MANAGER2 + "/api/users/alice/roles", token, "{\"roles\":[\"ops\"]}", 200);
+        request(client, "POST", MANAGER2 + "/api/users/alice", token, "{\"roles\":[\"ops\"]}", 200);
         request(client, "GET", MANAGER2 + "/api/users", null, null, 200);
-        Assert.assertTrue(client.getResponseBody()
-                .contains("\"username\":\"alice\",\"fullName\":\"Alice\",\"hasPassword\":true,\"roles\":[\"ops\"]"));
+        Assert.assertTrue(client.getResponseBody().contains("\"username\":\"alice\",\"fullName\":\"Alice\"," +
+                "\"hasPassword\":true,\"self\":false,\"roles\":[\"ops\"]"));
 
         // Groups can be created, their members and roles set, and removed.
         request(client, "POST", MANAGER2 + "/api/groups", token,
                 "{\"groupname\":\"staff\",\"description\":\"The staff\",\"roles\":[\"ops\"]}", 200);
-        request(client, "POST", MANAGER2 + "/api/groups/staff/members", token, "{\"members\":[\"alice\",\"manager1\"]}",
+        request(client, "POST", MANAGER2 + "/api/groups/staff", token, "{\"members\":[\"alice\",\"manager1\"]}",
                 200);
         request(client, "GET", MANAGER2 + "/api/users", null, null, 200);
         body = client.getResponseBody();
@@ -175,11 +176,11 @@ public class TestManager2WebappUsers extends Manager2WebappTestBase {
         Assert.assertTrue(readFile(xmlFile).contains("groupname=\"staff\""));
 
         // Unknown members are rejected.
-        request(client, "POST", MANAGER2 + "/api/groups/staff/members", token, "{\"members\":[\"nobody\"]}", 400);
+        request(client, "POST", MANAGER2 + "/api/groups/staff", token, "{\"members\":[\"nobody\"]}", 400);
         Assert.assertTrue(client.getResponseBody().contains("UNKNOWN_GROUP_MEMBER"));
 
         // The group roles can be replaced.
-        request(client, "POST", MANAGER2 + "/api/groups/staff/roles", token, "{\"roles\":[\"manager-status\"]}", 200);
+        request(client, "POST", MANAGER2 + "/api/groups/staff", token, "{\"roles\":[\"manager-status\"]}", 200);
 
         // Removing the group detaches it from its members.
         request(client, "DELETE", MANAGER2 + "/api/groups/staff", token, null, 200);
@@ -202,7 +203,7 @@ public class TestManager2WebappUsers extends Manager2WebappTestBase {
         Assert.assertTrue(client.getResponseBody().contains("ROLE_EXISTS"));
 
         // Removing a role detaches it from the users that hold it.
-        request(client, "POST", MANAGER2 + "/api/users/alice/roles", token, "{\"roles\":[\"ops\",\"audit\"]}", 200);
+        request(client, "POST", MANAGER2 + "/api/users/alice", token, "{\"roles\":[\"ops\",\"audit\"]}", 200);
         request(client, "DELETE", MANAGER2 + "/api/roles/audit", token, null, 200);
         request(client, "GET", MANAGER2 + "/api/users", null, null, 200);
         body = client.getResponseBody();
@@ -271,7 +272,7 @@ public class TestManager2WebappUsers extends Manager2WebappTestBase {
             request(client, "POST", MANAGER2 + "/api/users", token, "{\"username\":\"bob\",\"password\":" + text + "}",
                     400);
             Assert.assertTrue(escape, client.getResponseBody().contains("\"error\":\"INVALID_VALUE\""));
-            request(client, "POST", MANAGER2 + "/api/users/alice/password", token, "{\"password\":" + text + "}", 400);
+            request(client, "POST", MANAGER2 + "/api/users/alice", token, "{\"password\":" + text + "}", 400);
             Assert.assertTrue(escape, client.getResponseBody().contains("\"error\":\"INVALID_VALUE\""));
             request(client, "POST", MANAGER2 + "/api/groups", token,
                     "{\"groupname\":\"staff\",\"description\":" + text + "}", 400);
@@ -295,7 +296,7 @@ public class TestManager2WebappUsers extends Manager2WebappTestBase {
         String text = "Zo\u00eb  \u674e\u96f7 \ud83d\ude00 <&'\">";
         request(client, "POST", MANAGER2 + "/api/users", token,
                 "{\"username\":\"carol\",\"password\":" + json + ",\"fullName\":" + json + "}", 200);
-        request(client, "POST", MANAGER2 + "/api/users/alice/password", token, "{\"password\":" + json + "}", 200);
+        request(client, "POST", MANAGER2 + "/api/users/alice", token, "{\"password\":" + json + "}", 200);
         request(client, "POST", MANAGER2 + "/api/groups", token,
                 "{\"groupname\":\"staff\",\"description\":" + json + "}", 200);
         request(client, "POST", MANAGER2 + "/api/roles", token, "{\"rolename\":\"ops\",\"description\":" + json + "}",
@@ -337,12 +338,12 @@ public class TestManager2WebappUsers extends Manager2WebappTestBase {
         // The own list of roles: without the role, emptied, or with the role misspelt.
         for (String body : new String[] { "{\"roles\":[\"ops\"]}", "{\"roles\":[]}",
                 "{\"roles\":[\"manger-gui\",\"ops\"]}" }) {
-            request(client, "POST", MANAGER2 + "/api/users/manager1/roles", token, body, 400);
+            request(client, "POST", MANAGER2 + "/api/users/manager1", token, body, 400);
             Assert.assertTrue(body + " -> " + client.getResponseBody(),
                     client.getResponseBody().contains("\"error\":\"SELF_LOCKOUT\""));
         }
         // Left out of the request, the list is not taken to be empty: the request is not one to remove the roles
-        request(client, "POST", MANAGER2 + "/api/users/manager1/roles", token, "{}", 400);
+        request(client, "POST", MANAGER2 + "/api/users/manager1", token, "{}", 400);
         Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"error\":\"MISSING_FIELD\""));
         // Nothing was changed, in memory or in the file. The misspelt role was not created on the way.
         Assert.assertEquals(List.of("manager-gui"), rolesOf(db.findUser("manager1")));
@@ -351,23 +352,23 @@ public class TestManager2WebappUsers extends Manager2WebappTestBase {
         Assert.assertEquals(stored, readFile(xmlFile));
 
         // A list that keeps the role is taken, and so is any list for another user.
-        request(client, "POST", MANAGER2 + "/api/users/manager1/roles", token, "{\"roles\":[\"manager-gui\",\"ops\"]}",
+        request(client, "POST", MANAGER2 + "/api/users/manager1", token, "{\"roles\":[\"manager-gui\",\"ops\"]}",
                 200);
-        request(client, "POST", MANAGER2 + "/api/users/bob/roles", token, "{\"roles\":[]}", 200);
+        request(client, "POST", MANAGER2 + "/api/users/bob", token, "{\"roles\":[]}", 200);
         Assert.assertEquals(List.of(), rolesOf(db.findUser("bob")));
 
         // Through a group: the role now comes from the group only.
         request(client, "POST", MANAGER2 + "/api/groups", token,
                 "{\"groupname\":\"admins\",\"roles\":[\"manager-gui\"]}", 200);
-        request(client, "POST", MANAGER2 + "/api/groups/admins/members", token, "{\"members\":[\"manager1\",\"bob\"]}",
+        request(client, "POST", MANAGER2 + "/api/groups/admins", token, "{\"members\":[\"manager1\",\"bob\"]}",
                 200);
-        request(client, "POST", MANAGER2 + "/api/users/manager1/roles", token, "{\"roles\":[\"ops\"]}", 200);
+        request(client, "POST", MANAGER2 + "/api/users/manager1", token, "{\"roles\":[\"ops\"]}", 200);
         Assert.assertEquals(List.of("ops"), rolesOf(db.findUser("manager1")));
 
         // The roles of the group, its members, and the group itself.
-        request(client, "POST", MANAGER2 + "/api/groups/admins/roles", token, "{\"roles\":[\"ops\"]}", 400);
+        request(client, "POST", MANAGER2 + "/api/groups/admins", token, "{\"roles\":[\"ops\"]}", 400);
         Assert.assertTrue(client.getResponseBody().contains("\"error\":\"SELF_LOCKOUT\""));
-        request(client, "POST", MANAGER2 + "/api/groups/admins/members", token, "{\"members\":[\"bob\"]}", 400);
+        request(client, "POST", MANAGER2 + "/api/groups/admins", token, "{\"members\":[\"bob\"]}", 400);
         Assert.assertTrue(client.getResponseBody().contains("\"error\":\"SELF_LOCKOUT\""));
         request(client, "DELETE", MANAGER2 + "/api/groups/admins", token, null, 400);
         Assert.assertTrue(client.getResponseBody().contains("\"error\":\"SELF_LOCKOUT\""));
@@ -376,17 +377,171 @@ public class TestManager2WebappUsers extends Manager2WebappTestBase {
         Assert.assertTrue(db.findUser("manager1").isInGroup(db.findGroup("admins")));
 
         // What does not cost the access is taken: another role for the group, another member leaving.
-        request(client, "POST", MANAGER2 + "/api/groups/admins/roles", token,
+        request(client, "POST", MANAGER2 + "/api/groups/admins", token,
                 "{\"roles\":[\"manager-gui\",\"audit\"]}", 200);
-        request(client, "POST", MANAGER2 + "/api/groups/admins/members", token, "{\"members\":[\"manager1\"]}", 200);
+        request(client, "POST", MANAGER2 + "/api/groups/admins", token, "{\"members\":[\"manager1\"]}", 200);
+
+        // The own groups, as the user: left without the group, or put into one that does not give the role.
+        request(client, "POST", MANAGER2 + "/api/groups", token, "{\"groupname\":\"staff\",\"roles\":[\"ops\"]}",
+                200);
+        for (String body : new String[] { "{\"groups\":[]}", "{\"groups\":[\"staff\"]}" }) {
+            request(client, "POST", MANAGER2 + "/api/users/manager1", token, body, 400);
+            Assert.assertTrue(client.getResponseBody(),
+                    client.getResponseBody().contains("\"error\":\"SELF_LOCKOUT\""));
+            Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"field\":\"groups\""));
+        }
+        Assert.assertTrue(db.findUser("manager1").isInGroup(db.findGroup("admins")));
+        // What counts is what is left after the whole change: the role comes back in the request that takes the group.
+        request(client, "POST", MANAGER2 + "/api/users/manager1", token,
+                "{\"roles\":[\"manager-gui\"],\"groups\":[]}", 200);
+        request(client, "POST", MANAGER2 + "/api/users/manager1", token,
+                "{\"roles\":[],\"groups\":[\"admins\",\"staff\"]}", 200);
+        Assert.assertEquals(List.of(), rolesOf(db.findUser("manager1")));
 
         // With the role held directly again, the group can go.
-        request(client, "POST", MANAGER2 + "/api/users/manager1/roles", token, "{\"roles\":[\"manager-gui\"]}", 200);
+        request(client, "POST", MANAGER2 + "/api/users/manager1", token, "{\"roles\":[\"manager-gui\"]}", 200);
         request(client, "DELETE", MANAGER2 + "/api/groups/admins", token, null, 200);
         Assert.assertNull(db.findGroup("admins"));
 
         // The administrator is still let in.
         request(client, "GET", MANAGER2 + "/api/users", null, null, 200);
+
+        client.disconnect();
+    }
+
+
+    /*
+     * A user is changed in one go: the full name, the password, the roles and the groups. What a request does not name
+     * stays as it is, so that a change does not undo what somebody else has changed in the meantime, and when one part
+     * of it cannot be made, no part is.
+     */
+    @Test
+    public void testChangeOfAUserIsOneChange() throws Exception {
+        setup(false, true);
+
+        File xmlFile = new File(getTemporaryDirectory(), "tomcat-users-one.xml");
+        writeUserDatabaseXml(xmlFile, "  <role rolename=\"manager-gui\"/>\n  <role rolename=\"ops\"/>\n" +
+                "  <group groupname=\"staff\" roles=\"ops\"/>\n  <group groupname=\"night\"/>\n" +
+                "  <user username=\"manager1\" password=\"secret\" roles=\"manager-gui\"/>\n" +
+                "  <user username=\"alice\" password=\"wonderland\" fullName=\"Alice\" groups=\"staff\" " +
+                "roles=\"ops\"/>\n");
+        MemoryUserDatabase db = addUserDatabase("Users", xmlFile, false);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+        String alice = MANAGER2 + "/api/users/alice";
+
+        // One part cannot be made. The answer says which.
+        String[][] refused = { { "groups", "UNKNOWN_GROUP", "\"groups\":[\"night\",\"ghost\"]" },
+                { "roles", "INVALID_NAME", "\"roles\":[\"a,b\"]" },
+                { "password", "INVALID_VALUE", "\"password\":\"\"" },
+                { "password", "MISSING_FIELD", "\"password\":null" },
+                { "fullName", "INVALID_VALUE", "\"fullName\":\"a\\u000bb\"" } };
+        String stored = readFile(xmlFile);
+        for (String[] part : refused) {
+            StringBuilder body = new StringBuilder("{" + part[2]);
+            for (String[] other : new String[][] { { "fullName", "\"Alice Liddell\"" }, { "password", "\"new-one\"" },
+                    { "roles", "[\"audit\"]" }, { "groups", "[\"night\"]" } }) {
+                if (!other[0].equals(part[0])) {
+                    body.append(",\"" + other[0] + "\":" + other[1]);
+                }
+            }
+            request(client, "POST", alice, token, body + "}", 400);
+            Map<String, Object> answer = new JSONParser(client.getResponseBody()).parseObject();
+            Assert.assertEquals(part[1], answer.get("error"));
+            Assert.assertEquals(part[0], answer.get("field"));
+        }
+        // Taken for no name at all, a number would have cleared the name
+        request(client, "POST", alice, token, "{\"fullName\":7}", 400);
+        Assert.assertEquals(stored, readFile(xmlFile));
+        Assert.assertEquals("Alice", db.findUser("alice").getFullName());
+        Assert.assertNull(db.findRole("audit"));
+
+        // Each on its own, and the rest stays
+        request(client, "POST", alice, token, "{\"groups\":[\"night\"]}", 200);
+        User user = db.findUser("alice");
+        Assert.assertTrue(user.isInGroup(db.findGroup("night")));
+        Assert.assertFalse(user.isInGroup(db.findGroup("staff")));
+        Assert.assertEquals(List.of("ops"), rolesOf(user));
+        Assert.assertEquals("Alice", user.getFullName());
+        Assert.assertEquals("wonderland", user.getPassword());
+        request(client, "POST", alice, token, "{\"fullName\":\"\"}", 200);
+        Assert.assertNull(user.getFullName());
+        Assert.assertEquals("wonderland", user.getPassword());
+
+        // All of it
+        request(client, "POST", alice, token, "{\"fullName\":\"Alice Liddell\",\"password\":\"new-one\"," +
+                "\"roles\":[\"audit\"],\"groups\":[\"staff\",\"night\"]}", 200);
+        User reloaded = load(xmlFile).findUser("alice");
+        Assert.assertEquals("Alice Liddell", reloaded.getFullName());
+        Assert.assertEquals("new-one", reloaded.getPassword());
+        Assert.assertEquals(List.of("audit"), rolesOf(reloaded));
+        Assert.assertTrue(readFile(xmlFile), readFile(xmlFile).contains("groups=\"staff,night\"") ||
+                readFile(xmlFile).contains("groups=\"night,staff\""));
+
+        request(client, "POST", MANAGER2 + "/api/users/ghost", token, "{\"fullName\":\"Nobody\"}", 404);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"USER_NOT_FOUND\""));
+
+        client.disconnect();
+    }
+
+
+    /*
+     * A user is put into its groups, and a group gets its members, in the request that creates it. The page needed a
+     * second one, and when that failed the user was there with less than was asked for.
+     */
+    @Test
+    public void testNewUserAndNewGroupAreComplete() throws Exception {
+        setup(false, true);
+
+        File xmlFile = new File(getTemporaryDirectory(), "tomcat-users-complete.xml");
+        writeUserDatabaseXml(xmlFile, "  <role rolename=\"manager-gui\"/>\n  <group groupname=\"staff\"/>\n" +
+                "  <user username=\"manager1\" password=\"secret\" roles=\"manager-gui\"/>\n");
+        MemoryUserDatabase db = addUserDatabase("Users", xmlFile, false);
+
+        SimpleHttpClient client = new TestClient();
+        client.setPort(getPort());
+        client.connect();
+        String token = loginAndGetToken(client, "manager1");
+
+        request(client, "POST", MANAGER2 + "/api/users", token,
+                "{\"username\":\"bob\",\"password\":\"secret\",\"groups\":[\"staff\",\"ghost\"]}", 400);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"field\":\"groups\""));
+        Assert.assertNull(db.findUser("bob"));
+        request(client, "POST", MANAGER2 + "/api/users", token,
+                "{\"username\":\"bob\",\"password\":\"secret\",\"groups\":[\"staff\"]}", 200);
+        Assert.assertTrue(db.findUser("bob").isInGroup(db.findGroup("staff")));
+
+        request(client, "POST", MANAGER2 + "/api/groups", token,
+                "{\"groupname\":\"night\",\"members\":[\"bob\",\"ghost\"]}", 400);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"field\":\"members\""));
+        Assert.assertNull(db.findGroup("night"));
+        request(client, "POST", MANAGER2 + "/api/groups", token,
+                "{\"groupname\":\"night\",\"members\":[\"bob\"]}", 200);
+        Assert.assertTrue(db.findUser("bob").isInGroup(db.findGroup("night")));
+
+        // The description of a group and of a role can be changed, which only the file could
+        request(client, "POST", MANAGER2 + "/api/groups/night", token, "{\"description\":\"The night shift\"}", 200);
+        Assert.assertEquals("The night shift", db.findGroup("night").getDescription());
+        Assert.assertTrue(db.findUser("bob").isInGroup(db.findGroup("night")));
+        request(client, "POST", MANAGER2 + "/api/roles/manager-gui", token, "{\"description\":\"The boss\"}", 200);
+        Assert.assertEquals("The boss", load(xmlFile).findRole("manager-gui").getDescription());
+        request(client, "POST", MANAGER2 + "/api/roles/ghost", token, "{\"description\":\"x\"}", 404);
+        Assert.assertTrue(client.getResponseBody().contains("\"error\":\"ROLE_NOT_FOUND\""));
+
+        // A name that is taken or that cannot be one: the answer says that it is the name
+        String[][] names = { { "users", "username", "bob", "409" }, { "users", "username", "b b", "400" },
+                { "users", "username", "", "400" }, { "groups", "groupname", "night", "409" },
+                { "groups", "groupname", "", "400" }, { "roles", "rolename", "manager-gui", "409" },
+                { "roles", "rolename", "", "400" } };
+        for (String[] name : names) {
+            request(client, "POST", MANAGER2 + "/api/" + name[0], token,
+                    "{\"" + name[1] + "\":\"" + name[2] + "\",\"password\":\"secret\"}", Integer.parseInt(name[3]));
+            Assert.assertTrue(client.getResponseBody(),
+                    client.getResponseBody().contains("\"field\":\"" + name[1] + "\""));
+        }
 
         client.disconnect();
     }
@@ -420,8 +575,9 @@ public class TestManager2WebappUsers extends Manager2WebappTestBase {
         Assert.assertTrue(new File(newFile, "in-the-way").createNewFile());
         String[][] changes = new String[][] {
                 { "POST", "/api/users", "{\"username\":\"bob\",\"password\":\"secret\",\"roles\":[\"audit\"]}" },
-                { "POST", "/api/users/alice/password", "{\"password\":\"changed\"}" },
-                { "POST", "/api/users/alice/roles", "{\"roles\":[\"audit\"]}" },
+                { "POST", "/api/users/alice", "{\"password\":\"changed\"}" },
+                { "POST", "/api/users/alice", "{\"roles\":[\"audit\"]}" },
+                { "POST", "/api/roles/ops", "{\"description\":\"changed\"}" },
                 { "POST", "/api/groups", "{\"groupname\":\"staff\",\"roles\":[\"ops\"]}" },
                 { "POST", "/api/roles", "{\"rolename\":\"extra\"}" }, { "DELETE", "/api/roles/ops", null },
                 { "DELETE", "/api/users/alice", null } };
@@ -553,7 +709,7 @@ public class TestManager2WebappUsers extends Manager2WebappTestBase {
             Map<String, Object> answer = new JSONParser(client.getResponseBody()).parseObject();
             Assert.assertEquals("INVALID_VALUE", answer.get("error"));
             Assert.assertNotNull(answer.get("message"));
-            request(client, "POST", MANAGER2 + "/api/users/alice/password", token, "{\"password\":\"" + empty + "\"}",
+            request(client, "POST", MANAGER2 + "/api/users/alice", token, "{\"password\":\"" + empty + "\"}",
                     400);
             Assert.assertTrue(client.getResponseBody().contains("\"error\":\"INVALID_VALUE\""));
         }
@@ -562,7 +718,7 @@ public class TestManager2WebappUsers extends Manager2WebappTestBase {
         Assert.assertEquals(stored, readFile(xmlFile));
 
         // A password with a space in it is a password.
-        request(client, "POST", MANAGER2 + "/api/users/alice/password", token, "{\"password\":\"two words\"}", 200);
+        request(client, "POST", MANAGER2 + "/api/users/alice", token, "{\"password\":\"two words\"}", 200);
         Assert.assertEquals("two words", db.findUser("alice").getPassword());
 
         client.disconnect();
@@ -582,6 +738,9 @@ public class TestManager2WebappUsers extends Manager2WebappTestBase {
         writeUserDatabaseXml(xmlFile, "  <role rolename=\"manager-gui\"/>\n" +
                 "  <user username=\"manager1\" password=\"secret\" roles=\"manager-gui\"/>\n");
         addUserDatabase("Users", xmlFile, false);
+        UserDatabaseRealm realm = new UserDatabaseRealm();
+        realm.setResourceName("Users");
+        getTomcatInstance().getEngine().setRealm(realm);
 
         List<String> logged = new CopyOnWriteArrayList<>();
         Handler handler = new Handler() {
@@ -621,8 +780,17 @@ public class TestManager2WebappUsers extends Manager2WebappTestBase {
                     "{\"username\":\"bob\",\"password\":\"pa55-w0rd\",\"roles\":[\"manager-status\",\"extra\"]}", 200);
             request(client, "POST", MANAGER2 + "/api/users", token,
                     "{\"username\":\"bob\",\"password\":\"pa55-w0rd\"}", 409);
-            request(client, "POST", MANAGER2 + "/api/users/bob/password", "not-the-token",
+            request(client, "POST", MANAGER2 + "/api/users/bob", token,
+                    "{\"password\":\"an0ther-pa55\",\"groups\":[]}", 200);
+            request(client, "POST", MANAGER2 + "/api/users/bob", "not-the-token",
                     "{\"password\":\"an0ther-pa55\"}", 403);
+            // Another session of the same user, which a new password ends
+            SimpleHttpClient second = new TestClient();
+            second.setPort(getPort());
+            second.connect();
+            login(second, "manager1");
+            second.disconnect();
+            request(client, "POST", MANAGER2 + "/api/users/manager1", token, "{\"password\":\"an0ther-pa55\"}", 200);
             // What a change is about can be in its address alone, and it can be about something else than users.
             request(client, "DELETE", MANAGER2 + "/api/users/bob", token, null, 200);
             request(client, "POST", MANAGER2 + "/api/apps/testapp/expire?path=%2Ftestapp", token, "{\"idle\":30}",
@@ -647,7 +815,9 @@ public class TestManager2WebappUsers extends Manager2WebappTestBase {
         Assert.assertEquals(List.of(
                 who + "POST /api/users (user [bob], roles [manager-status, extra]) -> 200",
                 who + "POST /api/users (user [bob], roles []) -> 409 USER_EXISTS",
-                who + "POST /api/users/bob/password -> 403 CSRF",
+                who + "POST /api/users/bob (password [changed], groups []) -> 200",
+                who + "POST /api/users/bob -> 403 CSRF",
+                who + "POST /api/users/manager1 (password [changed], sessions ended [1]) -> 200",
                 who + "DELETE /api/users/bob -> 200",
                 who + "POST /api/apps/testapp/expire?path=%2Ftestapp (idle [30]) -> 200"), audit);
     }
@@ -717,13 +887,13 @@ public class TestManager2WebappUsers extends Manager2WebappTestBase {
                 String answer = client.getResponseBody();
                 Assert.assertTrue(answer, answer.contains("\"error\":\"INVALID_JSON\""));
                 Assert.assertFalse(answer, answer.contains("Sup3r"));
-                request(client, "POST", MANAGER2 + "/api/users/alice/password", token, body, 400);
+                request(client, "POST", MANAGER2 + "/api/users/alice", token, body, 400);
                 Assert.assertFalse(client.getResponseBody().contains("Sup3r"));
             }
             // A list with something in it that is not a name.
-            request(client, "POST", MANAGER2 + "/api/users/alice/roles", token, "{\"roles\":[\"manager-gui\",7]}", 400);
+            request(client, "POST", MANAGER2 + "/api/users/alice", token, "{\"roles\":[\"manager-gui\",7]}", 400);
             Assert.assertTrue(client.getResponseBody().contains("\"ok\":false"));
-            request(client, "POST", MANAGER2 + "/api/users/alice/roles", token, "{\"roles\":\"manager-gui\"}", 400);
+            request(client, "POST", MANAGER2 + "/api/users/alice", token, "{\"roles\":\"manager-gui\"}", 400);
             Assert.assertTrue(client.getResponseBody().contains("\"ok\":false"));
 
             client.disconnect();
@@ -766,19 +936,19 @@ public class TestManager2WebappUsers extends Manager2WebappTestBase {
         String token = loginAndGetToken(client, "manager1");
 
         // A role is added to a user who has the role with the space in its name, and to the group.
-        request(client, "POST", MANAGER2 + "/api/users/alice/roles", token, "{\"roles\":[\"Domain Users\",\"ops\"]}", 200);
+        request(client, "POST", MANAGER2 + "/api/users/alice", token, "{\"roles\":[\"Domain Users\",\"ops\"]}", 200);
         Assert.assertEquals(List.of("Domain Users", "ops"), rolesOf(db.findUser("alice")));
-        request(client, "POST", MANAGER2 + "/api/groups/staff/roles", token, "{\"roles\":[\"Domain Users\",\"ops\"]}",
+        request(client, "POST", MANAGER2 + "/api/groups/staff", token, "{\"roles\":[\"Domain Users\",\"ops\"]}",
                 200);
         Assert.assertEquals(List.of("Domain Users", "ops"), rolesOf(db.findGroup("staff").getRoles()));
         // A member is added to the group that has the user with the accented letter.
-        request(client, "POST", MANAGER2 + "/api/groups/staff/members", token, "{\"members\":[\"j\\u00f6rg\",\"alice\"]}",
+        request(client, "POST", MANAGER2 + "/api/groups/staff", token, "{\"members\":[\"j\\u00f6rg\",\"alice\"]}",
                 200);
         Assert.assertTrue(db.findUser("j\u00f6rg").isInGroup(db.findGroup("staff")));
         Assert.assertTrue(db.findUser("alice").isInGroup(db.findGroup("staff")));
 
         // A name like that is still not created here, and the answer says which name it is.
-        request(client, "POST", MANAGER2 + "/api/users/alice/roles", token, "{\"roles\":[\"ops\",\"New Role\"]}", 400);
+        request(client, "POST", MANAGER2 + "/api/users/alice", token, "{\"roles\":[\"ops\",\"New Role\"]}", 400);
         Map<String, Object> answer = new JSONParser(client.getResponseBody()).parseObject();
         Assert.assertEquals("INVALID_NAME", answer.get("error"));
         Assert.assertTrue(String.valueOf(answer.get("message")).contains("New Role"));
@@ -827,8 +997,8 @@ public class TestManager2WebappUsers extends Manager2WebappTestBase {
         // A change without a name is for neither.
         String[][] unnamed = new String[][] {
                 { "POST", "/api/users", "{\"username\":\"bob\",\"password\":\"secret\"}" },
-                { "POST", "/api/users/admin/password", "{\"password\":\"changed\"}" },
-                { "POST", "/api/users/admin/roles", "{\"roles\":[\"ops\"]}" },
+                { "POST", "/api/users/admin", "{\"password\":\"changed\"}" },
+                { "POST", "/api/users/admin", "{\"roles\":[\"ops\"]}" },
                 { "POST", "/api/groups", "{\"groupname\":\"staff\"}" }, { "POST", "/api/roles", "{\"rolename\":\"ops\"}" },
                 { "DELETE", "/api/users/admin", null } };
         for (String[] change : unnamed) {
@@ -843,7 +1013,7 @@ public class TestManager2WebappUsers extends Manager2WebappTestBase {
         // The same changes for the second database reach the second database, and only it.
         request(client, "POST", MANAGER2 + "/api/users", token,
                 "{\"name\":\"AppUsers\",\"username\":\"bob\",\"password\":\"secret\"}", 200);
-        request(client, "POST", MANAGER2 + "/api/users/admin/password", token,
+        request(client, "POST", MANAGER2 + "/api/users/admin", token,
                 "{\"name\":\"AppUsers\",\"password\":\"changed\"}", 200);
         request(client, "DELETE", MANAGER2 + "/api/users/bob?name=AppUsers", token, null, 200);
         Assert.assertEquals("changed", application.findUser("admin").getPassword());
@@ -1006,7 +1176,7 @@ public class TestManager2WebappUsers extends Manager2WebappTestBase {
         client.connect();
         String token = loginAndGetToken(client, "manager1");
 
-        String[] addresses = { "/api/users/alice/roles", "/api/groups/staff/roles", "/api/groups/staff/members" };
+        String[] addresses = { "/api/users/alice", "/api/groups/staff", "/api/roles/ops" };
         for (String address : addresses) {
             for (String body : new String[] { "{}", "{\"role\":[\"ops\"],\"member\":[\"alice\"]}",
                     "{\"roles\":null,\"members\":null}", null }) {
@@ -1020,11 +1190,11 @@ public class TestManager2WebappUsers extends Manager2WebappTestBase {
         Assert.assertTrue(db.findGroup("staff").getUsers().hasNext());
 
         // An empty list is how to say "none"
-        request(client, "POST", MANAGER2 + "/api/users/alice/roles", token, "{\"roles\":[]}", 200);
+        request(client, "POST", MANAGER2 + "/api/users/alice", token, "{\"roles\":[]}", 200);
         Assert.assertFalse(db.findUser("alice").getRoles().hasNext());
-        request(client, "POST", MANAGER2 + "/api/groups/staff/members", token, "{\"members\":[]}", 200);
+        request(client, "POST", MANAGER2 + "/api/groups/staff", token, "{\"members\":[]}", 200);
         Assert.assertFalse(db.findGroup("staff").getUsers().hasNext());
-        request(client, "POST", MANAGER2 + "/api/groups/staff/roles", token, "{\"roles\":[]}", 200);
+        request(client, "POST", MANAGER2 + "/api/groups/staff", token, "{\"roles\":[]}", 200);
         Assert.assertFalse(db.findGroup("staff").getRoles().hasNext());
 
         client.disconnect();
@@ -1106,6 +1276,9 @@ public class TestManager2WebappUsers extends Manager2WebappTestBase {
                 409);
         Assert.assertTrue(client.getResponseBody(),
                 client.getResponseBody().contains("\"error\":\"USER_DATABASE_NOT_LOADED\""));
+        // The list has nobody in it, and says that this is not so
+        request(client, "GET", MANAGER2 + "/api/users", null, null, 200);
+        Assert.assertTrue(client.getResponseBody(), client.getResponseBody().contains("\"loaded\":false"));
         request(client, "POST", MANAGER2 + "/api/roles", token, "{\"rolename\":\"fresh\"}", 409);
         // The file is as the hand edit left it, to be put right
         Assert.assertEquals(broken, readFile(xmlFile));

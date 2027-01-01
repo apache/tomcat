@@ -171,6 +171,9 @@ class Stream extends AbstractNonZeroStream implements HeaderEmitter {
         this.coyoteRequest.setResponse(coyoteResponse);
         this.coyoteRequest.protocol().setString("HTTP/2.0");
         this.coyoteRequest.markStartTime();
+        if (coyoteRequest != null && Method.HEAD.equals(coyoteRequest.getMethod())) {
+            configureVoidOutputFilter();
+        }
     }
 
 

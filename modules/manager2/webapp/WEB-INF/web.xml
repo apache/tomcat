@@ -47,6 +47,9 @@
       <param-value>true</param-value>
     </init-param>
     -->
+    <!-- Loaded with the web application: it takes note of the applications
+         that do not start. -->
+    <load-on-startup>1</load-on-startup>
     <multipart-config>
       <!-- 50 MiB max, same as the legacy manager -->
       <max-file-size>52428800</max-file-size>
@@ -61,6 +64,9 @@
       <param-name>debug</param-name>
       <param-value>2</param-value>
     </init-param>
+    <!-- Loaded with the web application: it takes note of the applications
+         that do not start, on every host. -->
+    <load-on-startup>1</load-on-startup>
   </servlet>
   <servlet>
     <servlet-name>StatusApi</servlet-name>
@@ -203,7 +209,7 @@
     <servlet-name>LogsApi</servlet-name>
     <url-pattern>/api/access-log/download</url-pattern>
   </servlet-mapping>
-  <!-- The JULI logging configuration (file, live state, apply, quick levels) -->
+  <!-- The JULI logging configuration (the file, the loggers, the log files) -->
   <servlet-mapping>
     <servlet-name>LogConfigApi</servlet-name>
     <url-pattern>/api/logs/config</url-pattern>
@@ -219,6 +225,14 @@
   <servlet-mapping>
     <servlet-name>LogConfigApi</servlet-name>
     <url-pattern>/api/logs/config/level</url-pattern>
+  </servlet-mapping>
+  <servlet-mapping>
+    <servlet-name>LogConfigApi</servlet-name>
+    <url-pattern>/api/logs/config/levels</url-pattern>
+  </servlet-mapping>
+  <servlet-mapping>
+    <servlet-name>LogConfigApi</servlet-name>
+    <url-pattern>/api/logs/config/logs</url-pattern>
   </servlet-mapping>
   <servlet-mapping>
     <servlet-name>UsersApi</servlet-name>

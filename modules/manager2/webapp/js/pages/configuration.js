@@ -1,30 +1,53 @@
 /*
  * Licensed to the Apache Software Foundation (ASF) under one or more
- * contributor license agreements.  See the NOTICE file distributed with
- * this work for additional information regarding copyright ownership.
- * The ASF licenses this file to You under the Apache License, Version 2.0
- * (the "License"); you may not use this file except in compliance with
- * the License.  You may obtain a copy of the License at
+ *  contributor license agreements.  See the NOTICE file distributed with
+ *  this work for additional information regarding copyright ownership.
+ *  The ASF licenses this file to You under the Apache License, Version 2.0
+ *  (the "License"); you may not use this file except in compliance with
+ *  the License.  You may obtain a copy of the License at
  *
  *      http://www.apache.org/licenses/LICENSE-2.0
  *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
  */
 
-import { api, get, isAuthError } from '../api.js';
-import { el, clear, toast, modal, confirm, actionMenu, labelFor, hintFor, focusPlace,
-    focusAgain, stateBadge, closeMenus } from '../ui.js';
+import { api } from '../api.js';
+import { aboutClass, classChoices } from './configclasses.js';
+import { familyOf, nameOf, titleOf, typeLabel } from '../names.js';
+import { NOT_COMMON, arrange, choicesOf, numberOf, rankOf, simpleName } from './configsettings.js';
+import { unsavedNotice } from '../save.js';
+import { fileEditor } from '../fileeditor.js';
+import { askBeforeLeaving } from '../page.js';
+import { el, clear, toast, modal, confirm, stateBadge, actionMenu, iconButton, labelFor, focusPlace,
+    focusAgain, busy, pageHead, said, numberField, choiceField, hintFor, eyeFor, fieldError, OTHER, marked, notice } from '../ui.js';
 import { t, has } from '../i18n.js';
-import { shortClassName } from '../format.js';
-import { setLeaveGuard } from '../router.js';
 
-// The structural relationships are deliberately kept here, rather than
-// inferred from class names. The server remains the final authority; these
-// lists only decide which forms the page offers.
+// A long name of a class goes on in the next line with one of its words, and not in the middle of one.
+function breakable(name) {
+  return name.split(/(?<=[a-z])(?=[A-Z])/).flatMap((word, i) => (i === 0 ? [word] : [el('wbr'), word]));
+}
+
+// The choices for a parameter that says yes or no, or is left out
+function yesOrNo() {
+  return [{ value: '', label: t('manager2.ui.config.notSet') }, { value: 'true', label: t('manager2.ui.config.on') },
+    { value: 'false', label: t('manager2.ui.config.off') }];
+}
+
+// What the last choice of a list is called that takes any other value as well
+function otherText(name) {
+  return t(/class$|factory/i.test(name) ? 'manager2.ui.config.otherClass' : 'manager2.ui.config.otherValue');
+}
+
+const RISKY_ATTRIBUTES = new Set(['name', 'path', 'defaultHost']);
+
+// Which structural child types can be added to a node of a given type.
+// Independently of these, a lifecycle listener can be added to any node
+// whose component implements Lifecycle (the node detail reports this as
+// `acceptsListener`); see addChildModal.
 const CHILD_TYPES = {
   server: ['service'],
   service: ['connector', 'executor'],
@@ -68,20 +91,11 @@ const CHILD_TYPES = {
   listener: [],
 };
 
-const NAMING_ENTRY_TYPES = new Set([
-  'resource', 'resourceLink', 'resourceEnvRef', 'environment', 'ejb', 'localEjb', 'serviceRef',
-]);
-const EDITABLE_TYPES = new Set([
-  'boolean', 'int', 'long', 'short', 'byte', 'float', 'double', 'java.lang.String', '[Ljava.lang.String;',
-]);
-const NUMERIC_TYPES = new Set(['int', 'long', 'short', 'byte', 'float', 'double']);
-const RISKY_ATTRIBUTES = new Set(['name', 'path', 'defaultHost']);
-const REPLACE_TYPES = new Set([
-  'manager', 'resources', 'loader', 'cookieProcessor', 'sessionIdGenerator', 'channel', 'membership',
-  'sender', 'receiver', 'deployer', 'clusterManager', 'transport',
-]);
-
-const BASIC_DATA_SOURCE_FACTORY = 'org.apache.tomcat.dbcp.dbcp2.BasicDataSourceFactory';
+// The string parameters (RefAddr keys) consumed by the first party JNDI
+// ObjectFactory implementations shipped with Tomcat. Mirrors the tables
+// of the server (the entry detail gets them from there); used to
+// pre-render the fields of the add dialog. Compact form: name, with a
+// trailing ':b' (boolean) or ':i' (int) or ':l' (long) suffix.
 const POOL_FACTORY_OPTIONS = [
   'instanceKey', 'description', 'loginTimeout:i', 'blockWhenExhausted:b',
   'evictionPolicyClassName', 'lifo:b', 'maxIdlePerKey:i', 'maxTotalPerKey:i',
@@ -121,518 +135,224 @@ const FACTORY_OPTIONS = {
     'userFullNameCol', 'userNameCol',
   ],
   'org.apache.tomcat.dbcp.dbcp2.datasources.PerUserPoolDataSourceFactory': [
-    'defaultMaxTotal:i', 'defaultMaxIdle:i', 'defaultMaxWaitMillis:l', ...POOL_FACTORY_OPTIONS,
+    'defaultMaxTotal:i', 'defaultMaxIdle:i', 'defaultMaxWaitMillis:l',
+    ...POOL_FACTORY_OPTIONS,
   ],
   'org.apache.tomcat.dbcp.dbcp2.datasources.SharedPoolDataSourceFactory': [
     'maxTotal:i', ...POOL_FACTORY_OPTIONS,
   ],
 };
+const BASIC_DATA_SOURCE_FACTORY = 'org.apache.tomcat.dbcp.dbcp2.BasicDataSourceFactory';
 
-const CLASS_CHILD_TYPES = new Set([
-  'valve', 'listener', 'cluster', 'clusterValve', 'channel', 'membership', 'sender', 'receiver',
-  'interceptor', 'deployer', 'clusterManager', 'transport', 'clusterListener', 'realm', 'manager',
-  'sessionIdGenerator', 'resources', 'loader', 'cookieProcessor', 'upgradeProtocol',
-]);
-const REQUIRED_CLASS_TYPES = new Set([
-  'valve', 'listener', 'clusterValve', 'interceptor', 'clusterListener', 'realm', 'manager',
-  'sessionIdGenerator', 'resources', 'loader', 'cookieProcessor',
-]);
-const CLASS_DEFAULTS = {
-  valve: 'org.apache.catalina.valves.AccessLogValve',
-  listener: 'org.apache.catalina.mbeans.GlobalResourcesLifecycleListener',
-  cluster: 'org.apache.catalina.ha.tcp.SimpleTcpCluster',
-  clusterValve: 'org.apache.catalina.ha.tcp.ReplicationValve',
-  channel: 'org.apache.catalina.tribes.group.GroupChannel',
-  membership: 'org.apache.catalina.tribes.membership.McastService',
-  sender: 'org.apache.catalina.tribes.transport.ReplicationTransmitter',
-  receiver: 'org.apache.catalina.tribes.transport.nio.NioReceiver',
-  interceptor: 'org.apache.catalina.tribes.group.interceptors.MessageDispatchInterceptor',
-  deployer: 'org.apache.catalina.ha.deploy.FarmWarDeployer',
-  clusterManager: 'org.apache.catalina.ha.session.DeltaManager',
-  transport: 'org.apache.catalina.tribes.transport.nio.PooledParallelSender',
-  clusterListener: 'org.apache.catalina.ha.session.ClusterSessionListener',
-  realm: 'org.apache.catalina.realm.UserDatabaseRealm',
-  manager: 'org.apache.catalina.session.StandardManager',
-  sessionIdGenerator: 'org.apache.catalina.util.StandardSessionIdGenerator',
-  resources: 'org.apache.catalina.webresources.StandardRoot',
-  loader: 'org.apache.catalina.loader.WebappLoader',
-  cookieProcessor: 'org.apache.tomcat.util.http.Rfc6265CookieProcessor',
-  upgradeProtocol: 'org.apache.coyote.http2.Http2Protocol',
+// The JNDI entry types: all of them extend ResourceBase, which carries a
+// generic map of string parameters (factory options and friends) that the
+// JNDI factories consume at lookup time. Those parameters are shown in the
+// entry detail and can be added, edited and removed there.
+const NAMING_ENTRY_TYPES = new Set(['resource', 'resourceLink', 'resourceEnvRef', 'environment', 'ejb', 'localEjb', 'serviceRef']);
+
+// The factory a resource resolves to: the explicit factory, or the
+// default the ResourceFactory dispatches the resource type to.
+function effectiveFactory(jndiType, factory) {
+  if (factory) return factory;
+  if (jndiType === 'javax.sql.DataSource') return BASIC_DATA_SOURCE_FACTORY;
+  return null;
+}
+
+// The option list of the effective factory of a resource, or null when
+// the factory is not one of the first party factories with a closed set
+// of options (their parameters stay free form).
+function factoryOptions(jndiType, factory) {
+  const f = effectiveFactory(jndiType, factory);
+  return f ? (FACTORY_OPTIONS[f] || null) : null;
+}
+
+// The end of the example for the name of a class of one's own
+const CLASS_EXAMPLES = {
+  valve: 'Valve', listener: 'Listener', realm: 'Realm', manager: 'Manager', sessionIdGenerator: 'SessionIdGenerator',
+  resources: 'WebResourceRoot', loader: 'Loader', cookieProcessor: 'CookieProcessor', upgradeProtocol: 'UpgradeProtocol',
+  cluster: 'Cluster', clusterValve: 'ClusterValve', clusterManager: 'ClusterManager', clusterListener: 'ClusterListener',
+  deployer: 'ClusterDeployer', channel: 'Channel', membership: 'MembershipService', sender: 'ChannelSender',
+  receiver: 'ChannelReceiver', transport: 'MultiPointSender', interceptor: 'ChannelInterceptor',
 };
 
-function typeLabel(type) {
-  const key = 'manager2.ui.type.' + type;
-  return has(key) ? t(key) : type;
-}
+// Component types that a context (or a manager) holds exactly one of.
+// Adding one of these replaces the current instance.
+const REPLACE_TYPES = new Set(['manager', 'resources', 'loader', 'cookieProcessor', 'sessionIdGenerator',
+  'channel', 'membership', 'sender', 'receiver', 'deployer', 'clusterManager', 'transport']);
 
-// Placeholders in messages are rendered as code, never as HTML. This is used
-// for the one piece of confirmation text which contains a filename.
-function codeNodes(key, codes) {
-  const message = t(key);
-  const nodes = [];
-  const regex = /\{(\d+)\}/g;
-  let last = 0;
-  let match;
-  while ((match = regex.exec(message))) {
-    if (match.index > last) nodes.push(document.createTextNode(message.substring(last, match.index)));
-    nodes.push(el('code', {}, codes[Number(match[1])]));
-    last = regex.lastIndex;
-  }
-  if (last < message.length) nodes.push(document.createTextNode(message.substring(last)));
-  return nodes;
-}
-
+// Build a request path for a node id. Each segment is percent encoded so
+// that the container's single path decode yields exactly the (already
+// encoded) id segments the server expects.
 function nodePath(id) {
   return id.split('/').map(encodeURIComponent).join('/');
 }
 
-function nodeLabel(node) {
-  return node.name || node.type;
-}
+/** What kind of part it is, in front of its name. */
+const kindLabel = (node) => el('span', { class: 'config-kind kind-' + familyOf(node.type) }, typeLabel(node.type));
 
-function formatValue(value) {
-  if (value === null || value === undefined) return '';
-  if (Array.isArray(value)) return value.join(', ');
-  if (typeof value === 'object') return JSON.stringify(value);
-  return String(value);
-}
-
-function paramSet(property) {
-  return property.value !== null && property.value !== undefined && String(property.value) !== '';
-}
-
-function listValue(value) {
-  return String(value || '').split(',').map((item) => item.trim()).filter(Boolean);
-}
-
-// Define a data property even for names such as __proto__. Form field names
-// are user input, but they must never alter the prototype of a request object.
-function setOwn(target, name, value) {
-  Object.defineProperty(target, name, { value, writable: true, enumerable: true, configurable: true });
-}
-
-function untouched(value, stored) {
-  return (stored === null || stored === undefined)
-      && (value === '' || (Array.isArray(value) && value.length === 0));
-}
-
-function sameValue(a, b) {
-  if (a === b) return true;
-  if (a === null || a === undefined || b === null || b === undefined) return false;
-  if (Array.isArray(a) || Array.isArray(b)) {
-    const aa = Array.isArray(a) ? a : [a];
-    const bb = Array.isArray(b) ? b : [b];
-    return aa.length === bb.length && aa.every((value, index) => String(value) === String(bb[index]));
-  }
-  return String(a) === String(b);
-}
-
-function isRunning(detail) {
-  return detail.state === 'STARTED' || detail.state === 'AVAILABLE' || detail.state === 'RUNNABLE';
-}
-
-function effectiveFactory(jndiType, factory) {
-  if (factory) return factory;
-  return jndiType === 'javax.sql.DataSource' ? BASIC_DATA_SOURCE_FACTORY : null;
-}
-
-function factoryOptions(jndiType, factory) {
-  const effective = effectiveFactory(jndiType, factory);
-  if (!effective || !Object.prototype.hasOwnProperty.call(FACTORY_OPTIONS, effective)) return null;
-  return FACTORY_OPTIONS[effective];
-}
-
-// Form specifications are data, not HTML. The dialog below turns them into
-// controls and keeps their references, so re-rendering a factory-dependent
-// form cannot accidentally read a control from another dialog.
-function textSpec(key, labelKey, placeholder, extra = {}) {
-  return { key, labelKey, placeholder, ...extra };
-}
-
-function rawSpec(key, label, placeholder = '', extra = {}) {
-  return { key, label, placeholder, ...extra };
-}
-
-function boolSpec(key, labelKey, checked = false, extra = {}) {
-  return { key, labelKey, kind: 'boolean', checked, include: 'auto', ...extra };
-}
-
-function rawBoolSpec(key, label, checked = false, extra = {}) {
-  return { key, label, kind: 'boolean', checked, include: 'auto', ...extra };
-}
-
-function classSpec(type) {
-  const defaultClass = Object.prototype.hasOwnProperty.call(CLASS_DEFAULTS, type) ? CLASS_DEFAULTS[type] : '';
-  return textSpec('className', 'manager2.ui.config.className', defaultClass, {
-    required: REQUIRED_CLASS_TYPES.has(type), span: true,
-  });
-}
-
-function certificateSpecs(prefix = '') {
-  const key = (name) => prefix + name;
-  return [
-    {
-      key: key('type'), labelKey: 'manager2.ui.config.certType', kind: 'select',
-      options: [{ value: '', labelKey: 'manager2.ui.config.defaultChoice' }, 'RSA', 'DSA', 'EC', 'MLDSA'],
-    },
-    textSpec(key('certificateKeystoreFile'), 'manager2.ui.config.keystoreFile', 'conf/keystore.p12', { span: true }),
-    textSpec(key('certificateKeystorePassword'), 'manager2.ui.config.keystorePassword', 'changeit', { password: true }),
-    textSpec(key('certificateKeyAlias'), 'manager2.ui.config.keyAlias', 'tomcat'),
-    textSpec(key('certificateKeystoreType'), 'manager2.ui.config.keystoreType', 'PKCS12'),
-    rawSpec(key('certificateKeystorePasswordFile'), 'certificateKeystorePasswordFile'),
-    rawSpec(key('certificateKeystoreProvider'), 'certificateKeystoreProvider'),
-    rawSpec(key('certificateKeyPassword'), 'certificateKeyPassword', '', { password: true }),
-    rawSpec(key('certificateKeyPasswordFile'), 'certificateKeyPasswordFile'),
-    rawSpec(key('certificateFile'), 'certificateFile'),
-    rawSpec(key('certificateChainFile'), 'certificateChainFile'),
-    rawSpec(key('certificateKeyFile'), 'certificateKeyFile'),
-  ];
-}
-
-function resourceOptionSpecs(context) {
-  const options = factoryOptions(context && context.jndiType, context && context.factory);
-  if (!options) return [];
-  return options.map((spec) => {
-    const at = spec.lastIndexOf(':');
-    const name = at < 0 ? spec : spec.substring(0, at);
-    const kind = at < 0 ? 'text' : spec.substring(at + 1);
-    if (kind === 'b') {
-      // Factory options are explicit form values. In particular, an
-      // unchecked box must send false rather than leave a true factory
-      // default in place.
-      return { key: 'params.' + name, label: name, kind: 'boolean', checked: false, include: 'always' };
-    }
-    return {
-      key: 'params.' + name, label: name, numeric: kind === 'i' || kind === 'l',
-      placeholderKey: kind === 'i' || kind === 'l' ? 'manager2.ui.config.numberPlaceholder' : null,
-    };
-  });
-}
-
-function childSpecs(type, context) {
-  switch (type) {
-    case 'service':
-      return [textSpec('name', 'manager2.ui.config.name', 'Catalina2', { required: true })];
-    case 'resource':
-      return [
-        textSpec('name', 'manager2.ui.config.jndiName', 'jdbc/MyDB', { required: true }),
-        textSpec('jndiType', 'manager2.ui.config.typeLabel', 'javax.sql.DataSource', { required: true }),
-        textSpec('factory', 'manager2.ui.config.factory', BASIC_DATA_SOURCE_FACTORY, { span: true }),
-        textSpec('auth', 'manager2.ui.config.auth', 'Container'),
-        rawBoolSpec('singleton', 'singleton', true),
-        rawSpec('closeMethod', 'closeMethod'),
-        rawSpec('lookupName', 'lookupName'),
-        textSpec('description', 'manager2.ui.col.description', ''),
-        ...resourceOptionSpecs(context),
-      ];
-    case 'resourceLink':
-      return [
-        textSpec('name', 'manager2.ui.config.jndiName', 'jdbc/MyDB', { required: true }),
-        textSpec('jndiType', 'manager2.ui.config.typeLabel', 'javax.sql.DataSource', { required: true }),
-        textSpec('global', 'manager2.ui.config.globalJndiName', 'jdbc/MyGlobalDB', { required: true }),
-        textSpec('factory', 'manager2.ui.config.factory', '', { span: true }),
-        textSpec('description', 'manager2.ui.col.description', ''),
-      ];
-    case 'resourceEnvRef':
-      return [
-        textSpec('name', 'manager2.ui.config.jndiName', 'jdbc/MyDB', { required: true }),
-        textSpec('jndiType', 'manager2.ui.config.typeLabel', 'javax.sql.DataSource', { required: true }),
-        rawBoolSpec('override', 'override', true),
-        textSpec('description', 'manager2.ui.col.description', ''),
-      ];
-    case 'environment':
-      return [
-        textSpec('name', 'manager2.ui.config.jndiName', 'mail/Session', { required: true }),
-        textSpec('jndiType', 'manager2.ui.config.typeLabel', 'java.lang.String', { required: true }),
-        textSpec('value', 'manager2.ui.config.valueLabel', ''),
-        rawBoolSpec('override', 'override', true),
-        textSpec('description', 'manager2.ui.col.description', ''),
-      ];
-    case 'ejb':
-      return [
-        textSpec('name', 'manager2.ui.config.jndiName', 'ejb/MyBean', { required: true }),
-        textSpec('jndiType', 'manager2.ui.config.typeHomeInterface', 'org.example.MyBeanHome', { required: true }),
-        textSpec('home', 'manager2.ui.config.typeHomeInterface', 'org.example.MyBeanHome'),
-        textSpec('link', 'manager2.ui.config.link', ''),
-        rawSpec('remote', 'remote'),
-        textSpec('description', 'manager2.ui.col.description', ''),
-      ];
-    case 'localEjb':
-      return [
-        textSpec('name', 'manager2.ui.config.jndiName', 'ejb/MyBean', { required: true }),
-        textSpec('jndiType', 'manager2.ui.config.typeLocalHome', 'org.example.MyBeanLocalHome', { required: true }),
-        textSpec('local', 'manager2.ui.config.typeLocalInterface', ''),
-        textSpec('home', 'manager2.ui.config.typeHomeInterface', 'org.example.MyBeanHome'),
-        textSpec('link', 'manager2.ui.config.link', ''),
-        textSpec('description', 'manager2.ui.col.description', ''),
-      ];
-    case 'serviceRef':
-      return [
-        textSpec('name', 'manager2.ui.config.jndiName', 'service/MyService', { required: true }),
-        textSpec('jndiType', 'manager2.ui.config.typeLabel', 'org.example.MyService', { required: true }),
-        textSpec('interface', 'manager2.ui.config.typeServiceInterface', 'org.example.MyService'),
-        textSpec('displayname', 'manager2.ui.apps.displayName', ''),
-        rawSpec('wsdlfile', 'wsdlfile'),
-        textSpec('description', 'manager2.ui.col.description', ''),
-      ];
-    case 'host':
-      return [
-        textSpec('name', 'manager2.ui.config.name', 'example.com', { required: true }),
-        textSpec('aliases', 'manager2.ui.hosts.aliasesLabel', 'www.example.com', { list: true }),
-        textSpec('appBase', 'manager2.ui.hosts.appBase', 'webapps/example.com', { span: true }),
-        boolSpec('autoDeploy', 'manager2.ui.hosts.autoDeploy', true),
-        boolSpec('deployOnStartup', 'manager2.ui.hosts.deployOnStartup', true),
-        boolSpec('deployXML', 'manager2.ui.hosts.deployXml', true),
-        boolSpec('unpackWARs', 'manager2.ui.hosts.unpackWars', true),
-        boolSpec('copyXML', 'manager2.ui.hosts.copyXml', false),
-      ];
-    case 'context':
-      return [
-        textSpec('path', 'manager2.ui.config.path', '/myapp', { required: true }),
-        textSpec('displayName', 'manager2.ui.apps.displayName', ''),
-        textSpec('docBase', 'manager2.ui.apps.docBase', t('manager2.ui.config.docBasePlaceholder'), { span: true }),
-      ];
-    case 'wrapper':
-      return [
-        textSpec('name', 'manager2.ui.config.name', 'myservlet'),
-        textSpec('servletClass', 'manager2.ui.config.servletClass', 'org.example.MyServlet', { required: true, span: true }),
-        rawSpec('loadOnStartup', 'loadOnStartup', '0', { numeric: true }),
-        textSpec('urlPatterns', 'manager2.ui.config.urlPatterns', '/hello, /hi', { list: true, span: true }),
-      ];
-    case 'connector':
-      return [
-        textSpec('protocol', 'manager2.ui.config.protocol', 'HTTP/1.1'),
-        textSpec('port', 'manager2.ui.config.port', '8081', { numeric: true, required: true }),
-      ];
-    case 'executor':
-      return [
-        textSpec('name', 'manager2.ui.config.name', 'tomcatThreadPool', { required: true }),
-        textSpec('maxThreads', 'manager2.ui.config.maxThreads', '150', { numeric: true }),
-        textSpec('minSpareThreads', 'manager2.ui.config.minSpareThreads', '4', { numeric: true }),
-      ];
-    case 'alias':
-      return [textSpec('alias', 'manager2.ui.config.alias', 'www.example.com', { required: true })];
-    case 'sslHostConfig':
-      return [
-        textSpec('hostName', 'manager2.ui.config.hostName', '_default_'),
-        ...certificateSpecs('certificate.'),
-      ];
-    case 'certificate':
-      return certificateSpecs();
-    case 'preSharedKey':
-      return [
-        textSpec('identity', 'manager2.ui.config.pskIdentity', 'client-identity', { required: true }),
-        textSpec('key', 'manager2.ui.config.pskKey', t('manager2.ui.config.pskKeyPlaceholder'), { required: true, span: true }),
-        {
-          key: 'digest', labelKey: 'manager2.ui.config.pskDigest', kind: 'select',
-          options: [{ value: '', labelKey: 'manager2.ui.config.defaultChoice' }, 'SHA256', 'SHA384'],
-        },
-      ];
-    default:
-      return CLASS_CHILD_TYPES.has(type) ? [classSpec(type)] : [];
-  }
-}
-
-export async function configuration(container, params, path, lifecycle) {
-  const signal = lifecycle && lifecycle.signal ? lifecycle.signal : null;
-  let stopped = false;
-  const active = () => !stopped && (!lifecycle || Boolean((typeof lifecycle.active === 'function' ? lifecycle.active() : true)
-      && !(signal && signal.aborted)));
-  const requestOptions = (timeoutMs) => {
-    const options = signal ? { signal } : {};
-    if (timeoutMs !== undefined) options.timeoutMs = timeoutMs;
-    return options;
-  };
-  const localCleanups = [];
-  const listen = (target, type, callback, options) => {
-    if (lifecycle && typeof lifecycle.listen === 'function') {
-      lifecycle.listen(target, type, callback, options);
-      return;
-    }
-    target.addEventListener(type, callback, options);
-    localCleanups.push(() => target.removeEventListener(type, callback, options));
-  };
-  const ignoredError = (error) => !active() || Boolean(error && (error.name === 'AbortError' || isAuthError(error)));
-  const errorMessage = (error) => error && error.message ? error.message : String(error);
-
-  const view = el('div', { class: 'config-page' },
-      el('div', { class: 'page-head' },
-          el('h1', {}, t('manager2.ui.nav.configuration')),
-          el('p', {}, t('manager2.ui.config.subtitle')),
-          el('span', { class: 'head-spacer' }),
-          el('button', { type: 'button', class: 'btn', onclick: reloadAll }, t('manager2.ui.common.reload')),
-          el('button', { type: 'button', class: 'btn btn-primary', onclick: saveToServerXml }, t('manager2.ui.config.save'))));
-  const treeCard = el('div', { class: 'card config-tree-card' },
-      el('div', { class: 'card-title-row' },
-          el('h3', { id: 'config-tree-title' }, t('manager2.ui.config.components'))));
-  const detailCard = el('div', { class: 'card config-detail-card' });
-  const treeWrap = el('div', { class: 'config-tree', 'aria-labelledby': 'config-tree-title' });
-  treeCard.append(treeWrap);
-  const split = el('div', { class: 'config-split' }, treeCard, detailCard);
-  view.append(split);
-  container.replaceChildren(view);
-
-  // The tree is a cache of the last complete response. Opening a branch only
-  // changes this set; it never causes a request and never destroys the rows
-  // on which the keyboard is working.
-  let treeData = null;
-  let treeInitialized = false;
-  let parents = new Map();
-  let nodes = new Map();
-  const expanded = new Set();
-  let focusId = null;
-  let treeSequence = 0;
-
+export async function configuration(container) {
   let selectedId = null;
   let selectedDetail = null;
-  let detailSequence = 0;
-  let refreshSequence = 0;
-  const pending = new Set();
-  let reloadPending = false;
-  let previewPending = false;
-  let storeDialogOpen = false;
-  let reconnectPending = false;
-  let detailDirty = false;
+  const expanded = new Set(['server']);
+  // What was changed on the page and not applied yet: the new values of the settings of a component. It is kept while
+  // another component is looked at. The key is the mark that the server gives every component (`ref`) and not the id:
+  // valves, connectors and others are found by their position, and that is another one after a removal before it.
+  const pending = new Map();
+  askBeforeLeaving(() => pending.size > 0);
+  // Why the server has refused a change: the reasons by the name of the setting, with the same key.
+  const refused = new Map();
+  // What the server said to that, for the bar with the buttons. A message at the bottom of the page would lie over the
+  // buttons, and stay there until it is closed.
+  let refusal = '';
+  // Whether the parts are shown that Tomcat adds by itself. They are in no file and most have nothing to change.
+  let showOwn = false;
 
-  lifecycle.listen(detailCard, 'input', (event) => {
-    if (event.target && typeof event.target.closest === 'function'
-        && event.target.closest('.config-prop')) {
-      detailDirty = true;
-    }
-  });
-  const unregisterGuard = setLeaveGuard(() => {
-    if (!detailDirty) return true;
-    return window.confirm(t('manager2.ui.common.unsavedChanges'));
-  });
-  lifecycle.onCleanup(unregisterGuard);
-
-  function begin(key) {
-    if (!active() || pending.has(key)) return false;
-    pending.add(key);
-    return true;
-  }
-
-  function end(key) {
-    pending.delete(key);
-  }
-
-  function operationKey(kind, ...parts) {
-    return kind + ':' + JSON.stringify(parts);
-  }
-
-  function spinner() {
-    return el('div', { class: 'spinner', role: 'status', 'aria-label': t('manager2.ui.common.loading') });
-  }
-
-  function mobileNarrow() {
-    return typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 1100px)').matches;
-  }
-
-  function mobileBackButton() {
-    return el('button', {
-      type: 'button', class: 'btn btn-sm config-mobile-back',
-      onclick: () => {
-        split.classList.remove('mobile-detail');
-        const row = rowOf(selectedId) || rowOf(focusId);
-        if (row) row.focus({ preventScroll: true });
-      },
-    }, t('manager2.ui.config.backToComponents'));
-  }
-
-  function renderEmpty() {
-    clear(detailCard);
-    detailCard.append(el('div', { class: 'empty' },
-        el('p', {}, t('manager2.ui.config.selectComponent'))));
-  }
-
-  function clearSelection() {
-    selectedId = null;
-    selectedDetail = null;
-    detailDirty = false;
-    detailSequence++;
-    refreshSequence++;
-    split.classList.remove('mobile-detail');
-    markSelected();
-    renderEmpty();
-  }
-
-  async function handleError(error) {
-    if (ignoredError(error)) return;
-    toast(errorMessage(error), 'error');
-    if (error && error.code === 'STALE_ID') {
-      // A positional id may now denote another component. Do not leave the
-      // old detail or old tree on screen after the server has rejected it.
-      const restoreFocus = detailCard.contains(document.activeElement);
-      clearSelection();
-      await loadTree();
-      if (restoreFocus && active() && (!document.activeElement || document.activeElement === document.body)) {
-        const row = rowOf(focusId);
-        if (row) row.focus({ preventScroll: true });
+  const view = el('div', { class: 'config-page' },
+      pageHead(t('manager2.ui.nav.configuration'), t('manager2.ui.config.subtitle'),
+          iconButton('refresh', t('manager2.ui.common.refresh'), reloadAll)));
+  const unsavedHolder = el('div', { role: 'status' });
+  view.append(unsavedHolder);
+  view.append(el('div', { class: 'config-split' },
+      el('div', { class: 'card config-tree-card' }, el('div', { class: 'card-title-row' },
+          el('h3', { id: 'config-tree-title' }, t('manager2.ui.config.components')))),
+      el('div', { class: 'card config-detail-card' })));
+  // The file, for what this page has no settings for. It is not loaded before somebody wants to see it.
+  const editor = fileEditor({
+    title: t('manager2.ui.config.file'),
+    help: t('manager2.ui.config.fileHelp'),
+    saveLabel: t('manager2.ui.common.save'),
+    async save(text, modified, done) {
+      try {
+        const res = await api('POST', '/api/config/file', { text, modified });
+        done();
+        toast(res.message, 'ok');
+        await loadTree();
+      } catch (err) {
+        // Somebody else has changed the file: the editor says so when it sees the new one.
+        if (err.code === 'FILE_CHANGED') await loadFile();
+        throw err;
       }
-    }
-  }
+    },
+    onOpen: loadFile,
+  });
+  view.append(editor.node);
+  container.append(view);
+
+  const treeCard = view.querySelector('.config-tree-card');
+  const detailCard = view.querySelector('.config-detail-card');
+  const treeWrap = el('div', { class: 'config-tree', 'aria-labelledby': 'config-tree-title' });
+  const ownParts = el('input', { type: 'checkbox', id: 'config-own-parts' });
+  ownParts.addEventListener('change', () => { showOwn = ownParts.checked; renderTree(false); });
+  treeCard.append(treeWrap, el('label', { class: 'check config-own', for: 'config-own-parts' }, ownParts,
+      t('manager2.ui.config.ownParts')));
 
   // ============================ Tree ==================================
 
-  function indexTree(root) {
-    parents = new Map();
-    nodes = new Map();
-    const index = (node, parent) => {
-      parents.set(node.id, parent);
-      nodes.set(node.id, node);
-      (node.children || []).forEach((child) => index(child, node.id));
-    };
-    index(root, null);
-    if (!treeInitialized) {
-      expanded.add(root.id);
-      focusId = root.id;
-      treeInitialized = true;
-    } else {
-      for (const id of Array.from(expanded)) {
-        if (!nodes.has(id)) expanded.delete(id);
-      }
+  // A change that was not made. Valves, listeners and other parts without a name are addressed by their position,
+  // and the server refuses a change for a position that is another part than this page was shown (somebody else
+  // removed or added one before it). The tree of this page is out of date then: it is loaded again, and nothing
+  // stays selected, since what was selected may have moved.
+  async function failed(err) {
+    toast(err.message, 'error');
+    if (err.code === 'STALE_ID') {
+      selectedId = null;
+      selectedDetail = null;
+      clear(detailCard);
+      renderEmpty();
+      await loadTree();
     }
-    if (!nodes.has(focusId)) focusId = root.id;
   }
+
+  // The tree as the server sent it last. A branch is opened and closed from it, without asking the server again:
+  // asked again for every branch, the rows were gone while the answer was on its way, and the keyboard with them.
+  let treeData = null;
+  // The parent of every node of the tree, by id (the root has none).
+  let parents = new Map();
+  // The nodes that are not shown (see showOwn), by id
+  let own = new Set();
+  // The row that the keyboard is on. The tree is one stop of the Tab key, and the arrow keys move inside it: this
+  // is the row that the stop leads to.
+  let focusId = 'server';
 
   async function loadTree() {
-    const mine = ++treeSequence;
-    if (!treeData) {
-      clear(treeWrap);
-      treeWrap.removeAttribute('role');
-      treeWrap.append(spinner());
-    }
-    treeWrap.setAttribute('aria-busy', 'true');
+    const savedScroll = treeWrap.scrollTop;
+    const hadFocus = treeWrap.contains(document.activeElement);
+    clear(treeWrap);
+    treeWrap.removeAttribute('role');
+    treeWrap.append(el('div', { class: 'spinner', role: 'status', 'aria-label': t('manager2.ui.common.loading') }));
+    let data;
     try {
-      const data = await get('/api/config/tree', requestOptions());
-      if (!active() || mine !== treeSequence) return false;
-      if (!data || !data.tree) throw new Error(t('manager2.ui.common.noData'));
-      treeData = data.tree;
-      indexTree(treeData);
-      renderTree();
-      return true;
-    } catch (error) {
-      if (ignoredError(error) || mine !== treeSequence) return false;
-      // Keep a usable cached tree during a refresh failure. On the first
-      // load there is no cache, so show the error in the tree card instead.
-      if (!treeData) {
-        clear(treeWrap);
-        treeWrap.removeAttribute('role');
-        treeWrap.append(el('div', { class: 'empty' }, errorMessage(error)));
-      } else {
-        toast(errorMessage(error), 'error');
+      data = await api('GET', '/api/config/tree');
+    } catch (err) {
+      treeData = null;
+      clear(treeWrap);
+      treeWrap.append(el('div', { class: 'empty' }, marked(err.message)));
+      return;
+    }
+    treeData = data.tree;
+    parents = new Map();
+    own = new Set();
+    const there = new Set();
+    const index = (node, parent) => {
+      parents.set(node.id, parent);
+      there.add(node.ref);
+      if (node.internal || node.basic) own.add(node.id);
+      (node.children || []).forEach((child) => index(child, node.id));
+    };
+    index(treeData, null);
+    for (const changes of [pending, refused]) {
+      for (const ref of Array.from(changes.keys())) {
+        if (!there.has(ref)) changes.delete(ref);
       }
-      return false;
-    } finally {
-      if (active() && mine === treeSequence) treeWrap.removeAttribute('aria-busy');
+    }
+    clear(unsavedHolder);
+    if (data.unsaved) unsavedHolder.append(unsavedNotice(loadTree));
+    if (data.fileEdited) unsavedHolder.append(notice('info', t('manager2.ui.config.fileEdited')));
+    editor.node.hidden = !data.hasFile;
+    if (editor.node.open) await loadFile();
+    renderTree(hadFocus);
+    treeWrap.scrollTop = savedScroll;
+  }
+
+  async function loadFile() {
+    try {
+      editor.show(await api('GET', '/api/config/file'));
+    } catch (err) {
+      toast(err.message, 'error');
     }
   }
 
+  // Draw the tree from what the server sent last. With `focus`, the keyboard is put on its row again: the rows
+  // are new ones, and the one it was on is gone.
+  function renderTree(focus) {
+    if (!treeData) return;
+    const savedScroll = treeWrap.scrollTop;
+    // A row that is not shown (its branch was closed, or it was removed) cannot be the stop of the Tab key: the
+    // closest row above it that is shown takes over.
+    while (focusId !== null && parents.has(focusId) && !shown(focusId)) {
+      focusId = parents.get(focusId);
+    }
+    if (focusId === null || !parents.has(focusId)) {
+      focusId = treeData.id;
+    }
+    clear(treeWrap);
+    // What the rows are is said to a screen reader as well: a tree, its rows, their level, and whether a row is
+    // open and whether it is the one whose settings are shown.
+    treeWrap.setAttribute('role', 'tree');
+    treeWrap.append(buildTree(treeData, 0, 1, 1));
+    treeWrap.scrollTop = savedScroll;
+    if (focus) {
+      // The tree is where it was, and so is the row: giving it the focus must not move the tree as well.
+      const row = rowOf(focusId);
+      if (row) row.focus({ preventScroll: true });
+    }
+  }
+
+  // Whether a node has a row: every node above it is open.
   function shown(id) {
-    let parent = parents.get(id);
-    while (parent) {
+    if (own.has(id) && !showOwn) return false;
+    for (let parent = parents.get(id); parent !== null && parent !== undefined; parent = parents.get(parent)) {
       if (!expanded.has(parent)) return false;
-      parent = parents.get(parent);
     }
     return true;
   }
@@ -645,104 +365,91 @@ export async function configuration(container, params, path, lifecycle) {
     return rows().find((row) => row.dataset.id === id) || null;
   }
 
-  function renderTree(restoreFocus = false) {
-    if (!treeData) return;
-    // Capture focus at render time, not before the asynchronous tree request.
-    restoreFocus = restoreFocus || treeWrap.contains(document.activeElement);
-    while (focusId && parents.has(focusId) && !shown(focusId)) focusId = parents.get(focusId);
-    if (!focusId || !nodes.has(focusId)) focusId = treeData.id;
-    const savedScroll = treeWrap.scrollTop;
-    clear(treeWrap);
-    treeWrap.setAttribute('role', 'tree');
-    treeWrap.append(buildTree(treeData, 0, 1, 1));
-    treeWrap.scrollTop = savedScroll;
-    if (restoreFocus) {
-      const row = rowOf(focusId);
-      if (row) row.focus({ preventScroll: true });
-    }
-  }
-
-  function buildTree(node, depth, position, setsize) {
-    const kids = node.children || [];
-    const hasKids = kids.length > 0;
-    const open = expanded.has(node.id);
-    // The treeitem owns both its visual row and its nested group. This keeps
-    // the ARIA hierarchy intact instead of leaving treeitems inside generic
-    // row wrappers as siblings of the tree.
-    const item = el('div', {
-      class: 'config-tree-item', role: 'treeitem',
-      tabindex: node.id === focusId ? '0' : '-1', 'aria-level': String(depth + 1),
-      'aria-posinset': String(position), 'aria-setsize': String(setsize),
-      'aria-expanded': hasKids ? String(open) : null, 'aria-selected': String(node.id === selectedId),
-      dataset: { id: node.id },
-      onclick: (event) => {
-        event.stopPropagation();
-        selectNode(node.id);
-      },
-    });
-    item.append(el('div', { class: 'config-node', style: 'padding-left:' + (Math.min(depth, 6) * 16 + 4) + 'px' },
-        el('button', {
-          type: 'button', class: 'config-node-toggle' + (hasKids ? '' : ' leaf'), tabindex: '-1',
-          'aria-hidden': 'true', disabled: !hasKids,
-          onclick: (event) => {
-            event.stopPropagation();
-            toggleNode(node.id, !open);
-          },
-        }, hasKids ? (open ? '▼' : '▶') : ''),
-        el('span', { class: 'config-node-label' },
-            el('span', { class: 'config-type ' + node.type }, typeLabel(node.type)),
-            el('span', { class: 'config-node-name' }, node.name || t('manager2.ui.config.unnamed')),
-            node.self ? el('span', { class: 'badge plain badge-spaced' }, t('manager2.ui.config.thisApp')) : '',
-            node.state ? el('span', {
-              class: 'badge badge-spaced ' + (isRunning(node) ? 'ok' : (node.state === 'FAILED' || node.state === 'ERROR' ? 'danger' : 'stop')),
-            }, node.state) : '')));
-    if (hasKids && open) {
-      const group = el('div', { role: 'group' });
-      kids.forEach((child, index) => group.append(buildTree(child, depth + 1, index + 1, kids.length)));
-      item.append(group);
-    }
-    return item;
-  }
-
-  function toggleNode(id, open) {
-    if (!active()) return;
-    if (open) expanded.add(id); else expanded.delete(id);
-    focusId = id;
+  function toggle(node, open) {
+    if (open) expanded.add(node.id); else expanded.delete(node.id);
+    focusId = node.id;
     renderTree(true);
   }
 
-  function markSelected() {
-    for (const row of rows()) row.setAttribute('aria-selected', String(row.dataset.id === selectedId));
+  function buildTree(node, depth, position, siblings, inStopped = false) {
+    const stopped = Boolean(node.state) && !isRunning(node);
+    const kids = (node.children || []).filter((child) => showOwn || !own.has(child.id));
+    const hasKids = kids.length > 0;
+    const isOpen = expanded.has(node.id);
+
+    // The indent is capped so that deeply nested branches still fit on
+    // narrow screens.
+    const row = el('div', {
+      class: 'config-node', dataset: { type: node.type },
+      style: 'padding-left:' + (Math.min(depth, 6) * 16 + 4) + 'px',
+    },
+        // The arrow is for the mouse. The keyboard opens and closes a branch with the arrow keys on the row, and a
+        // screen reader is told by the row whether it is open, so the arrow is neither a stop of the Tab key nor
+        // read out: it was both, for every row, also for the rows that have nothing to open.
+        el('button', {
+          type: 'button', class: 'config-node-toggle' + (hasKids ? '' : ' leaf'),
+          tabindex: '-1', 'aria-hidden': 'true', disabled: !hasKids,
+          onclick: (e) => {
+            e.stopPropagation();
+            toggle(node, !isOpen);
+          },
+        }, hasKids ? (isOpen ? '▼' : '▶') : ''),
+        el('span', {
+          class: 'config-node-label', style: 'cursor:pointer',
+          role: 'treeitem', tabindex: node.id === focusId ? '0' : '-1',
+          'aria-level': String(depth + 1), 'aria-posinset': String(position), 'aria-setsize': String(siblings),
+          'aria-expanded': hasKids ? String(isOpen) : null,
+          'aria-selected': String(node.id === selectedId),
+          dataset: { id: node.id },
+          onclick: () => selectNode(node.id),
+        },
+            kindLabel(node),
+            nameOf(node) ? el('span', { class: 'config-node-name' }, breakable(nameOf(node))) : null,
+            node.self ? el('span', { class: 'badge plain' }, t('manager2.ui.config.thisApp')) : '',
+            pending.has(node.ref) ? el('span', { class: 'badge warn' }, t('manager2.ui.config.notApplied')) : '',
+            // The state is only said where it is not the usual one, and not again for the parts inside: next to every
+            // name it took the room of the names.
+            stopped && !inStopped ? stateBadge(node.state) : ''));
+
+    const frag = document.createDocumentFragment();
+    frag.append(row);
+    if (hasKids && isOpen) {
+      kids.forEach((child, i) => frag.append(buildTree(child, depth + 1, i + 1, kids.length, inStopped || stopped)));
+    }
+    return frag;
   }
 
-  listen(treeWrap, 'focusin', (event) => {
-    const row = event.target.closest('[role="treeitem"]');
+  // The row that gets the focus, by the keyboard or by a click, is the stop of the Tab key from then on.
+  treeWrap.addEventListener('focusin', (e) => {
+    const row = e.target.closest('[role="treeitem"]');
     if (!row || row.dataset.id === focusId) return;
-    const previous = rowOf(focusId);
-    if (previous) previous.setAttribute('tabindex', '-1');
+    const before = rowOf(focusId);
+    if (before) before.setAttribute('tabindex', '-1');
     row.setAttribute('tabindex', '0');
     focusId = row.dataset.id;
   });
 
-  listen(treeWrap, 'keydown', (event) => {
-    const row = event.target.closest('[role="treeitem"]');
-    if (!row || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  // The keys of a tree: up and down along the rows, right to open a branch or to go into it, left to close it or
+  // to go to the row it belongs to, Home and End, and Enter or the space bar to show the settings of the row.
+  treeWrap.addEventListener('keydown', (e) => {
+    const row = e.target.closest('[role="treeitem"]');
+    if (!row || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     const all = rows();
     const at = all.indexOf(row);
     const id = row.dataset.id;
     const open = row.getAttribute('aria-expanded');
     let target = null;
-    switch (event.key) {
+    switch (e.key) {
       case 'ArrowDown': target = all[at + 1]; break;
       case 'ArrowUp': target = all[at - 1]; break;
       case 'Home': target = all[0]; break;
       case 'End': target = all[all.length - 1]; break;
       case 'ArrowRight':
-        if (open === 'false') toggleNode(id, true);
+        if (open === 'false') toggle({ id }, true);
         else if (open === 'true') target = all[at + 1];
         break;
       case 'ArrowLeft':
-        if (open === 'true') toggleNode(id, false);
+        if (open === 'true') toggle({ id }, false);
         else target = rowOf(parents.get(id));
         break;
       case 'Enter':
@@ -752,240 +459,438 @@ export async function configuration(container, params, path, lifecycle) {
       default:
         return;
     }
-    event.preventDefault();
+    e.preventDefault();
     if (target) target.focus();
   });
 
-  // ============================ Detail =================================
+  // Say to a screen reader which row is the one whose settings are shown.
+  function markSelected() {
+    for (const row of rows()) {
+      row.setAttribute('aria-selected', String(row.dataset.id === selectedId));
+    }
+  }
+
+  // ============================ Detail ===============================
+
+  let detailRequests = 0;
 
   async function selectNode(id) {
-    if (!active() || !id) return;
-    const same = id === selectedId;
-    const place = same ? focusPlace(detailCard) : null;
-    const fromDetail = detailCard.contains(document.activeElement);
-    const narrow = mobileNarrow();
+    // The settings are drawn again after every change to the part that is shown: the keyboard stays on the field
+    // or the button it was on. When another part is shown from here (one of the parts below, by its button), the
+    // button is gone: the keyboard goes to the row of that part in the tree, or to the row the tree stops at.
+    const again = selectedDetail !== null && id === selectedDetail.id;
+    const place = id === selectedId || again ? focusPlace(detailCard) : null;
+    const fromHere = detailCard.contains(document.activeElement);
     selectedId = id;
-    selectedDetail = null;
-    detailDirty = false;
-    if (nodes.has(id) && shown(id)) focusId = id;
-    if (narrow) split.classList.add('mobile-detail');
     markSelected();
-    const mine = ++detailSequence;
-    clear(detailCard);
-    detailCard.append(mobileBackButton(), spinner());
-    try {
-      const data = await get('/api/config/node/' + nodePath(id), requestOptions());
-      if (!active() || mine !== detailSequence || selectedId !== id) return;
-      if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error(t('manager2.ui.common.noData'));
-      selectedDetail = data;
-      renderDetail();
-      if (!focusAgain(detailCard, place) && (fromDetail || split.classList.contains('mobile-detail'))
-          && (!document.activeElement || document.activeElement === document.body)) {
-        const row = rowOf(id) || rowOf(focusId);
-        if (row && !split.classList.contains('mobile-detail')) row.focus({ preventScroll: true });
-      }
-      if (split.classList.contains('mobile-detail') && !detailCard.contains(document.activeElement)) {
-        const back = detailCard.querySelector('.config-mobile-back');
-        if (back) back.focus({ preventScroll: true });
-      }
-    } catch (error) {
-      if (!active() || mine !== detailSequence || selectedId !== id || ignoredError(error)) return;
-      if (error && error.code === 'STALE_ID') {
-        await handleError(error);
-        return;
-      }
-      selectedDetail = null;
+    // The answer for a part that is not the selected one any more is dropped. Two parts chosen quickly one after
+    // the other are two requests, and when the first answer came last, the settings and the buttons of the first
+    // part were shown next to the tree that marks the second.
+    const mine = ++detailRequests;
+    // The settings of the same part stay until the new ones are there: without them the page is shorter, and it was
+    // scrolled to another place after every change.
+    if (!again) {
       clear(detailCard);
-      detailCard.append(mobileBackButton(),
-          el('div', { class: 'empty' }, errorMessage(error)));
-      if (split.classList.contains('mobile-detail') && !detailCard.contains(document.activeElement)) {
-        const back = detailCard.querySelector('.config-mobile-back');
-        if (back) back.focus({ preventScroll: true });
-      }
+      detailCard.append(el('div', { class: 'spinner', role: 'status', 'aria-label': t('manager2.ui.common.loading') }));
     }
-  }
-
-  function addableTypes(node) {
-    const types = (Object.prototype.hasOwnProperty.call(CHILD_TYPES, node.type) ? CHILD_TYPES[node.type] : []).slice();
-    if (node.type === 'realm' && node.acceptsSubRealm) types.push('realm');
-    if (node.type === 'namingResources' && node.global) {
-      const at = types.indexOf('resourceLink');
-      if (at >= 0) types.splice(at, 1);
+    let data;
+    try {
+      data = await api('GET', '/api/config/node/' + nodePath(id));
+    } catch (err) {
+      if (mine !== detailRequests) return;
+      clear(detailCard);
+      detailCard.append(el('div', { class: 'empty' }, marked(err.message)));
+      selectedDetail = null;
+      return;
     }
-    if (node.acceptsListener) types.push('listener');
-    return Array.from(new Set(types));
-  }
-
-  function addable(node) {
-    return addableTypes(node).length > 0;
+    if (mine !== detailRequests) return;
+    selectedDetail = data;
+    renderDetail();
+    if (!focusAgain(detailCard, place) && fromHere
+        && (document.activeElement === document.body || document.activeElement === null)) {
+      const row = rowOf(id) || rowOf(focusId);
+      if (row) row.focus();
+    }
+    // On narrow screens the detail card is stacked below the tree; bring it
+    // into view after a selection so the result is immediately visible.
+    if (!again && window.matchMedia('(max-width: 900px)').matches) {
+      detailCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
   }
 
   function renderDetail() {
-    const detail = selectedDetail;
-    if (!detail || !active()) return;
-    closeMenus();
-    detailDirty = false;
+    const d = selectedDetail;
     clear(detailCard);
-    detailCard.append(mobileBackButton());
+
     const actions = [];
-    if (addable(detail)) actions.push({ label: t('manager2.ui.config.addChild'), onclick: () => addChildModal(detail) });
-    if (detail.type !== 'server') {
+    if (addable(d)) {
+      actions.push({ label: t('manager2.ui.config.addChild'), onclick: () => addChildModal(d) });
+    }
+    if (d.type !== 'server') {
       actions.push({
-        label: t('manager2.ui.common.remove'), class: 'btn-danger', disabled: detail.self,
-        title: detail.self ? t('manager2.ui.config.cannotRemoveSelf') : t('manager2.ui.common.remove'),
-        onclick: () => removeNode(detail),
+        label: t('manager2.ui.common.remove'), class: 'btn-danger', disabled: d.self,
+        title: d.self ? t('manager2.ui.config.cannotRemoveSelf') : t('manager2.ui.common.remove'),
+        onclick: () => removeNode(d),
       });
     }
-    actions.push(...lifecycleActions(detail));
-    detailCard.append(el('div', { class: 'card-title-row' },
+    actions.push(...lifecycleActions(d));
+    const head = el('div', { class: 'card-title-row' },
         el('div', { class: 'config-detail-title' },
-            el('span', { class: 'config-type ' + detail.type }, typeLabel(detail.type)),
-            el('h3', {}, detail.name || t('manager2.ui.config.unnamed')),
-            detail.self ? el('span', { class: 'badge plain' }, t('manager2.ui.config.thisApp')) : '',
-            detail.state ? stateBadge(detail.state) : ''),
-        actionMenu(actions)));
-    if (detail.className) {
-      detailCard.append(el('p', { class: 'config-class' },
-          el('code', { title: detail.className }, detail.className)));
-    }
+            nameOf(d) ? kindLabel(d) : null,
+            el('h3', {}, breakable(nameOf(d) || titleOf(d))),
+            d.state ? stateBadge(d.state) : ''),
+        actionMenu(actions));
+    detailCard.append(head);
+    const what = d.className && aboutClass(d.className);
+    if (what) detailCard.append(el('p', { class: 'config-about' }, what));
+    if (d.signInOutdated) detailCard.append(notice('warn', t('manager2.ui.config.signInOutdated')));
 
-    const properties = Array.isArray(detail.properties) ? detail.properties : [];
-    const naming = NAMING_ENTRY_TYPES.has(detail.type);
-    if (properties.length || naming) {
-      const heading = el('div', { class: 'config-section-head' },
-          el('h4', {}, t('manager2.ui.config.properties')),
-          naming ? el('button', {
-            type: 'button', class: 'btn btn-sm', onclick: () => paramForm(heading, detail),
-          }, t('manager2.ui.config.addParameter')) : null);
-      const body = properties.length
-          ? el('div', { class: 'config-props' }, properties.map((property) => propRow(detail, property)))
-          : el('p', { class: 'muted' }, t('manager2.ui.config.noParameters'));
-      detailCard.append(heading, body);
+    const { common, groups, facts } = arrange(d);
+    const settings = common.concat(...groups.map((g) => g.settings));
+    const naming = NAMING_ENTRY_TYPES.has(d.type);
+    if (settings.length > 0 || naming) {
+      detailCard.append(...settingsOf(d, common, groups, naming));
     } else {
-      detailCard.append(el('p', { class: 'muted' }, t(detail.type === 'alias'
-          ? 'manager2.ui.config.aliasNote' : 'manager2.ui.config.noProperties')));
+      // An alias is a name of its host, not a component, and the text says so: the one for a component without
+      // settings called it a component.
+      detailCard.append(el('p', { class: 'muted' },
+          t(d.type === 'alias' ? 'manager2.ui.config.aliasNote' : 'manager2.ui.config.noProperties')));
     }
 
-    const kids = detail.children || [];
-    if (kids.length) {
-      detailCard.append(el('h4', {}, t('manager2.ui.config.children')),
-          el('div', { class: 'config-children' }, kids.map((child) => el('button', {
-            type: 'button', class: 'config-child-chip', onclick: () => selectNode(child.id),
-          }, typeLabel(child.type) + ': ' + (child.name || t('manager2.ui.config.unnamed'))))));
+    if (d.className || facts.length > 0) {
+      detailCard.append(el('details', { class: 'setting-group' },
+          el('summary', {}, t('manager2.ui.config.facts')),
+          el('dl', { class: 'kv' },
+              d.className ? [el('dt', {}, t('manager2.ui.config.className')), el('dd', {}, d.className)] : null,
+              facts.map((p) => [el('dt', {}, p.name), el('dd', {}, formatValue(p.value))]))));
+    }
+
+    const kids = (d.children || []).filter((k) => showOwn || !(k.internal || k.basic));
+    if (kids.length > 0) {
+      detailCard.append(el('details', { class: 'setting-group' },
+          el('summary', {}, t('manager2.ui.config.children', kids.length)),
+          el('div', { class: 'config-children' }, kids.map((k) => el('button', {
+            type: 'button', class: 'config-child-chip', onclick: () => selectNode(k.id),
+          }, kindLabel(k), nameOf(k))))));
     }
   }
 
-  function propRow(node, property) {
-    const description = property.description
-        ? el('span', { class: 'config-prop-desc', title: property.description }, property.description) : null;
-    const label = el('label', { class: 'config-prop-name' }, property.name,
-        property.param ? el('span', { class: 'config-param-hint' }, t('manager2.ui.config.parameter')) : '',
-        description);
-    const editable = property.writable && EDITABLE_TYPES.has(property.type);
-    if (!editable) {
-      return el('div', { class: 'config-prop readonly' }, label,
-          el('span', { class: 'config-prop-value muted' }, formatValue(property.value)));
-    }
-    const input = buildInput(property);
-    input.dataset.name = property.name;
-    input.setAttribute('aria-label', property.name);
-    if (description) hintFor(input, description);
-    const edit = el('div', { class: 'config-prop-edit' }, input,
-        el('button', {
-          type: 'button', class: 'btn btn-sm', onclick: () => applyProperty(node, property, input),
-        }, t('manager2.ui.common.apply')));
-    if (property.param) {
-      if (paramSet(property)) {
-        edit.append(el('button', {
-          type: 'button', class: 'btn btn-sm btn-danger', title: t('manager2.ui.config.removeParameter'),
-          onclick: () => removeParameter(node, property),
-        }, t('manager2.ui.common.remove')));
-      } else {
-        edit.append(el('span', { class: 'config-param-hint' }, t('manager2.ui.config.notSet')));
-      }
-    }
-    return el('div', { class: 'config-prop' }, label, edit);
-  }
+  // ============================ Settings =============================
 
-  function buildInput(property) {
-    if (property.type === 'boolean') {
-      const box = el('input', { type: 'checkbox', class: 'config-check' });
-      box.checked = property.param
-          ? (property.value === true || property.value === 'true')
-          : (property.value === true || property.value === 'true');
-      return box;
-    }
-    if (NUMERIC_TYPES.has(property.type)) {
-      return el('input', {
-        type: 'text', inputmode: property.type === 'float' || property.type === 'double' ? 'decimal' : 'numeric',
-        value: property.value == null ? '' : String(property.value), class: 'config-input num',
+  // From how many settings on there is a field to find one
+  const FIND_FROM = 20;
+
+  // What is searched for, and the groups that were opened, in the part that is shown. They stay as they are when its
+  // settings are drawn again.
+  let looked = { id: null, find: '', open: new Set() };
+
+  // The settings of a part: the usual ones, the others in groups that are closed at first, and below them the one
+  // button that applies whatever was changed.
+  function settingsOf(d, common, groups, naming) {
+    if (looked.id !== d.id) looked = { id: d.id, find: '', open: new Set() };
+    const rows = [];
+    const row = (p) => {
+      const made = settingRow(d, p, () => showChanges());
+      rows.push({ p, node: made });
+      return made;
+    };
+    const first = el('div', { class: 'settings' }, common.map(row));
+    const more = groups.map((g) => {
+      const changed = g.settings.some((p) => isChanged(d, p) || reasonFor(d, p));
+      const node = el('details', { class: 'setting-group', open: looked.open.has(g.title) || changed || null },
+          el('summary', {}, t(g.title), el('span', { class: 'hint' }, String(g.settings.length))),
+          el('div', { class: 'settings' }, g.settings.map(row)));
+      node.addEventListener('toggle', () => {
+        if (looked.find !== '') return;
+        if (node.open) looked.open.add(g.title); else looked.open.delete(g.title);
       });
-    }
-    if (property.type === '[Ljava.lang.String;') {
-      const values = Array.isArray(property.value) ? property.value
-          : (property.value == null ? [] : [property.value]);
-      return el('input', {
-        type: 'text', value: values.join(', '), class: 'config-input',
-        placeholder: t('manager2.ui.config.commaSeparated'),
-      });
-    }
-    return el('input', {
-      type: 'text', value: property.value == null ? '' : String(property.value), class: 'config-input',
+      return { title: g.title, node };
     });
-  }
 
-  function readInput(input, property) {
-    if (property.type === 'boolean') return input.checked;
-    if (NUMERIC_TYPES.has(property.type)) return input.value.trim();
-    if (property.type === '[Ljava.lang.String;') return listValue(input.value);
-    return input.value;
-  }
-
-  async function updateAttribute(node, name, value) {
-    const change = { id: node.id, name, value, ref: node.ref };
-    if (RISKY_ATTRIBUTES.has(name)) {
-      const label = nodeLabel(node);
-      const ok = await confirm({
-        title: t('manager2.ui.config.changeTitle', name),
-        message: t('manager2.ui.config.changeMessage', name, node.name || typeLabel(node.type)),
-        confirmLabel: t('manager2.ui.config.change'), danger: true, requireText: label,
+    const parts = [];
+    const none = el('p', { class: 'muted', hidden: true }, t('manager2.ui.config.noSettingFound'));
+    // A dozen settings are seen at a glance.
+    if (rows.length >= FIND_FROM) {
+      const find = el('input', {
+        type: 'text', class: 'setting-find', autocomplete: 'off', placeholder: t('manager2.ui.config.findSetting'),
+        'aria-label': t('manager2.ui.config.findSetting'), value: looked.find,
       });
-      if (!ok || !active()) return null;
-      change.confirm = label;
+      const filter = () => {
+        looked.find = find.value.trim();
+        const wanted = looked.find.toLowerCase();
+        for (const { p, node } of rows) {
+          node.hidden = !(p.name + ' ' + descriptionOf(d, p)).toLowerCase().includes(wanted);
+        }
+        for (const { title, node } of more) {
+          node.hidden = rows.every((r) => r.node.hidden || !node.contains(r.node));
+          node.open = wanted !== '' || looked.open.has(title);
+        }
+        none.hidden = rows.some((r) => !r.node.hidden);
+      };
+      find.addEventListener('input', filter);
+      parts.push(find);
+      if (looked.find !== '') filter();
     }
-    return api('POST', '/api/config/attribute', change, requestOptions());
+    parts.push(first, none);
+    if (naming) {
+      const add = el('div', { class: 'config-add-param' }, el('button', { type: 'button', class: 'btn btn-sm',
+        onclick: () => paramForm(add, d) }, t('manager2.ui.config.addParameter')));
+      parts.push(add);
+    }
+
+    const count = el('span', { role: 'status', class: 'settings-changed' });
+    // The two buttons are marked as not available and stay a stop of the Tab key: after either of them there is nothing
+    // left to apply, and a button that is switched off loses the keyboard.
+    const available = (button) => button.getAttribute('aria-disabled') !== 'true';
+    const undo = el('button', { type: 'button', class: 'btn' }, t('manager2.ui.config.undo'));
+    undo.addEventListener('click', () => {
+      if (!available(undo)) return;
+      pending.delete(d.ref);
+      refused.delete(d.ref);
+      const place = focusPlace(detailCard);
+      renderDetail();
+      renderTree(false);
+      focusAgain(detailCard, place);
+    });
+    const apply = el('button', { type: 'button', class: 'btn btn-primary' }, t('manager2.ui.config.apply'));
+    apply.addEventListener('click', async () => {
+      if (!available(apply)) return;
+      const place = focusPlace(detailCard);
+      await busy(apply, () => applyChanges(d));
+      if (document.activeElement === document.body || document.activeElement === null) focusAgain(detailCard, place);
+    });
+    let before = null;
+    const showChanges = () => {
+      const changes = Object.keys(pending.get(d.ref) || {}).length;
+      const wrong = refusal !== '' && refused.has(d.ref);
+      count.classList.toggle('field-error', wrong);
+      count.replaceChildren(el('span', {}, wrong ? marked(refusal) : changes === 0 ? ''
+          : changes === 1 ? t('manager2.ui.config.changedOne') : said('manager2.ui.config.changed', changes)));
+      for (const button of [undo, apply]) button.setAttribute('aria-disabled', String(changes === 0));
+      // The row of the tree says it as well, for when another part is looked at.
+      if (before !== null && (before === 0) !== (changes === 0)) renderTree(false);
+      before = changes;
+    };
+    showChanges();
+    parts.push(...more.map((g) => g.node));
+    if (rows.length > 0) parts.push(el('div', { class: 'settings-bar' }, count, undo, apply));
+    return parts;
   }
 
-  async function applyProperty(node, property, input) {
-    const value = readInput(input, property);
-    const noOp = property.param && property.type === 'boolean'
-        ? Boolean(value) === (property.value === true || property.value === 'true')
-        : sameValue(value, property.value) || untouched(value, property.value);
-    if (noOp) {
-      toast(t('manager2.ui.config.noChanges'), 'info');
+  // What a setting is for. The usual ones have a text of this page, the others the one of their component.
+  function descriptionOf(d, p) {
+    for (const scope of [simpleName(d), d.type]) {
+      const key = 'manager2.ui.setting.' + scope + '.' + p.name;
+      if (has(key)) return t(key);
+    }
+    return p.description || '';
+  }
+
+  function reasonFor(d, p) {
+    return (refused.get(d.ref) || {})[p.name];
+  }
+
+  function isChanged(d, p) {
+    return p.name in (pending.get(d.ref) || {});
+  }
+
+  function valueNow(d, p) {
+    return isChanged(d, p) ? pending.get(d.ref)[p.name] : p.value;
+  }
+
+  function change(d, p, value) {
+    const changes = pending.get(d.ref) || {};
+    // A switch without a value is off.
+    const stored = p.type === 'boolean' && !p.param ? Boolean(p.value) : p.value;
+    if (sameValue(value, stored) || untouched(value, stored)) delete changes[p.name];
+    else changes[p.name] = value;
+    if (Object.keys(changes).length > 0) pending.set(d.ref, changes); else pending.delete(d.ref);
+  }
+
+  function settingRow(d, p, changed) {
+    const reason = reasonFor(d, p);
+    const row = el('div', { class: 'setting' });
+    // Emptying a parameter takes it away. That is said once it is about to happen.
+    const gone = el('span', { class: 'hint', role: 'status' });
+    const mark = () => {
+      row.classList.toggle('changed', isChanged(d, p));
+      gone.textContent = p.param && paramSet(p) && valueNow(d, p) === '' ? t('manager2.ui.config.willBeRemoved') : '';
+    };
+    const { node, controls } = settingControl(d, p, (value) => {
+      change(d, p, value);
+      if (refused.has(d.ref)) delete refused.get(d.ref)[p.name];
+      refusal = '';
+      for (const control of controls) control.removeAttribute('aria-invalid');
+      row.querySelector('.field-error')?.remove();
+      mark();
+      changed();
+    });
+    controls[0].dataset.name = p.name;
+    const label = labelFor(controls[0], p.name);
+    const notes = [];
+    const note = (cssClass, text) => {
+      const made = el('span', { class: cssClass, id: controls[0].id + '-note-' + notes.length }, text);
+      notes.push(made);
+      return made;
+    };
+    if (p.type === 'boolean' && !p.param) row.append(el('div', { class: 'setting-switch' }, node, label));
+    else row.append(label, node);
+    if (reason) {
+      // Of a list with a field for another value, the one that has the value
+      controls.find((control) => !control.hidden && control.value !== OTHER).setAttribute('aria-invalid', 'true');
+      row.append(note('field-error', marked(reason)));
+    }
+    const text = descriptionOf(d, p);
+    if (text) row.append(note('hint', text));
+    // The default is worth a line where the setting has another value. A port has none that could be used.
+    const usual = p.default !== undefined && p.name !== 'port'
+        && !sameValue(p.type === 'boolean' ? Boolean(p.value) : p.value, p.default) ? formatValue(p.default) : '';
+    if (usual !== '') {
+      const choice = (choicesOf(d, p, knownFor(d)) || { choices: [] }).choices.find((c) => c.value === usual);
+      row.append(note('hint', t('manager2.ui.config.default',
+          typeof p.default === 'boolean' ? t(p.default ? 'manager2.ui.config.on' : 'manager2.ui.config.off')
+              : choice ? choice.label : usual)));
+    }
+    // Tomcat reads some settings only at a start: a new value is stored at once, and is not in use before that.
+    if (p.usedAfter) row.append(note('hint', t('manager2.ui.config.usedAfter.' + p.usedAfter)));
+    if (p.param) row.append(gone);
+    for (const control of controls) {
+      if (notes.length > 0) control.setAttribute('aria-describedby', notes.map((n) => n.id).join(' '));
+    }
+    row.classList.toggle('wide', p.type === '[Ljava.lang.String;' || formatValue(p.value).length > 40);
+    mark();
+    return row;
+  }
+
+  // Whether a parameter of a JNDI entry is set (has a non empty value).
+  function paramSet(p) {
+    return p.value !== null && p.value !== undefined && String(p.value) !== '';
+  }
+
+  // What the page knows of the server, for the choices of a setting
+  function knownFor(d) {
+    const type = (d.properties || []).find((p) => p.name === 'type');
+    return {
+      hosts: (d.children || []).filter((child) => child.type === 'host').map((child) => child.name),
+      resourceType: type ? String(valueNow(d, type) || '') : '',
+    };
+  }
+
+  // The control of a setting: { node: the element for the page, controls: what it is made of }. It tells every change,
+  // with the value in the form in which it is sent.
+  function settingControl(d, p, changed) {
+    const value = valueNow(d, p);
+    const only = (control) => ({ node: control, controls: [control] });
+    if (p.type === 'boolean' && !p.param) {
+      const box = el('input', { type: 'checkbox', class: 'config-check', checked: Boolean(value) || null });
+      box.addEventListener('change', () => changed(box.checked));
+      return only(box);
+    }
+    const shown = value === null || value === undefined ? '' : String(value);
+    // A parameter that says yes or no can also be left out, and then the factory decides.
+    const known = p.type === 'boolean' ? { choices: yesOrNo(), open: false } : choicesOf(d, p, knownFor(d));
+    if (known && known.open) {
+      const choice = choiceField({ choices: known.choices, value: shown, other: otherText(p.name), name: p.name,
+        onChange: changed });
+      return { node: choice.node, controls: [choice.select, choice.text] };
+    }
+    if (known) {
+      const select = el('select', { class: 'config-input' },
+          known.choices.map((c) => el('option', { value: c.value }, c.label)));
+      select.value = shown;
+      select.addEventListener('change', () => changed(select.value));
+      return only(select);
+    }
+    const list = p.type === '[Ljava.lang.String;';
+    const input = el('input', {
+      type: 'text', autocomplete: 'off', class: 'config-input',
+      placeholder: list ? t('manager2.ui.config.commaSeparated') : null,
+      value: list && Array.isArray(value) ? value.join(', ') : shown,
+    });
+    const number = numberOf(d, p);
+    input.addEventListener('input', () => {
+      changed(list ? input.value.split(',').map((v) => v.trim()).filter(Boolean)
+          : number ? input.value.trim() : input.value);
+    });
+    if (!number) return only(input);
+    return { controls: [input], node: numberField(input, { ...number, name: p.name, canBeEmpty: Boolean(p.param),
+      first: typeof p.default === 'number' ? p.default : null }) };
+  }
+
+  function formatValue(v) {
+    if (v === null || v === undefined) return '';
+    if (Array.isArray(v)) return v.join(', ');
+    if (typeof v === 'object') return JSON.stringify(v);
+    return String(v);
+  }
+
+  // Send whatever was changed in the part that is shown. What the server refuses stays in its field, with the reason.
+  async function applyChanges(d) {
+    const values = pending.get(d.ref);
+    if (!values) return;
+    const request = { id: d.id, ref: d.ref, values };
+    // A change that can break routing or a lookup is confirmed by typing the name of the component, as the tree
+    // shows it and as a removal asks for it. The server checks the same text, so it travels with the request.
+    const risky = Object.keys(values).filter((name) => RISKY_ATTRIBUTES.has(name));
+    if (risky.length > 0) {
+      const ok = await confirm({
+        title: said('manager2.ui.config.changeTitle', risky.join(', ')),
+        message: t('manager2.ui.config.changeMessage'),
+        confirmLabel: t('manager2.ui.config.change'),
+        danger: true,
+        requireText: d.name,
+      });
+      if (!ok) return;
+      request.confirm = d.name;
+    }
+    let res;
+    try {
+      res = await api('POST', '/api/config/attributes', request);
+    } catch (err) {
+      if (!err.data || !err.data.errors) {
+        await failed(err);
+        return;
+      }
+      refused.set(d.ref, err.data.errors);
+      refusal = err.message;
+      renderDetail();
+      toRefused();
       return;
     }
-    const key = operationKey('attribute', node.id, property.name);
-    if (!begin(key)) return;
-    try {
-      const result = await updateAttribute(node, property.name, value);
-      if (!result || !active()) return;
-      toast(result.message, 'ok');
-      await refresh(node.id);
-    } catch (error) {
-      await handleError(error);
-    } finally {
-      end(key);
+    refusal = res.ok ? '' : res.message;
+    if (res.ok) toast(res.message, 'ok');
+    for (const name of res.changed) delete values[name];
+    pending.delete(d.ref);
+    refused.delete(d.ref);
+    if (Object.keys(values).length > 0) pending.set(d.ref, values);
+    if (!res.ok) refused.set(d.ref, res.errors);
+    // The id of a part that is found by its name is another one after the name was changed.
+    if (res.id !== d.id) {
+      if (focusId === d.id) focusId = res.id;
+      if (expanded.delete(d.id)) expanded.add(res.id);
+      selectedId = res.id;
+      looked.id = res.id;
     }
+    await loadTree();
+    await selectNode(res.id);
+    if (!res.ok) toRefused();
   }
 
-  function paramForm(heading, node) {
-    if (!active()) return;
-    const existing = heading.parentElement.querySelector('.config-param-form');
+  // Put the keyboard on the first setting that was refused.
+  function toRefused() {
+    const field = detailCard.querySelector('[aria-invalid="true"]');
+    if (field) field.focus();
+  }
+
+  // Toggle the inline "add a parameter" form below the button of a JNDI entry. The form is removed again when it is toggled off or
+  // when the entry detail is re-rendered.
+  function paramForm(place, node) {
+    const existing = place.querySelector('.config-param-form');
     if (existing) {
       existing.remove();
       return;
     }
+    // The hints in the two fields are all that says what they are for: they are their names as well.
     const nameInput = el('input', {
       type: 'text', class: 'config-input', placeholder: t('manager2.ui.config.paramNamePlaceholder'),
       'aria-label': t('manager2.ui.config.paramNamePlaceholder'),
@@ -994,317 +899,167 @@ export async function configuration(container, params, path, lifecycle) {
       type: 'text', class: 'config-input', placeholder: t('manager2.ui.config.valuePlaceholder'),
       'aria-label': t('manager2.ui.config.valuePlaceholder'),
     });
-    const form = el('div', { class: 'config-param-form' }, nameInput, valueInput,
+    const form = el('div', { class: 'config-param-form' },
+        nameInput,
+        valueInput,
         el('button', {
           type: 'button', class: 'btn btn-sm btn-primary',
           onclick: () => addParameter(node, nameInput.value.trim(), valueInput.value),
         }, t('manager2.ui.common.add')),
         el('button', { type: 'button', class: 'btn btn-sm', onclick: () => form.remove() }, t('manager2.ui.common.cancel')));
-    heading.after(form);
+    place.append(form);
     nameInput.focus();
   }
 
+  // Add a generic parameter to a JNDI entry. Any parameter name is
+  // accepted: the JNDI factory decides which ones it consumes at lookup
+  // time.
   async function addParameter(node, name, value) {
     if (!name) {
       toast(t('manager2.ui.config.paramNameRequired'), 'error');
       return;
     }
-    const key = operationKey('attribute', node.id, name);
-    if (!begin(key)) return;
     try {
-      const result = await updateAttribute(node, name, value);
-      if (!result || !active()) return;
-      toast(result.message, 'ok');
-      await refresh(node.id);
-    } catch (error) {
-      await handleError(error);
-    } finally {
-      end(key);
+      const res = await api('POST', '/api/config/attribute', { id: node.id, name, value, ref: node.ref });
+      toast(res.message, 'ok');
+      await selectNode(node.id);
+    } catch (err) {
+      await failed(err);
     }
   }
 
-  async function removeParameter(node, property) {
-    if (!paramSet(property)) {
-      toast(t('manager2.ui.config.paramNotSet'), 'info');
-      return;
-    }
-    const key = operationKey('attribute', node.id, property.name);
-    if (!begin(key)) return;
-    try {
-      const result = await updateAttribute(node, property.name, '');
-      if (!result || !active()) return;
-      toast(result.message, 'ok');
-      await refresh(node.id);
-    } catch (error) {
-      await handleError(error);
-    } finally {
-      end(key);
-    }
+  // A field is empty when its setting has no value. That is no change: it was sent as an empty text (an empty list for
+  // a list), which gave the setting a value that it did not have.
+  function untouched(value, stored) {
+    return (stored === null || stored === undefined)
+        && (value === '' || (Array.isArray(value) && value.length === 0));
   }
 
-  // ============================ Add child ==============================
+  function sameValue(a, b) {
+    if (Array.isArray(a) || Array.isArray(b)) {
+      const aa = Array.isArray(a) ? a : [a];
+      const bb = Array.isArray(b) ? b : [b];
+      if (aa.length !== bb.length) return false;
+      return aa.every((x, i) => String(x) === String(bb[i]));
+    }
+    return String(a) === String(b);
+  }
+
+  function addableTypes(node) {
+    const types = (CHILD_TYPES[node.type] || []).slice();
+    // Only combined realms accept (sub) realms; the node detail reports
+    // this as `acceptsSubRealm` (not derivable from the class name).
+    if (node.type === 'realm' && node.acceptsSubRealm) types.push('realm');
+    // The server level naming resources do not accept resource links
+    // (they are not parsed from <GlobalNamingResources>).
+    if (node.type === 'namingResources' && node.global) {
+      const i = types.indexOf('resourceLink');
+      if (i >= 0) types.splice(i, 1);
+    }
+    if (node.acceptsListener) types.push('listener');
+    return types;
+  }
+
+  function addable(node) {
+    return addableTypes(node).length > 0;
+  }
+
+  // ============================ Add child ============================
 
   function addChildModal(parent) {
     const types = addableTypes(parent);
-    if (!types.length || !active()) return;
-    const typeSelect = el('select', { class: 'config-input' },
-        types.map((type) => el('option', { value: type }, typeLabel(type))));
-    const fieldsWrap = el('div', { class: 'form-grid' });
-    const extraWrap = el('div', {});
+    if (!types.length) return;
+
+    const select = el('select', { class: 'config-input', id: 'c-kind' },
+        types.map((ty) => el('option', { value: ty }, typeLabel(ty))));
+    const fieldsWrap = el('div', {});
     const noteWrap = el('div', {});
-    let controls = new Map();
-    let extraRows = [];
-    let extraKind = null;
-    let submitting = false;
+    let fields = [];
 
-    function currentContext() {
-      if (typeSelect.value !== 'resource') return {};
-      const jndiType = controls.get('jndiType');
-      const factory = controls.get('factory');
-      return {
-        // The placeholders describe the usual data-source form. Use the
-        // same defaults for the initial option set, before those controls
-        // have been created; an explicitly cleared factory still uses the
-        // server's default dispatch in effectiveFactory().
-        jndiType: jndiType ? jndiType.control.value.trim() : 'javax.sql.DataSource',
-        factory: factory ? factory.control.value.trim() : BASIC_DATA_SOURCE_FACTORY,
-      };
-    }
-
-    function resolvedLabel(spec) {
-      return spec.labelKey ? t(spec.labelKey) : spec.label;
-    }
-
-    function resolvedPlaceholder(spec) {
-      return spec.placeholderKey ? t(spec.placeholderKey) : (spec.placeholder || '');
-    }
-
-    function makeControl(spec) {
-      let control;
-      if (spec.kind === 'boolean') {
-        control = el('input', { type: 'checkbox', class: 'config-check', checked: spec.checked === true });
-      } else if (spec.kind === 'select') {
-        control = el('select', { class: 'config-input' }, spec.options.map((option) => {
-          if (typeof option === 'string') return el('option', { value: option }, option);
-          return el('option', { value: option.value }, option.labelKey ? t(option.labelKey) : option.label);
-        }));
-        if (spec.value !== undefined) control.value = spec.value;
-      } else {
-        control = el('input', {
-          type: spec.password ? 'password' : 'text', class: 'config-input',
-          placeholder: resolvedPlaceholder(spec), inputmode: spec.numeric ? 'numeric' : null,
-          value: spec.value, required: spec.required || null,
-        });
-        if (spec.list && !resolvedPlaceholder(spec)) control.placeholder = t('manager2.ui.config.commaSeparated');
-      }
-      control.dataset.field = spec.key;
-      return control;
-    }
-
-    function fieldWrapper(spec, control) {
-      const wrapper = el('div', { class: 'field' + (spec.span ? ' span-2' : '') },
-          labelFor(control, resolvedLabel(spec)), control);
-      if (spec.hintKey) {
-        const hint = el('span', { class: 'hint' }, t(spec.hintKey));
-        hintFor(control, hint);
-        wrapper.append(hint);
-      }
-      return wrapper;
-    }
-
-    function captureControls() {
-      const values = new Map();
-      for (const [key, entry] of controls) {
-        values.set(key, entry.control.type === 'checkbox' ? entry.control.checked : entry.control.value);
-      }
-      return values;
-    }
-
-    function renderNotes() {
-      clear(noteWrap);
-      const type = typeSelect.value;
-      if (REPLACE_TYPES.has(type)) {
-        const current = (parent.children || []).find((child) => child.type === type);
-        if (current) {
-          noteWrap.append(el('p', { class: 'muted' }, t('manager2.ui.config.replaceNote',
-              typeLabel(type), current.name || shortClassName(current.className))));
-        }
-      }
-      if (type === 'resource') noteWrap.append(el('p', { class: 'muted' }, t('manager2.ui.config.factoryOptionsNote')));
-      if (type === 'upgradeProtocol') noteWrap.append(el('p', { class: 'muted' }, t('manager2.ui.config.upgradeProtocolNote')));
-    }
-
-    function makeKeyValueEditor(kind) {
-      const rows = [];
-      const list = el('div', {});
-      const add = el('button', {
-        type: 'button', class: 'btn btn-sm',
-        onclick: () => addRow(),
-      }, kind === 'params' ? t('manager2.ui.config.addParameter') : t('manager2.ui.common.add'));
-      function addRow() {
-        const name = el('input', {
-          type: 'text', class: 'config-input', placeholder: t('manager2.ui.config.paramNamePlaceholder'),
-          'aria-label': t('manager2.ui.config.paramNamePlaceholder'),
-        });
-        const value = el('input', {
-          type: 'text', class: 'config-input', placeholder: t('manager2.ui.config.valuePlaceholder'),
-          'aria-label': t('manager2.ui.config.valuePlaceholder'),
-        });
-        const row = { name, value };
-        row.node = el('div', { class: 'config-param-form' }, name, value,
-            el('button', {
-              type: 'button', class: 'btn btn-sm btn-danger', title: t('manager2.ui.config.removeParameter'),
-              onclick: () => {
-                const at = rows.indexOf(row);
-                if (at >= 0) rows.splice(at, 1);
-                row.node.remove();
-              },
-            }, t('manager2.ui.common.remove')));
-        rows.push(row);
-        list.append(row.node);
-        name.focus();
-      }
-      list.append(el('div', { class: 'config-section-head' },
-          el('h4', {}, kind === 'params' ? t('manager2.ui.config.properties') : 'attributes'), add));
-      addRow();
-      return { node: el('div', {}, list), rows };
-    }
-
-    function renderExtras() {
-      clear(extraWrap);
-      extraRows = [];
-      extraKind = NAMING_ENTRY_TYPES.has(typeSelect.value) ? 'params'
-          : (typeSelect.value === 'valve' ? 'attributes' : null);
-      if (!extraKind) return;
-      const editor = makeKeyValueEditor(extraKind);
-      extraRows = editor.rows;
-      extraWrap.append(editor.node);
-    }
-
-    function renderFields(rebuildExtras = false) {
-      const previous = captureControls();
-      const context = currentContext();
-      controls = new Map();
+    // Draw the fields for what is chosen. The ones that a choice in one of them brings along (the options of a factory)
+    // are added to the others, which keep what was entered.
+    function renderFields(changed = null) {
+      const type = select.value;
+      const keep = changed !== null;
+      const before = new Map(keep ? fields.map((f) => [f.key, f.value()]) : []);
+      // Another type of resource is made by another class.
+      if (changed === 'jndiType') before.delete('factory');
+      const place = keep ? focusPlace(fieldsWrap) : null;
+      fields = childFields(type, parent, before);
       clear(fieldsWrap);
-      for (const spec of childSpecs(typeSelect.value, context)) {
-        const control = makeControl(spec);
-        controls.set(spec.key, { control, spec });
-        fieldsWrap.append(fieldWrapper(spec, control));
+      clear(noteWrap);
+      const shown = (f) => el('div', { class: 'field' + (f.wide ? ' span-2' : '') }, labelFor(f.control, f.label), f.node,
+          f.hint || null);
+      fieldsWrap.append(el('div', { class: 'form-grid' }, fields.filter((f) => !f.more).map(shown)));
+      if (fields.some((f) => f.more)) {
+        fieldsWrap.append(el('details', { class: 'setting-group' },
+            el('summary', {}, t('manager2.ui.config.group.more')),
+            el('div', { class: 'form-grid' }, fields.filter((f) => f.more).map(shown))));
       }
-      for (const [key, value] of previous) {
-        const entry = controls.get(key);
-        if (!entry) continue;
-        if (entry.control.type === 'checkbox') entry.control.checked = value;
-        else entry.control.value = value;
-      }
-      renderNotes();
-      if (rebuildExtras) renderExtras();
+      focusAgain(fieldsWrap, place);
+      const note = (...text) => noteWrap.append(el('p', { class: 'muted' }, text));
+      // A context (or a manager) holds exactly one of the "replace"
+      // component types: adding one replaces the current instance.
+      const current = REPLACE_TYPES.has(type) && (parent.children || []).find((c) => c.type === type);
+      if (current) note(said('manager2.ui.config.replaceNote', current.name || current.className));
+      // They wait for the start of Tomcat, which is over.
+      if (type === 'listener' && parent.type === 'server') note(t('manager2.ui.config.listenerNote'));
+      if (type === 'upgradeProtocol') note(t('manager2.ui.config.upgradeProtocolNote'));
     }
-
-    typeSelect.addEventListener('change', () => renderFields(true));
-    fieldsWrap.addEventListener('change', (event) => {
-      if (typeSelect.value !== 'resource') return;
-      const jndiType = controls.get('jndiType');
-      const factory = controls.get('factory');
-      if (event.target === (jndiType && jndiType.control) || event.target === (factory && factory.control)) {
-        renderFields(false);
-      }
+    // The change of a field that others depend on
+    fieldsWrap.addEventListener('change', (e) => {
+      const field = fields.find((f) => f.leads && f.node.contains(e.target));
+      // Nothing is typed yet into the field that has just been opened for another value.
+      if (!field || (e.target.value === OTHER && field.value() === '')) return;
+      renderFields(field.key);
     });
-    renderFields(true);
+    select.addEventListener('change', () => renderFields());
+    renderFields();
 
-    function assignPath(target, path, value) {
-      const parts = path.split('.');
-      let cursor = target;
-      for (let index = 0; index < parts.length - 1; index++) {
-        const part = parts[index];
-        // All paths in the form specifications are fixed. Keeping this guard
-        // here also makes the helper safe if a specification is extended.
-        if (part === '__proto__' || part === 'prototype' || part === 'constructor') return;
-        if (!cursor[part] || typeof cursor[part] !== 'object') cursor[part] = {};
-        cursor = cursor[part];
-      }
-      const last = parts[parts.length - 1];
-      if (last === '__proto__' || last === 'prototype' || last === 'constructor') return;
-      cursor[last] = value;
-    }
-
-    function readRows() {
-      const values = {};
-      for (const row of extraRows) {
-        const name = row.name.value.trim();
-        if (name) setOwn(values, name, row.value.value);
-      }
-      return values;
-    }
-
-    function childBody() {
-      const type = typeSelect.value;
-      const body = { parent: parent.id, type, parentRef: parent.ref };
-      for (const [key, entry] of controls) {
-        const spec = entry.spec;
-        const control = entry.control;
-        let value;
-        if (spec.kind === 'boolean') {
-          if (spec.include === 'always') value = control.checked;
-          else if (spec.include === 'auto') {
-            // Optional boolean fields keep the old, minimal payload until the
-            // user actually changes the default. Changing them in either
-            // direction is still possible.
-            if (control.checked === spec.checked) continue;
-            value = control.checked;
-          } else if (control.checked) value = true;
-          else continue;
-        } else if (spec.list) {
-          value = listValue(control.value);
-          if (!value.length) continue;
-        } else {
-          value = control.value.trim();
-          // An empty select is the server's default certificate/digest. For
-          // a standalone certificate the initial body type is "certificate",
-          // which is exactly the server's way of requesting that default.
-          if (value === '') continue;
-        }
-        assignPath(body, key, value);
-      }
-      if (extraKind) {
-        const values = readRows();
-        if (Object.keys(values).length) {
-          const target = Object.prototype.hasOwnProperty.call(body, extraKind) && body[extraKind]
-              ? body[extraKind] : (body[extraKind] = {});
-          // Factory-option fields and the free-form editor share `params`.
-          // Merge them instead of letting the latter erase the former.
-          for (const [name, value] of Object.entries(values)) setOwn(target, name, value);
-        }
-      }
-      return body;
-    }
+    const body = el('div', {},
+        types.length > 1
+            ? el('div', { class: 'field' }, labelFor(select, t('manager2.ui.config.componentType')), select) : null,
+        fieldsWrap,
+        noteWrap);
 
     modal({
-      title: t('manager2.ui.config.addChildTitle', typeLabel(parent.type)),
-      content: el('div', {},
-          el('div', { class: 'field' }, labelFor(typeSelect, t('manager2.ui.config.componentType')), typeSelect),
-          fieldsWrap, extraWrap, noteWrap),
+      title: types.length > 1 ? said('manager2.ui.config.addChildTitle', titleOf(parent))
+          : said('manager2.ui.config.addOnlyTitle', typeLabel(types[0]), titleOf(parent)),
+      content: body,
       actions: [
         { label: t('manager2.ui.common.cancel') },
         {
-          label: t('manager2.ui.common.add'), class: 'btn-primary',
+          label: t('manager2.ui.common.add'),
+          class: 'btn-primary',
           onClick: async (close) => {
-            if (submitting) return;
-            const key = operationKey('child', parent.id, typeSelect.value);
-            if (!begin(key)) return;
-            submitting = true;
+            const type = select.value;
+            const bodyObj = { parent: parent.id, type, parentRef: parent.ref };
+            for (const field of fields) {
+              const value = field.value();
+              if (value === '' && field.required) {
+                fieldError(field.controls ? field.controls[1] : field.control, field.required);
+                return;
+              }
+              // What is empty is left out, and so is the choice that stands for the default.
+              if (value !== '') assignField(bodyObj, field.key, value);
+            }
+            // Without a format an access log writes nothing.
+            if (type === 'valve' && /\.(Json)?AccessLogValve$/.test(bodyObj.className)) {
+              bodyObj.attributes = { pattern: 'common' };
+            }
             try {
-              const result = await api('POST', '/api/config/child', childBody(), requestOptions());
-              if (!active()) return;
-              toast(result.message, 'ok');
+              const res = await api('POST', '/api/config/child', bodyObj);
+              toast(res.message, 'ok');
               close();
-              await refresh(parent.id);
-            } catch (error) {
-              if (error && error.code === 'STALE_ID') close();
-              await handleError(error);
-            } finally {
-              submitting = false;
-              end(key);
+              await loadTree();
+              selectNode(parent.id);
+            } catch (err) {
+              if (err.code === 'STALE_ID') close();
+              const wrong = err.code === 'INVALID_CLASS'
+                  && fields.find((f) => f.key === 'className' || f.key === 'protocol');
+              // The list, or the field below it for the name of any other class
+              if (wrong) fieldError(wrong.controls.findLast((control) => !control.hidden), err.message);
+              else await failed(err);
             }
           },
         },
@@ -1312,296 +1067,442 @@ export async function configuration(container, params, path, lifecycle) {
     });
   }
 
-  // ============================ Remove =================================
+  // The fields of the add dialog for a type of component. Each is
+  // { key: its name in the request, label, node: the element for the page, control: what the label belongs to, value() }
+  // and may have { hint, wide: over both columns, more: in the part that is closed at first, leads: other fields depend
+  // on it, required: what is said when it is empty }. `before` has the values that were entered already, by key.
+  function childFields(type, parent, before) {
+    const start = (key, value = '') => (before.has(key) ? before.get(key) : value);
 
-  async function removeNode(detail) {
-    if (detail.self) return;
-    const key = operationKey('remove', detail.id);
-    if (!begin(key)) return;
-    try {
-      const label = nodeLabel(detail);
-      const ok = await confirm({
-        title: t('manager2.ui.config.removeTitle', typeLabel(detail.type)),
-        message: t('manager2.ui.config.removeMessage', label),
-        confirmLabel: t('manager2.ui.common.remove'), danger: true, requireText: label,
+    const text = (key, id, label, placeholder = '', options = {}) => {
+      const control = el('input', {
+        id, type: 'text', class: 'config-input', autocomplete: 'off', placeholder, value: start(key),
       });
-      if (!ok || !active()) return;
-      const result = await api('DELETE', '/api/config/child', { id: detail.id, confirm: label, ref: detail.ref }, requestOptions());
-      if (!active()) return;
-      toast(result.message, 'ok');
-      const parent = parents.get(detail.id);
-      if (parent) focusId = parent;
-      clearSelection();
-      await loadTree();
-      if (active() && (!document.activeElement || document.activeElement === document.body)) {
-        const row = rowOf(focusId);
-        if (row) row.focus({ preventScroll: true });
+      return { key, label, control, node: control, value: () => control.value.trim(), ...options };
+    };
+
+    const number = (key, id, label, how, options = {}) => {
+      const control = el('input', {
+        id, type: 'text', class: 'config-input', autocomplete: 'off', placeholder: how.first, value: start(key),
+      });
+      return { key, label, control, value: () => control.value.trim(),
+        node: numberField(control, { ...how, name: label, canBeEmpty: true }), ...options };
+    };
+
+    const list = (key, id, label, choices, options = {}) => {
+      const control = el('select', { id, class: 'config-input' },
+          choices.map((c) => el('option', { value: c.value }, c.label)));
+      control.value = start(key, choices[0].value);
+      if (control.selectedIndex < 0) control.selectedIndex = 0;
+      return { key, label, control, node: control, value: () => control.value, ...options };
+    };
+
+    const orOther = (key, id, label, choices, placeholder, options = {}) => {
+      const first = choices.length > 0 ? (choices[0].choices ? choices[0].choices[0] : choices[0]).value : '';
+      const choice = choiceField({ choices, value: start(key, first), other: otherText(key), placeholder, name: label,
+        onChange: options.onChange });
+      choice.select.id = id;
+      choice.text.id = id + '-other';
+      return { key, label, control: choice.select, controls: [choice.select, choice.text], node: choice.node,
+        value: choice.value, ...options };
+    };
+
+    // What is not chosen here is up to Tomcat.
+    const orDefault = (c) => (c.value === '' ? { ...c, label: t('manager2.ui.config.defaultChoice') } : c);
+
+    // The values that Tomcat knows for a setting. Without one the list has a first choice for the default.
+    const known = (key, id, label, setting, placeholder = '', options = {}) => {
+      const { choices, open } = choicesOf({ type }, { name: setting }, { resourceType: options.resourceType });
+      const usable = options.required ? choices.filter((c) => c.value !== '') : choices.map(orDefault);
+      return open ? orOther(key, id, label, usable, placeholder, options) : list(key, id, label, usable, options);
+    };
+
+    // A class of Tomcat, with a line that says what it does, or the name of any other one
+    const className = () => {
+      const hint = el('span', { class: 'hint', role: 'status' });
+      const about = (chosen) => { hint.textContent = aboutClass(chosen) || ''; };
+      const field = orOther('className', 'c-class', t('manager2.ui.config.class'), classChoices(type, parent.type),
+          'org.example.My' + CLASS_EXAMPLES[type], { wide: true, leads: type === 'valve', onChange: about, hint,
+            required: t('manager2.ui.config.classMissing') });
+      hintFor(field.control, hint);
+      about(field.value());
+      return field;
+    };
+
+    // A filter that is not told whom to let in denies everybody, from the moment it is added.
+    const allowed = (className) => {
+      const kind = { RemoteCIDRValve: 'addresses', RemoteHostValve: 'hostNames' }[simpleName({ className })];
+      if (!kind) return [];
+      const field = text('attributes.allow', 'c-allow', t('manager2.ui.config.allow.' + kind),
+          kind === 'addresses' ? '192.168.1.0/24, 127.0.0.1' : '.*\\.example\\.com',
+          { wide: true, required: t('manager2.ui.config.allow.missing') });
+      field.hint = hintFor(field.control, el('span', { class: 'hint' }, t('manager2.ui.config.allow.' + kind + 'Hint')));
+      return [field];
+    };
+
+    const name = (placeholder) => text('name', 'c-name', t('manager2.ui.config.name'), placeholder);
+    const jndiName = (placeholder) => text('name', 'c-name', t('manager2.ui.config.jndiName'), placeholder);
+
+    // The type and the keystore of a certificate, for a new certificate and for the first one of a host name
+    const certificate = (prefix) => {
+      const password = text(prefix + 'certificateKeystorePassword', 'c-cert-pass',
+          t('manager2.ui.config.keystorePassword'), 'changeit');
+      password.control.type = 'password';
+      return [
+        list(prefix + 'type', 'c-cert-type', t('manager2.ui.config.certType'),
+            [{ value: '', label: t('manager2.ui.config.defaultChoice') },
+              ...['RSA', 'DSA', 'EC', 'MLDSA'].map((value) => ({ value, label: value }))]),
+        text(prefix + 'certificateKeystoreFile', 'c-cert-file', t('manager2.ui.config.keystoreFile'),
+            'conf/keystore.p12', { wide: true }),
+        password,
+        text(prefix + 'certificateKeyAlias', 'c-cert-alias', t('manager2.ui.config.keyAlias'), 'tomcat'),
+        known(prefix + 'certificateKeystoreType', 'c-cert-storetype', t('manager2.ui.config.keystoreType'),
+            'certificateKeystoreType', 'BCFKS'),
+      ];
+    };
+
+    switch (type) {
+      case 'service':
+        return [name('Catalina2')];
+      case 'resource': {
+        const jndiType = start('jndiType', 'javax.sql.DataSource');
+        // Tomcat makes a user database only when it is told by which class.
+        const needsFactory = jndiType === 'org.apache.catalina.UserDatabase';
+        const factory = known('factory', 'c-factory', t('manager2.ui.config.factory'), 'factory',
+            'org.example.MyFactory', { wide: true, leads: true, resourceType: jndiType,
+              required: needsFactory ? t('manager2.ui.config.classMissing') : null });
+        const options = factoryOptions(jndiType, factory.value()) || [];
+        const byUse = (a, b) => rankOf('resource', a.split(':')[0]) - rankOf('resource', b.split(':')[0]);
+        return [
+          jndiName(needsFactory ? 'UserDatabase' : 'jdbc/MyDB'),
+          known('jndiType', 'c-type', t('manager2.ui.config.typeLabel'), 'type', 'org.example.MyBean',
+              { leads: true, required: t('manager2.ui.config.classMissing') }),
+          factory,
+          ...options.slice().sort(byUse).map((spec) => {
+            const [option, kind] = spec.split(':');
+            const key = 'params.' + option;
+            const id = 'c-param-' + option;
+            const place = { more: rankOf('resource', option) === NOT_COMMON };
+            if (kind === 'b') return list(key, id, option, yesOrNo().map(orDefault), place);
+            const p = { name: option, type: kind === 'i' ? 'int' : kind === 'l' ? 'long' : 'java.lang.String' };
+            if (kind) return number(key, id, option, numberOf({ type }, p), place);
+            return choicesOf({ type }, p) ? known(key, id, option, option, '', place) : text(key, id, option, '', place);
+          }),
+          known('auth', 'c-auth', t('manager2.ui.config.auth'), 'auth', '', { more: true }),
+        ];
       }
-    } catch (error) {
-      await handleError(error);
-    } finally {
-      end(key);
+      case 'resourceLink':
+        return [
+          jndiName('jdbc/MyDB'),
+          known('jndiType', 'c-type', t('manager2.ui.config.typeLabel'), 'type', 'org.example.MyBean',
+              { required: t('manager2.ui.config.classMissing') }),
+          text('global', 'c-global', t('manager2.ui.config.globalJndiName'), 'jdbc/MyGlobalDB'),
+          known('factory', 'c-factory', t('manager2.ui.config.factory'), 'factory', 'org.example.MyFactory'),
+        ];
+      case 'resourceEnvRef':
+        return [jndiName('jdbc/MyDB'),
+          text('jndiType', 'c-type', t('manager2.ui.config.typeLabel'), 'javax.sql.DataSource')];
+      case 'environment':
+        return [
+          jndiName('maxUploads'),
+          known('jndiType', 'c-type', t('manager2.ui.config.typeLabel'), 'type', 'org.example.MyEnum',
+              { required: t('manager2.ui.config.classMissing') }),
+          text('value', 'c-value', t('manager2.ui.config.valueLabel'), '', { wide: true }),
+        ];
+      case 'ejb':
+        return [
+          jndiName('ejb/MyBean'),
+          text('jndiType', 'c-type', t('manager2.ui.config.typeHomeInterface'), 'org.example.MyBeanHome'),
+          text('link', 'c-link', t('manager2.ui.config.link')),
+        ];
+      case 'localEjb':
+        return [
+          jndiName('ejb/MyBean'),
+          text('jndiType', 'c-type', t('manager2.ui.config.typeLocalHome'), 'org.example.MyBeanLocalHome'),
+          text('local', 'c-local', t('manager2.ui.config.typeLocalInterface')),
+          text('link', 'c-link', t('manager2.ui.config.link')),
+        ];
+      case 'serviceRef':
+        return [
+          jndiName('service/MyService'),
+          text('jndiType', 'c-type', t('manager2.ui.config.typeServiceInterface'), 'org.example.MyService'),
+          text('displayname', 'c-displayname', t('manager2.ui.apps.displayName')),
+        ];
+      case 'host':
+        return [
+          name('example.com'),
+          text('aliases', 'c-aliases', t('manager2.ui.hosts.aliasesLabel'), 'www.example.com'),
+          text('appBase', 'c-appbase', t('manager2.ui.hosts.appBase'), 'webapps/example.com', { wide: true }),
+        ];
+      case 'context':
+        return [
+          text('path', 'c-path', t('manager2.ui.config.path'), '/myapp'),
+          text('displayName', 'c-display', t('manager2.ui.apps.displayName')),
+          text('docBase', 'c-docbase', t('manager2.ui.apps.docBase'), t('manager2.ui.config.docBasePlaceholder'),
+              { wide: true }),
+        ];
+      case 'wrapper':
+        return [
+          name('myservlet'),
+          text('servletClass', 'c-servlet', t('manager2.ui.config.servletClass'), 'org.example.MyServlet', { wide: true }),
+          text('urlPatterns', 'c-urlpats', t('manager2.ui.config.urlPatterns'), '/hello, /hi', { wide: true }),
+        ];
+      case 'connector': {
+        const protocol = orOther('protocol', 'c-protocol', t('manager2.ui.config.protocol'),
+            ['HTTP/1.1', 'AJP/1.3'].map((value) => ({ value, label: value })), 'org.example.MyProtocol',
+            { leads: true, required: t('manager2.ui.config.classMissing') });
+        const ajp = /ajp/i.test(protocol.value());
+        const fields = [protocol, number('port', 'c-port', t('manager2.ui.config.port'),
+            { first: ajp ? 8009 : 8081, min: 1, max: 65535 }, { required: t('manager2.ui.config.portMissing') })];
+        if (ajp) {
+          const secret = text('secret', 'c-secret', t('manager2.ui.config.secret'), '',
+              { wide: true, required: t('manager2.ui.config.secretMissing') });
+          secret.control.type = 'password';
+          secret.control.autocomplete = 'new-password';
+          secret.node = el('div', { class: 'with-eye' }, secret.control, eyeFor(secret.control));
+          secret.hint = hintFor(secret.control, el('span', { class: 'hint' }, t('manager2.ui.config.secretHint')));
+          fields.push(secret);
+        }
+        return fields;
+      }
+      case 'executor':
+        return [
+          name('tomcatThreadPool'),
+          number('maxThreads', 'c-maxthreads', t('manager2.ui.config.maxThreads'), { first: 200, min: 1 }),
+          number('minSpareThreads', 'c-minspare', t('manager2.ui.config.minSpareThreads'), { first: 25, min: 0 }),
+        ];
+      case 'alias':
+        return [text('alias', 'c-alias', t('manager2.ui.config.alias'), 'www.example.com', { wide: true })];
+      case 'sslHostConfig':
+        return [text('hostName', 'c-hostname', t('manager2.ui.config.hostName'), '_default_'),
+          ...certificate('certificate.')];
+      case 'certificate':
+        return certificate('');
+      case 'preSharedKey':
+        return [
+          text('identity', 'c-psk-identity', t('manager2.ui.config.pskIdentity'), 'client-identity'),
+          list('digest', 'c-psk-digest', t('manager2.ui.config.pskDigest'),
+              [{ value: '', label: t('manager2.ui.config.defaultChoice') },
+                ...['SHA256', 'SHA384'].map((value) => ({ value, label: value }))]),
+          text('key', 'c-psk-key', t('manager2.ui.config.pskKey'), t('manager2.ui.config.pskKeyPlaceholder'),
+              { wide: true }),
+        ];
+      default: {
+        if (!classChoices(type, parent.type)) return [];
+        const field = className();
+        return type === 'valve' ? [field, ...allowed(field.value())] : [field];
+      }
     }
   }
 
-  // ============================ Lifecycle ==============================
+  // Assign a value to a (possibly nested) key of the request payload:
+  // 'certificate.type' becomes bodyObj.certificate.type.
+  function assignField(bodyObj, key, value) {
+    const parts = key.split('.');
+    let target = bodyObj;
+    for (let i = 0; i < parts.length - 1; i++) {
+      if (typeof target[parts[i]] !== 'object' || target[parts[i]] === null) {
+        target[parts[i]] = {};
+      }
+      target = target[parts[i]];
+    }
+    target[parts[parts.length - 1]] = value;
+  }
 
-  function lifecycleActions(detail) {
-    if (!detail.lifecycle) return [];
-    const running = isRunning(detail);
-    const selfImpact = detail.affectsSelf;
+  // ============================ Remove ===============================
+
+  async function removeNode(d) {
+    const label = d.name || d.type;
+    const ok = await confirm({
+      title: said('manager2.ui.config.removeTitle', label),
+      message: said('manager2.ui.config.removeMessage', label),
+      confirmLabel: t('manager2.ui.common.remove'),
+      danger: true,
+      requireText: label,
+    });
+    if (!ok) return;
+    try {
+      const res = await api('DELETE', '/api/config/child', { id: d.id, confirm: label, ref: d.ref });
+      toast(res.message, 'ok');
+      selectedId = null;
+      selectedDetail = null;
+      clear(detailCard);
+      renderEmpty();
+      // The row of what was removed is gone, and so is the button that removed it: the keyboard goes to the row
+      // that it belonged to, where it would otherwise be nowhere on the page.
+      if (parents.get(d.id)) focusId = parents.get(d.id);
+      await loadTree();
+      if (document.activeElement === document.body || document.activeElement === null) {
+        const row = rowOf(focusId);
+        if (row) row.focus();
+      }
+    } catch (err) {
+      await failed(err);
+    }
+  }
+
+  function renderEmpty() {
+    detailCard.append(el('div', { class: 'empty' },
+        el('p', {}, t('manager2.ui.config.selectComponent'))));
+  }
+
+  // ============================ Lifecycle =============================
+
+  // The states that count as "running" for a component. A context
+  // reports STARTED while it is accepting requests; AVAILABLE is
+  // accepted as well (some components report it instead).
+  function isRunning(d) {
+    return d.state === 'STARTED' || d.state === 'AVAILABLE';
+  }
+
+  // The Start / Stop / Restart actions of the detail card, for the
+  // components that implement Lifecycle (the node detail reports this as
+  // `lifecycle`). Not every change takes effect until the affected
+  // component is restarted, so the actions make the restart explicit.
+  // Start and Stop are disabled for the components that affect access
+  // to this page (`affectsSelf`): stopping them would destroy the admin
+  // session mid-request. Restart stays enabled for them: the client's
+  // connection may be interrupted during the operation, but the
+  // component is running again at the end and the client reconnects.
+  // Returned as action descriptors (see ui.js actionMenu): they render
+  // inline on wide screens and inside the overflow menu on narrow ones.
+  function lifecycleActions(d) {
+    if (!d.lifecycle) return [];
+    const running = isRunning(d);
+    const selfImpact = d.affectsSelf;
     const selfImpactTitle = t('manager2.ui.config.selfImpactTitle');
     return [
       {
-        label: t('manager2.ui.common.start'), disabled: running || selfImpact,
+        label: t('manager2.ui.common.start'),
+        disabled: running || selfImpact,
         title: selfImpact ? selfImpactTitle : t('manager2.ui.common.start'),
-        onclick: () => lifecycleOp(detail, 'start'),
+        onclick: () => lifecycleOp(d, 'start'),
       },
       {
-        label: t('manager2.ui.common.stop'), disabled: !running || selfImpact,
+        label: t('manager2.ui.common.stop'),
+        disabled: !running || selfImpact,
         title: selfImpact ? selfImpactTitle : t('manager2.ui.common.stop'),
-        onclick: () => lifecycleOp(detail, 'stop'),
+        onclick: () => lifecycleOp(d, 'stop'),
       },
       {
-        label: t('manager2.ui.common.restart'), title: t('manager2.ui.config.restartHelp'),
-        onclick: () => lifecycleOp(detail, 'restart'),
+        label: t('manager2.ui.common.restart'),
+        title: t('manager2.ui.config.restartHelp'),
+        onclick: () => lifecycleOp(d, 'restart'),
       },
     ];
   }
 
-  async function lifecycleOp(detail, operation) {
-    if (detail.affectsSelf && operation !== 'restart') return;
-    if ((operation === 'start' && isRunning(detail)) || (operation === 'stop' && !isRunning(detail))) return;
-    const key = operationKey('lifecycle', detail.id);
-    if (!begin(key)) return;
+  async function lifecycleOp(d, op) {
+    const label = d.name || d.type;
+    let ok;
+    if (op === 'start') {
+      // Starting a stopped component is safe: no confirmation.
+      ok = true;
+    } else if (op === 'stop') {
+      ok = await confirm({
+        title: said('manager2.ui.config.stopTitle', label),
+        message: said('manager2.ui.config.stopMessage', label),
+        confirmLabel: t('manager2.ui.common.stop'),
+        danger: false,
+      });
+    } else {
+      ok = await confirm({
+        title: said('manager2.ui.config.restartTitle', label),
+        message: d.affectsSelf
+            ? said('manager2.ui.config.restartMessageSelf', label)
+            : said('manager2.ui.config.restartMessage', label),
+        confirmLabel: t('manager2.ui.common.restart'),
+        danger: false,
+      });
+    }
+    if (!ok) return;
+    let res;
     try {
-      const label = nodeLabel(detail);
-      let ok = true;
-      if (operation === 'stop') {
-        ok = await confirm({
-          title: t('manager2.ui.config.stopTitle', typeLabel(detail.type)),
-          message: t('manager2.ui.config.stopMessage', label),
-          confirmLabel: t('manager2.ui.common.stop'), danger: false,
-        });
-      } else if (operation === 'restart') {
-        ok = await confirm({
-          title: t('manager2.ui.config.restartTitle', typeLabel(detail.type)),
-          message: detail.affectsSelf
-              ? t('manager2.ui.config.restartMessageSelf', label)
-              : t('manager2.ui.config.restartMessage', label),
-          confirmLabel: t('manager2.ui.common.restart'), danger: true, requireText: label,
-        });
+      res = await api('POST', '/api/config/lifecycle', { id: d.id, op, ref: d.ref });
+    } catch (err) {
+      // A network-level failure (fetch rejects with a TypeError) means
+      // the connection was interrupted mid-operation: what is expected
+      // when the component that serves this page itself is restarted.
+      // The operation may well have completed server-side; try to
+      // reconnect.
+      if (err && err.name === 'TypeError') {
+        await reconnectAfterLifecycle();
+      } else {
+        await failed(err);
       }
-      if (!ok || !active()) return;
-      let result;
-      try {
-        result = await api('POST', '/api/config/lifecycle', { id: detail.id, op: operation, ref: detail.ref },
-            requestOptions(120000));
-      } catch (error) {
-        // A failed fetch or a timeout can mean that the component serving this
-        // page was restarted and the response never arrived. The operation may
-        // still have completed, so reconnect instead of reporting a failure.
-        if (error && (error.name === 'TypeError' || error.code === 'TIMEOUT')) {
-          await reconnectAfterLifecycle();
-        } else {
-          await handleError(error);
-        }
-        return;
-      }
-      if (!active()) return;
-      toast(result.message, 'ok');
-      await refresh(detail.id);
-    } catch (error) {
-      await handleError(error);
-    } finally {
-      end(key);
-    }
-  }
-
-  function pause(milliseconds) {
-    return new Promise((resolve) => {
-      if (!active()) {
-        resolve(false);
-        return;
-      }
-      let finished = false;
-      let timer;
-      let unregister = () => {};
-      const finish = (value) => {
-        if (finished) return;
-        finished = true;
-        clearTimeout(timer);
-        unregister();
-        if (signal) signal.removeEventListener('abort', aborted);
-        resolve(value && active());
-      };
-      const aborted = () => finish(false);
-      timer = setTimeout(() => finish(true), milliseconds);
-      if (signal) signal.addEventListener('abort', aborted, { once: true });
-      if (lifecycle && typeof lifecycle.onCleanup === 'function') unregister = lifecycle.onCleanup(() => finish(false));
-    });
-  }
-
-  async function reconnectAfterLifecycle() {
-    if (reconnectPending || !active()) return;
-    reconnectPending = true;
-    toast(t('manager2.ui.config.reconnecting'), 'info', 8000);
-    try {
-      for (let attempt = 0; attempt < 10; attempt++) {
-        if (!await pause(1000) || !active()) return;
-        try {
-          await get('/api/csrf', requestOptions(5000));
-          if (!active()) return;
-          toast(t('manager2.ui.config.reconnected'), 'ok');
-          await refresh(selectedId);
-          return;
-        } catch (error) {
-          if (ignoredError(error)) return;
-          // The server is not back yet. The next read also refreshes the CSRF
-          // token, and the API client handles an expired admin session.
-        }
-      }
-      if (active()) toast(t('manager2.ui.config.reconnectFailed'), 'error', 10000);
-    } finally {
-      reconnectPending = false;
-    }
-  }
-
-  // ============================ Store preview/save =====================
-
-  function invalidText(input) {
-    input.setAttribute('aria-invalid', 'true');
-    input.addEventListener('input', () => input.removeAttribute('aria-invalid'), { once: true });
-    input.focus();
-  }
-
-  async function saveToServerXml() {
-    if (storeDialogOpen || previewPending || !active()) return;
-    previewPending = true;
-    let data;
-    try {
-      data = await get('/api/config/store/preview', requestOptions());
-      if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error(t('manager2.ui.common.noData'));
-    } catch (error) {
-      await handleError(error);
-      return;
-    } finally {
-      previewPending = false;
-    }
-    if (!active() || storeDialogOpen) return;
-    storeDialogOpen = true;
-    const xml = data.xml || '';
-    const files = Array.isArray(data.files) ? data.files : [];
-    const input = el('input', { type: 'text', autocomplete: 'off', placeholder: 'server.xml', class: 'config-input' });
-    const body = el('div', {},
-        el('p', { class: 'config-store-text' }, t('manager2.ui.config.storeWarning')));
-    if (files.length) {
-      body.append(el('p', { class: 'config-store-files' }, t('manager2.ui.config.storeFiles')),
-          el('ul', { class: 'config-file-list' }, files.map((file) => el('li', {}, el('code', {}, file)))));
-    }
-    body.append(el('div', { class: 'field config-store-field' },
-        labelFor(input, ...codeNodes('manager2.ui.confirm.typeToConfirm', ['server.xml'])), input),
-        el('pre', { class: 'config-xml' }, xml));
-    if (data.restartsManager) {
-      body.append(el('div', { class: 'config-store-warning' },
-          el('strong', {}, t('manager2.ui.config.warning')), ' ', t('manager2.ui.config.storeManagerWarning')));
-    }
-    modal({
-      title: t('manager2.ui.config.save'), wide: true, content: body,
-      onClose: () => { storeDialogOpen = false; },
-      actions: [
-        { label: t('manager2.ui.common.cancel') },
-        {
-          label: t('manager2.ui.common.save'), class: 'btn-primary',
-          onClick: async (close) => {
-            if (input.value.trim() !== 'server.xml') {
-              invalidText(input);
-              return;
-            }
-            if (!begin('store-save')) return;
-            try {
-              const result = await api('POST', '/api/config/store', {}, requestOptions(120000));
-              if (!active()) return;
-              toast(result.message, 'ok');
-              close();
-              if (data.restartsManager) await reconnectAfterLifecycle();
-              else await refresh(selectedId);
-            } catch (error) {
-              if (data.restartsManager && error
-                  && (error.name === 'TypeError' || error.code === 'TIMEOUT')) {
-                await reconnectAfterLifecycle();
-              } else {
-                await handleError(error);
-              }
-            } finally {
-              end('store-save');
-            }
-          },
-        },
-      ],
-    });
-  }
-
-  // ============================ Refresh ================================
-
-  async function refresh(preferredId = null) {
-    const mine = ++refreshSequence;
-    const before = selectedId;
-    // Invalidate detail responses from before the refresh immediately. The
-    // current detail stays visible while the tree is reloaded, and is then
-    // refreshed even when the tree request itself fails.
-    detailSequence++;
-    const loaded = await loadTree();
-    if (!active() || mine !== refreshSequence) return;
-    const target = selectedId === before ? (preferredId || before) : selectedId;
-    if (!loaded) {
-      // A tree refresh failure must not leave a just-submitted parameter or
-      // property form in place. Refresh the detail independently as well.
-      if (target) await selectNode(target);
-      else renderEmpty();
       return;
     }
-    if (target && nodes.has(target)) {
-      await selectNode(target);
-    } else if (target) {
-      if (parents.get(target)) focusId = parents.get(target);
-      clearSelection();
-      if (active() && (!document.activeElement || document.activeElement === document.body)) {
-        const row = rowOf(focusId);
-        if (row) row.focus({ preventScroll: true });
-      }
+    toast(res.message, 'ok');
+    await loadTree();
+    if (selectedId) {
+      selectNode(selectedId);
     } else {
       renderEmpty();
     }
   }
 
+  // The connection was interrupted during a lifecycle operation (the
+  // component that serves this page - a service, an engine, the host,
+  // the connector or this context - was restarted and its start phase
+  // has not necessarily finished yet; the server itself has no Restart,
+  // since that would end Tomcat). Wait for the server
+  // to come back and reconnect: a read-only API call re-establishes the
+  // CSRF token; when the admin session was reset by the restart, api()
+  // navigates to the login page, and a successful login returns to this
+  // page.
+  async function reconnectAfterLifecycle() {
+    toast(t('manager2.ui.config.reconnecting'), 'info', 8000);
+    for (let attempt = 0; attempt < 10; attempt++) {
+      await sleep(1000);
+      try {
+        await api('GET', '/api/csrf');
+        toast(t('manager2.ui.config.reconnected'), 'ok');
+        await loadTree();
+        if (selectedId) {
+          selectNode(selectedId);
+        } else {
+          renderEmpty();
+        }
+        return;
+      } catch (err) {
+        // The server is not back yet: the next attempt asks again. (When the session did not outlive the restart,
+        // api() goes to the login page and answers nothing more, so this loop ends there.)
+      }
+    }
+    toast(t('manager2.ui.config.reconnectFailed'), 'error', 10000);
+  }
+
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  // ============================ Misc =================================
+
   async function reloadAll() {
-    if (reloadPending || !active()) return;
-    reloadPending = true;
-    try {
-      await refresh();
-    } catch (error) {
-      await handleError(error);
-    } finally {
-      reloadPending = false;
+    await loadTree();
+    if (selectedId) {
+      selectNode(selectedId);
+    } else {
+      renderEmpty();
     }
   }
 
-  lifecycle.listen(document, 'visibilitychange', () => {
-    // Do not replace an in-progress property edit when the user returns to
-    // the tab; polling/reload can wait until the draft is applied or dropped.
-    if (!document.hidden && !detailDirty) reloadAll();
-  });
+  // The Hosts page leads to a host. Its hosts are those of the engine that this application is in: another service can
+  // have a host with the same name.
+  function hostNode(name) {
+    const hasThisApp = (node) => Boolean(node.self) || (node.children || []).some(hasThisApp);
+    const engine = ((treeData && treeData.children) || []).flatMap((service) => service.children || [])
+        .find((node) => node.type === 'engine' && hasThisApp(node));
+    return engine ? engine.children.find((node) => node.type === 'host' && node.name === name) : null;
+  }
 
-  renderEmpty();
   await loadTree();
-  if (!active()) return null;
-  return () => {
-    stopped = true;
-    detailSequence++;
-    refreshSequence++;
-    treeSequence++;
-    unregisterGuard();
-    for (const cleanup of localCleanups.splice(0)) cleanup();
-  };
+  const wanted = hostNode(new URLSearchParams(window.location.search).get('host'));
+  if (wanted) {
+    for (let id = wanted.id; id; id = parents.get(id)) expanded.add(id);
+    focusId = wanted.id;
+    renderTree(false);
+    await selectNode(wanted.id);
+  } else {
+    renderEmpty();
+  }
+  return null;
 }
