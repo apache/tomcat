@@ -1875,6 +1875,13 @@
         deployed when an undeploy message or a local remove is processed.
         (abernal)
       </fix>
+      <fix>
+        Do not lose session changes with <code>BackupManager</code> when two
+        requests for the same session are processed concurrently. Changes made
+        by one request while the changes of the other request were being
+        replicated could be discarded without being sent to the backup node.
+        Patch provided by Naman Singh.
+      </fix>
     </changelog>
   </subsection>
   <subsection name="WebSocket">

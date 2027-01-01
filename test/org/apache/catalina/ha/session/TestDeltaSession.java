@@ -16,6 +16,8 @@
  */
 package org.apache.catalina.ha.session;
 
+import java.io.ByteArrayInputStream;
+import java.io.ObjectInputStream;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -31,6 +33,7 @@ import org.junit.Test;
 import org.apache.catalina.Manager;
 import org.apache.catalina.core.StandardContext;
 import org.apache.catalina.session.StandardManager;
+import org.apache.tomcat.unittest.TesterContext;
 
 public class TestDeltaSession {
 
@@ -153,5 +156,42 @@ public class TestDeltaSession {
         long nanos = session.getLastTimeReplicatedNanos();
         Assert.assertTrue(nanos - beforeNanos >= 0 && afterNanos - nanos >= 0);
         Assert.assertFalse(session.isAccessReplicate());
+    }
+
+
+    /*
+     * Another request may change the session while it is being replicated, after the diff has been obtained. That
+     * change must be part of the next diff.
+     */
+    @Test
+    public void testChangeAfterGetDiffIsReplicated() throws Exception {
+        Manager manager = new StandardManager();
+        manager.setContext(new TesterContext());
+
+        DeltaSession session = new DeltaSession(manager);
+        session.setId("1234", false);
+        session.setValid(true);
+
+        session.setAttribute("first", "value1");
+        byte[] diff = session.getDiff();
+        session.setAttribute("second", "value2");
+        session.resetDiff();
+        Assert.assertTrue(session.isDirty());
+        byte[] nextDiff = session.getDiff();
+        session.resetDiff();
+        Assert.assertFalse(session.isDirty());
+
+        DeltaSession backup = new DeltaSession(manager);
+        backup.setId("1234", false);
+        backup.setValid(true);
+        for (byte[] bytes : new byte[][] { diff, nextDiff }) {
+            DeltaRequest request = new DeltaRequest();
+            try (ObjectInputStream ois = new ObjectInputStream(new ByteArrayInputStream(bytes))) {
+                request.readExternal(ois);
+            }
+            request.execute(backup, false);
+        }
+        Assert.assertEquals("value1", backup.getAttribute("first"));
+        Assert.assertEquals("value2", backup.getAttribute("second"));
     }
 }
