@@ -996,12 +996,10 @@
       </attribute>
 
       <attribute name="socket.appReadBufSize" required="false">
-        <p>(int)Each connection that is opened up in Tomcat get associated with
-        a read ByteBuffer. This attribute controls the size of this buffer. By
-        default this read buffer is sized at <code>8192</code> bytes. For lower
-        concurrency, you can increase this to buffer more data. For an extreme
-        amount of keep alive connections, decrease this number or increase your
-        heap size.</p>
+        <p>(int)The size in bytes of the socket read buffer. The default is
+        <code>8192</code>. Tomcat allocates this buffer only when needed. For
+        example, plain HTTP/1.1 connections can read directly into the HTTP
+        input buffer. TLS may require a larger socket read buffer.</p>
       </attribute>
 
       <attribute name="socket.appWriteBufSize" required="false">
