@@ -1607,6 +1607,11 @@
         headers of a 204 response over HTTP/2, as is already done for HTTP/1.1.
         (abernal)
       </fix>
+      <scode>
+        Reduce memory use for HTTP/1.1 connections by skipping allocation of the
+        socket read buffer when reading directly into the HTTP input buffer.
+        Patch submitted by Ilyas Mallah. (ilyas-mallah)
+      </scode>
     </changelog>
   </subsection>
   <subsection name="Jasper">

@@ -1645,7 +1645,8 @@ public class NioEndpoint extends AbstractNetworkChannelEndpoint<NioChannel,Socke
 
         @Override
         public int read(boolean block, ByteBuffer to) throws IOException {
-            int nRead = populateReadBuffer(to);
+            // Avoid allocating an empty socket buffer when we can read directly into the caller's buffer.
+            int nRead = socketBufferHandler.isReadBufferEmpty() ? 0 : populateReadBuffer(to);
             if (nRead > 0) {
                 return nRead;
                 /*
@@ -1655,8 +1656,7 @@ public class NioEndpoint extends AbstractNetworkChannelEndpoint<NioChannel,Socke
                  */
             }
 
-            // The socket read buffer capacity is socket.appReadBufSize
-            int limit = socketBufferHandler.getReadBuffer().capacity();
+            int limit = socketBufferHandler.getReadBufferCapacity();
             if (to.remaining() >= limit) {
                 to.limit(to.position() + limit);
                 nRead = fillReadBuffer(block, to);

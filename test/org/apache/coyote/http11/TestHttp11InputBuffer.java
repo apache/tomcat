@@ -18,6 +18,8 @@ package org.apache.coyote.http11;
 
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.lang.reflect.Field;
+import java.nio.ByteBuffer;
 import java.util.Enumeration;
 
 import jakarta.servlet.ServletException;
@@ -34,13 +36,41 @@ import org.apache.catalina.startup.SimpleHttpClient;
 import org.apache.catalina.startup.TesterServlet;
 import org.apache.catalina.startup.Tomcat;
 import org.apache.catalina.startup.TomcatBaseTest;
+import org.apache.coyote.Request;
 import org.apache.tomcat.util.http.Method;
+import org.apache.tomcat.util.net.NioChannel;
+import org.apache.tomcat.util.net.NioEndpoint;
+import org.apache.tomcat.util.net.SocketBufferHandler;
 
 public class TestHttp11InputBuffer extends TomcatBaseTest {
 
     private static final String CR = "\r";
     private static final String LF = "\n";
     private static final String CRLF = CR + LF;
+
+
+    @Test
+    public void testDirectReadDoesNotAllocateSocketBuffer() throws Exception {
+        SocketBufferHandler buffers = new SocketBufferHandler(8192, 8192, false);
+        NioChannel channel = new NioChannel(buffers) {
+            @Override
+            public int read(ByteBuffer dst) {
+                Assert.assertEquals(8192, dst.remaining());
+                dst.put((byte) 'G');
+                return 1;
+            }
+        };
+        NioEndpoint.NioSocketWrapper wrapper = new NioEndpoint.NioSocketWrapper(channel, new NioEndpoint());
+        Http11InputBuffer input = new Http11InputBuffer(new Request(), 8192, null);
+        input.init(wrapper);
+        Assert.assertTrue(input.fillHeaderBuffer());
+        Assert.assertEquals('G', input.getByteBuffer().get());
+
+        Field field = SocketBufferHandler.class.getDeclaredField("readBuffer");
+        field.setAccessible(true);
+        Assert.assertNull(field.get(buffers));
+    }
+
 
     /**
      * Test case for https://bz.apache.org/bugzilla/show_bug.cgi?id=48839

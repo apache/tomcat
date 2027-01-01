@@ -165,6 +165,20 @@ public class SocketBufferHandler {
 
 
     /**
+     * Returns the current read buffer capacity, including any expansion for TLS, without allocating the buffer.
+     * @return the read buffer capacity in bytes
+     */
+    public int getReadBufferCapacity() {
+        ByteBuffer rb = readBuffer;
+        if (rb != null) {
+            return rb.capacity();
+        }
+        // Preserve the allocation failure for an invalid configured size.
+        return readBufferSize < 0 ? readBuffer().capacity() : readBufferSize;
+    }
+
+
+    /**
      * Checks whether the read buffer contains any data.
      * @return {@code true} if the read buffer is empty
      */
