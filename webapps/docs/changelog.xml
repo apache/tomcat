@@ -1809,6 +1809,15 @@
     <changelog>
       <!-- Entries for backport and removal before 12.0.0-M1 below this line -->
       <fix>
+        A Tomcat cluster node running in a dual-stack Kubernetes pod added its
+        own pod to the membership as another member. The Kubernetes API reports
+        the pod's address in one family while <code>localIp</code>, from
+        <code>InetAddress.getLocalHost()</code>, may be the address in the other
+        family, so the node did not recognise itself. The node now also matches
+        the reported address against the addresses bound to its own network
+        interfaces. Pull request <pr>1388</pr> provided by Rajendra Alahari.
+      </fix>
+      <fix>
         When a stopped <code>SimpleTcpCluster</code> is started again, the
         cluster valves are added to the container pipeline again. Stopping the
         cluster destroyed the valves registered in the container pipeline and

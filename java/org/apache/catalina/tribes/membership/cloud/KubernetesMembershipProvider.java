@@ -21,6 +21,8 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.Reader;
 import java.net.InetAddress;
+import java.net.NetworkInterface;
+import java.net.SocketException;
 import java.net.URLEncoder;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
@@ -247,21 +249,37 @@ public class KubernetesMembershipProvider extends CloudMembershipProvider {
 
 
     /*
-     * The Kubernetes API returns IPv6 addresses in their compressed form (fd00:10:244:1::5) while the local IP comes
-     * from InetAddress.getHostAddress(), which does not compress them (fd00:10:244:1:0:0:0:5). Compare IPv6
-     * addresses rather than their text, so that the pod of this node is recognised. Parsing an address literal does
-     * not use DNS. Package private for tests.
+     * A node must recognise its own pod, or it adds itself to the membership as another member. The Kubernetes API
+     * reports the pod's address, which may not match localIp as text: IPv6 addresses come compressed
+     * (fd00:10:244:1::5) while localIp, from InetAddress.getLocalHost(), does not (fd00:10:244:1:0:0:0:5); and on a
+     * dual-stack pod localIp is only one of the pod's addresses, so the API may report the other family. Compare the
+     * parsed address with localIp and, failing that, with every address bound to this node, rather than its text.
+     * Parsing an address literal does not use DNS. Package private for tests.
      */
     boolean isLocalAddress(String ip) {
         if (ip.equals(localIp)) {
             return true;
         }
-        if (localIp == null || ip.indexOf(':') == -1 || localIp.indexOf(':') == -1) {
+        InetAddress address;
+        try {
+            address = InetAddress.getByName(ip);
+        } catch (UnknownHostException e) {
             return false;
         }
+        if (localIp != null) {
+            try {
+                if (address.equals(InetAddress.getByName(localIp))) {
+                    return true;
+                }
+            } catch (UnknownHostException e) {
+                // Not a match through localIp; fall back to this node's bound addresses
+            }
+        }
+        // localIp is a single address, so it misses the other address of a dual-stack pod. The pod's address is
+        // bound to one of this node's interfaces whatever its family, so recognise it there.
         try {
-            return InetAddress.getByName(ip).equals(InetAddress.getByName(localIp));
-        } catch (UnknownHostException e) {
+            return NetworkInterface.getByInetAddress(address) != null;
+        } catch (SocketException e) {
             return false;
         }
     }
