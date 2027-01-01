@@ -19,7 +19,15 @@ package org.apache.catalina.tribes.io;
 import org.junit.Assert;
 import org.junit.Test;
 
+import org.apache.catalina.tribes.membership.MemberImpl;
+import org.apache.catalina.tribes.util.UUIDGenerator;
+
 public class TestChannelData {
+
+    private static final byte[] PAYLOAD = new byte[] { 1, 2, 3, 4 };
+
+    // options (4 bytes) and timestamp (8 bytes) precede the unique ID length
+    private static final int UNIQUE_ID_LENGTH_OFFSET = 12;
 
     @Test
     public void testClone() {
@@ -40,5 +48,68 @@ public class TestChannelData {
 
         message.getBytesDirect()[0] = 99;
         Assert.assertEquals(1, clone.getMessage().getBytesDirect()[0]);
+    }
+
+    @Test
+    public void testGetDataFromPackage() throws Exception {
+        ChannelData original = createChannelData();
+        byte[] data = original.getDataPackage();
+
+        for (ChannelData copy : new ChannelData[] { ChannelData.getDataFromPackage(data),
+                ChannelData.getDataFromPackage(new XByteBuffer(data, false)) }) {
+            Assert.assertArrayEquals(original.getUniqueId(), copy.getUniqueId());
+            Assert.assertEquals(original.getAddress(), copy.getAddress());
+            Assert.assertArrayEquals(PAYLOAD, copy.getMessage().getBytes());
+        }
+    }
+
+    @Test
+    public void testInvalidUniqueIdLength() throws Exception {
+        doTestInvalidLength(createChannelData().getDataPackage(), UNIQUE_ID_LENGTH_OFFSET);
+    }
+
+    @Test
+    public void testInvalidAddressLength() throws Exception {
+        ChannelData channelData = createChannelData();
+        doTestInvalidLength(channelData.getDataPackage(),
+                UNIQUE_ID_LENGTH_OFFSET + 4 + channelData.getUniqueId().length);
+    }
+
+    @Test
+    public void testInvalidMessageLength() throws Exception {
+        byte[] data = createChannelData().getDataPackage();
+        doTestInvalidLength(data, data.length - PAYLOAD.length - 4);
+    }
+
+    @Test
+    public void testTruncatedPackage() throws Exception {
+        byte[] data = createChannelData().getDataPackage();
+        XByteBuffer buffer = new XByteBuffer(data, false);
+        // The rest of the package is still in the buffer but is not part of the data
+        buffer.setLength(data.length - 1);
+        Assert.assertThrows(ArrayIndexOutOfBoundsException.class, () -> ChannelData.getDataFromPackage(buffer));
+    }
+
+    private static ChannelData createChannelData() throws Exception {
+        MemberImpl member = new MemberImpl("localhost", 4000, 100);
+        member.setUniqueId(UUIDGenerator.randomUUID(false));
+        XByteBuffer message = new XByteBuffer(PAYLOAD, false);
+        ChannelData result = new ChannelData(true);
+        result.setAddress(member);
+        result.setMessage(message);
+        return result;
+    }
+
+    private static void doTestInvalidLength(byte[] data, int offset) {
+        // Largest length that fits in the package
+        int available = data.length - offset - 4;
+        for (int length : new int[] { Integer.MIN_VALUE, -1, available + 1, Integer.MAX_VALUE }) {
+            XByteBuffer.toBytes(length, data, offset);
+            Assert.assertThrows("Length " + length, ArrayIndexOutOfBoundsException.class,
+                    () -> ChannelData.getDataFromPackage(data));
+            // This buffer has a larger capacity than the package
+            Assert.assertThrows("Length " + length, ArrayIndexOutOfBoundsException.class,
+                    () -> ChannelData.getDataFromPackage(new XByteBuffer(data, false)));
+        }
     }
 }

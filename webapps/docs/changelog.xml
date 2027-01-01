@@ -2281,6 +2281,13 @@
         <code>OPENSHIFT_KUBE_PING_NAMESPACE</code> caused
         <code>KUBERNETES_NAMESPACE</code> to be ignored. (markt)
       </fix>
+      <fix>
+        Validate the length fields of channel messages, member packages and
+        <code>NonBlockingCoordinator</code> messages before using them. A
+        length that is negative or exceeds the received data is now rejected
+        rather than used to allocate an array or to copy unrelated data from a
+        pooled buffer into the message. Patch provided by Manoj Kumar.
+      </fix>
     </changelog>
   </subsection>
   <subsection name="jdbc-pool">

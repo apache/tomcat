@@ -19,6 +19,8 @@ package org.apache.catalina.tribes.membership;
 import org.junit.Assert;
 import org.junit.Test;
 
+import org.apache.catalina.tribes.Member;
+import org.apache.catalina.tribes.io.XByteBuffer;
 import org.apache.catalina.tribes.util.UUIDGenerator;
 
 public class TestMemberImpl {
@@ -86,5 +88,43 @@ public class TestMemberImpl {
         // Rejected changes leave the member unmodified and usable
         Assert.assertEquals(base, member.getData(false, true).length);
         member.setCommand(new byte[4]);
+    }
+
+    /*
+     * The receiver ignores an invalid member package if it is rejected with an ArrayIndexOutOfBoundsException. Lengths
+     * that do not fit in the package must be rejected that way, before they are used to allocate an array.
+     */
+    @Test
+    public void testInvalidLengths() throws Exception {
+        MemberImpl member = new MemberImpl("localhost", 4000, 100);
+        member.setUniqueId(UUIDGenerator.randomUUID(false));
+        member.setCommand(new byte[] { 1, 2 });
+        member.setDomain(new byte[] { 3, 4, 5 });
+        member.setPayload(new byte[] { 6, 7, 8, 9 });
+        byte[] data = member.getData(false, false);
+
+        Member copy = MemberImpl.getMember(data);
+        Assert.assertArrayEquals(member.getCommand(), copy.getCommand());
+        Assert.assertArrayEquals(member.getDomain(), copy.getDomain());
+        Assert.assertArrayEquals(member.getPayload(), copy.getPayload());
+
+        int bodyLengthOffset = MemberImpl.TRIBES_MBR_BEGIN.length;
+        // alive (8 bytes), port, secure port and UDP port (4 bytes each), host length (1 byte) and host
+        int commandLengthOffset = bodyLengthOffset + 4 + 8 + 3 * 4 + 1 + member.getHost().length;
+        int domainLengthOffset = commandLengthOffset + 4 + member.getCommand().length;
+        int payloadLengthOffset = domainLengthOffset + 4 + member.getDomain().length + 16;
+        int end = data.length - MemberImpl.TRIBES_MBR_END.length;
+
+        for (int offset : new int[] { bodyLengthOffset, commandLengthOffset, domainLengthOffset,
+                payloadLengthOffset }) {
+            // Largest length that fits in the body
+            int available = end - offset - 4;
+            for (int length : new int[] { Integer.MIN_VALUE, -1, available + 1, Integer.MAX_VALUE }) {
+                byte[] invalid = data.clone();
+                XByteBuffer.toBytes(length, invalid, offset);
+                Assert.assertThrows("Length " + length + " at offset " + offset, ArrayIndexOutOfBoundsException.class,
+                        () -> MemberImpl.getMember(invalid));
+            }
+        }
     }
 }

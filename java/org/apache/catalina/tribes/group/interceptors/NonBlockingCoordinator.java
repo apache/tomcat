@@ -1061,35 +1061,42 @@ public class NonBlockingCoordinator extends ChannelInterceptorBase {
          * Parses the message from the buffer.
          */
         public void parse() {
+            // the buffer may be larger than the message
+            int end = buf.getLength();
             // header
             int offset = 16;
             // leader
-            int ldrLen = XByteBuffer.toInt(buf.getBytesDirect(), offset);
+            int ldrLen = XByteBuffer.toLength(buf.getBytesDirect(), offset, end);
             offset += 4;
             byte[] ldr = new byte[ldrLen];
             System.arraycopy(buf.getBytesDirect(), offset, ldr, 0, ldrLen);
             leader = MemberImpl.getMember(ldr);
             offset += ldrLen;
             // source
-            int srcLen = XByteBuffer.toInt(buf.getBytesDirect(), offset);
+            int srcLen = XByteBuffer.toLength(buf.getBytesDirect(), offset, end);
             offset += 4;
             byte[] src = new byte[srcLen];
             System.arraycopy(buf.getBytesDirect(), offset, src, 0, srcLen);
             source = MemberImpl.getMember(src);
             offset += srcLen;
             // view
-            int mbrCount = XByteBuffer.toInt(buf.getBytesDirect(), offset);
+            // every member takes more than one byte, so the number of members is
+            // also limited by the number of bytes that follow
+            int mbrCount = XByteBuffer.toLength(buf.getBytesDirect(), offset, end);
             offset += 4;
             view = new Member[mbrCount];
             for (int i = 0; i < view.length; i++) {
-                int mbrLen = XByteBuffer.toInt(buf.getBytesDirect(), offset);
+                int mbrLen = XByteBuffer.toLength(buf.getBytesDirect(), offset, end);
                 offset += 4;
                 byte[] mbr = new byte[mbrLen];
                 System.arraycopy(buf.getBytesDirect(), offset, mbr, 0, mbrLen);
                 view[i] = MemberImpl.getMember(mbr);
                 offset += mbrLen;
             }
-            // id
+            // id and type
+            if (end - offset < 32) {
+                throw new ArrayIndexOutOfBoundsException(sm.getString("nonBlockingCoordinator.message.tooShort"));
+            }
             this.id = new UniqueId(buf.getBytesDirect(), offset, 16);
             offset += 16;
             type = new byte[16];

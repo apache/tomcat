@@ -231,23 +231,25 @@ public class ChannelData implements ChannelMessage {
      */
     public static ChannelData getDataFromPackage(XByteBuffer xbuf) {
         ChannelData data = new ChannelData(false);
+        // the buffer may be pooled and larger than the package
+        int end = xbuf.getLength();
         int offset = 0;
         data.setOptions(XByteBuffer.toInt(xbuf.getBytesDirect(), offset));
         offset += 4; // options
         data.setTimestamp(XByteBuffer.toLong(xbuf.getBytesDirect(), offset));
         offset += 8; // timestamp
-        data.uniqueId = new byte[XByteBuffer.toInt(xbuf.getBytesDirect(), offset)];
+        data.uniqueId = new byte[XByteBuffer.toLength(xbuf.getBytesDirect(), offset, end)];
         offset += 4; // uniqueId length
         System.arraycopy(xbuf.getBytesDirect(), offset, data.uniqueId, 0, data.uniqueId.length);
         offset += data.uniqueId.length; // uniqueId data
         // byte[] addr = new byte[XByteBuffer.toInt(xbuf.getBytesDirect(),offset)];
-        int addrlen = XByteBuffer.toInt(xbuf.getBytesDirect(), offset);
+        int addrlen = XByteBuffer.toLength(xbuf.getBytesDirect(), offset, end);
         offset += 4; // addr length
         // System.arraycopy(xbuf.getBytesDirect(),offset,addr,0,addr.length);
         data.setAddress(MemberImpl.getMember(xbuf.getBytesDirect(), offset, addrlen));
         // offset += addr.length; //addr data
         offset += addrlen;
-        int xsize = XByteBuffer.toInt(xbuf.getBytesDirect(), offset);
+        int xsize = XByteBuffer.toLength(xbuf.getBytesDirect(), offset, end);
         offset += 4; // xsize length
         System.arraycopy(xbuf.getBytesDirect(), offset, xbuf.getBytesDirect(), 0, xsize);
         xbuf.setLength(xsize);
@@ -270,16 +272,16 @@ public class ChannelData implements ChannelMessage {
         offset += 4; // options
         data.setTimestamp(XByteBuffer.toLong(b, offset));
         offset += 8; // timestamp
-        data.uniqueId = new byte[XByteBuffer.toInt(b, offset)];
+        data.uniqueId = new byte[XByteBuffer.toLength(b, offset, b.length)];
         offset += 4; // uniqueId length
         System.arraycopy(b, offset, data.uniqueId, 0, data.uniqueId.length);
         offset += data.uniqueId.length; // uniqueId data
-        byte[] addr = new byte[XByteBuffer.toInt(b, offset)];
+        byte[] addr = new byte[XByteBuffer.toLength(b, offset, b.length)];
         offset += 4; // addr length
         System.arraycopy(b, offset, addr, 0, addr.length);
         data.setAddress(MemberImpl.getMember(addr));
         offset += addr.length; // addr data
-        int xsize = XByteBuffer.toInt(b, offset);
+        int xsize = XByteBuffer.toLength(b, offset, b.length);
         // data.message = new XByteBuffer(new byte[xsize],false);
         data.message = BufferPool.getBufferPool().getBuffer(xsize, false);
         offset += 4; // message length

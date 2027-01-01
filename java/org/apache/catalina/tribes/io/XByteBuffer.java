@@ -530,6 +530,32 @@ public class XByteBuffer implements Serializable {
     }
 
     /**
+     * Convert four bytes to the length of the data that follows them, checking that the data described by that length
+     * is available.
+     *
+     * @param b   - the byte array containing the four bytes
+     * @param off - the offset of the four bytes
+     * @param end - the offset of the end (exclusive) of the available data
+     *
+     * @return the length constructed from the four bytes, never negative and never more than the number of bytes
+     *             between the four bytes and the end of the available data
+     *
+     * @throws ArrayIndexOutOfBoundsException if the length is negative or if the length field or the data it describes
+     *                                            does not fit within the available data
+     */
+    public static int toLength(byte[] b, int off, int end) {
+        int available = end - off - 4;
+        if (available >= 0) {
+            int length = toInt(b, off);
+            if (length >= 0 && length <= available) {
+                return length;
+            }
+        }
+        throw new ArrayIndexOutOfBoundsException(
+                sm.getString("xByteBuffer.invalid.length", Integer.toString(off), Integer.toString(end)));
+    }
+
+    /**
      * Convert eight bytes to a long
      *
      * @param b   - the byte array containing the eight bytes

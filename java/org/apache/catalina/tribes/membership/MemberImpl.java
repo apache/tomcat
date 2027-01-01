@@ -365,7 +365,8 @@ public class MemberImpl implements Member, java.io.Externalizable {
         int bodylength = XByteBuffer.toInt(data, pos);
         pos += 4;
 
-        if (length < (bodylength + 4 + TRIBES_MBR_BEGIN.length + TRIBES_MBR_END.length)) {
+        // use long arithmetic so that a large body length cannot overflow
+        if (bodylength < 0 || length < (long) bodylength + 4 + TRIBES_MBR_BEGIN.length + TRIBES_MBR_END.length) {
             throw new ArrayIndexOutOfBoundsException(sm.getString("memberImpl.notEnough.bytes"));
         }
 
@@ -401,14 +402,16 @@ public class MemberImpl implements Member, java.io.Externalizable {
         System.arraycopy(data, pos, addr, 0, hl);
         pos += hl;
 
-        int cl = XByteBuffer.toInt(data, pos);
+        // The lengths are checked against the end of the body. This also rejects
+        // a body that is too short for the fields before the length.
+        int cl = XByteBuffer.toLength(data, pos, endpos);
         pos += 4;
 
         byte[] command = new byte[cl];
         System.arraycopy(data, pos, command, 0, command.length);
         pos += command.length;
 
-        int dl = XByteBuffer.toInt(data, pos);
+        int dl = XByteBuffer.toLength(data, pos, endpos);
         pos += 4;
 
         byte[] domain = new byte[dl];
@@ -419,7 +422,7 @@ public class MemberImpl implements Member, java.io.Externalizable {
         System.arraycopy(data, pos, uniqueId, 0, 16);
         pos += 16;
 
-        int pl = XByteBuffer.toInt(data, pos);
+        int pl = XByteBuffer.toLength(data, pos, endpos);
         pos += 4;
 
         byte[] payload = new byte[pl];
