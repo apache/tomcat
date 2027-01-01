@@ -569,6 +569,19 @@
         (abernal)
       </fix>
       <fix>
+        Fix the <code>ExpiresFilter</code> so it uses the status and content
+        type set during asynchronous processing. Previously, the headers were
+        added when the filter chain returned, so error responses with an
+        excluded status code could be cached. Patch submitted by Kanaiya
+        Thacker. (TBD)
+      </fix>
+      <fix>
+        Fix missing expiration headers from the <code>ExpiresFilter</code> when
+        the response is reset after it has been written to or when
+        <code>flushBuffer()</code> is called before the first write. Patch
+        submitted by Kanaiya Thacker. (TBD)
+      </fix>
+      <fix>
         Do not decode the original query string of a request when a rewrite rule
         with the <code>NE</code> flag redirects it. Encoded characters such as
         <code>%26</code> in a query value were turned into <code>&amp;</code>
