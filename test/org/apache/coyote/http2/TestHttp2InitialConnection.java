@@ -129,8 +129,8 @@ public class TestHttp2InitialConnection extends Http2TestBase {
                     .getBytes(StandardCharsets.UTF_8).length;
             int descriptionLabelLength = sm.getString("errorReportValve.description")
                     .getBytes(StandardCharsets.UTF_8).length;
-            // 196 bytes is the static length of the pure HTML code from the ErrorReportValve
-            int len = 196 + org.apache.catalina.util.TomcatCSS.TOMCAT_CSS.getBytes(StandardCharsets.UTF_8).length +
+            // 243 bytes is the static length of the pure HTML code from the ErrorReportValve
+            int len = 243 + org.apache.catalina.util.TomcatCSS.TOMCAT_CSS.getBytes(StandardCharsets.UTF_8).length +
                     typeLabelLength + statusReportLabelLength + descriptionLabelLength + descriptionLength +
                     serverInfoLength + statusHeaderLength * 2;
             String contentLength = String.valueOf(len);

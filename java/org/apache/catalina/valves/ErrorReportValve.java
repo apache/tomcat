@@ -249,6 +249,7 @@ public class ErrorReportValve extends ValveBase {
         sb.append("<!doctype html><html lang=\"");
         sb.append(smClient.getLocale().getLanguage()).append("\">");
         sb.append("<head>");
+        sb.append("<meta name=\"color-scheme\" content=\"light dark\">");
         sb.append("<title>");
         sb.append(smClient.getString("errorReportValve.statusHeader", String.valueOf(statusCode), reason));
         sb.append("</title>");
