@@ -92,8 +92,7 @@
       <code>Runtime.getRuntime().availableProcessors()</code> being
       used. Negative values will result in
       <code>Runtime.getRuntime().availableProcessors() + value</code> being
-      used unless this is less than 1 in which case 1 thread will be used.
-      The default value is 1.
+      used. No fewer than 2 threads will be used. The default value is 2.
       </p>
     </attribute>
 
