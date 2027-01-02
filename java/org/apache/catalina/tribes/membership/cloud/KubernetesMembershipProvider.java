@@ -249,14 +249,14 @@ public class KubernetesMembershipProvider extends CloudMembershipProvider {
     /*
      * The Kubernetes API returns IPv6 addresses in their compressed form (fd00:10:244:1::5) while the local IP comes
      * from InetAddress.getHostAddress(), which does not compress them (fd00:10:244:1:0:0:0:5). Compare IPv6
-     * addresses rather than their text, so that the pod of this node is recognised. Parsing an address literal does
-     * not use DNS. Package private for tests.
+     * addresses, including IPv4-mapped ones, rather than their text, so that the pod of this node is recognised.
+     * Parsing an address literal does not use DNS. Package private for tests.
      */
     boolean isLocalAddress(String ip) {
         if (ip.equals(localIp)) {
             return true;
         }
-        if (localIp == null || ip.indexOf(':') == -1 || localIp.indexOf(':') == -1) {
+        if (localIp == null || ip.indexOf(':') == -1) {
             return false;
         }
         try {
