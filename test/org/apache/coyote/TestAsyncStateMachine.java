@@ -313,6 +313,56 @@ public class TestAsyncStateMachine {
     }
 
 
+    /*
+     * BZ 70417: A read notification is processed after a write on a non-container thread has failed but before the
+     * ERROR dispatch that failure triggered. The notification must be ignored and the processor kept for the ERROR
+     * dispatch.
+     */
+    @Test
+    public void testBz70417ReadNotificationAfterErrorOnNonContainerThread() throws IOException {
+        Assert.assertEquals(SocketState.LONG, processor.asyncPostProcess());
+        processor.getRequest().clearRequestThread();
+
+        processor.setErrorState(ErrorState.CLOSE_NOW, new IOException());
+        Assert.assertTrue(isAsyncError());
+
+        Assert.assertFalse(processor.dispatchNonBlockingRead());
+        Assert.assertEquals(SocketState.LONG, processor.asyncPostProcess());
+        Assert.assertTrue(processor.isAsyncErrorPending());
+    }
+
+
+    /*
+     * BZ 70417: As above but for an async timeout. The timeout must be ignored and the error handled instead.
+     */
+    @Test
+    public void testBz70417TimeoutAfterErrorOnNonContainerThread() throws IOException {
+        Assert.assertEquals(SocketState.LONG, processor.asyncPostProcess());
+        processor.getRequest().clearRequestThread();
+
+        processor.setErrorState(ErrorState.CLOSE_NOW, new IOException());
+
+        AtomicBoolean result = new AtomicBoolean(true);
+        processor.action(ActionCode.ASYNC_TIMEOUT, result);
+        Assert.assertFalse(result.get());
+        Assert.assertTrue(processor.isAsyncErrorPending());
+    }
+
+
+    /*
+     * BZ 70417: An error that has been handled (complete() called after the error) while IO is still allowed is not
+     * pending. Only an error reported on a non-container thread, which always blocks IO, may be.
+     */
+    @Test
+    public void testBz70417HandledErrorWithIoAllowedIsNotPending() {
+        processor.setErrorState(ErrorState.CLOSE_CLEAN, null);
+        processor.action(ActionCode.ASYNC_ERROR, null);
+        processor.action(ActionCode.ASYNC_COMPLETE, null);
+
+        Assert.assertFalse(processor.isAsyncErrorPending());
+    }
+
+
     private void assertCompleted() {
         Assert.assertFalse("Async processing must have ended", isAsync());
         Assert.assertEquals("onComplete() must be called exactly once", 1, asyncCtxt.getCompleteCount());

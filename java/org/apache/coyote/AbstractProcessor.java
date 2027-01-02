@@ -84,7 +84,7 @@ public abstract class AbstractProcessor extends AbstractProcessorLight implement
     /**
      * Error state for the request/response currently being processed.
      */
-    private ErrorState errorState = ErrorState.NONE;
+    private volatile ErrorState errorState = ErrorState.NONE;
 
     /** User data helper for logging. */
     protected final UserDataHelper userDataHelper;
@@ -133,7 +133,6 @@ public abstract class AbstractProcessor extends AbstractProcessorLight implement
         // handled by asyncStateMachine.asyncError() below.
         response.setError();
         boolean blockIo = this.errorState.isIoAllowed() && !errorState.isIoAllowed();
-        this.errorState = this.errorState.getMostSevere(errorState);
         // Don't change the status code for IOException since that is almost
         // certainly a client disconnect in which case it is preferable to keep
         // the original status code http://markmail.org/message/4cxpwmxhtgnrwh7n
@@ -143,7 +142,10 @@ public abstract class AbstractProcessor extends AbstractProcessorLight implement
         if (t != null) {
             request.setAttribute(RequestDispatcher.ERROR_EXCEPTION, t);
         }
-        if (blockIo && asyncStateMachine.asyncErrorIfAsync()) {
+        // Update the async state first so a container thread that sees the error state also sees the async error
+        boolean asyncError = blockIo && asyncStateMachine.asyncErrorIfAsync();
+        this.errorState = this.errorState.getMostSevere(errorState);
+        if (asyncError) {
             processSocketEvent(SocketEvent.ERROR, true);
         }
     }
@@ -219,6 +221,12 @@ public abstract class AbstractProcessor extends AbstractProcessorLight implement
     @Override
     public boolean isAsync() {
         return asyncStateMachine.isAsync();
+    }
+
+
+    @Override
+    protected boolean isAsyncErrorPending() {
+        return asyncStateMachine.isAsyncErrorPending();
     }
 
 
@@ -304,7 +312,10 @@ public abstract class AbstractProcessor extends AbstractProcessorLight implement
         SocketState state;
 
         if (getErrorState().isError()) {
-            request.updateCounters();
+            // A pending async error is counted when it is processed
+            if (!isAsyncErrorPending()) {
+                request.updateCounters();
+            }
             state = SocketState.CLOSED;
         } else if (isAsync()) {
             state = SocketState.LONG;

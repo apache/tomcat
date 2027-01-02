@@ -221,6 +221,16 @@ class AsyncStateMachine {
         return state == AsyncState.ERROR || state == AsyncState.MUST_ERROR;
     }
 
+    synchronized boolean isAsyncErrorPending() {
+        // MUST_ERROR and ERROR only exist until the error is handled
+        if (state == AsyncState.MUST_ERROR || state == AsyncState.ERROR) {
+            return true;
+        }
+        // complete() or dispatch() called after an unhandled error, which always blocks IO
+        return hasProcessedError && !processor.getErrorState().isIoAllowed() &&
+                (state == AsyncState.MUST_COMPLETE || state == AsyncState.MUST_DISPATCH);
+    }
+
     boolean isCompleting() {
         return state.isCompleting();
     }
@@ -273,6 +283,9 @@ class AsyncStateMachine {
              * complete/dispatch, ignore the read/write notification.
              */
             return false;
+        } else if (state == AsyncState.ERROR) {
+            // The notification raced with an error reported on a non-container thread. The ERROR dispatch handles it.
+            return false;
         } else {
             throw new IllegalStateException(
                     sm.getString("asyncStateMachine.invalidAsyncState", "asyncOperation()", state));
@@ -318,6 +331,12 @@ class AsyncStateMachine {
         } else if (state == AsyncState.STARTED) {
             // This can occur if an async listener does a dispatch to an async
             // servlet during onTimeout
+            return SocketState.LONG;
+        } else if (state == AsyncState.MUST_ERROR) {
+            // The error was reported after the container last checked for one. The processor handles it.
+            return SocketState.CLOSED;
+        } else if (state == AsyncState.ERROR) {
+            // The error is processed by the dispatch that reporting it triggered
             return SocketState.LONG;
         } else {
             throw new IllegalStateException(
@@ -403,6 +422,9 @@ class AsyncStateMachine {
                 state == AsyncState.DISPATCHED) {
             // NOOP - App called complete() or dispatch() between the
             // timeout firing and execution reaching this point
+            return false;
+        } else if (state == AsyncState.ERROR) {
+            // The timeout raced with an error reported on a non-container thread. The error is handled instead.
             return false;
         } else {
             throw new IllegalStateException(
