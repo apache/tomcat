@@ -16,6 +16,7 @@
  */
 package org.apache.tomcat.util.collections;
 
+import java.util.AbstractMap;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
@@ -271,6 +272,31 @@ public class TestCaseInsensitiveKeyMap {
         Assert.assertEquals("a", entry.getKey());
         Assert.assertEquals(o1, entry.getValue());
         iter.remove();
+        Assert.assertTrue(map.isEmpty());
+    }
+
+
+    @Test
+    public void testEntrySetContainsAndRemoveCaseInsensitive() {
+        Object o1 = new Object();
+
+        CaseInsensitiveKeyMap<Object> map = new CaseInsensitiveKeyMap<>();
+        map.put("Content-Type", o1);
+        map.put("b", null);
+
+        // contains() and remove() must compare keys case-insensitively,
+        // including for a stored value of null, but must still compare values
+        Assert.assertTrue(map.entrySet().contains(new AbstractMap.SimpleEntry<>("CONTENT-TYPE", o1)));
+        Assert.assertTrue(map.entrySet().contains(new AbstractMap.SimpleEntry<>("B", null)));
+        Assert.assertFalse(map.entrySet().contains(new AbstractMap.SimpleEntry<>("CONTENT-TYPE", new Object())));
+        Assert.assertFalse(map.entrySet().contains(new AbstractMap.SimpleEntry<>("missing", o1)));
+        Assert.assertFalse(map.entrySet().contains("CONTENT-TYPE"));
+
+        Assert.assertFalse(map.entrySet().remove(new AbstractMap.SimpleEntry<>("CONTENT-TYPE", new Object())));
+        Assert.assertEquals(2, map.size());
+        Assert.assertTrue(map.entrySet().remove(new AbstractMap.SimpleEntry<>("CONTENT-TYPE", o1)));
+        Assert.assertFalse(map.containsKey("content-type"));
+        Assert.assertTrue(map.entrySet().remove(new AbstractMap.SimpleEntry<>("B", null)));
         Assert.assertTrue(map.isEmpty());
     }
 
