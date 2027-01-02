@@ -58,6 +58,12 @@ public class InputBuffer extends Reader implements ByteChunk.ByteInputChannel, A
     private static final ByteBuffer EMPTY_BUFFER = ByteBuffer.allocate(0);
 
     /**
+     * Shared zero capacity buffer used until the reader is used. Most requests never read the body as characters so
+     * the char buffer is allocated on first use.
+     */
+    private static final CharBuffer EMPTY_CHAR_BUFFER = CharBuffer.allocate(0);
+
+    /**
      * Default buffer size in bytes.
      */
     public static final int DEFAULT_BUFFER_SIZE = 8 * 1024;
@@ -165,12 +171,14 @@ public class InputBuffer extends Reader implements ByteChunk.ByteInputChannel, A
      * @throws IllegalArgumentException If the buffer size is negative
      */
     public InputBuffer(int size, org.apache.coyote.Request coyoteRequest) {
-        // Negative sizes are rejected when the buffer is allocated
+        // Checked explicitly since the char buffer is not allocated until it is used
+        if (size < 0) {
+            throw new IllegalArgumentException(sm.getString("inputBuffer.negativeSize", Integer.valueOf(size)));
+        }
         this.size = (size == 0 || size == 1) ? 2 : size;
         // Will be replaced when there is data to read so initialise to empty buffer.
         bb = EMPTY_BUFFER;
-        cb = CharBuffer.allocate(this.size);
-        clear(cb);
+        cb = EMPTY_CHAR_BUFFER;
         readLimit = this.size;
 
         this.coyoteRequest = coyoteRequest;
@@ -652,6 +660,10 @@ public class InputBuffer extends Reader implements ByteChunk.ByteInputChannel, A
      * @throws IOException if an I/O error occurs
      */
     public void checkConverter() throws IOException {
+        if (cb == EMPTY_CHAR_BUFFER) {
+            cb = CharBuffer.allocate(size);
+            clear(cb);
+        }
         if (conv != null) {
             return;
         }

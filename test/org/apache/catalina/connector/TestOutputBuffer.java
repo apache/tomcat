@@ -19,6 +19,7 @@ package org.apache.catalina.connector;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.Writer;
+import java.lang.reflect.Field;
 import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
 
@@ -37,6 +38,34 @@ import org.apache.tomcat.util.buf.ByteChunk;
 import org.apache.tomcat.util.buf.C2BConverter;
 
 public class TestOutputBuffer extends TomcatBaseTest {
+
+    @Test
+    public void testCharBufferNotAllocatedForByteOutput() throws Exception {
+        OutputBuffer ob = new OutputBuffer(1024, new org.apache.coyote.Response());
+        byte[] data = "data: event\n\n".getBytes(StandardCharsets.UTF_8);
+        ob.write(data, 0, data.length);
+        Assert.assertEquals(0, getCharBufferCapacity(ob));
+    }
+
+
+    @Test
+    public void testCharBufferAllocatedOnFirstCharWrite() throws Exception {
+        OutputBuffer ob = new OutputBuffer(1024, new org.apache.coyote.Response());
+        Assert.assertEquals(0, getCharBufferCapacity(ob));
+        ob.write("abc");
+        Assert.assertEquals(1024, getCharBufferCapacity(ob));
+        // Retained for re-use once allocated
+        ob.recycle();
+        Assert.assertEquals(1024, getCharBufferCapacity(ob));
+    }
+
+
+    private static int getCharBufferCapacity(OutputBuffer ob) throws ReflectiveOperationException {
+        Field f = OutputBuffer.class.getDeclaredField("cb");
+        f.setAccessible(true);
+        return ((CharBuffer) f.get(ob)).capacity();
+    }
+
 
     /*
      * Expect that the buffered results are slightly slower since Tomcat now has an internal buffer so an extra one just

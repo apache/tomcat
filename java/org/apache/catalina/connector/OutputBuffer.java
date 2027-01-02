@@ -71,7 +71,14 @@ public class OutputBuffer extends Writer {
     /**
      * The char buffer.
      */
-    private final CharBuffer cb;
+    private CharBuffer cb;
+
+
+    /**
+     * Shared zero capacity buffer used until the writer is used. Many responses (including long running asynchronous
+     * responses such as Server-Sent Events) only ever write bytes so the char buffer is allocated on first use.
+     */
+    private static final CharBuffer EMPTY_CHAR_BUFFER = CharBuffer.allocate(0);
 
 
     /**
@@ -134,8 +141,7 @@ public class OutputBuffer extends Writer {
         defaultBufferSize = size;
         bb = ByteBuffer.allocate(size);
         clear(bb);
-        cb = CharBuffer.allocate(size);
-        clear(cb);
+        cb = EMPTY_CHAR_BUFFER;
         this.coyoteResponse = coyoteResponse;
     }
 
@@ -501,6 +507,8 @@ public class OutputBuffer extends Writer {
             return;
         }
 
+        ensureCharBuffer();
+
         if (isFull(cb)) {
             flushCharBuffer();
         }
@@ -550,6 +558,7 @@ public class OutputBuffer extends Writer {
             throw new NullPointerException(sm.getString("outputBuffer.writeNull"));
         }
 
+        ensureCharBuffer();
         int sOff = off;
         int sEnd = off + len;
         while (sOff < sEnd) {
@@ -584,6 +593,7 @@ public class OutputBuffer extends Writer {
      * @throws IOException if an I/O error occurs
      */
     public void checkConverter() throws IOException {
+        ensureCharBuffer();
         if (conv != null) {
             return;
         }
@@ -752,6 +762,7 @@ public class OutputBuffer extends Writer {
      * @throws IOException Writing overflow data to the output channel failed
      */
     public void append(char[] src, int off, int len) throws IOException {
+        ensureCharBuffer();
         // if we have limit and we're below
         if (len <= cb.capacity() - cb.limit()) {
             transfer(src, off, len, cb);
@@ -911,6 +922,13 @@ public class OutputBuffer extends Writer {
             from.limit(fromLimit);
         }
         toReadMode(to);
+    }
+
+    private void ensureCharBuffer() {
+        if (cb == EMPTY_CHAR_BUFFER) {
+            cb = CharBuffer.allocate(defaultBufferSize);
+            clear(cb);
+        }
     }
 
     private void clear(Buffer buffer) {
